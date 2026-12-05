@@ -2289,15 +2289,15 @@ button.tag-chip:disabled {
 
 /* Слой, обрезка и кнопка «Удалить» под строкой — только у открытой, у той, что тянут, и у отпущенной, пока она едет на
    место: сотни неподвижных строк без них Safari рисует заметно дешевле. Строка с фокусом обрезается, как раньше: кольцо
-   фокуса с клавиатуры выходит за её края. У строки отменённого платежа, у выбранной и у нажатой пальцем слои прежние:
-   без них WebKit иначе сглаживает полупрозрачную метку категории и скруглённые углы плашки. Выбранных строк обычно
-   единицы, нажатая — одна. */
-.history-expense:is(.open,.dragging,.closing,.voided,.selected,.pressed,:focus-within) {
+   фокуса с клавиатуры выходит за её края. У строки отменённого платежа, у выбранной, у нажатой пальцем и у подсвеченной
+   после правки слои прежние: без них WebKit иначе сглаживает полупрозрачную метку категории и скруглённые углы плашки.
+   Выбранных строк обычно единицы, нажатая и подсвеченная — по одной. */
+.history-expense:is(.open,.dragging,.closing,.voided,.selected,.pressed,[data-lit],:focus-within) {
   position: relative;
   overflow: hidden;
 }
 
-.history-expense:is(.open,.dragging,.closing,.voided,.selected,.pressed,:focus-within) .history-swipe {
+.history-expense:is(.open,.dragging,.closing,.voided,.selected,.pressed,[data-lit],:focus-within) .history-swipe {
   position: relative;
   z-index: 1;
 }
@@ -2309,6 +2309,19 @@ button.tag-chip:disabled {
 
 .history-expense.selected:not(.open) .history-swipe-delete {
   visibility: hidden;
+}
+
+/* Правленая запись, к которой вернулись из «Расхода»: та же плашка, что у нажатия, гаснет покадрово. Силу от 1 до 0
+   ведёт --lit (History.tsx, lightRow), черта под строкой проявляется обратно вместе с ней. Открытую, сдвигаемую,
+   отпущенную после сдвига, выбранную и нажатую строку рисуют их собственные правила: подсветка им не мешает, а красная
+   подложка удаления не выглядывает из-за скруглённых углов плашки. */
+.history-expense[data-lit]:where(:not(.open, .dragging, .closing, .selected, .pressed)) {
+  border-bottom-color: color-mix(in srgb, var(--line) calc(100% - var(--lit) * 100%), transparent);
+}
+
+.history-expense[data-lit]:where(:not(.open, .dragging, .closing, .selected, .pressed)) .history-swipe {
+  background: color-mix(in srgb, var(--soft) calc(var(--lit) * 100%), var(--paper));
+  border-radius: var(--radius-control);
 }
 
 .history-list .expense-check {

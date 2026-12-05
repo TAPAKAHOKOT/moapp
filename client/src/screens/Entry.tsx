@@ -8,6 +8,7 @@ import type { SettingsPatch } from '../settings'
 import type { AccountSettings, BlockLayout, Category, Currency, Expense, RateSnapshot, ScreenOrder, Tag, WorkspaceSummary } from '../types'
 import { amountToMinor, appTimeZone, applyKeypad, cachedNumberFormat, formatAmountInput, isoToLocalInput, localDateKey, localInputToIso, swipeDirection, workspaceCurrency } from '../utils'
 import { CategoryMark, ChevronIcon, CurrencySheet, EditBlock, GridIcon, KeypadIcon, MoreSheet, RemoveBadge, SignIcon, Toast, TrashIcon, prefersReducedMotion, tap, trackEasing, useConfirm, useDialog, useDragOrder, useFlip, useHold, useToast } from '../ui'
+import type { Notify } from '../ui'
 import { amountSize, formatAnalyticsAmount, formatEntryDate, formatShortWeekday, inputFromExpense, money, pluralRu } from '../format'
 import { historyTotals } from '../history'
 import type { Bootstrap } from '../format'
@@ -257,11 +258,18 @@ const subscribeOnline = (notify: () => void) => {
 }
 const readOnline = () => navigator.onLine
 
-export const EntryView = memo(function EntryView({ userId, workspaceId, workspace, bootstrap, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), setBootstrap, currentId, setCurrentId, refreshPending, onDraftDirtyChange, active, newExpenseRequest = 0, blocks, editing = false, onEditScreen = () => {}, onScreensChange = () => {} }: {
+export const EntryView = memo(function EntryView({ userId, workspaceId, workspace, bootstrap, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), setBootstrap, currentId, setCurrentId, refreshPending, onDraftDirtyChange, onEditSaved = () => null, onEditKept = () => {}, onNotice, active, newExpenseRequest = 0, blocks, editing = false, onEditScreen = () => {}, onScreensChange = () => {} }: {
   userId: string
   workspaceId: string
   workspace: WorkspaceSummary
   bootstrap: Bootstrap; setBootstrap: React.Dispatch<React.SetStateAction<Bootstrap>>; currentId: string | null; setCurrentId: (id: string | null) => void; refreshPending: () => void; onDraftDirtyChange: (dirty: boolean) => void; active: boolean
+  /** Правка сохранена. Обещание — приложение само уводит туда, откуда её открыли, и само говорит о сохранении; ответ
+   *  сервера ложится в список, когда обещание исполнится (переход закончен). `null` — экран остаётся и говорит сам. */
+  onEditSaved?: (id: string) => Promise<void> | null
+  /** Сервер отказал правке, и она снова в форме несохранённой: приложение не сменит её пустой карточкой. */
+  onEditKept?: (id: string) => void
+  /** Уведомление приложения: им «Расход» говорит о позднем ответе сервера, когда сам уже не на экране. */
+  onNotice?: Notify
   /** Счётчик просьб «к новому расходу» извне (повторный тап по вкладке «Расход»): каждое увеличение — один переезд к пустой карточке. */
   newExpenseRequest?: number
   /** Пояс и сегодняшний день по календарю телефона для «Сегодня». Их ведёт приложение, вместе: мемоизированный экран
@@ -355,6 +363,18 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   // Ответ сервера приходит, когда человек уже мог уйти к другой записи: сверяемся с тем, что открыто сейчас.
   const currentIdRef = useRef(currentId)
   currentIdRef.current = currentId
+  // Список, каким он нарисован сейчас: отказ сервера сверяется с ним, а не с тем, каким список был при сохранении.
+  const latestExpenses = useRef(bootstrap.expenses)
+  latestExpenses.current = bootstrap.expenses
+  // Экран закрыли (сменили пространство — новое ещё грузится или уже открыто): поздний ответ сервера касается прежнего
+  // пространства, и ни карточку, ни приложение он уже не трогает.
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  // Ответ сервера может прийти, когда «Расход» уже не на экране (правку из «Истории» сохранили и вернулись туда): его
+  // уведомление на этой странице не видно, и о нём говорит приложение — на той вкладке, где человек сейчас.
+  const activeRef = useRef(active)
+  activeRef.current = active
+  const notifyLater: Notify = (...args) => (activeRef.current || !onNotice ? notify : onNotice)(...args)
 
   // Соседняя карточка уже стоит на месте текущей, поэтому ленту возвращаем в ноль синхронно — до кадра, без мигания.
   useLayoutEffect(() => {
@@ -516,9 +536,14 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       setBootstrap((data) => ({ ...data, expenses: [expense, ...data.expenses.filter((item) => item.id !== expense.id)] }))
       listed()
     }
+    // Правку, открытую из «Истории», приложение уводит обратно туда. Тогда ответ сервера ложится в список, когда лента
+    // встала: перерисовка всех экранов на ходу дёргала бы её. Отказ разбирается сразу — правка должна вернуться в форму,
+    // пока «Расход» не встал на новый расход.
+    let returned: Promise<void> | null = null
     if (submittedCurrent) {
       synced.current = { id: submittedCurrent.id, form: submittedForm }
-      notify('Изменения сохранены')
+      returned = onEditSaved(submittedCurrent.id)
+      if (!returned) notify('Изменения сохранены')
       insert()
     } else {
       const next = { ...EMPTY_FORM, currency: submittedForm.currency }
@@ -551,19 +576,28 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     const sent = submitExpenseOperation(userId, workspaceId, submittedCurrent ? 'updateExpense' : 'createExpense', expense)
     // Ответ разбирается, когда запись уже в списке; отказ, пришедший раньше, ждёт этого и не считается потерянным.
     sent.catch(() => {})
-    void onList.then(() => sent).then((result) => {
+    const answer = (result: Awaited<typeof sent>) => {
       if (result?.expense) setBootstrap((data) => ({ ...data, expenses: data.expenses.map((item) => sameVersion(item) ? result.expense! : item) }))
       else if (!result) setBootstrap((data) => ({ ...data, expenses: data.expenses.map((item) => sameVersion(item) ? { ...item, pending: true } : item) }))
-      if (result?.status === 'conflict') notify('Изменение конфликтует с сервером. Откройте «Не отправлено» вверху.')
+      if (result?.status === 'conflict') notifyLater('Изменение конфликтует с сервером. Откройте «Не отправлено» вверху.')
       refreshPending()
-    }, (error: unknown) => {
-      // Изменение ждёт в очереди телефона (вход, обновление приложения) и уйдёт позже: запись остаётся, как сохранили.
+    }
+    void onList.then(() => sent).then((result) => returned ? returned.then(() => answer(result)) : answer(result), (error: unknown) => {
+      // Изменение ждёт в очереди телефона (вход, обновление приложения) и уйдёт позже: запись остаётся, как сохранили, и
+      // на возврате в «Историю» это, как и ответ, ложится в список, когда лента встала.
       if (changeStillQueued(error)) {
-        setBootstrap((data) => ({ ...data, expenses: data.expenses.map((item) => sameVersion(item) ? { ...item, pending: true } : item) }))
-        notify((error as ApiError).message, undefined, true)
-        refreshPending()
+        const keep = () => {
+          setBootstrap((data) => ({ ...data, expenses: data.expenses.map((item) => sameVersion(item) ? { ...item, pending: true } : item) }))
+          notifyLater((error as ApiError).message, undefined, true)
+          refreshPending()
+        }
+        if (returned) void returned.then(keep)
+        else keep()
         return
       }
+      // Отказ касается той версии, что ушла. Вторая правка той же записи, сохранённая раньше ответа, им не отменяется и
+      // несохранённой не становится.
+      const listed = latestExpenses.current.find((item) => item.id === expense.id)
       setBootstrap((data) => {
         const optimistic = data.expenses.find((item) => item.id === expense.id)
         if (!optimistic || !sameVersion(optimistic)) return data
@@ -577,11 +611,21 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
           synced.current = { id: '', form: submittedForm }
           setForm(submittedForm)
         }
-      } else if (currentIdRef.current === submittedCurrent.id && previousExpense) {
+      } else if (alive.current && previousExpense && listed && sameVersion(listed)) {
         // Запись вернётся к прежней версии; правка остаётся в форме и снова видна как несохранённая.
-        synced.current = { id: submittedCurrent.id, form: inputFromExpense(previousExpense, bootstrap.currencies) }
+        const previousForm = inputFromExpense(previousExpense, bootstrap.currencies)
+        if (currentIdRef.current === submittedCurrent.id) {
+          synced.current = { id: submittedCurrent.id, form: previousForm }
+          onEditKept(submittedCurrent.id)
+        } else if (!currentIdRef.current && !formHasContent(formRef.current)) {
+          // Карточку уже сменила пустая (правку сохранили из «Истории», и лента туда вернулась): правка возвращается в
+          // неё, как отказанный новый расход, — если пустую ещё не начали заполнять.
+          synced.current = { id: submittedCurrent.id, form: previousForm }
+          setForm(submittedForm)
+          setCurrentId(submittedCurrent.id)
+        }
       }
-      notify(error instanceof ApiError ? error.message : 'Не удалось сохранить', undefined, true)
+      notifyLater(error instanceof ApiError ? error.message : 'Не удалось сохранить', undefined, true)
       refreshPending()
     })
   }
@@ -606,7 +650,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     let sliding = !reduced
     const later = (run: () => void) => { if (sliding) deferred.push(run); else run() }
     removeExpense({ userId, workspaceId, update: (change) => later(() => setBootstrap((data) => ({ ...data, expenses: change(data.expenses) }))), notify, refreshPending }, target, {
-      onRefused: () => later(() => { if (!currentIdRef.current && !formHasContent(formRef.current)) setCurrentId(target.id) }),
+      onRefused: () => later(() => { if (alive.current && !currentIdRef.current && !formHasContent(formRef.current)) setCurrentId(target.id) }),
       announceUndo: true,
     })
     if (reduced) { setCurrentId(null); return }

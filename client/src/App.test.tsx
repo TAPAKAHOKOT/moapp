@@ -12,7 +12,7 @@ import { CARD_MOTION_MS } from './ui'
 import * as workspaceApi from './workspace-api'
 import * as workspaceOffline from './workspace-offline'
 import { queuedMemberSettings } from './settings'
-import type { AccountSettings, AuthenticatedSession, Category, WorkspaceBootstrap, WorkspaceMod } from './types'
+import type { AccountSettings, AuthenticatedSession, Category, SyncResult, WorkspaceBootstrap, WorkspaceMod } from './types'
 
 // Графики проверяет AnalyticsCharts.test.tsx. Здесь они только мешают: chart.js в jsdom падает, когда график
 // перестраивается при смене недели на месяц, — а экраны проверяются по карточкам и числам.
@@ -439,6 +439,21 @@ describe('deleting on «Расход»', () => {
     expect(screen.getByText('Расход уже изменён')).not.toBeNull()
   })
 
+  it('opens nothing when the refusal of a deletion comes after the screen closed', async () => {
+    let refuse!: (error: unknown) => void
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise((_resolve, reject) => { refuse = reject }))
+    const expense = { id: 'old', amountMinor: 1_000, currency: 'RSD', categoryId: 'products', note: null, occurredAt: '2026-08-09T13:00:00.000Z', createdAt: '2026-08-09T13:00:00.000Z', updatedAt: '2026-08-09T13:00:00.000Z', version: 1, deletedAt: null }
+    const opened = vi.fn()
+    const { unmount } = render(<StatefulEntry initial={expenseBootstrap({ expenses: [expense] })} currentId="old" onCurrentId={opened}/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить расход' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Удалить расход' })).toBeNull())
+    opened.mockClear()
+    // Сменили пространство: экран закрылся, а отказ удалить запись прежнего пространства пришёл ему вслед.
+    unmount()
+    await act(async () => { refuse(new workspaceApi.WorkspaceApiError(422, 'VALIDATION_ERROR', 'Расход уже изменён')) })
+    expect(opened).not.toHaveBeenCalled()
+  })
+
   it('takes the record out of the list at once when motion is reduced', () => {
     vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion'), media: query, addEventListener() {}, removeEventListener() {} }))
@@ -468,11 +483,12 @@ describe('deleting on «Расход»', () => {
 })
 
 // Экран «Расход» с настоящим состоянием: сохранение и удаление меняют список, как в приложении.
-function StatefulEntry({ initial, currentId: openId = null, onBootstrap }: { initial: WorkspaceBootstrap; currentId?: string | null; onBootstrap?: (data: WorkspaceBootstrap) => void }) {
+function StatefulEntry({ initial, currentId: openId = null, onBootstrap, onCurrentId }: { initial: WorkspaceBootstrap; currentId?: string | null; onBootstrap?: (data: WorkspaceBootstrap) => void; onCurrentId?: (id: string | null) => void }) {
   const [bootstrap, setBootstrap] = useState(initial)
   const [currentId, setCurrentId] = useState<string | null>(openId)
+  const [open] = useState(() => (id: string | null) => { onCurrentId?.(id); setCurrentId(id) })
   useEffect(() => { onBootstrap?.(bootstrap) }, [bootstrap, onBootstrap])
-  return <EntryView userId="user-a" workspaceId={initial.workspaceId} workspace={initial.workspace} bootstrap={bootstrap} setBootstrap={setBootstrap} currentId={currentId} setCurrentId={setCurrentId} refreshPending={vi.fn()} onDraftDirtyChange={vi.fn()} active/>
+  return <EntryView userId="user-a" workspaceId={initial.workspaceId} workspace={initial.workspace} bootstrap={bootstrap} setBootstrap={setBootstrap} currentId={currentId} setCurrentId={open} refreshPending={vi.fn()} onDraftDirtyChange={vi.fn()} active/>
 }
 
 describe('expense dates', () => {
@@ -2566,13 +2582,14 @@ const authSession = (recoveryConfigured: boolean, settings: AccountSettings = {}
 
 // Целое приложение в jsdom: сеть и офлайн-хранилище подменены. Сервер доступен: неудачный запрос из прошлого теста
 // мог оставить в модуле пометку «сервер недоступен», поэтому сначала её снимает удачная проверка связи.
-async function renderSignedInApp({ recoveryConfigured = true, mods = [] as WorkspaceMod[], settings = {} as AccountSettings, bootstrap = expenseBootstrap() } = {}) {
+// Другие пространства профиля (otherWorkspaces) грузятся так, как скажет тест (loadOther).
+async function renderSignedInApp({ recoveryConfigured = true, mods = [] as WorkspaceMod[], settings = {} as AccountSettings, bootstrap = expenseBootstrap(), otherWorkspaces = [] as AuthenticatedSession['workspaces'], loadOther = (_id: string): Promise<{ data: WorkspaceBootstrap; offline: boolean }> => new Promise(() => {}) } = {}) {
   const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(null, { status: 204 }))
   vi.stubGlobal('fetch', fetchMock)
   await workspaceApi.probeServer()
   let loggedOut = false
-  vi.spyOn(workspaceApi, 'getSession').mockImplementation(async () => loggedOut ? guest : authSession(recoveryConfigured, settings))
-  vi.spyOn(workspaceApi, 'getBootstrap').mockResolvedValue({ data: bootstrap, offline: false })
+  vi.spyOn(workspaceApi, 'getSession').mockImplementation(async () => loggedOut ? guest : { ...authSession(recoveryConfigured, settings), workspaces: [appWorkspace, ...otherWorkspaces] })
+  vi.spyOn(workspaceApi, 'getBootstrap').mockImplementation(async (id: string) => id === appWorkspace.id ? { data: bootstrap, offline: false } : loadOther(id))
   vi.spyOn(workspaceApi, 'syncAllWorkspaces').mockResolvedValue(undefined)
   vi.spyOn(workspaceApi, 'listMods').mockResolvedValue(mods)
   vi.spyOn(workspaceApi, 'getCardQueueStatus').mockResolvedValue({ pendingCount: 0 })
@@ -2751,5 +2768,373 @@ describe('logout confirmation', () => {
     expect(screen.getByRole('heading', { name: 'Общий учёт трат для семьи' })).not.toBeNull()
     expect(screen.getByText('Каждый записывает траты со своего телефона, итог за месяц виден всем. Без регистрации и пароля.')).not.toBeNull()
     expect(screen.getByText('Вас пригласили? Откройте ссылку из сообщения.')).not.toBeNull()
+  })
+})
+
+describe('an edit opened from «История»', () => {
+  afterEach(() => { workspaceApi.allowWorkspaceMutations(); workspaceApi.setSessionContext(null) })
+
+  const spent = (id: string, at: string, amountMinor: number) => ({ id, amountMinor, currency: 'RSD', categoryId: 'products', note: null, tagIds: [], occurredAt: at, createdAt: at, updatedAt: at, version: 1, deletedAt: null })
+  const rowOf = (id: string) => document.querySelector<HTMLElement>(`.history-expense[data-id="${id}"]`)
+  const current = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-current')
+  const amount = () => document.querySelector('.entry-card:not(.aside) .amount-value')?.textContent
+  const button = () => document.querySelector('.entry-save .primary')?.textContent
+  const pager = () => document.querySelector<HTMLElement>('.pager')!
+  const applied = (amountMinor: number): SyncResult => ({ operationId: 'op', status: 'applied', expense: { ...spent('b', '2026-08-08T10:00:00.000Z', amountMinor), version: 2 } })
+  // Лента стоит у вкладки приложения, и таймер, взведённый концом её пути, уже сработал: он раньше этого ожидания —
+  // таймеры идут по сроку, как бы ни запаздывали кадры. Scroll сюда не шлют: браузер присылает его, только когда лента
+  // сдвинулась, а путь, не сдвинувший её, должен справиться сам.
+  const settle = async () => {
+    const shown = () => [...pager().querySelectorAll(':scope > .page-slot')].findIndex((slot) => !slot.hasAttribute('inert'))
+    await waitFor(() => expect(pager().scrollLeft).toBe(shown() * 390), { timeout: 2_000 })
+    await act(() => new Promise((done) => setTimeout(done, 150)))
+  }
+  // То же внутри act: React не рисует ничего до выхода из него, а кадры и таймеры идут. Лента доехала до «Истории», и
+  // таймер после её пути сработал.
+  const rideOut = async () => {
+    for (let waited = 0; pager().scrollLeft !== 390 && waited < 2_000; waited += 10) await new Promise((done) => setTimeout(done, 10))
+    expect(pager().scrollLeft).toBe(390)
+    await new Promise((done) => setTimeout(done, 150))
+  }
+
+  const editing = () => document.querySelector('.entry-view')!.classList.contains('editing')
+
+  async function openFromHistory(id: string, others: Pick<Parameters<typeof renderSignedInApp>[0] & object, 'otherWorkspaces' | 'loadOther'> = {}) {
+    await renderSignedInApp({ ...others, bootstrap: expenseBootstrap({ expenses: [spent('a', '2026-08-09T10:00:00.000Z', 3_000), spent('b', '2026-08-08T10:00:00.000Z', 1_000)] }) })
+    const tab = await screen.findByRole('button', { name: 'История' })
+    // jsdom не раскладывает страницу: ширину ленты задаём сами, иначе таймер после прокрутки не смотрит, где она встала.
+    Object.defineProperty(document.querySelector('.pager'), 'clientWidth', { configurable: true, value: 390 })
+    fireEvent.click(tab)
+    await waitFor(() => expect(rowOf(id)).not.toBeNull())
+    fireEvent.click(rowOf(id)!.querySelector('.history-row')!)
+    await waitFor(() => expect(current('Расход')).toBe('page'))
+    await settle()
+  }
+
+  it('goes back to «История» on «Сохранить», lights the row there and leaves a blank card on «Расход»', async () => {
+    const submit = vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(null)
+    await openFromHistory('b')
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+
+    expect(submit).toHaveBeenCalledWith('user-a', 'workspace-a', 'updateExpense', expect.objectContaining({ id: 'b', amountMinor: 10_500 }))
+    expect(current('История')).toBe('page')
+    expect(rowOf('b')!.dataset.lit).toBe('')
+    expect(rowOf('b')!.style.getPropertyValue('--lit')).toBe('1.000')
+    expect(rowOf('a')!.dataset.lit).toBeUndefined()
+    // О сохранении говорит приложение, внизу над вкладками; своё уведомление «Расхода» на чужой вкладке не видно.
+    expect(document.querySelector('.app-shell > .toast')?.textContent).toContain('Изменения сохранены')
+    expect(document.querySelector('.entry-view .toast')).toBeNull()
+    // Пока лента едет, на «Расходе» всё ещё правка — и когда таймер после scroll сработал посреди пути; доехала —
+    // пустая карточка для нового расхода.
+    expect(button()).toBe('Сохранить')
+    fireEvent.scroll(document.querySelector('.pager')!)
+    await act(() => new Promise((done) => setTimeout(done, 120)))
+    expect(button()).toBe('Сохранить')
+    await settle()
+    expect(button()).toBe('Введите сумму')
+    // Плашка гаснет сама.
+    await waitFor(() => expect(rowOf('b')!.dataset.lit).toBeUndefined(), { timeout: 2_000 })
+    expect(rowOf('b')!.style.getPropertyValue('--lit')).toBe('')
+  })
+
+  it('moves the pager one frame step on its first frame, however late that frame comes', async () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(null)
+    await openFromHistory('b')
+    // Кадры ведёт тест: долгий коммит после «Сохранить» задержал первый кадр на 100 мс.
+    const waiting = new Map<number, FrameRequestCallback>()
+    let lastFrame = 0
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { waiting.set(++lastFrame, callback); return lastFrame })
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => { waiting.delete(id) })
+    const frame = (time: number) => act(() => { const now = [...waiting.values()]; waiting.clear(); for (const callback of now) callback(time) })
+    const step = (frames: number) => 390 * (1 - (1 - frames * 1000 / 60 / 240) ** 3)
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+    const late = performance.now() + 100
+    // Первый кадр — один шаг пути, а не рывок на всё, что ушло на коммит; дальше — ровными шагами по меткам кадров.
+    frame(late)
+    expect(pager().scrollLeft).toBeCloseTo(step(1), -1)
+    frame(late + 1000 / 60)
+    expect(pager().scrollLeft).toBeCloseTo(step(2), -1)
+  })
+
+  it('stays on «Расход» when the person left it before saving', async () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(null)
+    await openFromHistory('b')
+    fireEvent.click(screen.getByRole('button', { name: 'История' }))
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Расход' }))
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+
+    expect(current('Расход')).toBe('page')
+    expect(rowOf('b')!.dataset.lit).toBeUndefined()
+    expect(document.querySelector('.entry-view .toast')?.textContent).toContain('Изменения сохранены')
+    await settle()
+    expect(document.querySelector('.entry-save .primary')?.textContent).toBe('Сохранить')
+  })
+
+  it('stays on «Расход» when the person moved on to another record there, even after coming back to the first', async () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(null)
+    await openFromHistory('a')
+    const opened = amount()
+    const swipe = async (from: number, to: number) => {
+      const entry = screen.getByRole('region', { name: 'Ввод суммы' })
+      fireEvent.pointerDown(entry, { pointerType: 'mouse', button: 0, clientX: from, clientY: 20 })
+      fireEvent.pointerMove(entry, { pointerType: 'mouse', clientX: to, clientY: 20 })
+      fireEvent.pointerUp(entry, { pointerType: 'mouse', clientX: to, clientY: 20 })
+      await act(() => new Promise((done) => setTimeout(done, CARD_MOTION_MS + 50)))
+    }
+    // Свайп по карточке вправо — к более давней записи «b», влево — обратно к «a».
+    await swipe(100, 200)
+    await waitFor(() => expect(amount()).not.toBe(opened))
+    await swipe(200, 100)
+    await waitFor(() => expect(amount()).toBe(opened))
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 305 RSD' }))
+
+    expect(current('Расход')).toBe('page')
+    expect(document.querySelector('.entry-view .toast')?.textContent).toContain('Изменения сохранены')
+  })
+
+  it('keeps the edit on «Расход» when the person comes back there before «История» slid in', async () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(applied(10_600))
+    await openFromHistory('b')
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+    expect(current('История')).toBe('page')
+    // До первого кадра: лента так и не сдвинулась, scroll не придёт.
+    fireEvent.click(screen.getByRole('button', { name: 'Расход' }))
+    await settle()
+    expect(current('Расход')).toBe('page')
+    expect(amount()).toBe('105')
+    // Ответ сервера (в его копии 106) не ждёт поездки, которой не было.
+    expect(rowOf('b')!.textContent).toContain('106')
+    // Следующая поездка в «Историю» на «Расходе» уже ничего не меняет.
+    fireEvent.click(screen.getByRole('button', { name: 'История' }))
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Расход' }))
+    await settle()
+    expect(amount()).toBe('105')
+  })
+
+  it('follows the pager back to «Расход» when a touch stops the slide before its first frame', async () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(applied(10_600))
+    await openFromHistory('b')
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+    expect(current('История')).toBe('page')
+    // Второй тап по «Сохранить», пока долгий коммит держит первый кадр: палец лёг на ленту, и путь остановлен, не начавшись.
+    fireEvent.touchStart(pager())
+    await settle()
+    // Вкладка там, где стоит лента, — не «История» за краем экрана, — правка на месте, и ответ сервера не застрял.
+    expect(current('Расход')).toBe('page')
+    expect(amount()).toBe('105')
+    expect(rowOf('b')!.textContent).toContain('106')
+  })
+
+  it('puts the server answer into the list once the pager stands on «История», not on the way', async () => {
+    let answer: (result: SyncResult) => void = () => {}
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    await openFromHistory('b')
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+    // Сервер ответил своей версией, пока лента едет: перерисовка всех экранов на ходу дёргала бы её.
+    await act(async () => answer({ operationId: 'op', status: 'applied', expense: { ...spent('b', '2026-08-08T10:00:00.000Z', 10_600), version: 2 } }))
+    expect(rowOf('b')!.textContent).toContain('105')
+    await settle()
+    expect(rowOf('b')!.textContent).toContain('106')
+  })
+
+  it('keeps the edit on «Расход» when the server refuses it while «История» slides in', async () => {
+    let refuse: (reason: unknown) => void = () => {}
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockReturnValue(new Promise((_, reject) => { refuse = reject }))
+    await openFromHistory('b')
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+    await act(async () => refuse(new workspaceApi.WorkspaceApiError(422, 'CATEGORY_INVALID', 'Категория недоступна или перенесена в архив.')))
+    await settle()
+
+    expect(current('История')).toBe('page')
+    expect(document.querySelector('.app-shell > .toast')?.textContent).toContain('Категория недоступна или перенесена в архив.')
+    expect(rowOf('b')!.textContent).not.toContain('105')
+    // Правка снова в форме несохранённой, и «Расход» не сменил её на пустую карточку.
+    expect(button()).toBe('Сохранить 105 RSD')
+  })
+
+  it('keeps a refused edit in the form when the refusal is taken just before the pager stands', async () => {
+    let refuse: (reason: unknown) => void = () => {}
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockReturnValue(new Promise((_, reject) => { refuse = reject }))
+    await openFromHistory('b')
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+    // Отказ разобран, но «Расход» ещё не перерисовался и не сказал приложению, что форма снова несохранённая, — а лента
+    // уже встала: всё это React отрисует только после выхода из act.
+    await act(async () => {
+      refuse(new workspaceApi.WorkspaceApiError(422, 'CATEGORY_INVALID', 'Категория недоступна или перенесена в архив.'))
+      await rideOut()
+    })
+
+    expect(current('История')).toBe('page')
+    expect(button()).toBe('Сохранить 105 RSD')
+  })
+
+  it('keeps a refused edit in the form when the pager stood just before the refusal, and the blank card is not drawn yet', async () => {
+    let refuse: (reason: unknown) => void = () => {}
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockReturnValue(new Promise((_, reject) => { refuse = reject }))
+    await openFromHistory('b')
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+    // Лента встала и сменила карточку пустой, но нарисовать это React не успел, — и тут пришёл отказ.
+    await act(async () => {
+      await rideOut()
+      refuse(new workspaceApi.WorkspaceApiError(422, 'CATEGORY_INVALID', 'Категория недоступна или перенесена в архив.'))
+      await new Promise((done) => setTimeout(done, 0))
+    })
+
+    expect(current('История')).toBe('page')
+    expect(rowOf('b')!.textContent).not.toContain('105')
+    expect(button()).toBe('Сохранить 105 RSD')
+  })
+
+  it('lets a later edit of the same record stand when the server refuses the earlier one', async () => {
+    const refusals: ((reason: unknown) => void)[] = []
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise((_, reject) => { refusals.push(reject) }))
+    await openFromHistory('b')
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+    await settle()
+    // Та же запись снова из «Истории», с первой правкой, на которую сервер ещё не ответил, — и вторая правка поверх неё.
+    fireEvent.click(rowOf('b')!.querySelector('.history-row')!)
+    await waitFor(() => expect(current('Расход')).toBe('page'))
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: '7' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Сохранить 1\s057 RSD$/ }))
+    // Сервер отказал первой правке, пока лента везёт вторую в «Историю».
+    await act(async () => refusals[0](new workspaceApi.WorkspaceApiError(422, 'CATEGORY_INVALID', 'Категория недоступна или перенесена в архив.')))
+    await settle()
+
+    expect(current('История')).toBe('page')
+    expect(document.querySelector('.app-shell > .toast')?.textContent).toContain('Категория недоступна или перенесена в архив.')
+    // Вторая правка как была сохранена, так и осталась, а «Расход» встал на новый расход.
+    expect(rowOf('b')!.textContent).toMatch(/1\s057/)
+    expect(button()).toBe('Введите сумму')
+  })
+
+  it('tells about an edit left waiting in the queue once «История» stands, not on the way', async () => {
+    let refuse: (reason: unknown) => void = () => {}
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockReturnValue(new Promise((_, reject) => { refuse = reject }))
+    await openFromHistory('b')
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+    await act(async () => refuse(new workspaceApi.WorkspaceApiError(503, 'UNAVAILABLE', 'Сервер занят, изменение уйдёт позже.')))
+    expect(document.querySelector('.app-shell > .toast')?.textContent).toContain('Изменения сохранены')
+    await settle()
+
+    expect(document.querySelector('.app-shell > .toast')?.textContent).toContain('Сервер занят, изменение уйдёт позже.')
+    expect(rowOf('b')!.textContent).toContain('105')
+    expect(button()).toBe('Введите сумму')
+  })
+
+  it('still asks before dropping an unsaved edit whose row was tapped again in «История»', async () => {
+    await openFromHistory('b')
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'История' }))
+    await settle()
+    // Та же строка — та же несохранённая правка на «Расходе».
+    fireEvent.click(rowOf('b')!.querySelector('.history-row')!)
+    await waitFor(() => expect(current('Расход')).toBe('page'))
+    await settle()
+    expect(button()).toBe('Сохранить 105 RSD')
+    fireEvent.click(screen.getByRole('button', { name: 'История' }))
+    await settle()
+    fireEvent.click(rowOf('a')!.querySelector('.history-row')!)
+    expect(await screen.findByRole('alertdialog', { name: 'Отбросить изменения?' })).toBeTruthy()
+  })
+
+  it('tells about a refusal that comes after the return in «История»', async () => {
+    let refuse: (reason: unknown) => void = () => {}
+    const submit = vi.spyOn(workspaceApi, 'submitExpenseOperation').mockReturnValueOnce(new Promise((_, reject) => { refuse = reject })).mockResolvedValue(null)
+    await openFromHistory('b')
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+    expect(current('История')).toBe('page')
+    await settle()
+
+    await act(async () => refuse(new workspaceApi.WorkspaceApiError(422, 'CATEGORY_INVALID', 'Категория недоступна или перенесена в архив.')))
+    await waitFor(() => expect(document.querySelector('.app-shell > .toast')?.textContent).toContain('Категория недоступна или перенесена в архив.'))
+    expect(document.querySelector('.entry-view .toast')).toBeNull()
+    // Запись в «Истории» вернулась к прежней сумме.
+    expect(rowOf('b')!.textContent).toContain('10')
+    expect(rowOf('b')!.textContent).not.toContain('105')
+    // А правка вернулась на «Расход» несохранённой: пустую карточку там ещё не начинали заполнять. На карточке — сама
+    // запись, а не новый расход с её суммой: «Сохранить» правит её, а не заводит вторую такую же.
+    expect(amount()).toBe('105')
+    expect(editing()).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Расход' }))
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+    expect(submit).toHaveBeenLastCalledWith('user-a', 'workspace-a', 'updateExpense', expect.objectContaining({ id: 'b', amountMinor: 10_500 }))
+  })
+
+  it('keeps an edit refused after the blank card came in, though the pager stood again before the edit was drawn', async () => {
+    let refuse: (reason: unknown) => void = () => {}
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockReturnValue(new Promise((_, reject) => { refuse = reject }))
+    await openFromHistory('b')
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+    await settle()
+    expect(button()).toBe('Введите сумму')
+    // Пустая карточка уже нарисована. Отказ возвращает в неё правку, а лента, которую человек тронул, встаёт снова —
+    // раньше, чем React нарисовал правку.
+    await act(async () => {
+      fireEvent.scroll(pager())
+      refuse(new workspaceApi.WorkspaceApiError(422, 'CATEGORY_INVALID', 'Категория недоступна или перенесена в архив.'))
+      await new Promise((done) => setTimeout(done, 150))
+    })
+
+    expect(editing()).toBe(true)
+    expect(button()).toBe('Сохранить 105 RSD')
+  })
+
+  it('leaves another workspace alone when the refusal of an edit comes after the switch to it', async () => {
+    let refuse: (reason: unknown) => void = () => {}
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockReturnValue(new Promise((_, reject) => { refuse = reject }))
+    const work = { id: 'workspace-b', name: 'Работа', role: 'member' as const, version: 1, joinedAt: '2026-08-01T00:00:00.000Z' }
+    let loadWork: (value: { data: WorkspaceBootstrap; offline: boolean }) => void = () => {}
+    await openFromHistory('b', { otherWorkspaces: [work], loadOther: () => new Promise((resolve) => { loadWork = resolve }) })
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+    await settle()
+    // «Работа» ещё грузится, экрана «Расход» нет — и тут сервер отказал правке из «Дома».
+    fireEvent.click(document.querySelector('.workspace-name-button')!)
+    fireEvent.click(await screen.findByRole('button', { name: /Работа/ }))
+    await waitFor(() => expect(document.querySelector('.entry-view')).toBeNull())
+    await act(async () => refuse(new workspaceApi.WorkspaceApiError(422, 'CATEGORY_INVALID', 'Категория недоступна или перенесена в архив.')))
+    await act(async () => loadWork({ data: expenseBootstrap({ workspaceId: 'workspace-b', workspace: work, expenses: [spent('z', '2026-08-07T10:00:00.000Z', 700)] }), offline: false }))
+    await waitFor(() => expect(document.querySelector('.entry-view')).not.toBeNull())
+    await act(() => new Promise((done) => setTimeout(done, 300)))
+
+    // В «Работе» — пустая карточка нового расхода, без кнопок записи из «Дома».
+    expect(button()).toBe('Введите сумму')
+    expect(document.querySelector<HTMLElement>('.entry-actions')!.style.opacity).toBe('0')
+  })
+
+  it('leaves a new expense begun on «Расход» alone when the refusal of the edit comes after it', async () => {
+    let refuse: (reason: unknown) => void = () => {}
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockReturnValue(new Promise((_, reject) => { refuse = reject }))
+    await openFromHistory('b')
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Расход' }))
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: '3' }))
+
+    await act(async () => refuse(new workspaceApi.WorkspaceApiError(422, 'CATEGORY_INVALID', 'Категория недоступна или перенесена в архив.')))
+    await waitFor(() => expect(document.querySelector('.entry-view .toast')?.textContent).toContain('Категория недоступна или перенесена в архив.'))
+    expect(amount()).toBe('3')
+    expect(rowOf('b')!.textContent).not.toContain('105')
   })
 })

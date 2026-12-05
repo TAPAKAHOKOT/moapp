@@ -2,7 +2,7 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import { appTimeZone, localDateKey, localInputToIso, workspaceCurrency } from './utils'
 import { WorkspaceApiError as ApiError, allowWorkspaceMutations, blockWorkspaceMutations, discardOutboxIssues, flushSettings, getBootstrap, getCardQueueStatus, getSession, listExpenses, listMods, logoutExpected, prepareInitialOrManualRecovery, probeServer, retryOutboxIssue, saveAccountSettings, setSessionContext, syncAllWorkspaces } from './workspace-api'
 import { cacheBootstrap, cacheProfile, migrateLegacyOfflineData, outboxStats, readCachedProfile, waitForWorkspaceOfflineWrites } from './workspace-offline'
-import { patchSettings } from './settings'
+import { patchSettings, sameButHistoryFilters } from './settings'
 import type { SettingsPatch } from './settings'
 import { DEFAULT_APPEARANCE, appearanceOf, applyAppearance, readAppearanceMirror, writeAppearanceMirror } from './appearance'
 import type { Appearance } from './appearance'
@@ -156,6 +156,14 @@ export function pagerTabsAt(scrollLeft: number, clientWidth: number, items=tabs)
   return [...new Set<Tab>(['entry', ...touching])]
 }
 
+// Прежнее значение, пока новое отличается от него только тем, что `same` разрешает не замечать. Хранится в рефе, а не в
+// состоянии: лишнего рендера нет, и при одних и тех же входных данных ответ один и тот же.
+function useKeptWhile<T extends object>(value: T | null | undefined, same: (kept: T, next: T) => boolean): T | null | undefined {
+  const kept = useRef(value)
+  if (value !== kept.current && !(value && kept.current && same(kept.current, value))) kept.current = value
+  return kept.current
+}
+
 function pagerTabsFor(tab: Tab): Tab[] {
   return tab === 'entry' ? ['entry'] : ['entry', tab]
 }
@@ -165,6 +173,17 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   const [state,setState]=useState(()=>createAppState(capability))
   const [pagerState,setPagerState]=useState<{workspaceId:string|null;tab:Tab;mounted:Tab[]}>({workspaceId:null,tab:'entry',mounted:['entry']})
   const [currentId,setCurrentId]=useState<string|null>(null)
+  // Запись, открытая тапом в «Истории»: после «Сохранить» лента сама едет обратно туда, и строка этой записи на миг
+  // подсвечивается (historyLight). Приложение помнит её, только пока человек на «Расходе» и на этой же записи.
+  const editFromHistory=useRef<string|null>(null)
+  const [historyLight,setHistoryLight]=useState<{id:string}|null>(null)
+  // Карточку, с которой вернулись в «Историю», сменяет пустая, когда лента доехала: на ходу подмена была бы видна. На
+  // «Расходе» после этого ждёт новый расход, а не только что сохранённая правка. Здесь — запись этой карточки, пока
+  // пустую не нарисовали.
+  const blankEntryAfterSlide=useRef<string|null>(null)
+  // Ответ сервера на такую правку ждёт, пока лента встанет (обещание из editSaved): перерисовка всех экранов на ходу
+  // дёргала бы ленту.
+  const slideWaiters=useRef<(()=>void)[]>([])
   // Повторный тап по активной вкладке «Расход» на сохранённой записи — тот же переезд к пустой карточке, что и «Новый» в её углу.
   const [newExpenseRequest,setNewExpenseRequest]=useState(0)
   const [createOpen,setCreateOpen]=useState(false)
@@ -415,7 +434,11 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     const workspaceId=state.activeWorkspaceId
     if(pagerWorkspace.current!==workspaceId){
       pagerWorkspace.current=workspaceId
+      // Путь ленты, начатый в прежнем пространстве, и всё, что ждало его конца, к новому не относятся.
+      stopPagerAnimation();pagerTarget.current=null
       clearTimeout(pagerTimer.current)
+      blankEntryAfterSlide.current=null
+      for(const release of slideWaiters.current.splice(0))release()
       node.scrollLeft=0
       setPagerState({workspaceId,tab:'entry',mounted:['entry']})
       return
@@ -438,19 +461,24 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   const pagerAnimation=useRef<number|null>(null)
   // Прокрутку к вкладке ведём сами через requestAnimationFrame: нативный smooth scroll в WebKit при новой команде
   // поверх незавершённой делает скачок, а при остановке между точками привязки зависает мимо страницы.
+  // Прерванный путь (палец лёг на ленту, другая вкладка до первого кадра) мог не сдвинуть ленту ни разу, и scroll тогда
+  // не придёт: где она встала, проверяется от остановки.
   const stopPagerAnimation=()=>{
-    if(pagerAnimation.current!==null){cancelAnimationFrame(pagerAnimation.current);pagerAnimation.current=null}
+    if(pagerAnimation.current!==null){cancelAnimationFrame(pagerAnimation.current);pagerAnimation.current=null;armPagerSettle()}
     const node=pager.current;if(node)node.style.scrollSnapType=''
   }
   const animatePager=(node:HTMLElement,left:number)=>{
     stopPagerAnimation()
     const from=node.scrollLeft,distance=left-from
-    if(Math.abs(distance)<1||prefersReducedMotion()){node.scrollLeft=left;return}
+    if(Math.abs(distance)<1||prefersReducedMotion()){node.scrollLeft=left;armPagerSettle();return}
     // Привязку отключаем на время анимации: иначе браузер притягивает каждый промежуточный кадр к странице.
     node.style.scrollSnapType='none'
     const duration=Math.min(320,200+Math.abs(distance)/node.clientWidth*40)
-    const started=performance.now()
+    // Время пути — по меткам кадров: первый кадр уже на шаг в пути, сколько бы он ни ждал своей очереди, и дальше лента
+    // идёт ровными шагами, даже если кадр запоздал.
+    let started:number|null=null
     const frame=(now:number)=>{
+      started??=now-1000/60
       const progress=Math.min(1,(now-started)/duration)
       const eased=1-Math.pow(1-progress,3)
       node.scrollLeft=from+distance*eased
@@ -458,6 +486,8 @@ export default function App({ capability = null }: { capability?: CapabilityInte
       pagerAnimation.current=null
       node.style.scrollSnapType=''
       node.scrollLeft=left
+      // Последний шаг мог не сдвинуть ленту ни на пиксель, и scroll после него не придёт: место проверяется от конца пути.
+      armPagerSettle()
     }
     pagerAnimation.current=requestAnimationFrame(frame)
   }
@@ -513,6 +543,9 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   // Ссылку доступа предлагаем спокойной карточкой над историей после первого расхода, а не тремя модалками при первом запуске.
   const recoveryNeeded=Boolean(auth&&!auth.user.recoveryConfigured&&!auth.restrictedToRecovery)
   const hasExpenses=Boolean(workspaceId&&state.runtimes[workspaceId]?.bootstrap?.expenses.some((expense)=>!expense.deletedAt))
+  // Фильтры «Истории» лежат в данных пространства, но читает их одна «История». «Расход», «Аналитика» и «Настройки»
+  // получают прежний объект, пока в данных поменялись только фильтры: тап по фильтру их не перерисовывает.
+  const sharedBootstrap=useKeptWhile(workspaceId?state.runtimes[workspaceId]?.bootstrap:undefined,sameButHistoryFilters)
   const openRecoverySave=useCallback(async()=>{
     try{setInitialRecovery(await prepareInitialOrManualRecovery())}
     catch(reason){setError(reason instanceof ApiError?reason.message:'Не удалось подготовить ссылку доступа')}
@@ -730,16 +763,37 @@ export default function App({ capability = null }: { capability?: CapabilityInte
 
   const confirmDraftDiscard=async()=>!draftDirty||confirm({title:'Отбросить изменения?',message:'Несохранённая сумма, категория, дата и заметка будут потеряны.',confirmLabel:'Отбросить',danger:true})
   const openCreate=async()=>{if(await confirmDraftDiscard()){setSwitchOpen(false);setCreateOpen(true)}}
-  const openExpense=async(id:string|null)=>{
-    if(id!==currentId&&!await confirmDraftDiscard())return
+  const openExpense=async(id:string|null,fromHistory=false)=>{
+    // Та же запись — форма остаётся, какой была, и несохранённая правка в ней по-прежнему несохранённая.
+    if(id!==currentId){if(!await confirmDraftDiscard())return;setDraftDirty(false)}
+    editFromHistory.current=fromHistory?id:null
+    blankEntryAfterSlide.current=null
     setCurrentId(id)
-    setDraftDirty(false)
     setTab('entry')
   }
   // История мемоизирована и получает неизменные колбэки; актуальное замыкание берётся из рефа.
   const openExpenseRef=useRef(openExpense);openExpenseRef.current=openExpense
-  const editExpense=useCallback((id:string)=>void openExpenseRef.current(id),[])
+  const editExpense=useCallback((id:string)=>void openExpenseRef.current(id,true),[])
   const createNewExpense=useCallback(()=>void openExpenseRef.current(null),[])
+  // Ушли с «Расхода» или перешли там к другой записи — правка уже не «из Истории», и «Сохранить» оставит на месте.
+  useEffect(()=>{if(tab!=='entry'||currentId!==editFromHistory.current)editFromHistory.current=null},[tab,currentId])
+  // «Сохранить» на правке, открытой из «Истории»: лента едет обратно, страница «Истории» стоит, где стояла, а строку
+  // правленой записи подсвечивают. О сохранении говорит уведомление приложения — уведомление «Расхода» на чужой вкладке
+  // не видно. Иначе «Расход» говорит о нём сам.
+  const editSaved=useCallback((id:string)=>{
+    if(editFromHistory.current!==id)return null
+    editFromHistory.current=null
+    blankEntryAfterSlide.current=id
+    setHistoryLight({id})
+    setNotice('Изменения сохранены')
+    setTab('history')
+    return new Promise<void>((resolve)=>{slideWaiters.current.push(resolve)})
+  },[setNotice,setTab])
+  // Сервер отказал правке, и она снова в форме несохранённой — пустая карточка её бы стёрла. Сама несохранённость
+  // доходит сюда только через рендер «Расхода», а лента может встать раньше — или уже встать, когда пустую карточку ещё
+  // не нарисовали: тогда на место возвращается та же запись.
+  const editKept=useCallback((id:string)=>{if(blankEntryAfterSlide.current===id){blankEntryAfterSlide.current=null;setCurrentId(id)}},[])
+  useLayoutEffect(()=>{blankEntryAfterSlide.current=null},[currentId])
   // «История» и «Аналитика», которых ещё не открывали, встают заранее, пока телефоном не пользуются: первый переход на
   // них не ждёт их первой отрисовки, а у аналитики — ещё и загрузки графика. Любое касание, движение пальца, клавиша или
   // прокрутка откладывает установку; пока палец лежит на экране (долгое нажатие, медленная протяжка), пока приложение
@@ -817,13 +871,28 @@ export default function App({ capability = null }: { capability?: CapabilityInte
         return mounted.length===previous.mounted.length?previous:{...previous,mounted}
       })
     }
-    clearTimeout(pagerTimer.current)
-    pagerTimer.current=setTimeout(()=>{const node=pager.current;if(!node?.clientWidth)return;if(pagerTarget.current!==null){// Safari может остановить плавную прокрутку между точками привязки, особенно при быстрых тапах по вкладкам — дожимаем без анимации.
-if(Math.abs(node.scrollLeft-pagerTarget.current)>1)node.scrollLeft=pagerTarget.current;pagerTarget.current=null}const item=navigationTabs[Math.max(0,Math.min(navigationTabs.length-1,Math.round(node.scrollLeft/node.clientWidth)))]
-      // Лента доехала до уже выставленной вкладки (после нажатия так всегда) — повторный setTab только разбудил бы приложение.
-      const shown=pagerStateRef.current
-      if(item&&!(shown.workspaceId===stateRef.current.activeWorkspaceId&&shown.tab===item.id))setTab(item.id)},90)
+    armPagerSettle()
   }
+  // Лента постояла 90 мс — решаем, где она встала. Пока она сама едет к вкладке, решение ждёт конца пути: таймер
+  // срабатывает посреди него, если кадр задержала долгая задача, и дожатая к цели лента следующим кадром поехала бы назад.
+  const settlePager=()=>{
+    const node=pager.current
+    if(!node?.clientWidth||pagerAnimation.current!==null)return
+    if(pagerTarget.current!==null){
+      // Safari может остановить плавную прокрутку между точками привязки, особенно при быстрых тапах по вкладкам — дожимаем без анимации.
+      if(Math.abs(node.scrollLeft-pagerTarget.current)>1)node.scrollLeft=pagerTarget.current
+      pagerTarget.current=null
+    }
+    const item=navigationTabs[Math.max(0,Math.min(navigationTabs.length-1,Math.round(node.scrollLeft/node.clientWidth)))]
+    // Лента доехала до уже выставленной вкладки (после нажатия так всегда) — повторный setTab только разбудил бы приложение.
+    const shown=pagerStateRef.current
+    if(item&&!(shown.workspaceId===stateRef.current.activeWorkspaceId&&shown.tab===item.id))setTab(item.id)
+    // Вернулись из правки в «Историю» — «Расход» за краем экрана встаёт на новый расход. Вернулись на ходу обратно на
+    // «Расход» или сервер, пока лента ехала, отказал и правка снова в форме несохранённой — она остаётся на экране.
+    if(blankEntryAfterSlide.current!==null){if(item&&item.id!=='entry'&&!draftDirtyRef.current)setCurrentId(null);else blankEntryAfterSlide.current=null}
+    for(const release of slideWaiters.current.splice(0))release()
+  }
+  const armPagerSettle=()=>{clearTimeout(pagerTimer.current);pagerTimer.current=setTimeout(settlePager,90)}
 
   if(state.phase==='checking')return <div className="splash"><div className="brand-mark">m</div>{error&&<p>{error}</p>}</div>
   if(state.capability)return <CapabilityScreen intent={state.capability} session={session} knownUserId={state.knownUserId} finish={finishIntent} close={closeIntent} resolveIdentityConflict={resolveIdentityConflict}/>
@@ -834,7 +903,7 @@ if(Math.abs(node.scrollLeft-pagerTarget.current)>1)node.scrollLeft=pagerTarget.c
   const runtime=workspaceId?state.runtimes[workspaceId]:undefined
   const bootstrap=runtime?.bootstrap
   const workspace=auth&&workspaceId?auth.workspaces.find((item)=>item.id===workspaceId):undefined
-  if(!auth||!workspaceId||!workspace||!bootstrap)return <div className="splash"><div className="brand-mark">m</div><p role={runtime?.status==='error'?'alert':'status'}>{runtime?.status==='error'?'Не удалось открыть пространство':'Загружаем пространство…'}</p>{error&&<><p className="form-error" role="alert">{error}</p><button type="button" className="sheet-cancel" onClick={()=>void refresh(true)}>Повторить</button></>}</div>
+  if(!auth||!workspaceId||!workspace||!bootstrap||!sharedBootstrap)return <div className="splash"><div className="brand-mark">m</div><p role={runtime?.status==='error'?'alert':'status'}>{runtime?.status==='error'?'Не удалось открыть пространство':'Загружаем пространство…'}</p>{error&&<><p className="form-error" role="alert">{error}</p><button type="button" className="sheet-cancel" onClick={()=>void refresh(true)}>Повторить</button></>}</div>
   // Значок настройки — на экранах из блоков. Историю и аналитику нечего настраивать, пока нет ни одной траты.
   const arrangeable=tab==='entry'||((tab==='history'||tab==='analytics')&&hasExpenses)
   const stats=runtime.outbox
@@ -852,10 +921,10 @@ if(Math.abs(node.scrollLeft-pagerTarget.current)>1)node.scrollLeft=pagerTarget.c
       ?<><div className="screen-edit-title"><b>Настройка экрана</b><small>Видно только вам</small></div><button type="button" ref={editDoneRef} className="screen-edit-done" onClick={stopEditing}>Готово</button></>
       :<><button type="button" className="workspace-name-button" onClick={()=>setSwitchOpen(true)}><span>{workspace.name}</span><ChevronIcon/></button><div className="workspace-header-actions">{updateWaiting&&<button type="button" className="update-button" onClick={activateUpdate}>Обновить</button>}{syncPill}{arrangeable&&<button type="button" className="screen-edit-open" aria-label="Настроить экран" onClick={()=>{tap(4);startEditing(tab as BlockScreen)}}><ArrangeIcon/></button>}</div></>}</header>
     <main className="pager" ref={pager} onScroll={onPagerScroll} onPointerDown={()=>{stopPagerAnimation();pagerTarget.current=null}} onTouchStart={()=>{stopPagerAnimation();pagerTarget.current=null}}>
-      <div className="page-slot" inert={tab!=='entry'} aria-hidden={tab!=='entry'}>{mountedTabs.includes('entry')&&<EntryView userId={auth.user.id} workspaceId={workspaceId} workspace={workspace} bootstrap={bootstrap} timeZone={timeZone} today={today} setBootstrap={setWorkspaceData} currentId={currentId} setCurrentId={setCurrentId} refreshPending={refreshPending} onDraftDirtyChange={setDraftDirty} active={tab==='entry'} newExpenseRequest={newExpenseRequest} blocks={auth.settings?.entryBlocks} editing={editingScreen==='entry'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
-      <div className="page-slot" inert={tab!=='history'} aria-hidden={tab!=='history'}>{mountedTabs.includes('history')&&<HistoryView userId={auth.user.id} workspaceId={workspaceId} bootstrap={bootstrap} setBootstrap={setWorkspaceData} edit={editExpense} createNew={createNewExpense} refreshPending={refreshPending} inbox={historyInbox} reminder={historyReminder} timeZone={timeZone} today={today} older={historyOlder} blocks={auth.settings?.historyBlocks} editing={editingScreen==='history'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
-      <div className="page-slot" inert={tab!=='analytics'} aria-hidden={tab!=='analytics'}>{mountedTabs.includes('analytics')&&<AnalyticsView userId={auth.user.id} workspaceId={workspaceId} bootstrap={bootstrap} setBootstrap={setWorkspaceData} theme={theme} accent={appearance.accent} online={serverAvailable} timeZone={timeZone} today={today} blocks={auth.settings?.analyticsBlocks} period={auth.settings?.analyticsPeriod} range={auth.settings?.analyticsRange} editing={editingScreen==='analytics'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
-      <div className="page-slot" inert={tab!=='settings'} aria-hidden={tab!=='settings'}>{mountedTabs.includes('settings')&&<SettingsView user={auth} workspace={workspace} workspaceId={workspaceId} bootstrap={bootstrap} setBootstrap={setWorkspaceData} pendingCount={stats.total} refreshPending={refreshPending} onLogout={logout} appearance={appearance} onAppearanceChange={changeAccountSettings} onEditScreen={startEditing} onSession={settingsSession} online={serverAvailable} mods={mods} onOpenMods={openMods} loadOlderExpenses={loadOlderExpenses}/>}</div>
+      <div className="page-slot" inert={tab!=='entry'} aria-hidden={tab!=='entry'}>{mountedTabs.includes('entry')&&<EntryView userId={auth.user.id} workspaceId={workspaceId} workspace={workspace} bootstrap={sharedBootstrap} timeZone={timeZone} today={today} setBootstrap={setWorkspaceData} currentId={currentId} setCurrentId={setCurrentId} refreshPending={refreshPending} onDraftDirtyChange={setDraftDirty} onEditSaved={editSaved} onEditKept={editKept} onNotice={setNotice} active={tab==='entry'} newExpenseRequest={newExpenseRequest} blocks={auth.settings?.entryBlocks} editing={editingScreen==='entry'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
+      <div className="page-slot" inert={tab!=='history'} aria-hidden={tab!=='history'}>{mountedTabs.includes('history')&&<HistoryView userId={auth.user.id} workspaceId={workspaceId} bootstrap={bootstrap} setBootstrap={setWorkspaceData} edit={editExpense} light={historyLight} createNew={createNewExpense} refreshPending={refreshPending} inbox={historyInbox} reminder={historyReminder} timeZone={timeZone} today={today} older={historyOlder} blocks={auth.settings?.historyBlocks} editing={editingScreen==='history'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
+      <div className="page-slot" inert={tab!=='analytics'} aria-hidden={tab!=='analytics'}>{mountedTabs.includes('analytics')&&<AnalyticsView userId={auth.user.id} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} theme={theme} accent={appearance.accent} online={serverAvailable} timeZone={timeZone} today={today} blocks={auth.settings?.analyticsBlocks} period={auth.settings?.analyticsPeriod} range={auth.settings?.analyticsRange} editing={editingScreen==='analytics'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
+      <div className="page-slot" inert={tab!=='settings'} aria-hidden={tab!=='settings'}>{mountedTabs.includes('settings')&&<SettingsView user={auth} workspace={workspace} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} pendingCount={stats.total} refreshPending={refreshPending} onLogout={logout} appearance={appearance} onAppearanceChange={changeAccountSettings} onEditScreen={startEditing} onSession={settingsSession} online={serverAvailable} mods={mods} onOpenMods={openMods} loadOlderExpenses={loadOlderExpenses}/>}</div>
     </main>
     <nav className="bottom-nav" ref={navRef} aria-label="Основная навигация"><span className="nav-lens" ref={navLens} aria-hidden="true"/>{navigationTabs.map((item)=><button type="button" key={item.id} aria-current={tab===item.id?'page':undefined} aria-label={item.id==='history'&&reviewCount?`История: ${reviewCount} операций с карты ждут разбора`:item.label} className={tab===item.id?'active':''} onClick={()=>{if(tab!==item.id)tap(4);else if(item.id==='entry'&&currentId)setNewExpenseRequest((value)=>value+1);setTab(item.id)}}><span><NavIcon tab={item.id}/>{item.id==='history'&&reviewCount>0&&<b className="nav-badge">{reviewCount>99?'99+':reviewCount}</b>}</span><small>{item.label}</small></button>)}</nav>
     {modsOpen&&<ModsOverlay onClose={()=>setModsOpen(false)}><ModsView workspaceId={workspaceId} mods={mods} online={serverAvailable} onMods={updateMods} onBybitStatus={updateBybitStatus} onBybitSynced={reloadWorkspaceData} onStatementImported={(pendingCount)=>{updateQueueCount(pendingCount);reloadWorkspaceData()}} onOpenReview={openReview}/></ModsOverlay>}

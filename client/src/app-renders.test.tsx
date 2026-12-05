@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import type { ComponentProps } from 'react'
 import App from './App'
 import * as screenBlocks from './screen-blocks'
 import * as ui from './ui'
@@ -19,6 +20,18 @@ vi.mock('./screens/Analytics', async (importOriginal) => {
     return createElement('section', { className: 'page analytics' })
   })
   return { ...await importOriginal<typeof import('./screens/Analytics')>(), AnalyticsView }
+})
+// «Расход» настоящий, только обёрнут в счётчик: обёртка мемоизирована так же, как он сам, и считает, когда приложение
+// дало ему новые пропсы.
+const entry = vi.hoisted(() => ({ renders: 0 }))
+vi.mock('./screens/Entry', async (importOriginal) => {
+  const { createElement, memo } = await import('react')
+  const original = await importOriginal<typeof import('./screens/Entry')>()
+  const EntryView = memo(function EntryView(props: ComponentProps<typeof original.EntryView>) {
+    entry.renders += 1
+    return createElement(original.EntryView, props)
+  })
+  return { ...original, EntryView }
 })
 
 const workspace = { id: 'workspace-a', name: 'Дом', role: 'owner' as const, version: 1, joinedAt: '2026-08-01T00:00:00.000Z' }
@@ -285,5 +298,32 @@ describe('tabs put up ahead of time', () => {
     await pause(5000)
     expect(historyMounted()).toBe(false)
     expect(analyticsMounted()).toBe(false)
+  })
+})
+
+describe('a filter tap on «История»', () => {
+  it('reaches the workspace data but redraws neither «Расход» nor «Аналитика» nor «Настройки»', async () => {
+    const { settingsRenders } = await renderApp()
+    for (const name of TABS) await tap(name)
+    await tap('История')
+    settingsRenders.mockClear(); analytics.renders = 0; entry.renders = 0
+
+    fireEvent.click(screen.getByRole('button', { name: 'Период истории' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Период' })).getByRole('button', { name: 'Сегодня' }))
+    await act(async () => {})
+    expect(vi.mocked(workspaceOffline.cacheBootstrap)).toHaveBeenLastCalledWith('user-a', 'workspace-a', expect.objectContaining({ settings: expect.objectContaining({ historyFilters: expect.objectContaining({ period: 'today' }) }) }))
+    expect(entry.renders).toBe(0)
+    expect(analytics.renders).toBe(0)
+    expect(settingsRenders).not.toHaveBeenCalled()
+
+    // Новая трата меняет сами данные — её получают все, вместе с уже выбранным фильтром.
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(null)
+    await tap('Расход')
+    fireEvent.click(screen.getByRole('button', { name: '7' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Продукты' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 7 RSD' }))
+    await act(async () => {})
+    expect(analytics.renders).toBeGreaterThan(0)
+    expect(settingsRenders).toHaveBeenCalled()
   })
 })

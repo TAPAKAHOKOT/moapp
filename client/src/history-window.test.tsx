@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { useState } from 'react'
-import { HISTORY_FIRST_ROWS, HISTORY_MORE_ROWS, HistoryView, LONG_PRESS_MS, ROW_MOTION_MS, ROW_PRESS_DELAY_MS, ROW_SETTLE_LIMIT_MS } from './screens/History'
+import { HISTORY_FIRST_ROWS, HISTORY_MORE_ROWS, HistoryView, LIGHT_FADE_MS, LIGHT_HOLD_MS, LIGHT_REACH, LIST_FADE_MS, LONG_PRESS_MS, ROW_MOTION_MS, ROW_PRESS_DELAY_MS, ROW_SETTLE_LIMIT_MS } from './screens/History'
 import * as workspaceApi from './workspace-api'
 import * as format from './format'
 import type { Expense, WorkspaceBootstrap } from './types'
@@ -1200,5 +1200,226 @@ describe('rows leaving and coming back', () => {
     expect(container.querySelector('.history-ghost')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Вернуть' }))
     expect(rowOf(container, 'e1')!.getAttribute('style')).toBeNull()
+  })
+})
+
+describe('the row of a record edited from here', () => {
+  const frames = (ms: number) => act(() => vi.advanceTimersByTime(ms))
+  // Свежая запись e0 переехала на минуту раньше записи с этим номером — встаёт сразу за ней.
+  const movedPast = (bootstrap: WorkspaceBootstrap, index: number) => {
+    const at = new Date(Date.parse(bootstrap.expenses[index]!.occurredAt) - 60_000).toISOString()
+    return { ...bootstrap, expenses: [{ ...bootstrap.expenses[0]!, occurredAt: at, version: 2 }, ...bootstrap.expenses.slice(1)] }
+  }
+  const rowOf = (container: HTMLElement, id: string) => container.querySelector<HTMLElement>(`.history-expense[data-id="${id}"]`)
+  const strength = (row: HTMLElement) => row.style.getPropertyValue('--lit')
+
+  it('lights the row with the plate of a press, holds it while the tab slides in and then fades it away', () => {
+    vi.useFakeTimers()
+    const bootstrap = bootstrapWith(5)
+    const { container, rerender } = render(<HistoryView {...props} bootstrap={bootstrap}/>)
+    rerender(<HistoryView {...props} bootstrap={bootstrap} light={{ id: 'e2' }}/>)
+    const row = rowOf(container, 'e2')!
+    expect(row.dataset.lit).toBe('')
+    expect(strength(row)).toBe('1.000')
+    expect(rowOf(container, 'e1')!.dataset.lit).toBeUndefined()
+
+    frames(LIGHT_HOLD_MS - 40)
+    expect(strength(row)).toBe('1.000')
+    frames(40 + LIGHT_FADE_MS / 2)
+    expect(Number(strength(row))).toBeGreaterThan(0.2)
+    expect(Number(strength(row))).toBeLessThan(0.8)
+    frames(LIGHT_FADE_MS)
+    expect(row.dataset.lit).toBeUndefined()
+    expect(strength(row)).toBe('')
+  })
+
+  it('lights the row anew for the next edit and lets the light of another row go at once', () => {
+    vi.useFakeTimers()
+    const bootstrap = bootstrapWith(5)
+    const { container, rerender } = render(<HistoryView {...props} bootstrap={bootstrap}/>)
+    rerender(<HistoryView {...props} bootstrap={bootstrap} light={{ id: 'e1' }}/>)
+    frames(LIGHT_HOLD_MS + LIGHT_FADE_MS / 2)
+    expect(Number(strength(rowOf(container, 'e1')!))).toBeLessThan(1)
+    const next = { id: 'e3' }
+    rerender(<HistoryView {...props} bootstrap={bootstrap} light={next}/>)
+    expect(rowOf(container, 'e1')!.dataset.lit).toBeUndefined()
+    expect(strength(rowOf(container, 'e3')!)).toBe('1.000')
+    frames(LIGHT_HOLD_MS + LIGHT_FADE_MS / 2)
+    const fading = strength(rowOf(container, 'e3')!)
+    expect(Number(fading)).toBeLessThan(1)
+    // Новые данные с той же подсветкой (ответ сервера на сохранение) её не начинают заново и не снимают.
+    rerender(<HistoryView {...props} bootstrap={{ ...bootstrap, expenses: [...bootstrap.expenses] }} light={next}/>)
+    expect(strength(rowOf(container, 'e3')!)).toBe(fading)
+    frames(LIGHT_FADE_MS)
+    expect(rowOf(container, 'e3')!.dataset.lit).toBeUndefined()
+  })
+
+  it('keeps the plate still and takes it away at the end when motion is reduced', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion'), media: query, addEventListener() {}, removeEventListener() {} }))
+    const bootstrap = bootstrapWith(5)
+    const { container, rerender } = render(<HistoryView {...props} bootstrap={bootstrap}/>)
+    rerender(<HistoryView {...props} bootstrap={bootstrap} light={{ id: 'e2' }}/>)
+    const row = rowOf(container, 'e2')!
+    frames(LIGHT_HOLD_MS + LIGHT_FADE_MS - 20)
+    expect(strength(row)).toBe('1.000')
+    frames(20)
+    expect(row.dataset.lit).toBeUndefined()
+  })
+
+  it('brings a row that moved out of sight into the middle of the page, and leaves the page alone otherwise', () => {
+    vi.useFakeTimers()
+    // Страница видна от 100 до 900 px, снизу 100 px под капсулой вкладок: середина видимого — 450 px. Строка — 50 px.
+    const rectOf = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 390, width: 390, x: 0, y: top, toJSON() {} }) as DOMRect
+    let rowTop = 1_500
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('page-slot')) return rectOf(100, 800)
+      if (this.classList.contains('history-expense')) return rectOf(rowTop, 50)
+      return rectOf(0, 0)
+    })
+    const bootstrap = bootstrapWith(5)
+    const { container, rerender } = render(<div className="page-slot" style={{ paddingBottom: '100px' }}><HistoryView {...props} bootstrap={bootstrap}/></div>)
+    const slot = container.querySelector<HTMLElement>('.page-slot')!
+    slot.scrollTop = 200
+    rerender(<div className="page-slot" style={{ paddingBottom: '100px' }}><HistoryView {...props} bootstrap={bootstrap} light={{ id: 'e4' }}/></div>)
+    expect(slot.scrollTop).toBe(200 + 1_525 - 450)
+
+    // Строка в видимой части — страница стоит, где стояла. Под капсулой — уже за краем.
+    for (const [top, moved] of [[600, false], [760, true], [80, true]] as const) {
+      rowTop = top
+      slot.scrollTop = 200
+      rerender(<div className="page-slot" style={{ paddingBottom: '100px' }}><HistoryView {...props} bootstrap={bootstrap} light={{ id: 'e1' }}/></div>)
+      expect(slot.scrollTop !== 200, `row at ${top}`).toBe(moved)
+    }
+  })
+
+  it('keeps a row under the notice above the tabs out of the visible part', () => {
+    vi.useFakeTimers()
+    // Страница видна от 100 до 900 px, снизу 100 px под капсулой вкладок. Уведомление приложения — с 700 px.
+    const rectOf = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 390, width: 390, x: 0, y: top, toJSON() {} }) as DOMRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('page-slot')) return rectOf(100, 800)
+      if (this.classList.contains('history-expense')) return rectOf(680, 50)
+      if (this.classList.contains('toast')) return rectOf(700, 40)
+      return rectOf(0, 0)
+    })
+    const bootstrap = bootstrapWith(5)
+    const page = (light: { id: string } | null, toast: string) => <div className="app-shell"><div className="page-slot" style={{ paddingBottom: '100px' }}><HistoryView {...props} bootstrap={bootstrap} light={light}/></div><div className={toast}>Изменения сохранены</div></div>
+    const { container, rerender } = render(page(null, 'toast'))
+    const slot = container.querySelector<HTMLElement>('.page-slot')!
+    slot.scrollTop = 200
+    rerender(page({ id: 'e4' }, 'toast'))
+    // Видимое — от 100 до 688 px (над уведомлением с запасом на его въезд), его середина — 394 px.
+    expect(slot.scrollTop).toBe(200 + 705 - 394)
+
+    // Уведомление у верхнего края строку внизу не закрывает.
+    slot.scrollTop = 200
+    rerender(page({ id: 'e3' }, 'toast toast-top'))
+    expect(slot.scrollTop).toBe(200)
+  })
+
+  it('draws the rows down to a record that moved past the drawn ones, then brings it into the middle and lights it', () => {
+    vi.useFakeTimers()
+    stubObserver()
+    const rectOf = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 390, width: 390, x: 0, y: top, toJSON() {} }) as DOMRect
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('page-slot')) return rectOf(100, 800)
+      if (this.classList.contains('history-expense')) return rectOf(5_000, 50)
+      return rectOf(0, 0)
+    })
+    const bootstrap = bootstrapWith(300)
+    const { container, rerender } = render(<div className="page-slot" style={{ paddingBottom: '100px' }}><HistoryView {...props} bootstrap={bootstrap}/></div>)
+    expect(rows(container)).toBe(HISTORY_FIRST_ROWS)
+    // Свежей записи сменили дату на два месяца назад: теперь она двухсотая, ниже нарисованных строк.
+    rerender(<div className="page-slot" style={{ paddingBottom: '100px' }}><HistoryView {...props} bootstrap={movedPast(bootstrap, 200)} light={{ id: 'e0' }}/></div>)
+    expect(rows(container)).toBe(200 + HISTORY_MORE_ROWS)
+    expect(rowOf(container, 'e0')!.dataset.lit).toBe('')
+    expect(container.querySelector<HTMLElement>('.page-slot')!.scrollTop).toBe(5_025 - 450)
+  })
+
+  it('leaves a record that moved further than its reach unlit, without drawing the rows down to it', () => {
+    stubObserver()
+    const bootstrap = bootstrapWith(HISTORY_FIRST_ROWS + LIGHT_REACH + 100)
+    const { container, rerender } = render(<HistoryView {...props} bootstrap={bootstrap}/>)
+    rerender(<HistoryView {...props} bootstrap={movedPast(bootstrap, HISTORY_FIRST_ROWS + LIGHT_REACH)} light={{ id: 'e0' }}/>)
+    expect(rows(container)).toBe(HISTORY_FIRST_ROWS)
+    expect(container.querySelector('[data-lit]')).toBeNull()
+  })
+
+  it('counts the reach from the rows already drawn, however far down the list was scrolled', () => {
+    stubObserver()
+    const bootstrap = bootstrapWith(600)
+    const { container, rerender } = render(<HistoryView {...props} bootstrap={bootstrap}/>)
+    while (rows(container) < 360) reachRest()
+    const drawn = rows(container)
+    expect(drawn).toBeGreaterThan(HISTORY_FIRST_ROWS + LIGHT_REACH)
+    // Запись переехала на четыре строки за нарисованные — дорисовать до неё всего ничего.
+    rerender(<HistoryView {...props} bootstrap={movedPast(bootstrap, drawn + 4)} light={{ id: 'e0' }}/>)
+    expect(rows(container)).toBe(drawn + 4 + HISTORY_MORE_ROWS)
+    expect(rowOf(container, 'e0')!.dataset.lit).toBe('')
+  })
+
+  it('lights nothing when the record is not among the drawn rows', () => {
+    const bootstrap = bootstrapWith(5)
+    const { container, rerender } = render(<HistoryView {...props} bootstrap={bootstrap}/>)
+    rerender(<HistoryView {...props} bootstrap={bootstrap} light={{ id: 'gone' }}/>)
+    expect(container.querySelector('[data-lit]')).toBeNull()
+  })
+
+  it('does not light again what was lit before the list came up, after another workspace and back', () => {
+    const { container } = render(<HistoryView {...props} bootstrap={bootstrapWith(5)} light={{ id: 'e2' }}/>)
+    expect(container.querySelector('[data-lit]')).toBeNull()
+  })
+})
+
+describe('the list after a filter tap', () => {
+  const frames = (ms: number) => act(() => vi.advanceTimersByTime(ms))
+  const opacity = (node: Element | null) => (node as HTMLElement | null)?.style.opacity ?? null
+
+  it('lets the new list come up from faint instead of swapping it at once', () => {
+    vi.useFakeTimers()
+    const { container } = render(<HistoryView {...props} bootstrap={bootstrapWith(5)}/>)
+    const list = container.querySelector('.history-list')!
+    fireEvent.click(screen.getByRole('button', { name: 'Период истории' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сегодня' }))
+    // Сегодня трат нет: и пустой список, и строка «Ничего не найдено» проявляются вместе.
+    const empty = container.querySelector('.list-empty')!
+    expect(Number(opacity(list))).toBeCloseTo(0.4)
+    expect(Number(opacity(empty))).toBeCloseTo(0.4)
+    frames(LIST_FADE_MS / 2)
+    expect(Number(opacity(list))).toBeGreaterThan(0.4)
+    expect(Number(opacity(list))).toBeLessThan(1)
+    frames(LIST_FADE_MS)
+    expect([opacity(list), opacity(empty)]).toEqual(['', ''])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить' }))
+    expect(Number(opacity(container.querySelector('.history-list')))).toBeCloseTo(0.4)
+  })
+
+  it('leaves the list as it is when the filter keeps the same records on it', () => {
+    vi.useFakeTimers()
+    const { container } = render(<HistoryView {...props} bootstrap={bootstrapWith(5)} today="2026-09-20"/>)
+    // Все пять записей — сентябрьские: «Этот месяц» оставляет на экране тот же список.
+    fireEvent.click(screen.getByRole('button', { name: 'Период истории' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Этот месяц' }))
+    expect(opacity(container.querySelector('.history-list'))).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: 'Период истории' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сегодня' }))
+    expect(Number(opacity(container.querySelector('.history-list')))).toBeCloseTo(0.4)
+  })
+
+  it('changes the list at once while the search is typed and when motion is reduced', () => {
+    vi.useFakeTimers()
+    const { container } = render(<HistoryView {...props} bootstrap={bootstrapWith(5)}/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Поиск' }))
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Поиск по истории' }), { target: { value: '10,01' } })
+    expect(opacity(container.querySelector('.history-list'))).toBe('')
+
+    cleanup()
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion'), media: query, addEventListener() {}, removeEventListener() {} }))
+    const reduced = render(<HistoryView {...props} bootstrap={bootstrapWith(5)}/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Период истории' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сегодня' }))
+    expect(opacity(reduced.container.querySelector('.history-list'))).toBe('')
   })
 })

@@ -290,6 +290,41 @@ export const HistoryRow = memo(function HistoryRow({ expense, category, tags, cu
 
 /** Строка, убранная удалением, сворачивается, а вернувшаяся раскрывается за столько миллисекунд. */
 export const ROW_MOTION_MS = 220
+/** Подсветка правленой строки держится, пока «История» въезжает, и затем гаснет — за столько миллисекунд. */
+export const LIGHT_HOLD_MS = 450
+export const LIGHT_FADE_MS = 650
+/** Дальше этого числа строк за уже нарисованными правленую запись не ищут: дорисовка до неё (200 строк — около 70 мс на
+ *  iPhone 13) задержала бы поездку ленты в «Историю». */
+export const LIGHT_REACH = 180
+/** Список, сменённый фильтром, проявляется за столько миллисекунд от такой непрозрачности. */
+export const LIST_FADE_MS = 180
+const LIST_FADE_FROM = 0.4
+
+// Подсветка строки — та же скруглённая плашка, что у нажатия (styles.css, data-lit); её силу от 1 до 0 ведёт --lit.
+// Атрибут и свойство ставятся прямо на узел: строка мемоизирована и о подсветке не знает, а React их не трогает.
+// Покадрово, как всё движение экрана; при «уменьшении движения» плашка просто снимается в конце. Возвращает уборку.
+function lightRow(row: HTMLElement) {
+  const paint = (strength: number) => {
+    if (strength > 0) { row.dataset.lit = ''; row.style.setProperty('--lit', strength.toFixed(3)) }
+    else { delete row.dataset.lit; row.style.removeProperty('--lit') }
+  }
+  paint(1)
+  let frame = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  if (prefersReducedMotion()) timer = setTimeout(() => paint(0), LIGHT_HOLD_MS + LIGHT_FADE_MS)
+  else {
+    let started = 0
+    const step = (time: number) => {
+      started ||= time
+      const progress = (time - started - LIGHT_HOLD_MS) / LIGHT_FADE_MS
+      if (progress >= 1) { frame = 0; paint(0); return }
+      if (progress > 0) paint(1 - progress * progress * (3 - 2 * progress))
+      frame = requestAnimationFrame(step)
+    }
+    frame = requestAnimationFrame(step)
+  }
+  return () => { cancelAnimationFrame(frame); clearTimeout(timer); paint(0) }
+}
 // Столько ждут, что убранная строка вернётся («Вернуть», отказ сервера), чтобы раскрыть её, а не поставить рывком.
 const RETURN_WATCH_MS = 30_000
 
@@ -357,12 +392,14 @@ function firstRows(days: HistoryDay[], total: number, limit: number) {
 
 // Вкладка не размонтируется, пока открыто пространство, поэтому она не должна перерисовываться от чужих
 // изменений состояния приложения — только от своих данных и колбэков (все они стабильны у родителя).
-export const HistoryView = memo(function HistoryView({ userId, workspaceId, bootstrap, setBootstrap, edit, createNew, refreshPending, inbox = null, reminder = null, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), older = null, blocks, editing = false, onEditScreen = () => {}, onScreensChange = () => {} }: {
+export const HistoryView = memo(function HistoryView({ userId, workspaceId, bootstrap, setBootstrap, edit, light = null, createNew, refreshPending, inbox = null, reminder = null, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), older = null, blocks, editing = false, onEditScreen = () => {}, onScreensChange = () => {} }: {
   userId: string
   workspaceId: string
   bootstrap: Bootstrap
   setBootstrap: React.Dispatch<React.SetStateAction<Bootstrap>>
   edit: (id: string) => void
+  /** Запись, которую только что поправили, открыв отсюда: её строка на миг подсвечивается. Новый объект — новая подсветка. */
+  light?: { id: string } | null
   createNew: () => void
   refreshPending: () => void
   inbox?: HistoryInbox | null
@@ -562,7 +599,11 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     setBootstrap((data) => ({ ...data, settings: patchSettings(data.settings, { historyFilters }) }))
     saveMemberSettings(userId, workspaceId, { historyFilters })
   }, [filters, setBootstrap, userId, workspaceId])
+  // Список, сменённый фильтром, коротко проявляется, а не подменяется рывком (эффект ниже). Набор в поиске — без этого:
+  // список мигал бы на каждую букву.
+  const fadeList = useRef(false)
   const updateFilters = (patch: Partial<HistoryPreferences>) => {
+    if (Object.keys(patch).some((key) => key !== 'query')) fadeList.current = true
     setFilters((current) => ({ ...current, ...patch }))
     setSelected(new Set())
     setRowLimit(HISTORY_FIRST_ROWS)
@@ -580,6 +621,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   // и после настройки экрана, и autoFocus тогда сам открывал бы клавиатуру.
   const focusSearch = useRef(false)
   const resetFilters = () => {
+    fadeList.current = true
     setFilters(defaultHistoryPreferences(today))
     setSelected(new Set())
     setSearchOpen(false)
@@ -737,6 +779,79 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   useEffect(() => () => {
     for (const [node, frame] of rowMotion.current.frames) { cancelAnimationFrame(frame); if (node.classList.contains('history-ghost')) node.remove() }
   }, [])
+  // Фильтр, после которого на экране те же записи (тот же период ещё раз, категория без трат за период), список не гасит.
+  const olderShown = Boolean(older && (activeFilters.period === 'all' || activeFilters.period === 'range') && !selected.size)
+  const listBefore = useRef({ expenses, olderShown })
+  useLayoutEffect(() => {
+    if (!fadeList.current) return
+    fadeList.current = false
+    const before = listBefore.current
+    if (before.olderShown === olderShown && before.expenses.length === expenses.length && before.expenses.every((item, index) => item === expenses[index])) return
+    const nodes = [listRef.current, ...pageRef.current?.querySelectorAll<HTMLElement>('.list-empty, .history-older') ?? []].filter((node): node is HTMLElement => Boolean(node))
+    if (!nodes.length || !rowsGlide()) return
+    const paint = (opacity: string) => { for (const node of nodes) node.style.opacity = opacity }
+    paint(String(LIST_FADE_FROM))
+    let started = 0
+    let frame = 0
+    const step = (time: number) => {
+      started ||= time
+      const progress = Math.min(1, (time - started) / LIST_FADE_MS)
+      if (progress >= 1) { frame = 0; paint(''); return }
+      paint((LIST_FADE_FROM + (1 - LIST_FADE_FROM) * trackEasing(progress)).toFixed(3))
+      frame = requestAnimationFrame(step)
+    }
+    frame = requestAnimationFrame(step)
+    return () => { cancelAnimationFrame(frame); paint('') }
+  }, [activeFilters]) // eslint-disable-line react-hooks/exhaustive-deps
+  // После проверки выше: в следующем коммите это список «до».
+  useLayoutEffect(() => { listBefore.current = { expenses, olderShown } })
+  // Правленая запись, с которой вернулись из «Расхода», подсвечивается на миг: видно, что сохранилось и где оно теперь.
+  // Переехала за край видимого (сменили дату) — страница встаёт так, чтобы строка была посередине, пока «История» ещё
+  // за краем ленты и сдвига не видно. Переехала дальше нарисованных строк — они дорисовываются до неё в том же коммите,
+  // но не дальше LIGHT_REACH строк за ними: сотни строк разом задержали бы поездку ленты. Подсветка, что была уже при появлении
+  // «Истории» (сменили пространство и вернулись), старая: её не повторяют.
+  const lightAtMount = useRef(light)
+  const lighting = useRef<{ id: string; stop?: () => void } | null>(null)
+  const lightUp = () => {
+    const target = lighting.current
+    if (!target || target.stop) return
+    const row = listRef.current?.querySelector<HTMLElement>(`.history-day > .history-expense[data-id="${CSS.escape(target.id)}"]`)
+    if (!row) {
+      let index = 0
+      for (const day of groups) {
+        const at = day.items.findIndex((item) => item.id === target.id)
+        if (at >= 0) { index += at; break }
+        index += day.items.length
+      }
+      if (windowed && index >= rowLimit && index < Math.min(expenses.length, rowLimit + LIGHT_REACH)) setRowLimit(index + HISTORY_MORE_ROWS)
+      else lighting.current = null
+      return
+    }
+    const slot = row.closest<HTMLElement>('.page-slot')
+    if (slot) {
+      const view = slot.getBoundingClientRect()
+      const box = row.getBoundingClientRect()
+      // Низ страницы закрывает капсула вкладок — под неё у страницы запас снизу. Над капсулой может стоять уведомление
+      // (приложения — о сохранении, или своё «Вернуть»): строки под ним тоже не видно.
+      let bottom = view.bottom - (parseFloat(getComputedStyle(slot).paddingBottom) || 0)
+      for (const toast of [document.querySelector('.app-shell > .toast'), pageRef.current?.querySelector('.toast')]) {
+        const rect = toast && !toast.classList.contains('toast-top') ? toast.getBoundingClientRect() : null
+        // Уведомление ещё въезжает снизу — с запасом на его путь.
+        if (rect?.height && rect.top > (view.top + bottom) / 2) bottom = Math.min(bottom, rect.top - 12)
+      }
+      if (box.top < view.top || box.bottom > bottom) slot.scrollTop += box.top + box.height / 2 - (view.top + bottom) / 2
+    }
+    target.stop = lightRow(row)
+  }
+  useLayoutEffect(() => {
+    if (!light || light === lightAtMount.current) return
+    lighting.current?.stop?.()
+    lighting.current = { id: light.id }
+    lightUp()
+  }, [light]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Строки дорисованы до правленой записи — теперь её подсветка.
+  useLayoutEffect(lightUp, [shown]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => lighting.current?.stop?.(), [])
   // Удаление с «Вернуть» — то же, что на «Расходе» (expense-removal.ts): оно уже в очереди телефона, поэтому «Вернуть»
   // предлагается сразу, а что отправить на сервер, решается по ответу на удаление. Вернувшаяся строка видна сама.
   const removal = { userId, workspaceId, update: (change: (expenses: Expense[]) => Expense[]) => setBootstrap((data) => ({ ...data, expenses: change(data.expenses) })), notify, refreshPending }

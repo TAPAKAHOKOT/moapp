@@ -133,3 +133,21 @@ export function withMemberSettings(userId: string, data: WorkspaceBootstrap): Wo
   const queued = queuedMemberSettings(userId, data.workspaceId)
   return Object.keys(queued).length ? { ...data, settings: patchSettings(data.settings, queued) } : data
 }
+
+/**
+ * Фильтры «Истории» лежат в личных настройках внутри данных пространства, а читает их одна «История». Остальные экраны
+ * получают прежний объект данных, пока в нём не поменялось что-то кроме фильтров (App.tsx): тап по фильтру не
+ * перерисовывает «Расход», «Аналитику» и «Настройки». Сравнение по ссылкам: любое другое изменение — новый объект.
+ */
+export function sameButHistoryFilters(previous: WorkspaceBootstrap, next: WorkspaceBootstrap): boolean {
+  if (previous === next) return true
+  for (const key of new Set([...Object.keys(previous), ...Object.keys(next)]) as Set<keyof WorkspaceBootstrap>) {
+    if (key !== 'settings' && previous[key] !== next[key]) return false
+  }
+  const before: Record<string, unknown> = previous.settings ?? {}
+  const after: Record<string, unknown> = next.settings ?? {}
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (key !== 'historyFilters' && before[key] !== after[key]) return false
+  }
+  return true
+}

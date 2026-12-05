@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { THEME_MIRROR } from './appearance'
-import { patchSettings, queueMemberSettings, queuedAccountSettings, queuedMemberSettings, settleMemberSettings, withAccountSettings, withMemberSettings, workspacesWithQueuedSettings } from './settings'
+import { patchSettings, queueMemberSettings, queuedAccountSettings, queuedMemberSettings, sameButHistoryFilters, settleMemberSettings, withAccountSettings, withMemberSettings, workspacesWithQueuedSettings } from './settings'
 import type { AuthenticatedSession, WorkspaceBootstrap } from './types'
 
 function memoryStorage(): Storage {
@@ -87,5 +87,30 @@ describe('personal settings on this phone', () => {
     // The mirror keeps following the account afterwards; it never overrides the account again.
     localStorage.removeItem('moapp:v2:user:user-a:pending-settings')
     expect(withAccountSettings(session({})).settings).toEqual({})
+  })
+})
+
+describe('workspace data the other screens get', () => {
+  const filters = { categoryIds: ['products'], tagIds: [], currencies: [], period: 'all' as const, from: '', to: '' }
+
+  it('stays the same object when only the history filters changed', () => {
+    const data = bootstrap({ lastCurrency: 'EUR' })
+    expect(sameButHistoryFilters(data, data)).toBe(true)
+    expect(sameButHistoryFilters(data, { ...data, settings: { ...data.settings, historyFilters: filters } })).toBe(true)
+    // Первый фильтр у человека без личных настроек и настройки, где фильтров не осталось.
+    const bare = bootstrap()
+    expect(sameButHistoryFilters(bare, { ...bare, settings: { historyFilters: filters } })).toBe(true)
+    expect(sameButHistoryFilters({ ...bare, settings: { historyFilters: filters } }, { ...bare, settings: {} })).toBe(true)
+  })
+
+  it('changes for anything else: other personal settings, expenses or any other part', () => {
+    const data = bootstrap({ lastCurrency: 'EUR', historyFilters: filters })
+    expect(sameButHistoryFilters(data, { ...data, settings: { ...data.settings, analyticsCurrency: 'RSD' } })).toBe(false)
+    expect(sameButHistoryFilters(data, { ...data, settings: { historyFilters: filters } })).toBe(false)
+    expect(sameButHistoryFilters(data, { ...data, expenses: [] })).toBe(false)
+    expect(sameButHistoryFilters(data, { ...data, settings: { ...data.settings, historyFilters: { ...filters, period: 'today' } }, tags: [] })).toBe(false)
+    expect(sameButHistoryFilters(data, { ...data, expensesSince: '2026-01-01' })).toBe(false)
+    const { settings: _settings, ...rest } = data
+    expect(sameButHistoryFilters(data, rest)).toBe(false)
   })
 })
