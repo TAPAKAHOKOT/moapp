@@ -237,8 +237,9 @@ export function useDialog(onClose: () => void, dismissible = true, instanceKey: 
   // не отдаёт его прокрутке; иначе касание остаётся прокрутке или жесту внутри шита. Касания во вложенном шите и на его
   // затемнении — его, второй палец посреди протяжки ничего не меняет. Пока шит закрыть нельзя (идёт сохранение), он не
   // тянется. Ход и конец касания приходят на узел, где лёг палец, даже если React его тем временем заменил: снятому узлу
-  // они ещё приходят, но до шита уже не всплывают. Поэтому их слушают на самих этих узлах, а подъём последнего пальца —
-  // ещё и на всём окне: палец, лежавший на затемнении, поднимают там.
+  // они ещё приходят, но до шита уже не всплывают. Поэтому их слушают на самих этих узлах — каждое событие там, куда оно
+  // пришло, а не ещё раз на тронутом прежде узле выше, — а подъём последнего пальца ещё и на всём окне: палец, лежавший
+  // на затемнении, поднимают там.
   useEffect(() => {
     const dialog = ref.current
     const backdrop = dialog?.parentElement
@@ -273,7 +274,11 @@ export function useDialog(onClose: () => void, dismissible = true, instanceKey: 
       if (event.touches.length !== 1 || !point || !dismissibleRef.current || sheetIsDialog()) return
       drag = { id: point.identifier, x: point.clientX, y: point.clientY, target, claimed: false, from: 0, distance: 0, samples: [] }
     }
+    // Событие, всплывшее к узлу, который палец тоже когда-то тронул, уже разобрано там, куда пришло: второй разбор удвоил
+    // бы точки скорости, и бросок решался бы по половине пути.
+    const passing = (event: TouchEvent) => event.eventPhase !== Event.AT_TARGET
     const touchMove = (event: TouchEvent) => {
+      if (passing(event)) return
       const point = drag && find(event.touches, drag.id)
       if (!drag || !point) return
       if (!drag.claimed) {
@@ -298,6 +303,7 @@ export function useDialog(onClose: () => void, dismissible = true, instanceKey: 
       if (drag.samples.length > 8) drag.samples.shift()
     }
     const touchEnd = (event: TouchEvent) => {
+      if (passing(event)) return
       const current = drag
       const lifted = current ? find(event.changedTouches, current.id) : undefined
       if (current && !lifted) return
@@ -318,6 +324,7 @@ export function useDialog(onClose: () => void, dismissible = true, instanceKey: 
       settle()
     }
     const touchCancel = (event: TouchEvent) => {
+      if (passing(event)) return
       const current = drag
       if (current && !find(event.changedTouches, current.id)) return
       drag = null
@@ -332,11 +339,17 @@ export function useDialog(onClose: () => void, dismissible = true, instanceKey: 
     }
     // Последний палец подняли там, где шит его не слышит, — замерший шит доезжает.
     const fingersUp = (event: TouchEvent) => { if (paused && !drag && !event.touches.length) settle() }
+    // Пустой непассивный слушатель хода на самом шите: браузер решает, можно ли отменить ход касания, по слушателям
+    // прошлого кадра, а узел под пальцем получает свой только в touchstart. Без этого первый же ход быстрого броска
+    // вниз мог бы оказаться неотменяемым, и прокрутка под пальцем поехала бы вместе с шитом.
+    const holdable = () => {}
+    dialog.addEventListener('touchmove', holdable, { passive: false })
     dialog.addEventListener('touchstart', touchStart, { passive: true })
     window.addEventListener('touchend', fingersUp, { capture: true, passive: true })
     window.addEventListener('touchcancel', fingersUp, { capture: true, passive: true })
     return () => {
       dialog.removeEventListener('touchstart', touchStart)
+      dialog.removeEventListener('touchmove', holdable)
       window.removeEventListener('touchend', fingersUp, { capture: true })
       window.removeEventListener('touchcancel', fingersUp, { capture: true })
       for (const target of followed) {

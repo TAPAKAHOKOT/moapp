@@ -309,6 +309,38 @@ describe('sheets on a phone', () => {
     expect(offsetOf(node)).toBe(30)
   })
 
+  it('judge a throw by each move once, also after a tap on the sheet itself', () => {
+    onPhone()
+    const close = vi.fn()
+    render(<Sheet onClose={close}/>)
+    frames(SHEET_MOTION_MS * 2)
+    const node = sheet()
+    const button = node.querySelector('button')!
+    // Медленно, потом быстрее: за последние 100 мс палец шёл не быстрее броска, и шит возвращается на место.
+    const path: [number, number][] = [[0, 500], [16, 509], [16, 510], [16, 511], [16, 512], [16, 524], [16, 536], [16, 548]]
+    pull(button, path, 'touchend')
+    frames(SHEET_MOTION_MS * 2)
+    expect(close).not.toHaveBeenCalled()
+    expect(node.style.transform).toBe('')
+    // Тап по самому шиту (мимо кнопок) — и тот же путь пальца по кнопке. Ход, всплывший через шит, — тот же ход, а не второй.
+    touch(node, 'touchstart', 600)
+    touch(node, 'touchend', 600)
+    pull(button, path, 'touchend')
+    frames(SHEET_MOTION_MS * 2)
+    expect(close).not.toHaveBeenCalled()
+    expect(node.style.transform).toBe('')
+  })
+
+  it('tell the browser from the start that a move inside them may be held back', () => {
+    // Иначе первый ход касания, на узел которого слушатель поставили только в touchstart, браузер может счесть
+    // неотменяемым: быстрый бросок вниз повёл бы вместе с шитом и прокрутку под пальцем.
+    onPhone()
+    const added = vi.spyOn(HTMLElement.prototype, 'addEventListener')
+    render(<Sheet onClose={vi.fn()}/>)
+    const held = added.mock.calls.filter(([type, , options], index) => type === 'touchmove' && added.mock.contexts[index] === sheet() && typeof options === 'object' && options.passive === false)
+    expect(held).toHaveLength(1)
+  })
+
   it('keep following the first finger when a second one lands, and leave a two-finger touch alone', () => {
     onPhone()
     const close = vi.fn()
