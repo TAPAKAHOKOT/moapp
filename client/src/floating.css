@@ -192,6 +192,17 @@
   }
 }
 
+/* Шит на телефоне выезжает от нижнего края, тянется за пальцем и уезжает вниз, а затемнение гаснет вместе с ним. Всё это
+   покадрово ведёт useDialog (ui.tsx) и помечает такую подложку data-glide: её CSS-анимации здесь выключены. Граница —
+   ровно та, что у кода (min-width: 700px), без щели между 699 и 700 px при дробной ширине окна. */
+@media not all and (min-width: 700px) {
+  .sheet-backdrop[data-glide],
+  .sheet-backdrop[data-glide] > .bottom-sheet,
+  .sheet-backdrop[data-glide] > .access-sheet {
+    animation: none;
+  }
+}
+
 :root[data-theme="dark"] .bottom-sheet,
 :root[data-theme="dark"] .access-sheet {
   box-shadow: inset 0 0 0 1px #2a2b2b, 0 -15px 50px #000a;

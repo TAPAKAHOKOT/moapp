@@ -78,27 +78,150 @@ export function useOnlineStatus() {
   return online && reachable
 }
 
+/** На широком экране шит — окно по центру и уходит CSS-анимацией за столько миллисекунд. */
 export const SHEET_EXIT_MS = 180
+/** На телефоне шит выезжает от нижнего края и возвращается на место за столько миллисекунд. */
+export const SHEET_MOTION_MS = 260
+/** Уезжает вниз шит быстрее, чем приходит: за столько миллисекунд — весь путь, с середины — его остаток. */
+export const SHEET_LEAVE_MS = 220
+// Протяжка вниз дальше этой доли высоты закрывает шит, бросок — быстрее этой скорости (px/мс); иначе он возвращается.
+const SHEET_CLOSE_SHARE = 1 / 3
+const SHEET_FLING = 0.5
+/** Палец, сдвинувшийся меньше чем на столько пикселей, ещё тапает: чьё это касание, шит решает только дальше. */
+export const SHEET_SLOP = 8
+// Бросок закрывает шит, только если палец протянул его хотя бы на столько: дрожь пальца на тапе — не бросок.
+const SHEET_FLING_DISTANCE = 20
+
+// Лист снизу — только на телефоне: с 700px шит — окно по центру (workspace-layout.css) со своими CSS-анимациями.
+const sheetIsDialog = () => window.matchMedia?.('(min-width: 700px)').matches ?? false
+
+// Клон для ухода не помнит прокрутку списков — cloneNode её не копирует. Она переносится по порядку узлов.
+type ScrollPositions = [index: number, top: number, left: number][]
+function scrollPositions(root: HTMLElement): ScrollPositions {
+  const positions: ScrollPositions = []
+  root.querySelectorAll('*').forEach((node, index) => { if (node.scrollTop || node.scrollLeft) positions.push([index, node.scrollTop, node.scrollLeft]) })
+  return positions
+}
+function restoreScroll(root: HTMLElement, positions: ScrollPositions) {
+  if (!positions.length) return
+  const nodes = root.querySelectorAll('*')
+  for (const [index, top, left] of positions) {
+    const node = nodes[index]
+    if (node) { node.scrollTop = top; node.scrollLeft = left }
+  }
+}
+
+type SheetTint = { r: number; g: number; b: number; a: number }
+type SheetMotion = { node: HTMLElement | null; frame: number; offset: number; tint: SheetTint | null }
+
+// Затемнение под шитом — цвет подложки из CSS. Пока шит едет или тянется, прозрачность затемнения ведёт код, в покое — снова CSS.
+function readSheetTint(backdrop: HTMLElement): SheetTint | null {
+  const parts = getComputedStyle(backdrop).backgroundColor.match(/[\d.]+/g)?.map(Number)
+  if (!parts || parts.length < 3) return null
+  const [r = 0, g = 0, b = 0, a = 1] = parts
+  return a > 0 ? { r, g, b, a } : null
+}
+
+// Сколько шиту, опущенному на `offset`, ехать вниз от своего места, чтобы целиком уйти за нижний край.
+function sheetDistance(sheet: HTMLElement, offset: number) {
+  return Math.max(sheet.offsetHeight, window.innerHeight - (sheet.getBoundingClientRect().top - offset))
+}
+
+// Шит на `offset` ниже своего места, затемнение — по пройденной доле пути. На месте стилей нет: ни сдвига, ни цвета.
+function placeSheet(sheet: HTMLElement, backdrop: HTMLElement, tint: SheetTint | null, offset: number, distance: number) {
+  sheet.style.transform = offset > 0 ? `translateY(${offset}px)` : ''
+  if (tint) backdrop.style.backgroundColor = offset > 0 ? `rgba(${tint.r}, ${tint.g}, ${tint.b}, ${tint.a * Math.max(0, 1 - offset / distance)})` : ''
+}
+
+// Покадрово, по кривой ленты карточек «Расхода» (trackEasing). CSS-переходов нет: на iPhone ускоренный переход моргает слоем.
+function glideSheet(motion: SheetMotion, sheet: HTMLElement, backdrop: HTMLElement, from: number, to: number, distance: number, duration: number, done?: () => void) {
+  cancelAnimationFrame(motion.frame)
+  motion.offset = from
+  placeSheet(sheet, backdrop, motion.tint, from, distance)
+  let started = 0
+  const step = (time: number) => {
+    started ||= time
+    const progress = duration > 0 ? Math.min(1, (time - started) / duration) : 1
+    motion.offset = from + (to - from) * trackEasing(progress)
+    placeSheet(sheet, backdrop, motion.tint, motion.offset, distance)
+    if (progress < 1) { motion.frame = requestAnimationFrame(step); return }
+    motion.frame = 0
+    done?.()
+  }
+  motion.frame = requestAnimationFrame(step)
+}
+
+// Скорость пальца по последним 100 мс протяжки, px/мс: вниз — больше нуля.
+function fingerSpeed(samples: { y: number; time: number }[]) {
+  const last = samples.at(-1)
+  const first = last && samples.find((sample) => sample.time >= last.time - 100)
+  return last && first && last.time > first.time ? (last.y - first.y) / (last.time - first.time) : 0
+}
 
 export function useDialog(onClose: () => void, dismissible = true, instanceKey: unknown = null) {
   const ref = useRef<HTMLElement>(null)
-  // Выходная анимация шторки. React снимает узел мгновенно, поэтому на время анимации в body остаётся
-  // визуальный клон подложки: без обработчиков, скрытый от читалок и не ловящий касания.
+  const motion = useRef<SheetMotion>({ node: null, frame: 0, offset: 0, tint: null })
+  // Шит на телефоне выезжает от нижнего края, а затемнение под ним набирает цвет; уходит он вниз оттуда, где его застали:
+  // с места, посреди выезда или с протяжки. React снимает узел мгновенно, поэтому на время ухода в body остаётся
+  // визуальный клон подложки: без обработчиков, скрытый от читалок и не ловящий касания. Такую подложку помечает
+  // data-glide — её CSS-анимации на телефоне выключены (floating.css). На широком экране, как и прежде, окно приходит и
+  // уходит CSS-анимацией; при «уменьшении движения» шит появляется и исчезает сразу.
   useLayoutEffect(() => {
     const dialog = ref.current
     const backdrop = dialog?.parentElement
+    const run = motion.current
+    if (dialog && backdrop?.classList.contains('sheet-backdrop') && run.node !== dialog) {
+      run.node = dialog
+      run.offset = 0
+      if (!sheetIsDialog() && !prefersReducedMotion()) {
+        backdrop.setAttribute('data-glide', '')
+        run.tint = readSheetTint(backdrop)
+        // Без раскладки (jsdom) ехать некуда — шит просто стоит.
+        if (dialog.offsetHeight > 0) {
+          const distance = sheetDistance(dialog, 0)
+          glideSheet(run, dialog, backdrop, distance, 0, distance, SHEET_MOTION_MS)
+        }
+      }
+    }
     return () => {
-      // Без Web Animations API (например, в jsdom) клон некому анимировать и убирать, поэтому шторка просто исчезает.
-      if (!dialog || !backdrop || !backdrop.classList.contains('sheet-backdrop') || typeof backdrop.getAnimations !== 'function' || prefersReducedMotion()) return
+      if (!dialog || !backdrop || !backdrop.classList.contains('sheet-backdrop') || prefersReducedMotion()) return
+      // Уходит шит так, как велит экран сейчас: телефон могли повернуть, пока шит был открыт.
+      const glides = backdrop.hasAttribute('data-glide') && !sheetIsDialog()
+      // Без Web Animations API (например, в jsdom) окно некому анимировать и убирать, поэтому оно просто исчезает.
+      if (!glides && typeof backdrop.getAnimations !== 'function') return
+      // Прокрутку запоминаем сейчас, пока узлы ещё на месте: к микрозадаче React их уже снимет.
+      const scrolled = scrollPositions(backdrop)
       queueMicrotask(() => {
-        if (dialog.isConnected) return
+        // Шит на месте — сменился только instanceKey. Убрали один шит, а подложка осталась — уходить нечему.
+        if (dialog.isConnected || backdrop.isConnected || dialog.parentElement !== backdrop) return
+        const from = run.offset
+        cancelAnimationFrame(run.frame)
+        run.frame = 0
+        const index = Array.prototype.indexOf.call(backdrop.children, dialog)
         const ghost = backdrop.cloneNode(true) as HTMLElement
-        ghost.classList.add('closing')
         ghost.setAttribute('aria-hidden', 'true')
         ghost.setAttribute('inert', '')
         for (const modal of ghost.querySelectorAll('[aria-modal]')) modal.removeAttribute('aria-modal')
+        if (!glides) {
+          ghost.classList.add('closing')
+          document.body.append(ghost)
+          restoreScroll(ghost, scrolled)
+          setTimeout(() => ghost.remove(), SHEET_EXIT_MS)
+          return
+        }
+        ghost.style.pointerEvents = 'none'
         document.body.append(ghost)
-        setTimeout(() => ghost.remove(), SHEET_EXIT_MS)
+        restoreScroll(ghost, scrolled)
+        const sheet = ghost.children[index]
+        if (!(sheet instanceof HTMLElement) || sheet.offsetHeight <= 0) { ghost.remove(); return }
+        // Затемнение в покое — цвет нынешней темы: её могли сменить при открытом шите (так и делают во «Внешнем виде»).
+        // Посреди пути цвет уже ведёт код, и он известен.
+        const tint = ghost.style.backgroundColor ? run.tint : readSheetTint(ghost)
+        const distance = sheetDistance(sheet, from)
+        const duration = Math.max(120, SHEET_LEAVE_MS * (1 - from / distance))
+        glideSheet({ node: sheet, frame: 0, offset: from, tint }, sheet, ghost, from, distance, distance, duration, () => ghost.remove())
+        // Кадры в фоне стоят: клон не должен пережить свой путь, даже если до конца его никто не довёл.
+        setTimeout(() => ghost.remove(), duration + 1000)
       })
     }
   }, [instanceKey])
@@ -106,6 +229,125 @@ export function useDialog(onClose: () => void, dismissible = true, instanceKey: 
   const dismissibleRef = useRef(dismissible)
   closeRef.current = onClose
   dismissibleRef.current = dismissible
+  // Шит на телефоне тянется вниз за пальцем, а затемнение светлеет. Отпущенный дальше трети высоты или брошенный вниз, он
+  // закрывается, как крестиком, иначе возвращается на место. Пока палец сдвинулся меньше чем на SHEET_SLOP, это ещё тап
+  // (по строке, по дню календаря): шит не двигается и касание не трогает. iPhone по первому же движению пальца решает,
+  // будет ли прокрутка, и запрет на дрожь пальца вниз оставил бы без прокрутки весь жест вверх за ней. Дальше решает
+  // направление: вниз, когда всё, что прокручивается под пальцем, стоит в самом верху, — шит берёт палец и с этого мига
+  // не отдаёт его прокрутке; иначе касание остаётся прокрутке или жесту внутри шита. Касания во вложенном шите и на его
+  // затемнении — его, второй палец посреди протяжки ничего не меняет. Пока шит закрыть нельзя (идёт сохранение), он не
+  // тянется. Ход и конец касания приходят на узел, где лёг палец, даже если React его тем временем заменил: снятому узлу
+  // они ещё приходят, но до шита уже не всплывают. Поэтому их слушают на самих этих узлах, а подъём последнего пальца —
+  // ещё и на всём окне: палец, лежавший на затемнении, поднимают там.
+  useEffect(() => {
+    const dialog = ref.current
+    const backdrop = dialog?.parentElement
+    if (!dialog || !backdrop?.classList.contains('sheet-backdrop')) return
+    const run = motion.current
+    type Drag = { id: number; x: number; y: number; target: Element; claimed: boolean; from: number; distance: number; samples: { y: number; time: number }[] }
+    let drag: Drag | null = null
+    // Касание остановило выезд или возврат шита: он доедет, когда поднимутся пальцы.
+    let paused = false
+    // Узлы шита, на которые ложились пальцы: ход и конец касаний приходят туда. Касание ложится только на HTML- или
+    // SVG-узел, а у них обоих есть события касаний.
+    const followed = new Set<Element & GlobalEventHandlers>()
+    const find = (touches: TouchList, id: number) => Array.from(touches).find((touch) => touch.identifier === id)
+    const atTop = (target: Element) => {
+      for (let node: Element | null = target; node && node !== backdrop; node = node.parentElement) if (node.scrollTop > 0) return false
+      return true
+    }
+    const settle = () => {
+      paused = false
+      if (run.offset <= 0) return
+      glideSheet(run, dialog, backdrop, run.offset, 0, sheetDistance(dialog, run.offset), prefersReducedMotion() ? 0 : SHEET_MOTION_MS)
+    }
+    const touchStart = (event: TouchEvent) => {
+      if (drag?.claimed) return
+      drag = null
+      const target = event.target
+      if (!(target instanceof Element) || target.closest('.sheet-backdrop') !== backdrop || target.closest('[aria-modal="true"]') !== dialog) return
+      follow(target as Element & GlobalEventHandlers)
+      // Шит, который ещё едет, замирает под пальцем: тап попадает туда, куда целились, а не в то, что подъехало под палец.
+      if (run.frame) { cancelAnimationFrame(run.frame); run.frame = 0; paused = true }
+      const point = event.touches[0]
+      if (event.touches.length !== 1 || !point || !dismissibleRef.current || sheetIsDialog()) return
+      drag = { id: point.identifier, x: point.clientX, y: point.clientY, target, claimed: false, from: 0, distance: 0, samples: [] }
+    }
+    const touchMove = (event: TouchEvent) => {
+      const point = drag && find(event.touches, drag.id)
+      if (!drag || !point) return
+      if (!drag.claimed) {
+        const dx = point.clientX - drag.x
+        const dy = point.clientY - drag.y
+        if (Math.abs(dx) < SHEET_SLOP && Math.abs(dy) < SHEET_SLOP) return
+        if (dy <= 0 || Math.abs(dx) > dy || !atTop(drag.target)) { drag = null; return }
+        // Затемнение в покое — цвет нынешней темы; посреди пути его уже ведёт код.
+        if (!backdrop.style.backgroundColor) run.tint = readSheetTint(backdrop)
+        // Шит, открытый окном до поворота телефона, отсюда тоже ведёт код — и уходит вниз он покадрово, а не CSS-анимацией окна.
+        if (!prefersReducedMotion()) backdrop.setAttribute('data-glide', '')
+        drag.claimed = true
+        drag.from = run.offset
+        // Шит идёт за пальцем отсюда: путь, пройденный до решения, его не дёргает.
+        drag.y = point.clientY
+        drag.distance = sheetDistance(dialog, run.offset)
+      }
+      event.preventDefault()
+      run.offset = Math.max(0, drag.from + point.clientY - drag.y)
+      placeSheet(dialog, backdrop, run.tint, run.offset, drag.distance)
+      drag.samples.push({ y: point.clientY, time: performance.now() })
+      if (drag.samples.length > 8) drag.samples.shift()
+    }
+    const touchEnd = (event: TouchEvent) => {
+      const current = drag
+      const lifted = current ? find(event.changedTouches, current.id) : undefined
+      if (current && !lifted) return
+      drag = null
+      if (!current?.claimed || !lifted) { if (paused && event.touches.length === 0) settle(); return }
+      // Палец, замерший перед тем как подняться, шит не бросает: скорость считается и по мигу подъёма.
+      current.samples.push({ y: lifted.clientY, time: performance.now() })
+      const speed = fingerSpeed(current.samples)
+      // Решает путь, на который шит протянул палец, а не то, где шит стоит: его могли взять посреди выезда.
+      const pulled = run.offset - current.from
+      if (dismissibleRef.current && ((speed > SHEET_FLING && pulled >= SHEET_FLING_DISTANCE) || (pulled > dialog.offsetHeight * SHEET_CLOSE_SHARE && speed > -SHEET_FLING))) {
+        paused = false
+        closeRef.current()
+        // Закрытие могло не состояться (его отменили) — тогда шит возвращается на место.
+        requestAnimationFrame(() => { if (dialog.isConnected && !run.frame) settle() })
+        return
+      }
+      settle()
+    }
+    const touchCancel = (event: TouchEvent) => {
+      const current = drag
+      if (current && !find(event.changedTouches, current.id)) return
+      drag = null
+      if (current?.claimed || (paused && event.touches.length === 0)) settle()
+    }
+    const follow = (target: Element & GlobalEventHandlers) => {
+      if (followed.has(target)) return
+      followed.add(target)
+      target.addEventListener('touchmove', touchMove, { passive: false })
+      target.addEventListener('touchend', touchEnd, { passive: true })
+      target.addEventListener('touchcancel', touchCancel, { passive: true })
+    }
+    // Последний палец подняли там, где шит его не слышит, — замерший шит доезжает.
+    const fingersUp = (event: TouchEvent) => { if (paused && !drag && !event.touches.length) settle() }
+    dialog.addEventListener('touchstart', touchStart, { passive: true })
+    window.addEventListener('touchend', fingersUp, { capture: true, passive: true })
+    window.addEventListener('touchcancel', fingersUp, { capture: true, passive: true })
+    return () => {
+      dialog.removeEventListener('touchstart', touchStart)
+      window.removeEventListener('touchend', fingersUp, { capture: true })
+      window.removeEventListener('touchcancel', fingersUp, { capture: true })
+      for (const target of followed) {
+        target.removeEventListener('touchmove', touchMove)
+        target.removeEventListener('touchend', touchEnd)
+        target.removeEventListener('touchcancel', touchCancel)
+      }
+      // Шит остаётся на экране с новым ключом — не бросаем его посреди пути, где его застал палец.
+      if (dialog.isConnected && (paused || drag?.claimed)) settle()
+    }
+  }, [instanceKey])
   useEffect(() => {
     const dialog = ref.current
     const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
