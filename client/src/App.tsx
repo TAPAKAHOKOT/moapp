@@ -46,6 +46,10 @@ function useResolvedTheme(preference: ThemePreference): Theme {
 }
 
 const tabs:{id:Tab;label:string}[]=[{id:'entry',label:'Расход'},{id:'history',label:'История'},{id:'analytics',label:'Аналитика'},{id:'settings',label:'Настройки'}]
+// Тяжёлые вкладки, которые ставятся заранее, пока телефон простаивает, — по одной за паузу, в этом порядке.
+const IDLE_MOUNT_ORDER:Tab[]=['history','analytics']
+// Пауза без касаний, клавиш и прокрутки, после которой ставится следующая из них.
+const IDLE_MOUNT_DELAY_MS=1200
 
 function NavIcon({ tab }: { tab: Tab }) {
   if(tab==='entry')return <svg className="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v8M8 12h8"/></svg>
@@ -736,6 +740,35 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   const openExpenseRef=useRef(openExpense);openExpenseRef.current=openExpense
   const editExpense=useCallback((id:string)=>void openExpenseRef.current(id),[])
   const createNewExpense=useCallback(()=>void openExpenseRef.current(null),[])
+  // «История» и «Аналитика», которых ещё не открывали, встают заранее, пока телефоном не пользуются: первый переход на
+  // них не ждёт их первой отрисовки, а у аналитики — ещё и загрузки графика. Любое касание, движение пальца, клавиша или
+  // прокрутка откладывает установку; пока палец лежит на экране (долгое нажатие, медленная протяжка), пока приложение
+  // свёрнуто и пока набирают сумму — не ставим ничего: большая страница отняла бы кадры у жеста и у клавиатуры. Пауза
+  // отсчитывается заново, когда палец поднялся и когда приложение снова открыли. Рисуется страница в transition,
+  // касание посреди отрисовки её прерывает.
+  const idleWorkspaceId=state.phase==='workspace'&&state.activeWorkspaceId&&state.runtimes[state.activeWorkspaceId]?.bootstrap?state.activeWorkspaceId:null
+  const idleNext=idleWorkspaceId?IDLE_MOUNT_ORDER.find((item)=>!mountedTabs.includes(item)):undefined
+  useEffect(()=>{
+    if(!idleWorkspaceId||!idleNext||draftDirty)return
+    let timer=0
+    let touching=false
+    let pointing=false
+    const mount=()=>{
+      if(touching||pointing||document.hidden)return
+      if(idleNext==='analytics')void import('./AnalyticsCharts').catch(()=>{})
+      startTransition(()=>setPagerState((previous)=>previous.workspaceId!==idleWorkspaceId||previous.mounted.includes(idleNext)?previous:{...previous,mounted:[...previous.mounted,idleNext]}))
+    }
+    const wait=()=>{window.clearTimeout(timer);timer=window.setTimeout(mount,IDLE_MOUNT_DELAY_MS)}
+    const touch=(event:Event)=>{touching=((event as TouchEvent).touches?.length??0)>0;wait()}
+    // На iPhone указатель гаснет (pointercancel), когда касание уходит в прокрутку, — палец тогда держат события касаний.
+    const point=(event:Event)=>{if(event.type==='pointerdown')pointing=true;else if(event.type!=='pointermove')pointing=false;wait()}
+    const visibility=()=>{if(document.hidden)window.clearTimeout(timer);else wait()}
+    const inputs:[string,(event:Event)=>void][]=[['touchstart',touch],['touchmove',touch],['touchend',touch],['touchcancel',touch],['pointerdown',point],['pointermove',point],['pointerup',point],['pointercancel',point],['keydown',wait],['wheel',wait],['scroll',wait]]
+    for(const [type,listener] of inputs)window.addEventListener(type,listener,{capture:true,passive:true})
+    document.addEventListener('visibilitychange',visibility)
+    wait()
+    return ()=>{window.clearTimeout(timer);for(const [type,listener] of inputs)window.removeEventListener(type,listener,{capture:true});document.removeEventListener('visibilitychange',visibility)}
+  },[idleWorkspaceId,idleNext,draftDirty])
   const switchWorkspace=async(id:string)=>{
     if(id!==stateRef.current.activeWorkspaceId&&!await confirmDraftDiscard())return
     if(id!==stateRef.current.activeWorkspaceId){updateState((value)=>setActiveWorkspace(value,id));setCurrentId(null);setDraftDirty(false);setReviewOpen(false);setModsOpen(false);setTab('entry')}

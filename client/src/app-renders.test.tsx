@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import App from './App'
 import * as screenBlocks from './screen-blocks'
 import * as ui from './ui'
@@ -186,5 +186,104 @@ describe('renders on a tab switch', () => {
     expect(row.textContent).toBe('Внешний видшалфейный цвет, Тёмная')
     fireEvent.click(within(sheet).getByRole('button', { name: 'Цвет: голубой' }))
     expect(row.textContent).toBe('Внешний видголубой цвет, Тёмная')
+  })
+})
+
+describe('tabs put up ahead of time', () => {
+  const historyMounted = () => document.querySelectorAll('.page-slot')[1]!.childElementCount > 0
+  const analyticsMounted = () => document.querySelector('.page.analytics') !== null
+  const pause = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  // Касание и движения пальца — по body: до обработчиков жестов страницы они не доходят, а приложение их всё равно слышит.
+  const tap = () => { fireEvent.pointerDown(document.body); fireEvent.pointerUp(document.body) }
+  const fingers = (type: 'touchstart' | 'touchmove' | 'touchend', count: number) => {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    const touches = Array.from({ length: count }, (_, identifier) => ({ identifier, clientX: 100, clientY: 300 }))
+    Object.defineProperties(event, { touches: { value: touches }, changedTouches: { value: touches.length ? touches : [{ identifier: 0, clientX: 100, clientY: 300 }] } })
+    act(() => { document.body.dispatchEvent(event) })
+  }
+
+  it('puts up «История» and then «Аналитика» while the phone is left alone, one per pause', async () => {
+    await renderApp()
+    vi.useFakeTimers()
+    // Последнее касание — отсюда отсчитывается пауза (часы теста подменены уже после первого рендера).
+    tap()
+    expect(historyMounted()).toBe(false)
+
+    await pause(1300)
+    expect(historyMounted()).toBe(true)
+    expect(analyticsMounted()).toBe(false)
+
+    await pause(1300)
+    expect(analyticsMounted()).toBe(true)
+  })
+
+  it('puts it off with every touch', async () => {
+    await renderApp()
+    vi.useFakeTimers()
+    tap()
+    await pause(1000)
+    tap()
+    // От первого касания прошло больше паузы, но второе отложило установку.
+    await pause(1100)
+    expect(historyMounted()).toBe(false)
+    await pause(200)
+    expect(historyMounted()).toBe(true)
+  })
+
+  it('puts nothing up while a finger rests on the screen or drags across it, and counts the pause from the lift', async () => {
+    await renderApp()
+    vi.useFakeTimers()
+    const pager = document.querySelector('.pager')!
+    fireEvent.pointerDown(pager)
+    await pause(3000)
+    expect(historyMounted()).toBe(false)
+    fireEvent.pointerUp(pager)
+    await pause(1100)
+    expect(historyMounted()).toBe(false)
+    await pause(200)
+    expect(historyMounted()).toBe(true)
+
+    // Медленная протяжка: касание ушло в прокрутку, указатель погас, а палец всё ещё на экране.
+    fingers('touchstart', 1)
+    fireEvent.pointerDown(pager)
+    fireEvent.pointerCancel(pager)
+    for (let step = 0; step < 6; step++) { await pause(500); fingers('touchmove', 1) }
+    await pause(2000)
+    expect(analyticsMounted()).toBe(false)
+    fingers('touchend', 0)
+    await pause(1300)
+    expect(analyticsMounted()).toBe(true)
+  })
+
+  it('puts nothing up while the app is in the background, and counts the pause anew once it is back', async () => {
+    await renderApp()
+    vi.useFakeTimers()
+    tap()
+    await pause(1000)
+    onTestFinished(() => { Reflect.deleteProperty(document, 'hidden'); Reflect.deleteProperty(document, 'visibilityState') })
+    const shown = (visible: boolean) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: !visible })
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: visible ? 'visible' : 'hidden' })
+      act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    }
+    shown(false)
+    // В фоне страница ещё может прокрутиться (подстройка прокрутки) — это не значит, что телефон снова в руках.
+    fireEvent.scroll(window)
+    await pause(5000)
+    expect(historyMounted()).toBe(false)
+    shown(true)
+    await pause(1100)
+    expect(historyMounted()).toBe(false)
+    await pause(200)
+    expect(historyMounted()).toBe(true)
+  })
+
+  it('puts nothing up while an amount is being typed', async () => {
+    await renderApp()
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    vi.useFakeTimers()
+    await pause(5000)
+    expect(historyMounted()).toBe(false)
+    expect(analyticsMounted()).toBe(false)
   })
 })
