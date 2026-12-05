@@ -1037,10 +1037,6 @@ textarea,
     height: 112px;
   }
 
-  .toast {
-    bottom: max(10px, env(safe-area-inset-bottom));
-  }
-
 }
 
 @media (min-width: 700px) {

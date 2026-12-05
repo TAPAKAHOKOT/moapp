@@ -1,13 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('./workspace-offline', () => ({
   cacheBootstrap: vi.fn(), queueMutation: vi.fn(), queueMutations: vi.fn(), readCachedBootstrap: vi.fn(), readOutbox: vi.fn(async () => []), removeMutation: vi.fn(),
 }))
 
 import { cacheBootstrap, queueMutation, queueMutations, readCachedBootstrap, readOutbox, removeMutation } from './workspace-offline'
-import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, discardOutboxIssues, flushSettings, getBootstrap, getSession, getSessionContext, prepareRecovery, previewInvitation, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, updateCategory, updateExpense } from './workspace-api'
+import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, discardOutboxIssues, flushSettings, getAnalytics, getBootstrap, getSession, getSessionContext, prepareRecovery, previewInvitation, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, SEND_WAIT_MS, sendTimeout, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, undoExpenseDeletion, undoExpenseDeletions, updateCategory, updateExpense } from './workspace-api'
 import { queueMemberSettings, queuedAccountSettings, queuedMemberSettings } from './settings'
-import type { AuthenticatedSession, Expense, WorkspaceBootstrap } from './types'
+import type { AuthenticatedSession, Expense, SyncResult, WorkspaceBootstrap, WorkspaceOutboxItem } from './types'
 
 const session: AuthenticatedSession = {
   authenticated: true, user: { id: 'user-a', displayName: 'A', recoveryConfigured: false, recoveryGeneration: 0 }, currentSessionId: 'session-a',
@@ -513,5 +513,353 @@ describe('personal settings queue', () => {
 
     expect(data.settings).toEqual({ lastCurrency: 'EUR', analyticsCurrency: 'USD' })
     expect(cacheBootstrap).toHaveBeenCalledWith('user-a', 'workspace-a', data)
+  })
+})
+
+describe('order of changes sent to the server', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals(); vi.clearAllMocks(); vi.useRealTimers()
+    // Очередь телефона пуста: прошлые тесты могли оставить в ней изменения, а ход досылает их первыми.
+    vi.mocked(readOutbox).mockResolvedValue([])
+    setSessionContext(session); allowWorkspaceMutations(); vi.stubGlobal('navigator', { onLine: true })
+  })
+  afterEach(() => { for (const mock of [queueMutation, queueMutations, removeMutation, readOutbox]) vi.mocked(mock).mockReset() })
+
+  // Очередь телефона в памяти: что в неё положили, то из неё и читается.
+  const memoryOutbox = () => {
+    const items = new Map<string, WorkspaceOutboxItem>()
+    vi.mocked(queueMutation).mockImplementation(async (_userId, _workspaceId, item) => { items.set(item.operationId, item) })
+    vi.mocked(queueMutations).mockImplementation(async (_userId, _workspaceId, list) => { for (const item of list) items.set(item.operationId, item) })
+    vi.mocked(removeMutation).mockImplementation(async (_userId, _workspaceId, operationId) => { items.delete(operationId) })
+    vi.mocked(readOutbox).mockImplementation(async () => [...items.values()])
+    return items
+  }
+  type SentOperation = { operationId: string; type: WorkspaceOutboxItem['type']; payload: { version?: number } }
+  const sent = (init?: RequestInit) => (JSON.parse(String(init?.body)) as { operations: SentOperation[] }).operations
+  // Сервер, который отвечает на каждую операцию по правилу answer; версию, как настоящий, поднимает на единицу.
+  const server = (answer: (operation: SentOperation) => Partial<SyncResult>) => vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    const workspaceId = decodeURIComponent(/\/workspaces\/([^/]+)\//.exec(String(url))![1])
+    return response({ workspaceId, serverTime: '2026-01-02T00:00:00.000Z', results: sent(init).map((operation) => ({ operationId: operation.operationId, status: 'applied', ...answer(operation) })) })
+  })
+  const bumped = (operation: SentOperation): Partial<SyncResult> => ({
+    expense: { ...expense, version: (operation.payload.version ?? 0) + 1, deletedAt: operation.type === 'deleteExpense' ? '2026-01-02T00:00:00.000Z' : null },
+  })
+
+  // Отвечает «применено» на каждую операцию из тела запроса, от имени пространства из адреса.
+  const applied = (url: RequestInfo | URL, init?: RequestInit) => {
+    const workspaceId = decodeURIComponent(/\/workspaces\/([^/]+)\//.exec(String(url))![1])
+    const body = JSON.parse(String(init?.body)) as { operations: Array<{ operationId: string }> }
+    return response({ workspaceId, serverTime: '2026-01-02T00:00:00.000Z', results: body.operations.map(({ operationId }) => ({ operationId, status: 'applied', expense })) })
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+  it('sends the second change of a workspace only after the first one is answered, but saves both on the phone at once', async () => {
+    const outbox = memoryOutbox()
+    const answers: Array<() => void> = []
+    const fetchMock = vi.fn((url: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((resolve) => { answers.push(() => resolve(applied(url, init))) }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const removal = submitExpenseOperation('user-a', 'workspace-a', 'deleteExpense', expense)
+    const restore = submitExpenseOperation('user-a', 'workspace-a', 'updateExpense', { ...expense, version: 3 })
+    await settle()
+    expect(queueMutation).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).operations[0].type).toBe('deleteExpense')
+
+    // Второе изменение уже лежит в очереди телефона, но первый ход его не берёт: у него свой ход.
+    expect(sent(fetchMock.mock.calls[0][1])).toHaveLength(1)
+    answers[0]()
+    await expect(removal).resolves.toMatchObject({ status: 'applied' })
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    expect(sent(fetchMock.mock.calls[1][1]).map(({ type }) => type)).toEqual(['updateExpense'])
+    answers[1]()
+    await expect(restore).resolves.toMatchObject({ status: 'applied' })
+    expect(outbox.size).toBe(0)
+  })
+
+  it('sends a change left in the phone queue by a lost connection first, in one request with the new one', async () => {
+    const outbox = memoryOutbox()
+    const stuck = buildExpenseOperation('user-a', 'workspace-a', 'deleteExpense', expense, 'stuck-delete', '2026-01-01T00:00:00.000Z')
+    outbox.set(stuck.operationId, stuck)
+    const fetchMock = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => applied(url, init))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(submitExpenseOperation('user-a', 'workspace-a', 'updateExpense', { ...expense, version: 3 }, 'restore')).resolves.toMatchObject({ status: 'applied' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(sent(fetchMock.mock.calls[0][1]).map(({ operationId }) => operationId)).toEqual(['stuck-delete', 'restore'])
+    expect(outbox.size).toBe(0)
+  })
+
+  it('lets the next change go when the previous one fails', async () => {
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(async () => { throw new TypeError('Load failed') })
+      .mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) => applied(url, init))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const lost = submitExpenseOperation('user-a', 'workspace-a', 'createExpense', expense)
+    const next = submitExpenseOperation('user-a', 'workspace-a', 'updateExpense', { ...expense, version: 2 })
+
+    await expect(lost).resolves.toBeNull()
+    await expect(next).resolves.toMatchObject({ status: 'applied' })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not hold one workspace behind another', async () => {
+    const fetchMock = vi.fn((url: RequestInfo | URL, init?: RequestInit) => String(url).includes('workspace-hung')
+      ? new Promise<Response>(() => {})
+      : Promise.resolve(applied(url, init)))
+    vi.stubGlobal('fetch', fetchMock)
+
+    void submitExpenseOperation('user-a', 'workspace-hung', 'createExpense', expense)
+    await expect(submitExpenseOperation('user-a', 'workspace-b', 'createExpense', expense)).resolves.toMatchObject({ status: 'applied' })
+  })
+
+  it('asks for analytics and the workspace snapshot only after a change made before them has reached the server', async () => {
+    let answerSync = () => {}
+    const fetchMock = vi.fn((url: RequestInfo | URL, init?: RequestInit) => String(url).includes('/sync')
+      ? new Promise<Response>((resolve) => { answerSync = () => resolve(applied(url, init)) })
+      : Promise.resolve(response({ workspaceId: 'workspace-a' })))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const save = submitExpenseOperation('user-a', 'workspace-a', 'createExpense', expense)
+    const analytics = getAnalytics('workspace-a', '2026-01-01', '2026-01-31', 'RSD')
+    const bootstrap = getBootstrap('workspace-a')
+    await settle()
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([expect.stringContaining('/sync')])
+
+    answerSync()
+    await save
+    await Promise.all([analytics, bootstrap])
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([expect.stringContaining('/sync'), expect.stringContaining('/analytics?'), expect.stringContaining('/bootstrap?')])
+  })
+
+  it('asks for analytics right away when nothing is being sent', async () => {
+    const fetchMock = vi.fn(async () => response({}))
+    vi.stubGlobal('fetch', fetchMock)
+    await getAnalytics('workspace-a', '2026-01-01', '2026-01-31', 'RSD')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops waiting for a send that hangs: analytics goes after a short wait, the next change once that send is cut off', async () => {
+    vi.useFakeTimers()
+    // Зависший запрос, как fetch в браузере, кончается только отменой.
+    const hang = (init?: RequestInit) => new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')))
+    })
+    let syncs = 0
+    const fetchMock = vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(url).includes('/sync')) return Promise.resolve(response({}))
+      syncs += 1
+      return syncs === 1 ? hang(init) : Promise.resolve(applied(url, init))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const outbox = memoryOutbox()
+    const urls = () => fetchMock.mock.calls.map(([url]) => String(url))
+
+    const lost = submitExpenseOperation('user-a', 'workspace-slow', 'createExpense', expense)
+    const next = submitExpenseOperation('user-a', 'workspace-slow', 'updateExpense', { ...expense, version: 2 })
+    const analytics = getAnalytics('workspace-slow', '2026-01-01', '2026-01-31', 'RSD')
+    await vi.advanceTimersByTimeAsync(SEND_WAIT_MS - 100)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(200)
+    await analytics
+    expect(urls()).toEqual([expect.stringContaining('/sync'), expect.stringContaining('/analytics?')])
+
+    // Следующее изменение не обгоняет зависшее: оно уходит, когда то оборвано по времени и осталось в очереди телефона.
+    await vi.advanceTimersByTimeAsync(sendTimeout(1) - SEND_WAIT_MS - 200)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(200)
+    await expect(lost).resolves.toBeNull()
+    await expect(next).resolves.toMatchObject({ status: 'applied' })
+    expect(urls()).toEqual([expect.stringContaining('/sync'), expect.stringContaining('/analytics?'), expect.stringContaining('/sync')])
+    // Оборванное изменение осталось в очереди и ушло первым, вместе со следующим.
+    expect(sent(fetchMock.mock.calls[2][1]).map(({ type }) => type)).toEqual(['createExpense', 'updateExpense'])
+    expect(outbox.size).toBe(0)
+  })
+
+  describe('«Вернуть» after a deletion', () => {
+    const returnedAt = '2026-01-02T00:00:01.000Z'
+
+    it('brings the expense back on top of the version the deletion made', async () => {
+      const outbox = memoryOutbox()
+      const fetchMock = server(bumped)
+      vi.stubGlobal('fetch', fetchMock)
+      const original = { ...expense, version: 4 }
+
+      const deletion = submitExpenseOperation('user-a', 'workspace-a', 'deleteExpense', original, 'delete-1')
+      await expect(undoExpenseDeletion('user-a', 'workspace-a', deletion, 'delete-1', original, returnedAt)).resolves.toMatchObject({
+        restored: { id: expense.id, version: 6, deletedAt: null, updatedAt: returnedAt }, result: { status: 'applied', expense: { version: 6, deletedAt: null } },
+      })
+      expect(fetchMock.mock.calls.map(([, init]) => sent(init).map(({ type, payload }) => [type, payload.version]))).toEqual([[['deleteExpense', 4]], [['updateExpense', 5]]])
+      expect(outbox.size).toBe(0)
+    })
+
+    it('keeps the server version when the deletion lost to a change from another phone, and forgets that deletion', async () => {
+      const outbox = memoryOutbox()
+      const current = { ...expense, version: 7, note: 'с другого телефона' }
+      const fetchMock = server(() => ({ status: 'conflict', current, error: { code: 'VERSION_CONFLICT', message: 'conflict' } }))
+      vi.stubGlobal('fetch', fetchMock)
+
+      const deletion = submitExpenseOperation('user-a', 'workspace-a', 'deleteExpense', expense, 'delete-2')
+      await expect(undoExpenseDeletion('user-a', 'workspace-a', deletion, 'delete-2', expense, returnedAt)).resolves.toEqual({ kept: current })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(outbox.size).toBe(0)
+    })
+
+    it('has nothing to bring back when the server refused the deletion', async () => {
+      const outbox = memoryOutbox()
+      const fetchMock = server(() => ({ status: 'error', error: { code: 'VALIDATION_ERROR', message: 'Нельзя' } }))
+      vi.stubGlobal('fetch', fetchMock)
+
+      const deletion = submitExpenseOperation('user-a', 'workspace-a', 'deleteExpense', expense, 'delete-3')
+      deletion.catch(() => {})
+      await expect(undoExpenseDeletion('user-a', 'workspace-a', deletion, 'delete-3', expense, returnedAt)).resolves.toEqual({ kept: expense })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(outbox.size).toBe(0)
+    })
+
+    it('queues the return behind a deletion that has not reached the server, and both go in order later', async () => {
+      const outbox = memoryOutbox()
+      vi.stubGlobal('navigator', { onLine: false })
+      const offline = vi.fn()
+      vi.stubGlobal('fetch', offline)
+
+      const deletion = submitExpenseOperation('user-a', 'workspace-a', 'deleteExpense', expense, 'delete-4')
+      await expect(undoExpenseDeletion('user-a', 'workspace-a', deletion, 'delete-4', expense, returnedAt)).resolves.toMatchObject({
+        restored: { version: 3, deletedAt: null, pending: true }, result: null,
+      })
+      expect(offline).not.toHaveBeenCalled()
+      expect([...outbox.values()].map(({ type, payload }) => [type, payload.version])).toEqual([['deleteExpense', 1], ['updateExpense', 2]])
+
+      vi.stubGlobal('navigator', { onLine: true })
+      const fetchMock = server(bumped)
+      vi.stubGlobal('fetch', fetchMock)
+      await syncOutbox('user-a', 'workspace-a')
+      expect(sent(fetchMock.mock.calls[0][1]).map(({ type }) => type)).toEqual(['deleteExpense', 'updateExpense'])
+      expect(outbox.size).toBe(0)
+    })
+
+    // Сервер с правилами версий настоящего: изменение ложится, только если его база — текущая версия записи.
+    const versionedServer = (initial: Expense) => {
+      const rows = new Map([[initial.id, { ...initial }]])
+      const order: string[] = []
+      let held = true
+      const waiting: Array<() => void> = []
+      const handle = (operation: SentOperation & { payload: { id: string; version?: number; amountMinor?: number } }): Partial<SyncResult> & { operationId: string } => {
+        const row = rows.get(operation.payload.id)!
+        if (row.version !== operation.payload.version) {
+          order.push(`${operation.type}@${operation.payload.version}:conflict`)
+          return { operationId: operation.operationId, status: 'conflict', current: { ...row }, error: { code: 'VERSION_CONFLICT', message: 'conflict' } }
+        }
+        const next = operation.type === 'deleteExpense'
+          ? { ...row, version: row.version + 1, deletedAt: '2026-01-02T00:00:00.000Z' }
+          : { ...row, amountMinor: operation.payload.amountMinor ?? row.amountMinor, version: row.version + 1, deletedAt: null }
+        rows.set(row.id, next)
+        order.push(`${operation.type}@${operation.payload.version}:applied`)
+        return { operationId: operation.operationId, status: 'applied', expense: { ...next } }
+      }
+      const fetchMock = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => {
+        const answer = () => response({ workspaceId: 'workspace-a', serverTime: '2026-01-02T00:00:00.000Z', results: (sent(init) as Parameters<typeof handle>[0][]).map(handle) })
+        return held ? new Promise<Response>((resolve) => waiting.push(() => resolve(answer()))) : Promise.resolve(answer())
+      })
+      const release = () => { held = false; for (const answer of waiting.splice(0)) answer() }
+      return { rows, order, fetchMock, release }
+    }
+
+    it('keeps «Вернуть» on the phone from the tap, so it is not lost if the app closes while the deletion waits for an answer', async () => {
+      const outbox = memoryOutbox()
+      vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})))
+
+      // Своё пространство: зависший ход держал бы очередь соседних тестов.
+      const deletion = submitExpenseOperation('user-a', 'workspace-closed', 'deleteExpense', expense, 'delete-5')
+      void undoExpenseDeletion('user-a', 'workspace-closed', deletion, 'delete-5', expense, returnedAt)
+      await settle()
+      // Приложение закрыли здесь: при следующем запуске очередь уйдёт как есть — удаление, а за ним возврат.
+      expect([...outbox.values()].map(({ type, payload }) => [type, payload.version])).toEqual([['deleteExpense', 1], ['updateExpense', 2]])
+    })
+
+    it('sends an edit made after «Вернуть» behind the return, so the server keeps the edit', async () => {
+      const outbox = memoryOutbox()
+      const remote = versionedServer(expense)
+      vi.stubGlobal('fetch', remote.fetchMock)
+
+      const deletion = submitExpenseOperation('user-a', 'workspace-a', 'deleteExpense', expense, 'delete-6')
+      const undo = undoExpenseDeletion('user-a', 'workspace-a', deletion, 'delete-6', expense, returnedAt)
+      await settle()
+      // На экране запись вернулась версией 3; её правят и сохраняют, пока удаление ещё ждёт ответа.
+      const edit = submitExpenseOperation('user-a', 'workspace-a', 'updateExpense', { ...expense, amountMinor: 999, version: 4 })
+      await settle()
+      remote.release()
+
+      await expect(undo).resolves.toMatchObject({ restored: { version: 3 }, result: { status: 'applied' } })
+      await expect(edit).resolves.toMatchObject({ status: 'applied' })
+      expect(remote.order).toEqual(['deleteExpense@1:applied', 'updateExpense@2:applied', 'updateExpense@3:applied'])
+      expect(remote.rows.get(expense.id)).toMatchObject({ amountMinor: 999, version: 4, deletedAt: null })
+      expect(outbox.size).toBe(0)
+    })
+
+    it('sends a second deletion made after «Вернуть» behind the return', async () => {
+      const outbox = memoryOutbox()
+      const remote = versionedServer(expense)
+      vi.stubGlobal('fetch', remote.fetchMock)
+
+      const deletion = submitExpenseOperation('user-a', 'workspace-a', 'deleteExpense', expense, 'delete-7')
+      const undo = undoExpenseDeletion('user-a', 'workspace-a', deletion, 'delete-7', expense, returnedAt)
+      await settle()
+      const again = submitExpenseOperation('user-a', 'workspace-a', 'deleteExpense', { ...expense, version: 3, updatedAt: returnedAt }, 'delete-8')
+      await settle()
+      remote.release()
+
+      await undo
+      await expect(again).resolves.toMatchObject({ status: 'applied' })
+      expect(remote.order).toEqual(['deleteExpense@1:applied', 'updateExpense@2:applied', 'deleteExpense@3:applied'])
+      expect(remote.rows.get(expense.id)?.deletedAt).not.toBeNull()
+      expect(outbox.size).toBe(0)
+    })
+
+    it('puts the return on top of the version the server answered for the deletion', async () => {
+      const outbox = memoryOutbox()
+      const fetchMock = server((operation) => operation.type === 'deleteExpense'
+        ? { status: 'unchanged', expense: { ...expense, version: 5, deletedAt: '2026-01-02T00:00:00.000Z' } }
+        : bumped(operation))
+      vi.stubGlobal('fetch', fetchMock)
+
+      const deletion = submitExpenseOperation('user-a', 'workspace-a', 'deleteExpense', expense, 'delete-9')
+      await expect(undoExpenseDeletion('user-a', 'workspace-a', deletion, 'delete-9', expense, returnedAt)).resolves.toMatchObject({
+        restored: { version: 6, deletedAt: null }, result: { status: 'applied' },
+      })
+      expect(fetchMock.mock.calls.map(([, init]) => sent(init).map(({ type, payload }) => [type, payload.version]))).toEqual([[['deleteExpense', 1]], [['updateExpense', 5]]])
+      expect(outbox.size).toBe(0)
+    })
+
+    it('decides each record of a group deletion by its own answer and sends the returns together', async () => {
+      const outbox = memoryOutbox()
+      const other = { ...expense, id: 'expense-b', version: 2 }
+      const current = { ...other, version: 5 }
+      const fetchMock = server((operation) => operation.type === 'deleteExpense' && operation.payload.version === 2
+        ? { status: 'conflict', current, error: { code: 'VERSION_CONFLICT', message: 'conflict' } }
+        : bumped(operation))
+      vi.stubGlobal('fetch', fetchMock)
+
+      const deletion = submitExpenseOperations('user-a', 'workspace-a', 'deleteExpense', [expense, other])
+      const outcomes = await undoExpenseDeletions('user-a', 'workspace-a', deletion, [expense, other], returnedAt)
+      expect(outcomes).toMatchObject([{ restored: { id: expense.id, version: 3, deletedAt: null }, result: { status: 'applied' } }, { kept: current }])
+      expect(fetchMock.mock.calls.map(([, init]) => sent(init).map(({ type, payload }) => [type, payload.version]))).toEqual([[['deleteExpense', 1], ['deleteExpense', 2]], [['updateExpense', 2]]])
+      expect(outbox.size).toBe(0)
+    })
+  })
+
+  it('drops a waiting analytics request when the screen no longer needs it', async () => {
+    const fetchMock = vi.fn((url: RequestInfo | URL) => String(url).includes('/sync') ? new Promise<Response>(() => {}) : Promise.resolve(response({})))
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new AbortController()
+
+    void submitExpenseOperation('user-a', 'workspace-abort', 'createExpense', expense)
+    const analytics = getAnalytics('workspace-abort', '2026-01-01', '2026-01-31', 'RSD', {}, controller.signal)
+    await settle()
+    controller.abort()
+
+    await expect(analytics).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })

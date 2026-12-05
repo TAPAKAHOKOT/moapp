@@ -814,7 +814,7 @@ if(Math.abs(node.scrollLeft-pagerTarget.current)>1)node.scrollLeft=pagerTarget.c
     :!serverAvailable
       ?<button type="button" className="sync-status offline" onClick={()=>{void probeServer();setWorkspaceReloadEpoch((value)=>value+1)}} aria-label={`Нет связи с сервером${queuedCount?`, ${queuedCount} ${pluralRu(queuedCount,['изменение ждёт','изменения ждут','изменений ждут'])} отправки`:''}. Проверить связь`}><span>Офлайн{queuedCount?` · ${queuedCount} ${queuedCount===1?'ждёт':'ждут'}`:''}</span>{queuedCount?<i/>:null}</button>
       :stats.total?<div className="sync-status" role="status" aria-live="polite"><span>Отправляем · {stats.total}</span><i/></div>:null
-  return <div className="app-shell" key={workspaceId}>
+  return <div className="app-shell" key={workspaceId} data-tab={tab}>
     <header className={`workspace-header${editingScreen?' arranging':''}`}>{editingScreen
       ?<><div className="screen-edit-title"><b>Настройка экрана</b><small>Видно только вам</small></div><button type="button" ref={editDoneRef} className="screen-edit-done" onClick={stopEditing}>Готово</button></>
       :<><button type="button" className="workspace-name-button" onClick={()=>setSwitchOpen(true)}><span>{workspace.name}</span><ChevronIcon/></button><div className="workspace-header-actions">{updateWaiting&&<button type="button" className="update-button" onClick={activateUpdate}>Обновить</button>}{syncPill}{arrangeable&&<button type="button" className="screen-edit-open" aria-label="Настроить экран" onClick={()=>{tap(4);startEditing(tab as BlockScreen)}}><ArrangeIcon/></button>}</div></>}</header>

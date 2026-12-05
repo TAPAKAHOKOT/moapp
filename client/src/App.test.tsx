@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as accessFlow from './access-flow'
 import App, { AnalyticsView, CardReviewView, CapabilityScreen, CreateWorkspaceSheet, EntryView, fallbackAnalytics, formatEntryDate, formatHistoryDate, HistoryView, pagerTabsAt, RecoverySave, SettingsView, useToast, WorkspaceSwitcher } from './App'
@@ -299,8 +299,9 @@ describe('expense editing and saving', () => {
   })
 
   // Первый сохранённый расход объясняется один раз: владельцу — где позвать домашних, участнику — что запись видна всем.
-  it('explains the very first saved expense once and then goes back to the short toast', async () => {
-    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(null)
+  // Дальше новый расход сохраняется молча: карточка сама уезжает в историю.
+  it('explains the very first saved expense once and then saves silently', async () => {
+    const submit = vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(null)
     const addOne = () => {
       fireEvent.click(screen.getByRole('button', { name: '1' }))
       fireEvent.click(screen.getByRole('button', { name: 'Продукты' }))
@@ -310,7 +311,10 @@ describe('expense editing and saving', () => {
     addOne()
     expect(await screen.findByText('Записано. Домашних можно пригласить в настройках, строка «Участники»')).not.toBeNull()
     addOne()
-    expect(await screen.findByText('Расход добавлен')).not.toBeNull()
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2))
+    // Карточка уезжает молча; о сохранении слышит только экранный диктор.
+    expect(screen.queryByText('Расход добавлен', { selector: '.toast span' })).toBeNull()
+    expect(screen.getByText('Расход добавлен', { selector: '.sr-only' })).not.toBeNull()
     owner.unmount()
 
     const member = { ...expenseBootstrap().workspace, id: 'workspace-b', name: 'Семья', role: 'member' as const }
@@ -319,8 +323,8 @@ describe('expense editing and saving', () => {
     expect(await screen.findByText('Записано. Видно всем в «Семья»')).not.toBeNull()
   })
 
-  it('locks conflicting controls while a new expense is being saved', async () => {
-    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
+  it('clears the card for the next expense at once while the saved one is still on its way', () => {
+    const submit = vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
     render(<EntryView userId="user-a" workspaceId="workspace-a" workspace={expenseBootstrap().workspace} bootstrap={expenseBootstrap()} setBootstrap={vi.fn()} currentId={null} setCurrentId={vi.fn()} refreshPending={vi.fn()} onDraftDirtyChange={vi.fn()} active/>)
 
     expect(screen.queryByRole('button', { name: 'Удалить расход' })).toBeNull()
@@ -329,14 +333,78 @@ describe('expense editing and saving', () => {
     fireEvent.click(screen.getByRole('button', { name: '1' }))
     expect(screen.getByRole('button', { name: 'Выберите категорию' })).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Продукты' }))
-    expect(workspaceApi.submitExpenseOperation).not.toHaveBeenCalled()
+    expect(submit).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить 1 RSD' }))
 
-    await waitFor(() => expect((screen.getByRole('button', { name: '1' }) as HTMLButtonElement).disabled).toBe(true))
-    expect((screen.getByRole('button', { name: 'RSD' }) as HTMLButtonElement).disabled).toBe(true)
-    expect((screen.getByRole('button', { name: 'Добавить заметку' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(submit).toHaveBeenCalledWith('user-a', 'workspace-a', 'createExpense', expect.objectContaining({ amountMinor: 100, categoryId: 'products' }))
+    // Сервер ещё не ответил, а карточка уже пустая и принимает следующую сумму.
+    expect(screen.getByRole('button', { name: 'Введите сумму' })).not.toBeNull()
+    expect((screen.getByRole('button', { name: 'RSD' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: 'Добавить заметку' }) as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '2' }))
+    expect(screen.getByRole('button', { name: 'Выберите категорию' })).not.toBeNull()
+  })
+
+  it('puts a refused new expense back on the empty card instead of losing it', async () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockRejectedValue(new workspaceApi.WorkspaceApiError(422, 'CATEGORY_INVALID', 'Категория недоступна или перенесена в архив.'))
+    render(<StatefulEntry initial={expenseBootstrap()}/>)
+    fireEvent.click(screen.getByRole('button', { name: '1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Продукты' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 1 RSD' }))
+
+    expect(await screen.findByText('Категория недоступна или перенесена в архив.')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Сохранить 1 RSD' })).not.toBeNull()
+  })
+
+  it('keeps a refused edit on the screen as unsaved', async () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockRejectedValue(new workspaceApi.WorkspaceApiError(422, 'CATEGORY_INVALID', 'Категория недоступна или перенесена в архив.'))
+    const expense = { id: 'old', amountMinor: 1_000, currency: 'RSD', categoryId: 'products', note: null, occurredAt: '2026-08-09T13:00:00.000Z', createdAt: '2026-08-09T13:00:00.000Z', updatedAt: '2026-08-09T13:00:00.000Z', version: 1, deletedAt: null }
+    render(<StatefulEntry initial={expenseBootstrap({ expenses: [expense] })} currentId="old"/>)
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
+    // Правка видна сразу, не дожидаясь сервера.
+    expect(screen.getByText('Изменения сохранены')).not.toBeNull()
+
+    expect(await screen.findByText('Категория недоступна или перенесена в архив.')).not.toBeNull()
+    expect((screen.getByRole('button', { name: 'Сохранить 105 RSD' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: 'Отменить' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('offers to bring a deleted expense back before the server answers, and sends the return after the deletion', async () => {
+    let answer!: (value: null) => void
+    const submit = vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    // Что отправить на сервер, решается по ответу на удаление (это проверяют тесты workspace-api); здесь — что экран
+    // спрашивает именно об этом удалении и сразу показывает запись на месте.
+    const undo = vi.spyOn(workspaceApi, 'undoExpenseDeletion').mockImplementation(async (_userId, _workspaceId, deletion, _operationId, original, updatedAt) => {
+      await deletion
+      return { restored: { ...original, deletedAt: null, version: original.version + 2, updatedAt }, result: null }
+    })
+    const expense = { id: 'old', amountMinor: 1_000, currency: 'RSD', categoryId: 'products', note: null, occurredAt: '2026-08-09T13:00:00.000Z', createdAt: '2026-08-09T13:00:00.000Z', updatedAt: '2026-08-09T13:00:00.000Z', version: 1, deletedAt: null }
+    let latest: WorkspaceBootstrap | null = null
+    render(<StatefulEntry initial={expenseBootstrap({ expenses: [expense] })} currentId="old" onBootstrap={(data) => { latest = data }}/>)
+    const stored = () => latest?.expenses.find((item) => item.id === 'old')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить расход' }))
+    expect(screen.getByText('Расход удалён')).not.toBeNull()
+    expect(submit).toHaveBeenCalledWith('user-a', 'workspace-a', 'deleteExpense', expect.objectContaining({ id: 'old', version: 1 }), expect.any(String))
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть' }))
+    expect(screen.getByText('Расход возвращён')).not.toBeNull()
+    expect(stored()).toMatchObject({ deletedAt: null, version: 3 })
+    expect(undo).toHaveBeenCalledWith('user-a', 'workspace-a', expect.any(Promise), submit.mock.calls[0]?.[4], expect.objectContaining({ id: 'old', version: 1 }), expect.any(String))
+
+    // Позднее «удалено» от сервера не прячет уже возвращённую запись.
+    await act(async () => { answer(null) })
+    await waitFor(() => expect(stored()).toMatchObject({ deletedAt: null, version: 3, pending: true }))
   })
 })
+
+// Экран «Расход» с настоящим состоянием: сохранение и удаление меняют список, как в приложении.
+function StatefulEntry({ initial, currentId: openId = null, onBootstrap }: { initial: WorkspaceBootstrap; currentId?: string | null; onBootstrap?: (data: WorkspaceBootstrap) => void }) {
+  const [bootstrap, setBootstrap] = useState(initial)
+  const [currentId, setCurrentId] = useState<string | null>(openId)
+  useEffect(() => { onBootstrap?.(bootstrap) }, [bootstrap, onBootstrap])
+  return <EntryView userId="user-a" workspaceId={initial.workspaceId} workspace={initial.workspace} bootstrap={bootstrap} setBootstrap={setBootstrap} currentId={currentId} setCurrentId={setCurrentId} refreshPending={vi.fn()} onDraftDirtyChange={vi.fn()} active/>
+}
 
 describe('expense dates', () => {
   it('shows a short weekday in entry and history dates', () => {

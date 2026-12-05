@@ -208,3 +208,40 @@
     border-radius: var(--radius-pill);
   }
 }
+
+/* ——— Уведомления — внизу, над капсулой вкладок: после действия взгляд и палец там, и «Вернуть» под рукой. На «Расходе»
+   внизу клавиатура и «Сохранить», а под шапкой — «Новый», корзина и дата карточки, поэтому там уведомление в строке
+   шапки, у верхнего края, — и своё, и общее для приложения. Там же оно, если, когда оно появилось, был открыт шит или
+   диалог либо клавиатура (ui.tsx, toast-top), чтобы не закрыть их кнопки. ——— */
+.toast {
+  top: auto;
+  bottom: calc(var(--nav-bottom) + var(--nav-h) + 10px);
+  animation-name: toastUp;
+}
+
+.toast.leaving {
+  animation-name: toastDown;
+}
+
+.entry-view .toast,
+.app-shell[data-tab="entry"] > .toast,
+.toast.toast-top {
+  top: calc(5px + env(safe-area-inset-top));
+  bottom: auto;
+  animation-name: toast;
+}
+
+.entry-view .toast.leaving,
+.app-shell[data-tab="entry"] > .toast.leaving,
+.toast.toast-top.leaving {
+  animation-name: toastOut;
+}
+
+/* Уведомление вкладки, с которой ушли, не висит над чужой: страница за краем экрана не нажимается, и её «Вернуть»
+   там не сработало бы. Вернутся на вкладку, пока оно живо, — оно снова видно. */
+.page-slot[inert] .toast {
+  visibility: hidden;
+}
+
+@keyframes toastUp { from { transform: translate(-50%, 10px); opacity: 0 } }
+@keyframes toastDown { to { transform: translate(-50%, 8px); opacity: 0 } }

@@ -354,8 +354,26 @@ describe('history rows at rest', () => {
     const { container } = render(<HistoryView {...props} bootstrap={bootstrapWith(5)}/>)
     drag(container.querySelector('.history-expense')!, 300, 200)
     fireEvent.click(screen.getByRole('button', { name: 'Удалить' }))
-    await waitFor(() => expect(submit).toHaveBeenCalledWith('user-a', 'workspace-a', 'deleteExpense', expect.objectContaining({ id: 'e0' })))
+    await waitFor(() => expect(submit).toHaveBeenCalledWith('user-a', 'workspace-a', 'deleteExpense', expect.objectContaining({ id: 'e0' }), expect.any(String)))
     expect(await screen.findByText('Расход удалён')).not.toBeNull()
+  })
+
+  it('offers «Вернуть» before the server answers the deletion and decides the return by that deletion', async () => {
+    let answer!: (value: null) => void
+    const submit = vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+    const undo = vi.spyOn(workspaceApi, 'undoExpenseDeletion').mockImplementation(async (_userId, _workspaceId, deletion, _operationId, original, updatedAt) => {
+      await deletion
+      return { restored: { ...original, deletedAt: null, version: original.version + 2, updatedAt }, result: null }
+    })
+    const { container } = render(<HistoryView {...props} bootstrap={bootstrapWith(5)}/>)
+    drag(container.querySelector('.history-expense')!, 300, 200)
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить' }))
+    expect(screen.getByText('Расход удалён')).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть' }))
+    expect(undo).toHaveBeenCalledWith('user-a', 'workspace-a', expect.any(Promise), submit.mock.calls[0]?.[4], expect.objectContaining({ id: 'e0', version: 1 }), expect.any(String))
+    await act(async () => { answer(null) })
+    await waitFor(() => expect(undo.mock.results[0]?.value).resolves.toMatchObject({ restored: { id: 'e0', deletedAt: null, version: 3 } }))
   })
 })
 
@@ -826,13 +844,18 @@ describe('history toolbar entering and leaving selection', () => {
 
     hold(container)
     frames(250)
-    // Удаление ждёт ответа сервера — дальше настоящие часы.
+    // Ответ сервера приходит позже — дальше настоящие часы.
     vi.useRealTimers()
     fireEvent.click(screen.getByRole('button', { name: 'Удалить выбранные расходы: 1' }))
     expect(container.querySelector('.history-selectbar')).toBeNull()
+    // «Вернуть» — сразу, не дожидаясь сервера, и возвращает все удалённые разом.
+    expect(screen.getByText('Удалено расходов: 1')).not.toBeNull()
     await waitFor(() => expect(submit).toHaveBeenCalledWith('user-a', 'workspace-a', 'deleteExpense', [expect.objectContaining({ id: 'e0' })]))
-    expect(await screen.findByText('Удалено расходов: 1')).not.toBeNull()
     await waitFor(() => expect(slot(container)!.getAttribute('style')).toBe(''))
+    const undo = vi.spyOn(workspaceApi, 'undoExpenseDeletions').mockImplementation(async (_userId, _workspaceId, _deletion, originals) => originals.map((original) => ({ kept: original })))
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть' }))
+    // Возвращаются все удалённые разом, по ответу на это удаление.
+    expect(undo).toHaveBeenCalledWith('user-a', 'workspace-a', submit.mock.results[0]?.value, [expect.objectContaining({ id: 'e0', version: 1 })], expect.any(String))
   })
 })
 

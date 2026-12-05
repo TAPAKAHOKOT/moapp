@@ -307,34 +307,68 @@ export function MultiSelectSheet({ title, values, options, allLabel, onClose, on
 
 export const TrashIcon = () => <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></svg>
 
-export type ToastState = { text: string; urgent?: boolean; action?: { label: string; run: () => void }; id?: number; leaving?: boolean }
+/** `owner` — действие, о котором уведомление (одно удаление со своим «Вернуть»): его поздние вести не стирают «Вернуть»
+ *  другого действия, а ждут, пока то уйдёт. */
+export type ToastState = { text: string; urgent?: boolean; action?: { label: string; run: () => void }; id?: number; leaving?: boolean; owner?: object }
+
+export type Notify = (text: string, action?: ToastState['action'], urgent?: boolean, owner?: object) => void
 
 export const TOAST_EXIT_MS = 180
 
 export let toastSequence = 0
 
 export function useToast(timeout = 2600) {
-  const [toast, setToast] = useState<ToastState | null>(null)
+  // waiting — весть о другом действии, пришедшая, пока на экране живо чужое «Вернуть»: она встанет следом.
+  const [state, setState] = useState<{ toast: ToastState | null; waiting: ToastState | null }>({ toast: null, waiting: null })
+  const { toast } = state
   const toastId = toast?.id
   const longLived = Boolean(toast?.action || toast?.urgent)
   useEffect(() => {
     if (toastId === undefined) return
     // Тост с действием живёт дольше: на «Вернуть» нужно успеть среагировать. Последние TOAST_EXIT_MS он затухает.
     const lifetime = longLived ? 5600 : timeout
-    const leave = setTimeout(() => setToast((current) => current?.id === toastId ? { ...current, leaving: true } : current), Math.max(0, lifetime - TOAST_EXIT_MS))
-    const remove = setTimeout(() => setToast((current) => current?.id === toastId ? null : current), lifetime)
+    const leave = setTimeout(() => setState((current) => current.toast?.id === toastId ? { ...current, toast: { ...current.toast, leaving: true } } : current), Math.max(0, lifetime - TOAST_EXIT_MS))
+    const remove = setTimeout(() => setState((current) => current.toast?.id === toastId ? { toast: current.waiting, waiting: null } : current), lifetime)
     return () => { clearTimeout(leave); clearTimeout(remove) }
   }, [toastId, longLived, timeout])
-  const notify = useCallback((text: string, action?: ToastState['action'], urgent = false) => setToast({ text, action, urgent, id: ++toastSequence }), [])
-  const dismiss = useCallback(() => setToast(null), [])
+  const notify = useCallback<Notify>((text, action, urgent = false, owner) => {
+    const next: ToastState = { text, action, urgent, owner, id: ++toastSequence }
+    setState((current) => {
+      const shown = current.toast
+      // Сказанное человеку в ответ на его касание показывается сразу; поздний ответ сервера о другом действии не
+      // перекрывает живое «Вернуть».
+      if (owner && shown?.action && !shown.leaving && shown.owner !== owner) return { ...current, waiting: next }
+      return { ...current, toast: next }
+    })
+  }, [])
+  const dismiss = useCallback(() => setState((current) => ({ toast: current.waiting, waiting: null })), [])
   return { toast, notify, dismiss }
 }
 
+// Поле, над которым открыта клавиатура телефона.
+const TYPELESS_INPUTS = new Set(['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit'])
+const typingInto = (element: Element | null) => element instanceof HTMLTextAreaElement
+  || (element instanceof HTMLInputElement && !TYPELESS_INPUTS.has(element.type))
+  || (element instanceof HTMLElement && element.isContentEditable)
+
+// Внизу уведомление закрыли бы открытый шит или диалог и клавиатура — тогда оно у верхнего края.
+const toastAtTop = () => typeof document !== 'undefined' && (Boolean(document.querySelector('[aria-modal="true"]')) || typingInto(document.activeElement))
+
 export function Toast({ toast, onDismiss }: { toast: ToastState; onDismiss: () => void }) {
+  // Место выбирается, когда уведомление появилось, и дальше не меняется: шит, открытый следом, его не перебрасывает.
+  // Выбирается после коммита, до кадра: шит, закрытый тем же касанием, что вызвало уведомление, к этому времени уже
+  // снят и уведомление вверх не гонит.
+  const identity = toast.id ?? toast.text
+  const [placement, setPlacement] = useState<{ identity: number | string; top: boolean } | null>(null)
+  useLayoutEffect(() => {
+    const top = toastAtTop()
+    setPlacement((current) => current?.identity === identity && current.top === top ? current : { identity, top })
+  }, [identity])
+  const top = placement?.identity === identity && placement.top
   const action = toast.action
-  const leaving = toast.leaving ? ' leaving' : ''
-  if (!action) return <div className={`toast toast-message${leaving}`} role={toast.urgent ? 'alert' : 'status'} aria-live={toast.urgent ? 'assertive' : 'polite'}><span>{toast.text}</span><button type="button" onClick={onDismiss} aria-label="Закрыть уведомление">×</button></div>
-  return <div className={`toast toast-undo${leaving}`} role="status" aria-live="polite"><span>{toast.text}</span><button type="button" onClick={() => { onDismiss(); action.run() }}>{action.label}</button></div>
+  const classes = `${toast.leaving ? ' leaving' : ''}${top ? ' toast-top' : ''}`
+  if (!action) return <div className={`toast toast-message${classes}`} role={toast.urgent ? 'alert' : 'status'} aria-live={toast.urgent ? 'assertive' : 'polite'}><span>{toast.text}</span><button type="button" onClick={onDismiss} aria-label="Закрыть уведомление">×</button></div>
+  return <div className={`toast toast-undo${classes}`} role="status" aria-live="polite"><span>{toast.text}</span><button type="button" onClick={() => { onDismiss(); action.run() }}>{action.label}</button></div>
 }
 
 export function CurrencySheet({ currencies, used = [], selected, onClose, onSelect }: { currencies: Currency[]; used?: string[]; selected: string; onClose: () => void; onSelect: (code: string) => void }) {

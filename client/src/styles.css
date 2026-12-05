@@ -2274,10 +2274,6 @@ button.tag-chip:disabled {
   animation: progress-slide 1.1s ease-in-out infinite;
 }
 
-.entry-view.saving .amount-value {
-  animation: savingPulse .9s ease-in-out infinite;
-}
-
 .history-expense {
   grid-template-columns: minmax(0,1fr);
   touch-action: pan-y;
@@ -2472,6 +2468,12 @@ body:has(.app-shell) {
   transition: none!important;
 }
 
+/* Превью — снимок состояния, а не живая форма: выбранная плитка и чипы в нём сразу такие, какими были на экране, без
+   своих переходов, иначе на первом кадре свайпа или полёта сохранённой карточки они бы ещё дотягивались. */
+.entry-lower-preview * {
+  transition: none!important;
+}
+
 @keyframes shake { 20%,60%{transform:translateX(-4px)}40%,80%{transform:translateX(4px)} }
 
 @keyframes slideUp { from{transform:translateY(30px);opacity:.5} }
@@ -2538,7 +2540,6 @@ body:has(.app-shell) {
 
 @keyframes toastOut { to{transform:translate(-50%,-8px);opacity:0} }
 
-@keyframes savingPulse { 50%{opacity:.5} }
 
 @media(hover:hover) {
   .history-row:hover {

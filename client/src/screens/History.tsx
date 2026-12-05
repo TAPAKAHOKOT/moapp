@@ -1,5 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { WorkspaceApiError as ApiError, includeExpense, saveMemberSettings, submitExpenseOperation, submitExpenseOperations } from '../workspace-api'
+import { WorkspaceApiError as ApiError, includeExpense, saveMemberSettings } from '../workspace-api'
+import { removeExpense, removeExpenses } from '../expense-removal'
 import { patchSettings } from '../settings'
 import type { SettingsPatch } from '../settings'
 import type { AccountSettings, BlockLayout, Category, Currency, Expense, Tag } from '../types'
@@ -106,8 +107,8 @@ type RowPress = { x: number; y: number; touchId: number | null; timer: ReturnTyp
 
 const usesNativeTouch = () => typeof window !== 'undefined' && 'ontouchstart' in window
 
-export const HistoryRow = memo(function HistoryRow({ expense, category, tags, currencies, checked, selecting, open, disabled, inert = false, onOpen, onToggle, onEdit, onDelete, onVoided }: {
-  expense: Expense; category?: Category; tags: Tag[]; currencies: Currency[]; checked: boolean; selecting: boolean; open: boolean; disabled: boolean
+export const HistoryRow = memo(function HistoryRow({ expense, category, tags, currencies, checked, selecting, open, disabled = false, inert = false, onOpen, onToggle, onEdit, onDelete, onVoided }: {
+  expense: Expense; category?: Category; tags: Tag[]; currencies: Currency[]; checked: boolean; selecting: boolean; open: boolean; disabled?: boolean
   /** Пока экран настраивают, строки видны, но не нажимаются. */
   inert?: boolean
   onOpen: (id: string | null) => void; onToggle: (id: string) => void; onEdit: (id: string) => void; onDelete: (expense: Expense) => void; onVoided?: (expense: Expense) => void
@@ -445,7 +446,6 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   // Фильтры помнит аккаунт, строка поиска живёт, только пока приложение открыто.
   const [filters, setFilters] = useState<HistoryPreferences>(() => parseHistoryPreferences(bootstrap.settings?.historyFilters, today))
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
-  const [deleting, setDeleting] = useState(false)
   const [openRow, setOpenRow] = useState<string | null>(null)
   const [calendar, setCalendar] = useState(false)
   const [periodOpen, setPeriodOpen] = useState(false)
@@ -667,73 +667,22 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     const what = reason ? `${reason.merchantName ? `${reason.merchantName} · ` : ''}${money(reason.amountMinor, reason.currency, bootstrap.currencies)}` : ''
     return `${reason?.kind === 'reversed' ? 'Банк вернул этот платёж' : 'Этот платёж не прошёл'}${when ? ` ${when}` : ''}${what ? `: ${what}` : ''}. Запись остаётся в истории, но не считается в итогах и аналитике.`
   }
-  // Удаление одной записи свайпом: мягкое удаление на сервере можно отменить обновлением той же записи.
-  const restoreOne = async (deleted: Expense, original: Expense) => {
-    const revived: Expense = { ...original, deletedAt: null, version: deleted.version + 1, updatedAt: new Date().toISOString(), pending: !navigator.onLine }
-    setBootstrap((data) => ({ ...data, expenses: data.expenses.map((item) => item.id === revived.id ? revived : item) }))
-    try {
-      const result = await submitExpenseOperation(userId, workspaceId, 'updateExpense', revived)
-      if (result?.expense) setBootstrap((data) => ({ ...data, expenses: data.expenses.map((item) => item.id === revived.id ? result.expense! : item) }))
-      tap(6)
-    } catch (error) {
-      setBootstrap((data) => ({ ...data, expenses: data.expenses.map((item) => item.id === revived.id ? deleted : item) }))
-      notify(error instanceof ApiError ? error.message : 'Не удалось вернуть расход', undefined, true)
-    } finally { refreshPending() }
-  }
-  const removeOne = async (expense: Expense) => {
-    if (deleting) return
+  // Удаление с «Вернуть» — то же, что на «Расходе» (expense-removal.ts): оно уже в очереди телефона, поэтому «Вернуть»
+  // предлагается сразу, а что отправить на сервер, решается по ответу на удаление. Вернувшаяся строка видна сама.
+  const removal = { userId, workspaceId, update: (change: (expenses: Expense[]) => Expense[]) => setBootstrap((data) => ({ ...data, expenses: change(data.expenses) })), notify, refreshPending }
+  const removeOne = (expense: Expense) => {
     setOpenRow(null)
-    setDeleting(true)
-    const deletedAt = new Date().toISOString()
-    setBootstrap((data) => ({ ...data, expenses: data.expenses.map((item) => item.id === expense.id ? { ...item, deletedAt, pending: !navigator.onLine } : item) }))
     setSelected((current) => { if (!current.has(expense.id)) return current; const next = new Set(current); next.delete(expense.id); return next })
-    try {
-      const result = await submitExpenseOperation(userId, workspaceId, 'deleteExpense', expense)
-      if (result?.status === 'error') throw new ApiError(400, result.error?.code ?? 'VALIDATION', result.error?.message ?? 'Не удалось удалить расход')
-      const stored = result?.expense ?? { ...expense, deletedAt, version: expense.version + 1, pending: true }
-      setBootstrap((data) => ({ ...data, expenses: data.expenses.map((item) => item.id === expense.id ? stored : item) }))
-      tap(8)
-      notify('Расход удалён', { label: 'Вернуть', run: () => void restoreOne(stored, expense) })
-    } catch (error) {
-      setBootstrap((data) => ({ ...data, expenses: data.expenses.map((item) => item.id === expense.id ? expense : item) }))
-      notify(error instanceof ApiError ? error.message : 'Не удалось удалить расход', undefined, true)
-    } finally {
-      refreshPending()
-      setDeleting(false)
-    }
+    tap(8)
+    removeExpense(removal, expense, { onUndo: () => tap(6) })
   }
-  const removeSelected = async () => {
+  const removeSelected = () => {
     const targets = bootstrap.expenses.filter((expense) => !expense.deletedAt && selected.has(expense.id))
-    if (!targets.length || deleting) return
-    setDeleting(true)
-    const targetIds = new Set(targets.map((expense) => expense.id))
-    const originals = new Map(targets.map((expense) => [expense.id, expense]))
-    const deletedAt = new Date().toISOString()
-    setBootstrap((data) => ({ ...data, expenses: data.expenses.map((expense) => targetIds.has(expense.id) ? { ...expense, deletedAt, pending: !navigator.onLine } : expense) }))
+    if (!targets.length) return
     setSelected(new Set())
-    try {
-      const results = await submitExpenseOperations(userId, workspaceId, 'deleteExpense', targets)
-      const failed = new Set<string>()
-      const stored = new Map<string, Expense>()
-      results.forEach((result, index) => {
-        const target = targets[index]!
-        if (result?.status === 'error') failed.add(target.id)
-        else stored.set(target.id, result?.expense ?? { ...target, deletedAt, version: target.version + 1, pending: true })
-      })
-      setBootstrap((data) => ({ ...data, expenses: data.expenses.map((expense) => {
-        if (failed.has(expense.id)) return originals.get(expense.id) ?? expense
-        return stored.get(expense.id) ?? expense
-      }) }))
-      if (failed.size) setSelected(failed)
-      notify(failed.size ? `Удалено: ${targets.length - failed.size}. Не удалось: ${failed.size}` : `Удалено расходов: ${targets.length}`, undefined, Boolean(failed.size))
-    } catch (error) {
-      setBootstrap((data) => ({ ...data, expenses: data.expenses.map((expense) => originals.get(expense.id) ?? expense) }))
-      setSelected(targetIds)
-      notify(error instanceof ApiError ? error.message : 'Не удалось удалить выбранные расходы', undefined, true)
-    } finally {
-      refreshPending()
-      setDeleting(false)
-    }
+    tap(8)
+    // Записи, которые удалить не вышло, снова выбраны — их можно попробовать ещё раз.
+    removeExpenses(removal, targets, { onFailed: setSelected, onUndo: () => tap(6) })
   }
   // Удаление и открытие записи замыкаются на актуальные данные, а строкам отдаются неизменные ссылки.
   const latest = useRef({ removeOne, edit })
@@ -774,7 +723,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
         {historyBlocks.hidden.filter((block) => !block.pinned).map((block) => <EditBlock key={block.id} {...editBlock(block.id, true)}/>)}
       </div>
       : <div className="history-toolbar">
-        {selected.size > 0 && <div className="history-selectbar" role="toolbar" aria-label="Выбранные расходы"><span>Выбрано {selected.size}</span><button type="button" className="danger-link" onClick={removeSelected} disabled={deleting} aria-label={`Удалить выбранные расходы: ${selected.size}`}>Удалить</button><button type="button" className="text-button" onClick={() => setSelected(new Set())}>Отмена</button></div>}
+        {selected.size > 0 && <div className="history-selectbar" role="toolbar" aria-label="Выбранные расходы"><span>Выбрано {selected.size}</span><button type="button" className="danger-link" onClick={removeSelected} aria-label={`Удалить выбранные расходы: ${selected.size}`}>Удалить</button><button type="button" className="text-button" onClick={() => setSelected(new Set())}>Отмена</button></div>}
         {toolbarBlocks.map((block) => block.id === 'filters'
           ? selected.size === 0 && <Fragment key="filters">{chips}{search}</Fragment>
           : <Fragment key="total">{totalLine}{showParts && totalParts && <p className="history-total-parts">{totalParts}{totals.missing.length ? ` · нет курса: ${totals.missing.join(', ')}` : ''}</p>}</Fragment>)}
@@ -791,7 +740,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
       : <div className="history-inbox history-reminder" inert={editing} data-flip-id="reminder"><span className="reminder-mark"><LockIcon/></span><span><b>Сохраните ссылку доступа</b><small>Иначе без этого телефона расходы не вернуть</small></span><span className="reminder-actions"><button type="button" className="reminder-action" onClick={reminder.onSave}>Сохранить</button><button type="button" className="text-button reminder-later" onClick={reminder.onLater}>Позже</button></span></div>)}</GlideSlot>
     <GlideSlot view={inbox && inbox.count > 0 && !selected.size ? 'card' : null} className="history-card">{inbox && <button type="button" className="history-inbox" inert={editing} data-flip-id="inbox" onClick={inbox.onOpen}><CardMark/><span><b>{inbox.count} {pluralRu(inbox.count, ['операция с карты ждёт', 'операции с карты ждут', 'операций с карты ждут'])} разбора</b><small>Выбрать категории</small></span><ChevronIcon/></button>}</GlideSlot>
     {/* Суммы по дням настраиваются у первого дня: в рамке с «−» или заготовкой на месте суммы. */}
-    <div ref={listRef} className={`history-list${selected.size ? ' selecting' : ''}`} data-flip-id="list">{shown.days.map(({ date, items, total }, index) => <div key={date} className="history-day"><div className="history-date"><span>{formatHistoryDate(date)}</span>{editing && index === 0 ? <EditBlock {...editBlock('day-totals')} className="day-totals-block"><b>{total ?? '—'}</b></EditBlock> : showDayTotals && total && <b>{total}</b>}</div>{items.map((expense) => <HistoryRow key={expense.id} expense={expense} category={categoryMap.get(expense.categoryId)} tags={tags} currencies={bootstrap.currencies} checked={selected.has(expense.id)} selecting={selected.size > 0} open={openRow === expense.id} disabled={deleting} inert={editing} onOpen={setOpenRow} onToggle={toggle} onEdit={editRow} onDelete={deleteRow} onVoided={setVoided}/>)}</div>)}</div>
+    <div ref={listRef} className={`history-list${selected.size ? ' selecting' : ''}`} data-flip-id="list">{shown.days.map(({ date, items, total }, index) => <div key={date} className="history-day"><div className="history-date"><span>{formatHistoryDate(date)}</span>{editing && index === 0 ? <EditBlock {...editBlock('day-totals')} className="day-totals-block"><b>{total ?? '—'}</b></EditBlock> : showDayTotals && total && <b>{total}</b>}</div>{items.map((expense) => <HistoryRow key={expense.id} expense={expense} category={categoryMap.get(expense.categoryId)} tags={tags} currencies={bootstrap.currencies} checked={selected.has(expense.id)} selecting={selected.size > 0} open={openRow === expense.id} inert={editing} onOpen={setOpenRow} onToggle={toggle} onEdit={editRow} onDelete={deleteRow} onVoided={setVoided}/>)}</div>)}</div>
     {hasRest && <div ref={restRef} className="history-rest" aria-hidden="true"/>}
     {older && (activeFilters.period === 'all' || activeFilters.period === 'range') && !selected.size && <div className="history-older" inert={editing} data-flip-id="older"><span>{older.count === 1 ? 'Ещё одна запись' : `Ещё ${older.count} ${pluralRu(older.count, ['запись', 'записи', 'записей'])}`} до {formatMonthYear(older.since)}</span><button type="button" className="text-button" disabled={older.busy} onClick={older.load}>{older.busy ? 'Загружаем…' : 'Показать'}</button></div>}
     {!groups.length && <div className="list-empty" role="status" inert={editing}><span>{filtersActive ? 'Ничего не найдено' : 'История пока пуста'}</span><p>{filtersActive ? 'Измените фильтры или сбросьте их.' : 'Добавьте первый расход — он сразу появится здесь.'}</p>{!filtersActive && <button type="button" className="primary history-empty-action" onClick={createNew}>Добавить первый расход</button>}</div>}
@@ -801,7 +750,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
       onClose={() => setCalendar(false)}
       onPick={(from, to) => { updateFilters({ period: 'range', from, to }); setCalendar(false) }}
     />}
-    {voided&&<div className="sheet-backdrop" onMouseDown={()=>{if(!including)setVoided(null)}}><div className="bottom-sheet confirm voided-sheet" role="dialog" aria-modal="true" aria-labelledby="voided-title" onMouseDown={(event)=>event.stopPropagation()}><div className="sheet-handle"/><h2 id="voided-title">{voided.voidReason?.kind==='reversed'?'Платёж возвращён':'Платёж не прошёл'}</h2><p>{describeVoid(voided)}</p><button type="button" className="primary" disabled={including} onClick={()=>void includeOne(voided)}>{including?'Сохраняем…':'Учитывать всё равно'}</button><button type="button" className="sheet-cancel" disabled={including} onClick={()=>{const target=voided;setVoided(null);edit(target.id)}}>Изменить</button><button type="button" className="danger-link" disabled={including} onClick={()=>{const target=voided;setVoided(null);void removeOne(target)}}>Удалить</button></div></div>}
+    {voided&&<div className="sheet-backdrop" onMouseDown={()=>{if(!including)setVoided(null)}}><div className="bottom-sheet confirm voided-sheet" role="dialog" aria-modal="true" aria-labelledby="voided-title" onMouseDown={(event)=>event.stopPropagation()}><div className="sheet-handle"/><h2 id="voided-title">{voided.voidReason?.kind==='reversed'?'Платёж возвращён':'Платёж не прошёл'}</h2><p>{describeVoid(voided)}</p><button type="button" className="primary" disabled={including} onClick={()=>void includeOne(voided)}>{including?'Сохраняем…':'Учитывать всё равно'}</button><button type="button" className="sheet-cancel" disabled={including} onClick={()=>{const target=voided;setVoided(null);edit(target.id)}}>Изменить</button><button type="button" className="danger-link" disabled={including} onClick={()=>{const target=voided;setVoided(null);removeOne(target)}}>Удалить</button></div></div>}
     {toast&&<Toast toast={toast} onDismiss={dismiss}/>}
   </section>
 })
