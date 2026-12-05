@@ -424,7 +424,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     animatePager(node,left)
   },[state.activeWorkspaceId,tab,Boolean(state.activeWorkspaceId&&state.runtimes[state.activeWorkspaceId]?.bootstrap)])
   useEffect(()=>()=>clearTimeout(pagerTimer.current),[])
-  // Линза встаёт по ленте при появлении вкладок, смене пространства и повороте экрана; дальше её ведёт onPagerScroll.
+  // Подложка встаёт по ленте при появлении вкладок, смене пространства и повороте экрана; дальше её ведёт onPagerScroll.
   useLayoutEffect(placeNavLens,[placeNavLens,state.activeWorkspaceId,tab,Boolean(state.activeWorkspaceId&&state.runtimes[state.activeWorkspaceId]?.bootstrap)])
   useEffect(()=>{
     window.addEventListener('resize',placeNavLens)

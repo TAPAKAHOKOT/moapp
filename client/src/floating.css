@@ -1,8 +1,7 @@
-/* Прототип «Плотная капсула» (ветка liquid-glass; артефакт «moapp × Liquid Glass», страница «Без стекла — 3 идеи»,
-   идея 1). Вкладки — плавающая капсула над контентом, кнопки шапки — такие же парящие кружки. Ни размытия, ни
-   полупрозрачности: поверхность цвета карточки, тонкий контур и мягкая тень, поэтому прокрутке под капсулой ничего
-   не стоит. Экраны остаются прежними. Файл подключён последним и только переопределяет: убрать прототип — убрать
-   импорт в main.tsx. */
+/* Плавающие элементы: вкладки — сплошная капсула над контентом, кнопки шапки — такие же парящие таблетка и круг,
+   шиты на телефоне не прилипают к краям. Ни размытия, ни полупрозрачности: поверхность цвета карточки, тонкий контур
+   и мягкая тень, поэтому прокрутке под капсулой ничего не стоит. Скругления — ступени из styles.css (--radius-*).
+   Файл подключён последним и только переопределяет раскладку из styles.css и workspace-layout.css. */
 
 :root {
   --float-surface: var(--card);
@@ -47,7 +46,7 @@
   margin: 0 auto;
   padding: 5px;
   border: 0;
-  border-radius: calc(var(--nav-h) / 2);
+  border-radius: var(--radius-pill);
   background: var(--float-surface);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -76,7 +75,7 @@
   bottom: 5px;
   left: 0;
   width: 0;
-  border-radius: calc(var(--nav-h) / 2 - 5px);
+  border-radius: var(--radius-pill);
   background: var(--nav-active);
   pointer-events: none;
 }
@@ -84,7 +83,7 @@
 .bottom-nav button {
   position: relative;
   min-height: 0;
-  border-radius: calc(var(--nav-h) / 2 - 5px);
+  border-radius: var(--radius-pill);
   color: var(--muted);
 }
 
@@ -101,8 +100,8 @@
   font-weight: 650;
 }
 
-/* ——— Шапка: без черты, кнопки — парящие кружки того же материала, что и капсула. Сама шапка остаётся сплошной и
-   липкой: у верхнего края iOS 26+ иначе кладёт своё размытие (см. workspace-layout.css, .workspace-header). ——— */
+/* ——— Шапка: без черты, кнопки — парящие таблетка и круг того же материала, что и капсула. Сама шапка остаётся
+   сплошной и липкой: у верхнего края iOS 26+ иначе кладёт своё размытие (см. workspace-layout.css, .workspace-header). ——— */
 .workspace-header {
   height: calc(var(--header-h) + env(safe-area-inset-top));
   padding-inline: 16px;
@@ -122,7 +121,7 @@
   max-width: 62vw;
   padding: 0 12px 0 16px;
   gap: 6px;
-  border-radius: 22px;
+  border-radius: var(--radius-pill);
   font-size: calc(16px * var(--text-scale));
   font-weight: 650;
 }
@@ -134,46 +133,37 @@
 .workspace-header .screen-edit-open {
   width: 44px;
   min-height: 44px;
-  border-radius: 22px;
 }
 
 .workspace-header-actions {
   gap: 8px;
 }
 
-/* ——— Кнопки действий — капсулы, в тон капсуле вкладок ——— */
-.primary {
-  border-radius: 999px;
-}
-
 .entry-save .primary,
 .entry-save .sheet-cancel {
   min-height: 52px;
-  border-radius: 26px;
 }
 
-/* ——— Шиты тоже парят: отступ от краёв и скругление в тон углам телефона ——— */
-.bottom-sheet,
-.access-sheet {
-  width: calc(100% - 16px);
-  max-width: 664px;
-  margin: 0 auto 8px;
-  border-radius: 34px;
-  padding-bottom: calc(22px + max(0px, env(safe-area-inset-bottom) - 8px));
+/* ——— Шиты на телефоне тоже парят: отступ от краёв и скругление в тон углам телефона. На широком экране шит —
+   диалог по центру (workspace-layout.css), там отступы не трогаем. ——— */
+@media (max-width: 699px) {
+  .bottom-sheet,
+  .access-sheet {
+    width: calc(100% - 16px);
+    margin: 0 auto 8px;
+    padding-bottom: calc(22px + max(0px, env(safe-area-inset-bottom) - 8px));
+  }
+
+  .bottom-sheet,
+  .bottom-sheet.tall,
+  .access-sheet {
+    max-height: calc(100dvh - max(2px, env(safe-area-inset-top)) - 8px);
+  }
 }
 
 :root[data-theme="dark"] .bottom-sheet,
 :root[data-theme="dark"] .access-sheet {
   box-shadow: inset 0 0 0 1px #2a2b2b, 0 -15px 50px #000a;
-}
-
-@media (max-width: 599px) {
-  .bottom-sheet,
-  .bottom-sheet.tall,
-  .access-sheet {
-    border-radius: 34px;
-    max-height: calc(100dvh - max(2px, env(safe-area-inset-top)) - 8px);
-  }
 }
 
 @media (min-width: 600px) {
@@ -184,6 +174,6 @@
     width: auto;
     transform: none;
     border: 0;
-    border-radius: calc(var(--nav-h) / 2);
+    border-radius: var(--radius-pill);
   }
 }
