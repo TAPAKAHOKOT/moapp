@@ -1508,8 +1508,9 @@ textarea,
   letter-spacing: -.01em;
 }
 
+/* Палец ловит 32 пикселя, а строка остаётся в 24: иначе с первым фильтром «Сбросить» сдвигал бы список вниз. */
 .history-total-line .history-reset {
-  margin-left: auto;
+  margin: -4px 0 -4px auto;
   min-height: 32px;
   border: 0;
   background: none;
