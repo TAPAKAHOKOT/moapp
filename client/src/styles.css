@@ -23,6 +23,18 @@
   --accent-muted: #58704f;
   /* Крупный текст из «Внешнего вида» (workspace-layout.css) увеличивает этот множитель. */
   --text-scale: 1;
+  /* Скругления — четыре ступени, других значений в интерфейсе нет:
+     капсула — всё, что нажимают и что подписано словом: кнопки, чипы, бейджи, переключатели, вкладки;
+     карточка — то, что держит содержимое: графики, группы настроек, плашки, тосты;
+     поле — клавиши, плитки категорий, поля ввода, строки списков;
+     значок — квадратные значки и образцы цвета 28–50px.
+     Шиты — в тон углам телефона (floating.css). Круглые кнопки-значки — 50%; цветные метки и полоски
+     в 2–7px — это не элементы управления, им ступени не нужны. */
+  --radius-pill: 999px;
+  --radius-card: 20px;
+  --radius-control: 14px;
+  --radius-icon: 12px;
+  --radius-sheet: 34px;
   color: var(--ink);
   background: var(--paper);
   --on-ink: #fff;
@@ -200,7 +212,7 @@ p {
   height: 38px;
   padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-pill);
   background: var(--soft);
   color: var(--sage);
   font-size: calc(13px * var(--text-scale));
@@ -217,7 +229,7 @@ p {
   width: 38px;
   height: 38px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 50%;
   color: var(--danger);
   display: grid;
   place-items: center;
@@ -294,7 +306,7 @@ p {
   align-self: center;
   border: 0;
   background: var(--soft);
-  border-radius: 12px;
+  border-radius: var(--radius-pill);
   padding: 9px 11px;
   font-weight: 700;
   font-size: calc(13px * var(--text-scale));
@@ -326,7 +338,7 @@ p {
 .keypad button {
   height: 100%;
   border: 0;
-  border-radius: 18px;
+  border-radius: var(--radius-control);
   background: var(--card);
   box-shadow: 0 1px 2px #2a281f0d;
   font-size: 28px;
@@ -388,7 +400,7 @@ p {
 .category-grid button {
   min-height: 67px;
   border: 1px solid var(--line);
-  border-radius: 17px;
+  border-radius: var(--radius-control);
   background: var(--card);
   display: flex;
   flex-direction: column;
@@ -429,7 +441,7 @@ p {
 .date-presets button {
   height: 42px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-pill);
   background: var(--card);
   font-size: calc(12px * var(--text-scale));
   font-weight: 600;
@@ -455,7 +467,7 @@ p {
   width: 100%;
   border: 1px solid var(--line);
   background: var(--card);
-  border-radius: 13px;
+  border-radius: var(--radius-control);
   margin-top: 6px;
   padding: 12px;
   outline: 0;
@@ -525,7 +537,7 @@ p {
   transform: translateX(-50%);
   background: var(--ink);
   color: #fff;
-  border-radius: 20px;
+  border-radius: var(--radius-pill);
   padding: 6px 10px;
   font-size: calc(11px * var(--text-scale));
   box-shadow: 0 4px 20px #0003;
@@ -560,7 +572,7 @@ p {
   width: 100%;
   max-width: 680px;
   margin: 0 auto;
-  border-radius: 25px 25px 0 0;
+  border-radius: var(--radius-sheet);
   padding: 8px 16px calc(22px + env(safe-area-inset-bottom));
   box-shadow: 0 -15px 50px #2223;
   text-align: left;
@@ -617,7 +629,7 @@ p {
   width: calc(100% - 40px);
   margin: 7px 20px 16px;
   border: 1px solid var(--line);
-  border-radius: 13px;
+  border-radius: var(--radius-control);
   background: var(--card);
   padding: 12px 14px;
   outline: none;
@@ -638,7 +650,7 @@ p {
   min-height: 50px;
   padding: 0 12px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: none;
   display: flex;
   align-items: center;
@@ -676,7 +688,7 @@ p {
   transform: translateX(-50%);
   width: max-content;
   border: 0;
-  border-radius: 15px;
+  border-radius: var(--radius-card);
   background: var(--ink);
   color: #fff;
   box-shadow: 0 8px 30px #2224;
@@ -719,7 +731,7 @@ p {
 
 .history-date b {
   background: var(--soft);
-  border-radius: 8px;
+  border-radius: var(--radius-pill);
   padding: 2px 6px;
 }
 
@@ -789,7 +801,7 @@ p {
 .currency-choice {
   border: 1px solid var(--line);
   background: var(--card);
-  border-radius: 13px;
+  border-radius: var(--radius-pill);
   min-width: 48px;
   height: 42px;
   font-size: calc(12px * var(--text-scale));
@@ -805,7 +817,7 @@ p {
 .chart-card {
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 21px;
+  border-radius: var(--radius-card);
   margin: 0 16px 10px;
   padding: 16px;
 }
@@ -896,7 +908,7 @@ p {
   width: 37px;
   height: 37px;
   border: 3px solid transparent;
-  border-radius: 12px;
+  border-radius: var(--radius-icon);
 }
 
 .colors button.selected {
@@ -907,7 +919,7 @@ p {
   width: 100%;
   min-height: 48px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-pill);
   background: var(--ink);
   color: #fff;
   font-weight: 600;
@@ -922,7 +934,7 @@ p {
   min-height: 46px;
   margin-top: 8px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
   font-weight: 600;
@@ -949,7 +961,7 @@ p {
   height: 47px;
   background: var(--ink);
   color: var(--paper);
-  border-radius: 15px;
+  border-radius: var(--radius-icon);
   display: grid;
   place-items: center;
   font-size: 26px;
@@ -1012,7 +1024,7 @@ p {
 /* Цвет берётся от самой плашки: в тёмной теме она светлая, и белая кнопка на ней пропадала. */
 .toast-undo button {
   border: 0;
-  border-radius: 11px;
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, currentColor 15%, transparent);
   color: inherit;
   font-size: calc(11px * var(--text-scale));
@@ -1073,7 +1085,7 @@ p {
   float: right;
   min-width: 28px;
   padding: 2px 7px;
-  border-radius: 8px;
+  border-radius: var(--radius-pill);
   background: var(--soft);
   color: var(--sage);
   font-size: calc(11px * var(--text-scale));
@@ -1127,7 +1139,7 @@ p {
 
 .history-expense.selected {
   background: var(--soft);
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   border-bottom-color: transparent;
 }
 
@@ -1182,7 +1194,7 @@ p {
   min-width: 0;
   min-height: 62px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: transparent;
   display: grid;
   grid-template-columns: 16px minmax(0,1fr) auto;
@@ -1343,13 +1355,13 @@ body {
   margin: 3px 16px 12px;
   padding: 3px;
   background: var(--soft);
-  border-radius: 14px;
+  border-radius: var(--radius-pill);
 }
 
 .analytics-period button {
   min-height: 38px;
   border: 0;
-  border-radius: 11px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
   font-size: calc(11px * var(--text-scale));
@@ -1396,7 +1408,7 @@ body {
   align-items: center;
   margin: 0 16px 9px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   background: var(--card);
   min-height: 57px;
 }
@@ -1473,7 +1485,7 @@ body {
 .analytics-empty span {
   width: 31px;
   height: 31px;
-  border-radius: 11px;
+  border-radius: var(--radius-icon);
   background: var(--soft);
   display: grid;
   place-items: center;
@@ -1547,7 +1559,7 @@ body {
   margin: 0 -8px;
   padding: 12px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink);
   text-align: left;
@@ -1564,7 +1576,7 @@ body {
 .management-row button {
   border: 0;
   background: var(--soft);
-  border-radius: 8px;
+  border-radius: var(--radius-pill);
   padding: 7px 9px;
   color: var(--ink);
   font-size: calc(11px * var(--text-scale));
@@ -1580,7 +1592,7 @@ body {
   place-items: center;
   padding: 14px;
   background: white;
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   margin: 12px auto;
   width: max-content;
 }
@@ -1632,7 +1644,7 @@ body {
 .empty-state>form input {
   height: 44px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   padding: 0 12px;
   background: var(--card);
   color: var(--ink);
@@ -1693,7 +1705,7 @@ body {
 .card-mark {
   width: 38px;
   height: 38px;
-  border-radius: 12px;
+  border-radius: var(--radius-icon);
   background: #f6b738;
   color: #171717;
   display: grid;
@@ -1734,7 +1746,7 @@ body {
 .integration-form select {
   height: 44px;
   border: 1px solid var(--control-line);
-  border-radius: 13px;
+  border-radius: var(--radius-control);
   background: var(--paper);
   padding: 0 11px;
   color: var(--ink);
@@ -1773,7 +1785,7 @@ body {
 .review-secondary button {
   min-height: 42px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
   font-size: calc(11px * var(--text-scale));
@@ -1795,7 +1807,7 @@ body {
   width: 50px;
   height: 50px;
   margin: 0 auto 14px;
-  border-radius: 17px;
+  border-radius: var(--radius-icon);
   background: var(--soft);
   color: var(--sage);
   font-size: 24px;
@@ -1827,7 +1839,7 @@ body {
   min-width: 0;
   height: 44px;
   border: 1px solid var(--control-line);
-  border-radius: 13px;
+  border-radius: var(--radius-control);
   background: var(--card);
   padding: 0 11px;
   color: var(--ink);
@@ -1895,7 +1907,7 @@ body {
   gap: 12px;
   padding: 0 12px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink);
   text-align: left;
@@ -1946,7 +1958,7 @@ body {
   max-width: 100%;
   min-height: 22px;
   padding: 0 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid color-mix(in srgb,var(--sage) 35%,transparent);
   color: var(--ink);
   font-size: calc(11px * var(--text-scale));
@@ -1976,7 +1988,7 @@ body {
   min-height: 22px;
   padding: 0 9px;
   border: 1px dashed var(--control-line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
   font-size: calc(11px * var(--text-scale));
@@ -1993,7 +2005,7 @@ body {
   min-height: 44px;
   margin: 0 0 8px;
   border: 1px dashed color-mix(in srgb,var(--sage) 60%,transparent);
-  border-radius: 13px;
+  border-radius: var(--radius-control);
   background: color-mix(in srgb,var(--sage) 8%,var(--card));
   color: var(--ink);
   font-size: calc(12px * var(--text-scale));
@@ -2103,7 +2115,7 @@ button.tag-chip:disabled {
 .tag-editor .colors button {
   width: 34px;
   height: 34px;
-  border-radius: 11px;
+  border-radius: var(--radius-icon);
 }
 
 .sheet-backdrop.closing {
@@ -2193,7 +2205,7 @@ button.tag-chip:disabled {
 
 .history-expense.pressed:not(.open):not(.dragging) .history-swipe {
   background: var(--soft);
-  border-radius: 14px;
+  border-radius: var(--radius-control);
 }
 
 .history-expense.pressed:not(.open):not(.dragging) .history-swipe-delete {
@@ -2207,7 +2219,7 @@ button.tag-chip:disabled {
 
   .history-expense:active:not(.open):not(.dragging) .history-swipe {
     background: var(--soft);
-    border-radius: 14px;
+    border-radius: var(--radius-control);
   }
 
   .history-expense:active:not(.open):not(.dragging) .history-swipe-delete {
@@ -2296,7 +2308,7 @@ button.tag-chip:disabled {
 
 .history-expense.selected .history-swipe {
   background: var(--soft);
-  border-radius: 14px;
+  border-radius: var(--radius-control);
 }
 
 .history-expense.selected:not(.open) .history-swipe-delete {

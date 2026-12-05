@@ -5,6 +5,7 @@ import { applyAppearance, readAppearanceMirror } from './appearance'
 import { consumeCapabilityFromLocation } from './capability'
 import './styles.css'
 import './workspace-layout.css'
+import './floating.css'
 
 // По обычному http (телефон в локальной сети, не localhost) браузер считает контекст небезопасным и не даёт
 // crypto.randomUUID, хотя getRandomValues доступен. Без этого ни расход, ни пространство не создать.

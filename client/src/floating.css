@@ -1,0 +1,189 @@
+/* Прототип «Плотная капсула» (ветка liquid-glass; артефакт «moapp × Liquid Glass», страница «Без стекла — 3 идеи»,
+   идея 1). Вкладки — плавающая капсула над контентом, кнопки шапки — такие же парящие кружки. Ни размытия, ни
+   полупрозрачности: поверхность цвета карточки, тонкий контур и мягкая тень, поэтому прокрутке под капсулой ничего
+   не стоит. Экраны остаются прежними. Файл подключён последним и только переопределяет: убрать прототип — убрать
+   импорт в main.tsx. */
+
+:root {
+  --float-surface: var(--card);
+  --float-ring: inset 0 0 0 1px rgba(32, 37, 31, .09);
+  --float-shadow: 0 12px 30px rgba(60, 55, 40, .15), 0 2px 6px rgba(60, 55, 40, .07);
+  --float-shadow-small: 0 3px 12px rgba(60, 55, 40, .1);
+  --nav-active: var(--soft);
+  --header-h: 56px;
+  --nav-h: 64px;
+  /* Капсула вкладок стоит над полосой «домой»; на телефонах без неё — на 12px от края. */
+  --nav-bottom: max(12px, calc(env(safe-area-inset-bottom) - 8px));
+  /* Сколько места оставить под контентом, чтобы последняя строка выезжала из-под капсулы. */
+  --nav-space: calc(var(--nav-h) + var(--nav-bottom) + 14px);
+}
+
+:root[data-theme="dark"] {
+  --float-surface: #1d1e1e;
+  --float-ring: inset 0 0 0 1px #2e2f2f;
+  --float-shadow: 0 12px 30px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .35);
+  --float-shadow-small: 0 4px 14px rgba(0, 0, 0, .4);
+  --nav-active: #2a3227;
+}
+
+/* ——— Вкладки: плавающая капсула ——— */
+.pager {
+  height: calc(100dvh - var(--header-h) - env(safe-area-inset-top));
+}
+
+/* Страницы доходят до низа экрана и прокручиваются под капсулой; запас снизу выводит последнюю строку из-под неё. */
+.page-slot {
+  padding-bottom: var(--nav-space);
+}
+
+.bottom-nav,
+:root[data-theme="dark"] .bottom-nav {
+  left: 16px;
+  right: 16px;
+  bottom: var(--nav-bottom);
+  width: auto;
+  max-width: 440px;
+  height: var(--nav-h);
+  margin: 0 auto;
+  padding: 5px;
+  border: 0;
+  border-radius: calc(var(--nav-h) / 2);
+  background: var(--float-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--float-ring), var(--float-shadow);
+  transform: none;
+}
+
+/* Контент, уходящий под капсулу, гаснет к низу экрана: в зазорах по бокам и под капсулой не мелькают обрезанные
+   строки. Только в запасе под капсулой, поэтому кнопку «Сохранить» над ним не задевает. */
+.app-shell::after {
+  content: "";
+  position: fixed;
+  z-index: 19;
+  bottom: 0;
+  inset-inline: max(0px, calc((100vw - 680px) / 2));
+  height: var(--nav-space);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--paper) 0%, transparent), var(--paper) 66%);
+  pointer-events: none;
+}
+
+/* Подложка под активной вкладкой, в тон акцента. Её ведёт лента страниц покадрово (App.tsx, placeNavLens): при
+   свайпе и при тапе она перетекает между вкладками вместе со страницей, CSS-переходов нет — на iOS они моргают. */
+.nav-lens {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 0;
+  width: 0;
+  border-radius: calc(var(--nav-h) / 2 - 5px);
+  background: var(--nav-active);
+  pointer-events: none;
+}
+
+.bottom-nav button {
+  position: relative;
+  min-height: 0;
+  border-radius: calc(var(--nav-h) / 2 - 5px);
+  color: var(--muted);
+}
+
+.bottom-nav button.active,
+:root[data-theme="dark"] .bottom-nav button.active {
+  color: var(--ink);
+}
+
+.bottom-nav button small {
+  font-size: calc(11px * var(--text-scale));
+}
+
+.bottom-nav button.active small {
+  font-weight: 650;
+}
+
+/* ——— Шапка: без черты, кнопки — парящие кружки того же материала, что и капсула. Сама шапка остаётся сплошной и
+   липкой: у верхнего края iOS 26+ иначе кладёт своё размытие (см. workspace-layout.css, .workspace-header). ——— */
+.workspace-header {
+  height: calc(var(--header-h) + env(safe-area-inset-top));
+  padding-inline: 16px;
+  border-bottom: 0;
+}
+
+.workspace-header .workspace-name-button,
+.workspace-header .screen-edit-open {
+  background: var(--float-surface);
+  box-shadow: var(--float-ring), var(--float-shadow-small);
+  color: var(--ink);
+}
+
+.workspace-header .workspace-name-button {
+  flex: 0 1 auto;
+  min-height: 44px;
+  max-width: 62vw;
+  padding: 0 12px 0 16px;
+  gap: 6px;
+  border-radius: 22px;
+  font-size: calc(16px * var(--text-scale));
+  font-weight: 650;
+}
+
+.workspace-header .workspace-name-button svg {
+  color: var(--muted);
+}
+
+.workspace-header .screen-edit-open {
+  width: 44px;
+  min-height: 44px;
+  border-radius: 22px;
+}
+
+.workspace-header-actions {
+  gap: 8px;
+}
+
+/* ——— Кнопки действий — капсулы, в тон капсуле вкладок ——— */
+.primary {
+  border-radius: 999px;
+}
+
+.entry-save .primary,
+.entry-save .sheet-cancel {
+  min-height: 52px;
+  border-radius: 26px;
+}
+
+/* ——— Шиты тоже парят: отступ от краёв и скругление в тон углам телефона ——— */
+.bottom-sheet,
+.access-sheet {
+  width: calc(100% - 16px);
+  max-width: 664px;
+  margin: 0 auto 8px;
+  border-radius: 34px;
+  padding-bottom: calc(22px + max(0px, env(safe-area-inset-bottom) - 8px));
+}
+
+:root[data-theme="dark"] .bottom-sheet,
+:root[data-theme="dark"] .access-sheet {
+  box-shadow: inset 0 0 0 1px #2a2b2b, 0 -15px 50px #000a;
+}
+
+@media (max-width: 599px) {
+  .bottom-sheet,
+  .bottom-sheet.tall,
+  .access-sheet {
+    border-radius: 34px;
+    max-height: calc(100dvh - max(2px, env(safe-area-inset-top)) - 8px);
+  }
+}
+
+@media (min-width: 600px) {
+  .bottom-nav,
+  :root[data-theme="dark"] .bottom-nav {
+    left: 16px;
+    right: 16px;
+    width: auto;
+    transform: none;
+    border: 0;
+    border-radius: calc(var(--nav-h) / 2);
+  }
+}

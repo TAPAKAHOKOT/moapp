@@ -275,6 +275,23 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   const refreshEpoch=useRef(0)
   const identityEpoch=useRef(0)
   const pager=useRef<HTMLElement|null>(null)
+  // Подложка под активной вкладкой (floating.css) едет вместе с лентой страниц: её позиция — дробный номер страницы, поэтому
+  // свайп и тап по вкладке двигают её одинаково, покадрово и без CSS-переходов (на iOS они моргают).
+  const navRef=useRef<HTMLElement|null>(null)
+  const navLens=useRef<HTMLSpanElement|null>(null)
+  const placeNavLens=useCallback(()=>{
+    const nav=navRef.current,lens=navLens.current,node=pager.current
+    if(!nav||!lens||!node?.clientWidth)return
+    const buttons=nav.querySelectorAll<HTMLButtonElement>('button')
+    if(!buttons.length)return
+    const position=Math.max(0,Math.min(buttons.length-1,node.scrollLeft/node.clientWidth))
+    const index=Math.floor(position),progress=position-index
+    const from=buttons[index]!,to=buttons[Math.min(buttons.length-1,index+1)]!
+    // Посередине пути подложка чуть вытягивается — будто перетекает к соседней вкладке.
+    const stretch=Math.sin(progress*Math.PI)*14
+    lens.style.translate=`${from.offsetLeft+(to.offsetLeft-from.offsetLeft)*progress-stretch/2}px 0`
+    lens.style.width=`${from.offsetWidth+(to.offsetWidth-from.offsetWidth)*progress+stretch}px`
+  },[])
   const pagerWorkspace=useRef<string|null>(null)
   const pagerTimer=useRef<ReturnType<typeof setTimeout>>(undefined)
   const draftDirtyRef=useRef(draftDirty); draftDirtyRef.current=draftDirty
@@ -407,6 +424,12 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     animatePager(node,left)
   },[state.activeWorkspaceId,tab,Boolean(state.activeWorkspaceId&&state.runtimes[state.activeWorkspaceId]?.bootstrap)])
   useEffect(()=>()=>clearTimeout(pagerTimer.current),[])
+  // Линза встаёт по ленте при появлении вкладок, смене пространства и повороте экрана; дальше её ведёт onPagerScroll.
+  useLayoutEffect(placeNavLens,[placeNavLens,state.activeWorkspaceId,tab,Boolean(state.activeWorkspaceId&&state.runtimes[state.activeWorkspaceId]?.bootstrap)])
+  useEffect(()=>{
+    window.addEventListener('resize',placeNavLens)
+    return ()=>window.removeEventListener('resize',placeNavLens)
+  },[placeNavLens])
   const pagerTarget=useRef<number|null>(null)
   const pagerAnimation=useRef<number|null>(null)
   // Прокрутку к вкладке ведём сами через requestAnimationFrame: нативный smooth scroll в WebKit при новой команде
@@ -746,6 +769,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   const activateUpdate=()=>{if(draftDirty){setError('Сначала сохраните или очистите черновик расхода.');return}monitor.current?.activateWaiting()}
   const onPagerScroll=()=>{
     const node=pager.current
+    placeNavLens()
     // Пока лента едет к выбранной вкладке программно, промежуточные позиции ничего не монтируют: набор уже задан в setTab.
     if(node?.clientWidth&&pagerTarget.current===null){
       const workspaceId=stateRef.current.activeWorkspaceId
@@ -800,7 +824,7 @@ if(Math.abs(node.scrollLeft-pagerTarget.current)>1)node.scrollLeft=pagerTarget.c
       <div className="page-slot" inert={tab!=='analytics'} aria-hidden={tab!=='analytics'}>{mountedTabs.includes('analytics')&&<AnalyticsView userId={auth.user.id} workspaceId={workspaceId} bootstrap={bootstrap} setBootstrap={setWorkspaceData} theme={theme} accent={appearance.accent} online={serverAvailable} timeZone={timeZone} today={today} blocks={auth.settings?.analyticsBlocks} period={auth.settings?.analyticsPeriod} range={auth.settings?.analyticsRange} editing={editingScreen==='analytics'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
       <div className="page-slot" inert={tab!=='settings'} aria-hidden={tab!=='settings'}>{mountedTabs.includes('settings')&&<SettingsView user={auth} workspace={workspace} workspaceId={workspaceId} bootstrap={bootstrap} setBootstrap={setWorkspaceData} pendingCount={stats.total} refreshPending={refreshPending} onLogout={logout} appearance={appearance} onAppearanceChange={changeAccountSettings} onEditScreen={startEditing} onSession={settingsSession} online={serverAvailable} mods={mods} onOpenMods={openMods} loadOlderExpenses={loadOlderExpenses}/>}</div>
     </main>
-    <nav className="bottom-nav" aria-label="Основная навигация">{navigationTabs.map((item)=><button type="button" key={item.id} aria-current={tab===item.id?'page':undefined} aria-label={item.id==='history'&&reviewCount?`История: ${reviewCount} операций с карты ждут разбора`:item.label} className={tab===item.id?'active':''} onClick={()=>{if(tab!==item.id)tap(4);else if(item.id==='entry'&&currentId)setNewExpenseRequest((value)=>value+1);setTab(item.id)}}><span><NavIcon tab={item.id}/>{item.id==='history'&&reviewCount>0&&<b className="nav-badge">{reviewCount>99?'99+':reviewCount}</b>}</span><small>{item.label}</small></button>)}</nav>
+    <nav className="bottom-nav" ref={navRef} aria-label="Основная навигация"><span className="nav-lens" ref={navLens} aria-hidden="true"/>{navigationTabs.map((item)=><button type="button" key={item.id} aria-current={tab===item.id?'page':undefined} aria-label={item.id==='history'&&reviewCount?`История: ${reviewCount} операций с карты ждут разбора`:item.label} className={tab===item.id?'active':''} onClick={()=>{if(tab!==item.id)tap(4);else if(item.id==='entry'&&currentId)setNewExpenseRequest((value)=>value+1);setTab(item.id)}}><span><NavIcon tab={item.id}/>{item.id==='history'&&reviewCount>0&&<b className="nav-badge">{reviewCount>99?'99+':reviewCount}</b>}</span><small>{item.label}</small></button>)}</nav>
     {modsOpen&&<ModsOverlay onClose={()=>setModsOpen(false)}><ModsView workspaceId={workspaceId} mods={mods} online={serverAvailable} onMods={updateMods} onBybitStatus={updateBybitStatus} onBybitSynced={reloadWorkspaceData} onStatementImported={(pendingCount)=>{updateQueueCount(pendingCount);reloadWorkspaceData()}} onOpenReview={openReview}/></ModsOverlay>}
     {reviewOpen&&<ReviewOverlay onClose={()=>setReviewOpen(false)}><CardReviewView workspaceId={workspaceId} categories={bootstrap.categories} currencies={bootstrap.currencies} tags={bootstrap.tags??[]} categoryOrder={bootstrap.settings?.categoryOrder} tagOrder={bootstrap.settings?.tagOrder} onTag={(tag)=>setWorkspaceData((data)=>({...data,tags:[tag,...(data.tags??[]).filter((item)=>item.id!==tag.id)]}))} online={serverAvailable} onStatus={({pendingCount})=>updateQueueCount(pendingCount)} pendingCount={reviewCount} active onExpenses={(expenses)=>setWorkspaceData((data)=>({...data,expenses:[...expenses,...data.expenses.filter((item)=>!expenses.some((created)=>created.id===item.id))]}))} onExpensesUndo={(expenseIds)=>setWorkspaceData((data)=>({...data,expenses:data.expenses.filter((item)=>!expenseIds.includes(item.id))}))}/></ReviewOverlay>}
     {switchOpen&&<WorkspaceSwitcher items={auth.workspaces} active={workspaceId} runtimes={state.runtimes} online={serverAvailable} onSelect={(id)=>void switchWorkspace(id)} onCreate={()=>void openCreate()}/>} {createOpen&&<CreateWorkspaceSheet existing initialCurrency={workspaceCurrency(bootstrap)} onClose={()=>setCreateOpen(false)} onCreate={create}/>} {issuesOpen&&<SyncIssuesSheet userId={auth.user.id} workspaceId={workspaceId} bootstrap={bootstrap} online={serverAvailable} onClose={()=>setIssuesOpen(false)} onRetry={retryIssue} onDiscard={discardIssues}/>} {initialRecovery&&<RecoverySave key={initialRecovery.completionToken} prepared={initialRecovery} mode="initial" close={()=>setInitialRecovery(null)} complete={async()=>{

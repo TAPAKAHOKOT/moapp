@@ -187,7 +187,7 @@ textarea,
   right: 0;
   bottom: 3px;
   padding: 1px 5px;
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   background: var(--soft);
   color: var(--danger);
   font-size: 9px;
@@ -331,7 +331,7 @@ textarea,
   width: 44px;
   height: 44px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 50%;
   background: transparent;
   color: inherit;
   place-items: center;
@@ -384,7 +384,7 @@ textarea,
 .chart-skeleton {
   width: 100%;
   min-height: 100%;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: linear-gradient(100deg, var(--soft) 20%, var(--card) 42%, var(--soft) 64%);
   background-size: 220% 100%;
   animation: chart-shimmer 1.25s ease-in-out infinite;
@@ -466,7 +466,7 @@ textarea,
   gap: 6px;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 13px;
+  border-radius: var(--radius-card);
   background: var(--card);
 }
 
@@ -676,7 +676,7 @@ textarea,
   min-height: 44px;
   padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 13px;
+  border-radius: var(--radius-pill);
   background: var(--card);
   color: var(--ink);
   font-size: calc(12px * var(--text-scale));
@@ -740,7 +740,7 @@ textarea,
 .calendar-grid button {
   min-height: 42px;
   border: 1px solid transparent;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink);
   font-size: calc(13px * var(--text-scale));
@@ -899,7 +899,7 @@ textarea,
 
   .keypad button {
     min-height: 0;
-    border-radius: 14px;
+    border-radius: var(--radius-control);
     font-size: 24px;
   }
 
@@ -919,7 +919,7 @@ textarea,
 
   .main-categories button {
     min-height: 54px;
-    border-radius: 14px;
+    border-radius: var(--radius-control);
     gap: 5px;
     font-size: calc(11px * var(--text-scale));
   }
@@ -935,7 +935,7 @@ textarea,
 
   .card-review-page .review-merchant {
     min-height: 0;
-    border-radius: 14px;
+    border-radius: var(--radius-card);
   }
 
   .card-review-page .review-save {
@@ -997,7 +997,7 @@ textarea,
   .bottom-sheet.tall,
   .access-sheet {
     max-height: calc(100dvh - max(2px, env(safe-area-inset-top)));
-    border-radius: 18px 18px 0 0;
+    border-radius: var(--radius-sheet);
     padding-top: 4px;
     padding-bottom: max(10px, env(safe-area-inset-bottom));
   }
@@ -1089,7 +1089,7 @@ textarea,
   height: 16px;
   padding: 0 4px;
   border: 2px solid var(--paper);
-  border-radius: 9px;
+  border-radius: var(--radius-pill);
   background: var(--danger);
   color: #fff;
   font-size: 9px;
@@ -1145,7 +1145,7 @@ textarea,
   min-height: 62px;
   padding: 9px 12px;
   border: 1px solid var(--line);
-  border-radius: 17px;
+  border-radius: var(--radius-card);
   background: var(--card);
 }
 
@@ -1331,7 +1331,7 @@ textarea,
   width: auto;
   min-height: 30px;
   padding: 0 11px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: calc(11px * var(--text-scale));
   max-width: 200px;
   overflow: hidden;
@@ -1377,7 +1377,7 @@ textarea,
 .currency-more {
   margin-top: 10px;
   border: 1px solid var(--line);
-  border-radius: 13px;
+  border-radius: var(--radius-control);
   color: var(--ink);
 }
 
@@ -1428,7 +1428,7 @@ textarea,
   min-height: 36px;
   padding: 0 12px;
   border: 1px solid var(--control-line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--card);
   color: var(--ink);
   font-size: calc(12px * var(--text-scale));
@@ -1606,7 +1606,7 @@ textarea,
   margin: 14px 16px 0;
   padding: 11px 12px;
   border: 1px solid var(--line);
-  border-radius: 17px;
+  border-radius: var(--radius-card);
   background: var(--card);
   color: var(--ink);
   text-align: left;
@@ -1738,7 +1738,7 @@ textarea,
 .settings-rows {
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 17px;
+  border-radius: var(--radius-card);
   background: var(--card);
 }
 
@@ -2025,7 +2025,7 @@ button.settings-row:disabled .settings-row-value {
   min-height: 34px;
   padding: 0 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-pill);
   background: var(--soft);
   color: var(--ink);
   font-size: calc(12px * var(--text-scale));
@@ -2071,7 +2071,7 @@ button.settings-row:disabled .settings-row-value {
 .drag-row.lifted {
   position: relative;
   z-index: 2;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   border-bottom-color: transparent;
   background: var(--card);
   box-shadow: 0 6px 18px rgb(0 0 0 / 16%);
@@ -2118,7 +2118,7 @@ button.settings-row:disabled .settings-row-value {
   place-items: center;
   width: 38px;
   height: 38px;
-  border-radius: 12px;
+  border-radius: var(--radius-icon);
   background: color-mix(in srgb, var(--pending) 16%, var(--card));
   color: var(--pending);
 }
@@ -2127,7 +2127,7 @@ button.settings-row:disabled .settings-row-value {
   min-height: 36px;
   padding: 0 12px;
   border: 0;
-  border-radius: 11px;
+  border-radius: var(--radius-pill);
   background: var(--ink);
   color: var(--on-ink);
   font-size: calc(12px * var(--text-scale));
@@ -2158,7 +2158,7 @@ button.settings-row:disabled .settings-row-value {
 .history-reminder.compact .reminder-mark {
   width: 28px;
   height: 28px;
-  border-radius: 9px;
+  border-radius: var(--radius-icon);
 }
 
 .history-reminder.compact > b {
@@ -2204,7 +2204,7 @@ button.settings-row:disabled .settings-row-value {
   .access-sheet {
     max-width: 520px;
     max-height: calc(100dvh - 48px);
-    border-radius: 24px;
+    border-radius: var(--radius-sheet);
     padding-bottom: 22px;
     animation: dialog-in .22s cubic-bezier(.22, .75, .25, 1);
   }
@@ -2325,7 +2325,7 @@ button.settings-row:disabled .settings-row-value {
   min-height: 45px;
   padding: 4px 12px;
   border: 1px dashed var(--line);
-  border-radius: 13px;
+  border-radius: var(--radius-control);
   color: var(--muted);
 }
 
@@ -2338,7 +2338,7 @@ button.settings-row:disabled .settings-row-value {
 .review-part {
   align-self: center;
   padding: 5px 9px;
-  border-radius: 10px;
+  border-radius: var(--radius-pill);
   background: var(--soft);
   color: var(--muted);
   font-size: calc(11px * var(--text-scale));
@@ -2463,7 +2463,7 @@ button.settings-row:disabled .settings-row-value {
   grid-auto-flow: column;
   gap: 3px;
   padding: 3px;
-  border-radius: 14px;
+  border-radius: var(--radius-pill);
   background: var(--soft);
 }
 
@@ -2471,7 +2471,7 @@ button.settings-row:disabled .settings-row-value {
   min-height: 44px;
   padding: 0 6px;
   border: 0;
-  border-radius: 11px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
   font-size: calc(12px * var(--text-scale));
@@ -2595,7 +2595,7 @@ button.settings-row:disabled .settings-row-value {
   margin: 0;
   padding: 0;
   border: 1px solid var(--control-line);
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: var(--card);
   font-size: 22px;
   line-height: 1;
@@ -2631,7 +2631,7 @@ button.settings-row:disabled .settings-row-value {
   width: 40px;
   min-height: 40px;
   padding: 0;
-  border-radius: 12px;
+  border-radius: 50%;
   color: var(--muted);
 }
 
@@ -2670,7 +2670,7 @@ button.settings-row:disabled .settings-row-value {
   flex: 0 0 auto;
   min-height: 38px;
   padding: 0 18px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--sage);
   color: var(--on-ink);
   font-weight: 750;
@@ -2678,7 +2678,7 @@ button.settings-row:disabled .settings-row-value {
 
 .edit-block {
   position: relative;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   outline: 1.5px solid color-mix(in srgb, var(--sage) 45%, transparent);
   outline-offset: 5px;
 }
@@ -2721,7 +2721,7 @@ button.settings-row:disabled .settings-row-value {
   min-height: 40px;
   padding: 6px 12px 6px 8px;
   border: 1.5px dashed var(--control-line);
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--muted);
   font-size: calc(12px * var(--text-scale));
@@ -2808,7 +2808,7 @@ button.settings-row:disabled .settings-row-value {
   width: auto;
   min-height: 30px;
   padding: 3px 12px 3px 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 
 .history-date .edit-block .edit-remove {
@@ -2832,7 +2832,7 @@ button.settings-row:disabled .settings-row-value {
   grid-column: auto;
   min-width: 0;
   padding: 12px 12px 10px;
-  border-radius: 18px;
+  border-radius: var(--radius-card);
 }
 
 .chart-card.small h2 {
@@ -3050,7 +3050,7 @@ button.settings-row:disabled .settings-row-value {
   min-height: 30px;
   padding: 0 10px;
   border: 1px solid var(--control-line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
   font-size: calc(11px * var(--text-scale));
@@ -3080,13 +3080,13 @@ button.settings-row:disabled .settings-row-value {
   margin-bottom: 16px;
   padding-left: 14px;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--radius-card);
   background: var(--card);
 }
 
 .edit-card-list .drag-row.lifted {
   border-color: var(--line);
-  border-radius: 18px;
+  border-radius: var(--radius-card);
 }
 
 :root[data-theme="dark"] .edit-card-list .drag-row,
@@ -3104,7 +3104,7 @@ button.settings-row:disabled .settings-row-value {
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 11px;
+  border-radius: var(--radius-icon);
   background: var(--soft);
   color: var(--sage);
 }
@@ -3134,14 +3134,14 @@ button.settings-row:disabled .settings-row-value {
   min-height: 64px;
   margin-bottom: 16px;
   padding: 10px 14px;
-  border-radius: 18px;
+  border-radius: var(--radius-card);
 }
 
 /* «+» убранной карточки стоит на месте значка, чтобы названия шли одной колонкой. */
 .edit-slot.edit-card .edit-sign {
   width: 36px;
   height: 36px;
-  border-radius: 11px;
+  border-radius: var(--radius-icon);
 }
 
 /* Если выше клавиатуры стоят плитки или ряд тегов, клавиатура оказывается под слоем превью свайпа — и растёт там так же,
@@ -3209,7 +3209,7 @@ button.settings-row:disabled .settings-row-value {
   min-height: 32px;
   padding: 0 11px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--card);
   color: var(--ink);
   font-size: calc(12px * var(--text-scale));
@@ -3316,7 +3316,7 @@ button.settings-row:disabled .settings-row-value {
   gap: 10px;
   min-height: 46px;
   padding: 0 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: var(--card);
   color: var(--ink);
   font-size: calc(13px * var(--text-scale));
@@ -3332,7 +3332,7 @@ button.settings-row:disabled .settings-row-value {
   align-items: center;
   min-height: 30px;
   padding: 0 11px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: calc(11px * var(--text-scale));
 }
 
@@ -3411,7 +3411,7 @@ button.settings-row:disabled .settings-row-value {
   min-height: 30px;
   padding: 0 4px 0 0;
   border: 1px solid color-mix(in srgb, var(--tag) 50%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--tag) 10%, var(--card));
 }
 
@@ -3456,6 +3456,6 @@ button.settings-row:disabled .settings-row-value {
   width: auto;
   min-height: 30px;
   padding: 0 11px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: calc(11px * var(--text-scale));
 }
