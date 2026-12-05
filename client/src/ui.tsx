@@ -1087,3 +1087,127 @@ export function TextSheet({ title, value, placeholder, maxLength = 80, onClose, 
     </form>
   </div>
 }
+
+/** Карточки, панели и расшифровки раскрываются, сворачиваются и меняют высоту за столько миллисекунд (GlideSlot). */
+export const CARD_MOTION_MS = 200
+
+const alwaysGlides = () => true
+
+// Обёртки, сменившие вид в одной перерисовке, сначала все меряются и только потом все ставят себе прежнюю высоту и
+// трогаются: замер после чужой записи заставлял браузер раскладывать страницу заново ради каждой обёртки. Записи идут
+// пакетом в микрозадаче — после эффектов всей перерисовки и до отрисовки кадра, так что новой высоты без прежней никто
+// не видит. Обёртки посреди пути меряются там же: сначала все разом снимают поставленную высоту, затем все разом
+// меряются. Более поздняя смена вида отменяет ещё не начатый путь своей обёртки.
+type GlideStart = { node: HTMLElement; from: number; to: number | null; go: (from: number, to: number) => void }
+const glideStarts = new Map<object, GlideStart>()
+let glidesQueued = false
+function queueGlide(run: object, start: GlideStart) {
+  glideStarts.set(run, start)
+  if (glidesQueued) return
+  glidesQueued = true
+  queueMicrotask(() => {
+    glidesQueued = false
+    const starts = [...glideStarts.values()].filter((start) => start.node.isConnected)
+    glideStarts.clear()
+    const late = starts.filter((start) => start.to === null)
+    for (const start of late) start.node.style.height = ''
+    for (const start of late) start.to = start.node.getBoundingClientRect().height
+    for (const start of starts) start.go(start.from, start.to ?? 0)
+  })
+}
+
+// Плавная высота по ключу. Обёртка держит одно из состояний `view` (null — обёртки нет) и, когда оно сменилось на
+// показанном экране, едет по высоте от прежней к новой, а всё под ней — следом, без скачка. Так в «Истории» появляются и
+// уходят карточки («Сохраните ссылку доступа», «N операций с карты ждут разбора») и панель фильтров меняет высоту при
+// входе в выбор записей и выходе из него, а в «Аналитике» сворачиваются и раскрываются строки легенды с их записями и уходит карточка дней недели.
+// - Содержимое меняется сразу; на время пути оно обрезано по обёртке, потом стили снимаются. Обёртка — отдельный блочный
+//   контекст: отступ содержимого сверху живёт внутри неё и сворачивается вместе с ним, а в покое всё стоит там же, где
+//   стояло бы без обёртки.
+// - Высота меняется покадрово через requestAnimationFrame, как и блоки в настройке экрана, но по кривой ленты карточек
+//   «Расхода» и сдвига строк (trackEasing), а не по их flipEasing: часы идут с первого кадра, а не с перерисовки, и
+//   CSS-переходов нет — на iPhone ускоренный переход терял содержимое слоя на первом кадре. Обёртки, сменившие вид в одной
+//   перерисовке, получают одно время кадра и едут одним движением.
+// - Прежнюю высоту в момент смены уже не измерить: содержимое новое. Её помнит ResizeObserver — он сообщает размер после
+//   раскладки, в которой тот изменился, и сам ничего не раскладывает; посреди пути прежняя высота — та, что поставлена
+//   обёртке. Без ResizeObserver (старые браузеры, jsdom) обёртка меряется в момент смены: у уходящей карточки
+//   содержимое прежнее, и замер верен, а смена вида панели тогда просто не едет. Новую высоту даёт одно чтение раскладки
+//   в момент смены, а не в каждом рендере.
+// - Уходящее содержимое досматривается с последними данными и не нажимается; вернувшееся едет обратно с той высоты, где
+//   его застали. Какие смены вида едут, решает `glides(было, стало)`; остальные — сразу, как без обёртки.
+// - При первом рендере, на вкладке, которую не видно, в фоне и при «уменьшении движения» — сразу в конечном виде.
+//   С `appear` показанная при первом рендере обёртка раскрывается с нуля, как пришедшая: так в список, который уже
+//   стоит на экране, входит новая строка.
+export function GlideSlot({ view, glides = alwaysGlides, appear = false, className, children }: { view: string | null; glides?: (was: string | null, now: string | null) => boolean; appear?: boolean; className: string; children: React.ReactNode }) {
+  const kept = useRef(children)
+  if (view !== null) kept.current = children
+  const [present, setPresent] = useState(view !== null)
+  if (view !== null && !present) setPresent(true)
+  const slot = useRef<HTMLDivElement>(null)
+  // height — высота, поставленная обёртке в пути (null — своя); seen — последняя, о которой сообщил ResizeObserver.
+  const motion = useRef({ view: appear ? null : view, frame: 0, height: null as number | null, seen: null as number | null })
+  useLayoutEffect(() => {
+    const node = slot.current
+    const run = motion.current
+    if (!present || !node) return
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => { const entry = entries[entries.length - 1]; if (entry) run.seen = entry.contentRect.height }) : null
+    observer?.observe(node)
+    return () => { observer?.disconnect(); run.seen = null; run.height = null }
+  }, [present])
+  useLayoutEffect(() => {
+    const run = motion.current
+    if (run.view === view) return
+    const was = run.view
+    run.view = view
+    cancelAnimationFrame(run.frame)
+    run.frame = 0
+    // Путь, который ещё не начался, отменяется, но начало у нового — та же высота: промежуточного вида никто не видел.
+    const at = glideStarts.get(run)?.from ?? run.height
+    glideStarts.delete(run)
+    const node = slot.current
+    if (!node) return
+    // Готово: обёртка в своей высоте, а свёрнутая уходит из дерева.
+    const finish = () => {
+      run.height = null
+      if (node.style.height) node.style.height = ''
+      if (node.style.overflow) node.style.overflow = ''
+      if (view === null) setPresent(false)
+    }
+    if (!glides(was, view) || prefersReducedMotion() || document.hidden || node.closest('.page-slot')?.hasAttribute('inert')) { finish(); return }
+    const go = (from: number, to: number) => {
+      if (Math.abs(to - from) < 0.5) { finish(); return }
+      node.style.overflow = 'hidden'
+      node.style.height = `${from}px`
+      run.height = from
+      let started = 0
+      const step = (time: number) => {
+        started ||= time
+        const progress = Math.min(1, (time - started) / CARD_MOTION_MS)
+        if (progress < 1) {
+          run.height = from + (to - from) * trackEasing(progress)
+          node.style.height = `${run.height}px`
+          run.frame = requestAnimationFrame(step)
+          return
+        }
+        run.frame = 0
+        // Свёрнутая остаётся нулевой высоты, пока React её не уберёт: иначе на кадр вернулась бы во весь рост.
+        if (view === null) { run.height = 0; node.style.height = '0px'; setPresent(false); return }
+        run.height = null
+        node.style.height = ''
+        node.style.overflow = ''
+      }
+      run.frame = requestAnimationFrame(step)
+    }
+    // Посреди пути (или до начала) прежняя высота известна, а новую, не сняв поставленную, не измерить — это сделает пакет.
+    if (at !== null) { queueGlide(run, { node, from: at, to: view === null ? 0 : null, go }); return }
+    const from = was === null ? 0 : run.seen ?? node.getBoundingClientRect().height
+    const to = view === null ? 0 : node.getBoundingClientRect().height
+    if (Math.abs(to - from) < 0.5) { finish(); return }
+    queueGlide(run, { node, from, to, go })
+  }, [view])
+  useEffect(() => {
+    const run = motion.current
+    return () => { cancelAnimationFrame(run.frame); glideStarts.delete(run) }
+  }, [])
+  if (!present) return null
+  return <div ref={slot} className={className} inert={view === null}>{view !== null ? children : kept.current}</div>
+}

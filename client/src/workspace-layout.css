@@ -576,6 +576,14 @@ textarea,
   transform: rotate(180deg);
 }
 
+/* Строки легенды, записи раскрытой категории или тега и кнопка «Все категории» приходят и уходят по высоте
+   (ui.tsx, GlideSlot; Analytics.tsx, LegendRows). */
+.legend-item-slot,
+.legend-details-slot,
+.legend-all-slot {
+  display: flow-root;
+}
+
 .legend-details {
   display: grid;
   gap: 0;
@@ -2823,13 +2831,23 @@ button.settings-row:disabled .settings-row-value {
 .analytics-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin: 0 16px 10px;
+  gap: 0 10px;
+  margin: 0 16px;
 }
 
-.analytics-cards > .chart-card {
+/* Ряды разводит не зазор сетки, а отступ под каждой карточкой: карточка, которая приходит и уходит со сменой периода
+   («По дням недели»), стоит в обёртке во всю ширину и едет по высоте вместе со своим отступом (ui.tsx, GlideSlot), и
+   на месте ушедшей не остаётся пустого зазора. */
+.analytics-cards > .chart-card,
+.analytics-slot > .chart-card {
   grid-column: 1 / -1;
-  margin: 0;
+  margin: 0 0 10px;
+}
+
+.analytics-slot {
+  display: flow-root;
+  grid-column: 1 / -1;
+  min-width: 0;
 }
 
 .analytics-cards > .chart-card.small {

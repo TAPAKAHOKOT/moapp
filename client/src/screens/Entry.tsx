@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
 import { WorkspaceApiError as ApiError, changeStillQueued, saveMemberSettings, submitExpenseOperation } from '../workspace-api'
 import { removeExpense } from '../expense-removal'
 import { getWorkspacePreference, setWorkspacePreference } from '../app-state'
@@ -593,17 +594,34 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   }
 
   // Удаление с «Вернуть» — то же, что в «Истории» (expense-removal.ts): «Вернуть» предлагается сразу, не дожидаясь
-  // сервера. Запись, которую сервер удалить отказался, снова открывается, если человек ещё не ушёл к другой и не начал
-  // новую. Вернувшуюся запись на «Расходе» не видно, поэтому о возврате говорит уведомление.
+  // сервера. Удалённая карточка уезжает влево той же лентой, что и по «Новый», а из списка запись уходит, когда лента
+  // встала: иначе карточка пропала бы до переезда. Всё, что удаление меняет до этого (и «Вернуть», нажатое на ходу),
+  // ждёт того же момента. Запись, которую сервер удалить отказался, снова открывается, если человек ещё не ушёл к
+  // другой и не начал новую. Вернувшуюся запись на «Расходе» не видно, поэтому о возврате говорит уведомление.
   const remove = () => {
-    if (!current) return
+    if (!current || jumpingNew) return
     const target = current
-    setCurrentId(null)
-    removeExpense({ userId, workspaceId, update: (change) => setBootstrap((data) => ({ ...data, expenses: change(data.expenses) })), notify, refreshPending }, target, {
-      onRefused: () => { if (!currentIdRef.current && !formHasContent(formRef.current)) setCurrentId(target.id) },
+    const reduced = prefersReducedMotion()
+    const deferred: (() => void)[] = []
+    let sliding = !reduced
+    const later = (run: () => void) => { if (sliding) deferred.push(run); else run() }
+    removeExpense({ userId, workspaceId, update: (change) => later(() => setBootstrap((data) => ({ ...data, expenses: change(data.expenses) }))), notify, refreshPending }, target, {
+      onRefused: () => later(() => { if (!currentIdRef.current && !formHasContent(formRef.current)) setCurrentId(target.id) }),
       announceUndo: true,
     })
+    if (reduced) { setCurrentId(null); return }
+    removal.current = () => { sliding = false; for (const run of deferred.splice(0)) run() }
+    setJumpingNew(true)
   }
+  // Отложенное удалением — в список, как только лента встала, экран закрыли или приложение свернули.
+  const removal = useRef<(() => void) | null>(null)
+  const releaseRemoval = () => { const release = removal.current; removal.current = null; release?.() }
+  useEffect(() => {
+    const hidden = () => { if (document.visibilityState === 'hidden') releaseRemoval() }
+    document.addEventListener('visibilitychange', hidden)
+    window.addEventListener('pagehide', releaseRemoval)
+    return () => { document.removeEventListener('visibilitychange', hidden); window.removeEventListener('pagehide', releaseRemoval); releaseRemoval() }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Слева от текущей карточки лежит более старый расход, справа — более новый (или карточка нового расхода).
   // Пока идёт переезд по кнопке «Новый», справа лежит пустая карточка, даже если по дате есть записи новее.
@@ -696,7 +714,13 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     const span = (trackRef.current?.clientWidth ?? 320) + CARD_GAP
     const duration = prefersReducedMotion() ? 0 : Math.min(300, Math.max(150, span * 0.55))
     committing.current = true
-    slide(-span, duration, () => { swapped.current = true; setJumpingNew(false); setCurrentId(null) })
+    slide(-span, duration, () => {
+      swapped.current = true
+      // Пустая карточка встаёт сразу, ещё до отложенного удалением: отказ сервера, пришедший в пути, должен видеть, что
+      // открыта уже она, а не удалённая запись, — тогда запись откроется снова.
+      flushSync(() => { setJumpingNew(false); setCurrentId(null) })
+      releaseRemoval()
+    })
     tap(6)
   }, [jumpingNew]) // eslint-disable-line react-hooks/exhaustive-deps
   const startNewRef = useRef(startNew)

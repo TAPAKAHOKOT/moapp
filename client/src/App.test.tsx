@@ -7,7 +7,8 @@ import App, { AnalyticsView, CardReviewView, CapabilityScreen, CreateWorkspaceSh
 import { splitDraft, SplitSheet } from './screens/Split'
 import { entryUnits, usualExpenses } from './screens/Entry'
 import { ModsView, readStatementFile, statementFeedback } from './screens/Mods'
-import { comparisonLabel } from './screens/Analytics'
+import { comparisonLabel, keepLeaving } from './screens/Analytics'
+import { CARD_MOTION_MS } from './ui'
 import * as workspaceApi from './workspace-api'
 import * as workspaceOffline from './workspace-offline'
 import { queuedMemberSettings } from './settings'
@@ -387,14 +388,82 @@ describe('expense editing and saving', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Удалить расход' }))
     expect(screen.getByText('Расход удалён')).not.toBeNull()
     expect(submit).toHaveBeenCalledWith('user-a', 'workspace-a', 'deleteExpense', expect.objectContaining({ id: 'old', version: 1 }), expect.any(String))
+    // «Вернуть» нажато, пока карточка ещё уезжает: список меняется, когда она встала, и запись в нём снова есть.
     fireEvent.click(screen.getByRole('button', { name: 'Вернуть' }))
     expect(screen.getByText('Расход возвращён')).not.toBeNull()
-    expect(stored()).toMatchObject({ deletedAt: null, version: 3 })
+    await waitFor(() => expect(stored()).toMatchObject({ deletedAt: null, version: 3 }))
     expect(undo).toHaveBeenCalledWith('user-a', 'workspace-a', expect.any(Promise), submit.mock.calls[0]?.[4], expect.objectContaining({ id: 'old', version: 1 }), expect.any(String))
 
     // Позднее «удалено» от сервера не прячет уже возвращённую запись.
     await act(async () => { answer(null) })
     await waitFor(() => expect(stored()).toMatchObject({ deletedAt: null, version: 3, pending: true }))
+  })
+})
+
+
+describe('deleting on «Расход»', () => {
+  it('slides the deleted card away like «Новый» and takes it out of the list once the blank card has come in', async () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
+    const expense = { id: 'old', amountMinor: 1_000, currency: 'RSD', categoryId: 'products', note: null, occurredAt: '2026-08-09T13:00:00.000Z', createdAt: '2026-08-09T13:00:00.000Z', updatedAt: '2026-08-09T13:00:00.000Z', version: 1, deletedAt: null }
+    let latest: WorkspaceBootstrap | null = null
+    render(<StatefulEntry initial={expenseBootstrap({ expenses: [expense] })} currentId="old" onBootstrap={(data) => { latest = data }}/>)
+    const stored = () => latest?.expenses.find((item) => item.id === 'old')
+    const track = () => document.querySelector<HTMLElement>('.entry-track')!
+
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить расход' }))
+    // Карточка ещё на месте и едет влево, запись пока в списке; кнопки записи не нажимаются, пока лента едет.
+    expect(stored()?.deletedAt).toBeNull()
+    expect((screen.getByRole('button', { name: 'Удалить расход' }) as HTMLButtonElement).disabled).toBe(true)
+    await waitFor(() => expect(track().style.transform).not.toBe('translateX(0px)'))
+    expect(stored()?.deletedAt).toBeNull()
+
+    await waitFor(() => expect(stored()?.deletedAt).not.toBeNull())
+    expect(track().style.transform).toBe('translateX(0px)')
+    expect(screen.queryByRole('button', { name: 'Удалить расход' })).toBeNull()
+  })
+
+  it('opens a record the server refused to delete again once the blank card has come in, though the refusal came on the way', async () => {
+    let refuse!: (error: unknown) => void
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise((_resolve, reject) => { refuse = reject }))
+    const expense = { id: 'old', amountMinor: 1_000, currency: 'RSD', categoryId: 'products', note: null, occurredAt: '2026-08-09T13:00:00.000Z', createdAt: '2026-08-09T13:00:00.000Z', updatedAt: '2026-08-09T13:00:00.000Z', version: 1, deletedAt: null }
+    let latest: WorkspaceBootstrap | null = null
+    render(<StatefulEntry initial={expenseBootstrap({ expenses: [expense] })} currentId="old" onBootstrap={(data) => { latest = data }}/>)
+    const track = () => document.querySelector<HTMLElement>('.entry-track')!
+
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить расход' }))
+    await act(async () => { refuse(new workspaceApi.WorkspaceApiError(422, 'VALIDATION_ERROR', 'Расход уже изменён')) })
+    // Лента ещё едет — отказ ждёт, пока она встанет.
+    expect(track().style.transform).not.toBe('translateX(0px)')
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Удалить расход' }) as HTMLButtonElement).disabled).toBe(false))
+    expect(latest!.expenses.find((item) => item.id === 'old')?.deletedAt).toBeNull()
+    expect(screen.getByText('Расход уже изменён')).not.toBeNull()
+  })
+
+  it('takes the record out of the list at once when motion is reduced', () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion'), media: query, addEventListener() {}, removeEventListener() {} }))
+    const expense = { id: 'old', amountMinor: 1_000, currency: 'RSD', categoryId: 'products', note: null, occurredAt: '2026-08-09T13:00:00.000Z', createdAt: '2026-08-09T13:00:00.000Z', updatedAt: '2026-08-09T13:00:00.000Z', version: 1, deletedAt: null }
+    let latest: WorkspaceBootstrap | null = null
+    render(<StatefulEntry initial={expenseBootstrap({ expenses: [expense] })} currentId="old" onBootstrap={(data) => { latest = data }}/>)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить расход' }))
+    expect(latest!.expenses.find((item) => item.id === 'old')?.deletedAt).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Удалить расход' })).toBeNull()
+  })
+
+  it('puts the deletion into the list when the screen closes before the card has come in', () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
+    const expense = { id: 'old', amountMinor: 1_000, currency: 'RSD', categoryId: 'products', note: null, occurredAt: '2026-08-09T13:00:00.000Z', createdAt: '2026-08-09T13:00:00.000Z', updatedAt: '2026-08-09T13:00:00.000Z', version: 1, deletedAt: null }
+    const setBootstrap = vi.fn()
+    const bootstrap = expenseBootstrap({ expenses: [expense] })
+    const { unmount } = render(<EntryView userId="user-a" workspaceId={bootstrap.workspaceId} workspace={bootstrap.workspace} bootstrap={bootstrap} setBootstrap={setBootstrap} currentId="old" setCurrentId={vi.fn()} refreshPending={vi.fn()} onDraftDirtyChange={vi.fn()} active/>)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить расход' }))
+    expect(setBootstrap).not.toHaveBeenCalled()
+    unmount()
+    expect(setBootstrap).toHaveBeenCalledTimes(1)
+    const change = setBootstrap.mock.calls[0]![0] as (data: WorkspaceBootstrap) => WorkspaceBootstrap
+    expect(change(bootstrap).expenses[0]?.deletedAt).not.toBeNull()
   })
 })
 
@@ -625,6 +694,152 @@ describe('analytics legend', () => {
     expect(document.querySelectorAll('.legend-detail')).toHaveLength(1)
     fireEvent.click(part())
     expect(document.querySelectorAll('.legend-detail')).toHaveLength(3)
+  })
+})
+
+describe('analytics folding and unfolding', () => {
+  // Раскладки в jsdom нет: строка легенды — 38 px, запись — 25 px, карточка дней недели — 200 px, обёртка — то, что в ней,
+  // а то, чему высоту поставили, — своей высоты.
+  const measure = (node: HTMLElement): number => {
+    if (node.style.height) return parseFloat(node.style.height)
+    if (node.classList.contains('legend-row')) return 38
+    if (node.classList.contains('legend-detail')) return 25
+    if (node.classList.contains('chart-card') && node.parentElement?.classList.contains('analytics-slot')) return 200
+    return (Array.from(node.children) as HTMLElement[]).reduce((sum, child) => sum + measure(child), 0)
+  }
+  const measureLayout = () => vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const height = measure(this)
+    return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: height, width: 0, height, toJSON: () => ({}) } as DOMRect
+  })
+  const frames = (ms: number) => act(() => { vi.advanceTimersByTime(ms) })
+  // Обёртки ставят себе прежнюю высоту и трогаются пакетом в микрозадаче — после перерисовки, до кадра.
+  const glidesStart = () => act(async () => {})
+  const rowSlots = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('.legend:not(.tag-legend) > .legend-item-slot')]
+  const rowName = (slot: HTMLElement) => slot.querySelector('.legend-row > span')?.textContent
+  const between = (value: string, from: number, to: number) => parseFloat(value) > Math.min(from, to) && parseFloat(value) < Math.max(from, to)
+  // Три категории по две записи, по убыванию суммы: «Продукты», «Транспорт», «Дом».
+  const threeCategories = () => {
+    const now = new Date().toISOString()
+    const categories = ['Продукты', 'Транспорт', 'Дом', 'Здоровье'].map((name, index) => ({ id: `cat-${index}`, name, color: '#758d69', placement: 'main' as const, sortOrder: index, createdAt: now, updatedAt: now, archivedAt: null, version: 1 }))
+    const expense = (category: number, n: number) => ({ id: `exp-${category}-${n}`, amountMinor: (4 - category) * 10_000 + n, currency: 'RSD', categoryId: `cat-${category}`, note: null, occurredAt: now, createdAt: now, updatedAt: now, version: 1, deletedAt: null })
+    return { categories, expense, expenses: [0, 1, 2].flatMap((category) => [expense(category, 0), expense(category, 1)]) }
+  }
+
+  it('keeps a key that left where it stood, right after the one that stood before it', () => {
+    expect(keepLeaving(['a', 'b', 'x', 'c'], ['x'])).toEqual(['a', 'b', 'x', 'c'])
+    expect(keepLeaving(['a', 'b', 'c'], ['c', 'a'])).toEqual(['c', 'a', 'b'])
+    expect(keepLeaving([], ['a', 'b'])).toEqual(['a', 'b'])
+    expect(keepLeaving(['a'], [])).toEqual(['a'])
+  })
+
+  it('folds the other categories away in place while the tapped one unfolds its records, and back', async () => {
+    measureLayout()
+    vi.useFakeTimers()
+    const { categories, expenses } = threeCategories()
+    const { container } = render(<AnalyticsView userId="analytics-user" workspaceId="analytics-workspace" bootstrap={expenseBootstrap({ categories, expenses })} theme="light" online={false}/>)
+    // Первый рендер — сразу в конечном виде.
+    expect(rowSlots(container).map(rowName)).toEqual(['Продукты', 'Транспорт', 'Дом'])
+    expect(rowSlots(container).map((slot) => slot.style.height)).toEqual(['', '', ''])
+
+    fireEvent.click(screen.getByRole('button', { name: /Транспорт/ }))
+    await glidesStart()
+    const [products, transport, home] = rowSlots(container)
+    const details = transport!.querySelector<HTMLElement>('.legend-details-slot')!
+    // Соседи стоят на своих местах и сворачиваются, записи раскрываются с нуля, сама строка не двигается.
+    expect(rowSlots(container).map(rowName)).toEqual(['Продукты', 'Транспорт', 'Дом'])
+    expect([products, home].map((slot) => [slot!.style.height, slot!.hasAttribute('inert')])).toEqual([['38px', true], ['38px', true]])
+    expect(transport!.style.height).toBe('')
+    expect(details.style.height).toBe('0px')
+    frames(CARD_MOTION_MS / 2)
+    expect(between(products!.style.height, 0, 38)).toBe(true)
+    expect(between(details.style.height, 0, 50)).toBe(true)
+    frames(CARD_MOTION_MS)
+    expect(rowSlots(container).map(rowName)).toEqual(['Транспорт'])
+    expect([details.style.height, details.style.overflow]).toEqual(['', ''])
+
+    fireEvent.click(screen.getByRole('button', { name: /Транспорт/ }))
+    await glidesStart()
+    // Соседи возвращаются на прежние места с нуля, записи сворачиваются.
+    expect(rowSlots(container).map(rowName)).toEqual(['Продукты', 'Транспорт', 'Дом'])
+    expect(rowSlots(container).map((slot) => slot.style.height)).toEqual(['0px', '', '0px'])
+    expect([details.style.height, details.hasAttribute('inert')]).toEqual(['50px', true])
+    frames(CARD_MOTION_MS / 2)
+    expect(between(details.style.height, 50, 0)).toBe(true)
+    frames(CARD_MOTION_MS)
+    expect(details.isConnected).toBe(false)
+    expect(rowSlots(container).map((slot) => [slot.style.height, slot.style.overflow, slot.hasAttribute('inert')])).toEqual([['', '', false], ['', '', false], ['', '', false]])
+  })
+
+  it('measures every row that changes before any of them takes its old height', async () => {
+    const layout = measureLayout()
+    const measured = layout.getMockImplementation()!
+    // Чья высота уже поставлена в момент каждого замера: после такой записи браузеру пришлось бы раскладывать всё заново.
+    const clamped: string[] = []
+    layout.mockImplementation(function (this: HTMLElement) {
+      clamped.push(...[...document.querySelectorAll<HTMLElement>('.legend-item-slot, .legend-details-slot')].map((slot) => slot.style.height).filter(Boolean))
+      return measured.call(this)
+    })
+    vi.useFakeTimers()
+    const { categories, expenses } = threeCategories()
+    const { container } = render(<AnalyticsView userId="analytics-user" workspaceId="analytics-workspace" bootstrap={expenseBootstrap({ categories, expenses })} theme="light" online={false}/>)
+    fireEvent.click(screen.getByRole('button', { name: /Транспорт/ }))
+    await glidesStart()
+    expect(rowSlots(container).map((slot) => slot.style.height)).toEqual(['38px', '', '38px'])
+    expect(container.querySelector<HTMLElement>('.legend-details-slot')!.style.height).toBe('0px')
+    expect(clamped).toEqual([])
+  })
+
+  it('unfolds a category that comes later from nothing, in its place', async () => {
+    measureLayout()
+    vi.useFakeTimers()
+    const { categories, expense, expenses } = threeCategories()
+    const view = (list: typeof expenses) => <AnalyticsView userId="analytics-user" workspaceId="analytics-workspace" bootstrap={expenseBootstrap({ categories, expenses: list })} theme="light" online={false}/>
+    const { container, rerender } = render(view(expenses))
+    rerender(view([...expenses, expense(3, 0)]))
+    await glidesStart()
+    expect(rowSlots(container).map(rowName)).toEqual(['Продукты', 'Транспорт', 'Дом', 'Здоровье'])
+    expect(rowSlots(container).map((slot) => slot.style.height)).toEqual(['', '', '', '0px'])
+    frames(CARD_MOTION_MS * 2)
+    expect(rowSlots(container)[3]!.style.height).toBe('')
+  })
+
+  it('slides the weekday card in for a month and out for a week', async () => {
+    measureLayout()
+    vi.useFakeTimers()
+    const { categories, expenses } = threeCategories()
+    const { container } = render(<AnalyticsView userId="analytics-user" workspaceId="analytics-workspace" bootstrap={expenseBootstrap({ categories, expenses })} theme="light" online={false} blocks={{ shown: ['weekdays', 'categories'], hidden: ['trend'] }} period="week" onScreensChange={vi.fn()}/>)
+    expect(container.querySelector('.analytics-slot')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Месяц' }))
+    await glidesStart()
+    const slot = container.querySelector<HTMLElement>('.analytics-slot')!
+    expect(slot.querySelector('h2')?.textContent).toBe('По дням недели')
+    expect(slot.style.height).toBe('0px')
+    frames(CARD_MOTION_MS / 2)
+    expect(between(slot.style.height, 0, 200)).toBe(true)
+    frames(CARD_MOTION_MS)
+    expect([slot.style.height, slot.style.overflow]).toEqual(['', ''])
+
+    // Уходит та же карточка, не нажимается, и всё под ней едет следом.
+    fireEvent.click(screen.getByRole('button', { name: 'Неделя' }))
+    await glidesStart()
+    expect([slot.style.height, slot.hasAttribute('inert'), slot.querySelector('h2')?.textContent]).toEqual(['200px', true, 'По дням недели'])
+    frames(CARD_MOTION_MS / 2)
+    expect(between(slot.style.height, 200, 0)).toBe(true)
+    frames(CARD_MOTION_MS)
+    expect(container.querySelector('.analytics-slot')).toBeNull()
+  })
+
+  it('changes at once when motion is reduced', () => {
+    measureLayout()
+    vi.useFakeTimers()
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion'), media: query, addEventListener() {}, removeEventListener() {} }))
+    const { categories, expenses } = threeCategories()
+    const { container } = render(<AnalyticsView userId="analytics-user" workspaceId="analytics-workspace" bootstrap={expenseBootstrap({ categories, expenses })} theme="light" online={false}/>)
+
+    fireEvent.click(screen.getByRole('button', { name: /Транспорт/ }))
+    expect(rowSlots(container).map(rowName)).toEqual(['Транспорт'])
+    expect(container.querySelector<HTMLElement>('.legend-details-slot')!.style.height).toBe('')
   })
 })
 

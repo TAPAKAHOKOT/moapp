@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { HISTORY_FIRST_ROWS, HISTORY_MORE_ROWS, HistoryView, LONG_PRESS_MS, ROW_PRESS_DELAY_MS, ROW_SETTLE_LIMIT_MS } from './screens/History'
+import { useState } from 'react'
+import { HISTORY_FIRST_ROWS, HISTORY_MORE_ROWS, HistoryView, LONG_PRESS_MS, ROW_MOTION_MS, ROW_PRESS_DELAY_MS, ROW_SETTLE_LIMIT_MS } from './screens/History'
 import * as workspaceApi from './workspace-api'
 import * as format from './format'
 import type { Expense, WorkspaceBootstrap } from './types'
@@ -35,6 +36,8 @@ function bootstrapWith(count: number): WorkspaceBootstrap {
   }
 }
 
+// Обёртки GlideSlot ставят себе прежнюю высоту и трогаются пакетом в микрозадаче — после перерисовки, до кадра.
+const glidesStart = () => act(async () => {})
 const props = { userId: 'user-a', workspaceId: 'workspace-a', setBootstrap: vi.fn(), edit: vi.fn(), createNew: vi.fn(), refreshPending: vi.fn() }
 
 // Поддельный IntersectionObserver: тест сам решает, когда отступ под нарисованными строками подошёл к экрану.
@@ -552,13 +555,14 @@ describe('history cards above the list', () => {
     expect(order.slice(0, 4)).toEqual(['history-toolbar-slot', 'history-card', 'history-card', 'history-list'])
   })
 
-  it('unfolds a card that comes to a shown screen and folds one that goes away', () => {
+  it('unfolds a card that comes to a shown screen and folds one that goes away', async () => {
     measureCards()
     vi.useFakeTimers()
     const { container, rerender } = render(view({ inbox: null }))
     expect(slots(container)).toHaveLength(0)
 
     rerender(view({ inbox }))
+    await glidesStart()
     const [slot] = slots(container)
     // До первого кадра карточка уже в DOM, но закрыта: высота 0, содержимое обрезано.
     expect(height(slot!)).toBe(0)
@@ -571,6 +575,7 @@ describe('history cards above the list', () => {
     expect(slot!.textContent).toContain('3 операции с карты ждут разбора')
 
     rerender(view({ inbox: null }))
+    await glidesStart()
     // Уходящая карточка ещё видна и сворачивается, но уже не нажимается.
     expect(slots(container)).toEqual([slot])
     expect(slot!.hasAttribute('inert')).toBe(true)
@@ -583,15 +588,17 @@ describe('history cards above the list', () => {
     expect(slots(container)).toHaveLength(0)
   })
 
-  it('turns a folding card back from where it is when it returns', () => {
+  it('turns a folding card back from where it is when it returns', async () => {
     measureCards()
     vi.useFakeTimers()
     const { container, rerender } = render(view({ reminder }))
     rerender(view({ reminder: null }))
+    await glidesStart()
     frames(100)
     const [slot] = slots(container)
     const folded = height(slot!)!
     rerender(view({ reminder }))
+    await glidesStart()
     expect(slots(container)).toEqual([slot])
     expect(slot!.hasAttribute('inert')).toBe(false)
     expect(height(slot!)).toBe(folded)
@@ -599,7 +606,20 @@ describe('history cards above the list', () => {
     expect(slot!.getAttribute('style')).toBe('')
   })
 
-  it('folds the cards away while records are selected', () => {
+  it('stays put when a card goes and comes back before the screen is drawn', async () => {
+    measureCards()
+    vi.useFakeTimers()
+    const { container, rerender } = render(view({ inbox }))
+    const [slot] = slots(container)
+    // Две перерисовки подряд, без кадра между ними: ушедшую и вернувшуюся карточку никто не видел свёрнутой.
+    rerender(view({ inbox: null }))
+    rerender(view({ inbox }))
+    await glidesStart()
+    expect(slots(container)).toEqual([slot])
+    expect([slot!.getAttribute('style'), slot!.hasAttribute('inert')]).toEqual([null, false])
+  })
+
+  it('folds the cards away while records are selected', async () => {
     measureCards()
     vi.useFakeTimers()
     const { container } = render(view({ inbox, reminder }))
@@ -608,6 +628,7 @@ describe('history cards above the list', () => {
     fireEvent.pointerDown(row, { pointerType: 'mouse', button: 0, clientX: 150, clientY: 20 })
     frames(LONG_PRESS_MS)
     fireEvent.pointerUp(row, { pointerType: 'mouse', clientX: 150, clientY: 20 })
+    await glidesStart()
     expect(slots(container).every((slot) => slot.hasAttribute('inert'))).toBe(true)
     frames(250)
     expect(slots(container)).toHaveLength(0)
@@ -685,7 +706,7 @@ describe('history toolbar entering and leaving selection', () => {
   const noToolbar = { shown: [], hidden: ['filters', 'total'] }
   const view = (blocks?: { shown: string[]; hidden: string[] }, extra: { editing?: boolean } = {}) => <HistoryView {...props} bootstrap={bootstrapWith(5)} blocks={blocks} {...extra}/>
 
-  it('grows the toolbar from its old height to the new one as records get selected, then lets it rest', () => {
+  it('grows the toolbar from its old height to the new one as records get selected, then lets it rest', async () => {
     setup()
     const { container } = render(view(onlyTotal))
     const toolbar = slot(container)!
@@ -695,6 +716,7 @@ describe('history toolbar entering and leaving selection', () => {
     layout()
 
     hold(container)
+    await glidesStart()
     // Содержимое уже новое, а высота пока прежняя и содержимое обрезано.
     expect(parts(toolbar)).toEqual(['history-selectbar', 'history-total-line'])
     expect(height(toolbar)).toBe(38)
@@ -710,15 +732,17 @@ describe('history toolbar entering and leaving selection', () => {
     expect(toolbar.textContent).toContain('Выбрано 1')
   })
 
-  it('shrinks the toolbar back when the selection is cancelled', () => {
+  it('shrinks the toolbar back when the selection is cancelled', async () => {
     setup()
     const { container } = render(view(onlyTotal))
     layout()
     hold(container)
+    await glidesStart()
     frames(250)
     const toolbar = slot(container)!
 
     cancel()
+    await glidesStart()
     expect(parts(toolbar)).toEqual(['history-total-line'])
     expect(height(toolbar)).toBe(84)
     expect(toolbar.style.overflow).toBe('hidden')
@@ -731,13 +755,14 @@ describe('history toolbar entering and leaving selection', () => {
     expect(container.querySelector('.history-expense.selected')).toBeNull()
   })
 
-  it('unfolds a toolbar that exists only for the selection from zero and folds it away again', () => {
+  it('unfolds a toolbar that exists only for the selection from zero and folds it away again', async () => {
     setup()
     const { container } = render(view(noToolbar))
     expect(slot(container)).toBeNull()
     layout()
 
     hold(container)
+    await glidesStart()
     const toolbar = slot(container)!
     expect(parts(toolbar)).toEqual(['history-selectbar'])
     expect(height(toolbar)).toBe(0)
@@ -749,6 +774,7 @@ describe('history toolbar entering and leaving selection', () => {
     expect(toolbar.getAttribute('style')).toBe('')
 
     cancel()
+    await glidesStart()
     // Уходящая панель ещё видна с последним содержимым и сворачивается, но уже не нажимается.
     expect(slot(container)).toBe(toolbar)
     expect(toolbar.hasAttribute('inert')).toBe(true)
@@ -762,19 +788,22 @@ describe('history toolbar entering and leaving selection', () => {
     expect(container.querySelector('.history-expense.selected')).toBeNull()
   })
 
-  it('turns a folding toolbar back from where it is when records are selected again', () => {
+  it('turns a folding toolbar back from where it is when records are selected again', async () => {
     setup()
     const { container } = render(view(noToolbar))
     layout()
     hold(container)
+    await glidesStart()
     frames(250)
     cancel()
+    await glidesStart()
     frames(100)
     const toolbar = slot(container)!
     const folded = height(toolbar)!
     expect(folded).toBeGreaterThan(0)
     // Долгое нажатие дольше сворачивания, поэтому запись снова отмечают её флажком.
     fireEvent.click(container.querySelector('.expense-check input')!)
+    await glidesStart()
     expect(slot(container)).toBe(toolbar)
     expect(toolbar.hasAttribute('inert')).toBe(false)
     expect(height(toolbar)).toBe(folded)
@@ -804,7 +833,7 @@ describe('history toolbar entering and leaving selection', () => {
     expect(slot(hidden.container)).toBeNull()
   })
 
-  it('leaves the other changes of the toolbar and the screen setup without motion', () => {
+  it('leaves the other changes of the toolbar and the screen setup without motion', async () => {
     setup()
     const { container, rerender } = render(view(undefined))
     const toolbar = slot(container)!
@@ -817,6 +846,7 @@ describe('history toolbar entering and leaving selection', () => {
 
     // Настройка экрана посреди движения: панель сразу в своём виде, без высоты и обрезки.
     hold(container)
+    await glidesStart()
     expect(toolbar.style.overflow).toBe('hidden')
     rerender(view(undefined, { editing: true }))
     expect(slot(container)).toBe(toolbar)
@@ -835,14 +865,17 @@ describe('history toolbar entering and leaving selection', () => {
     const { container } = render(view(undefined))
     layout()
     hold(container)
+    await glidesStart()
     expect(container.querySelector('.history-expense')!.classList.contains('selected')).toBe(true)
     expect(screen.getByRole('toolbar', { name: 'Выбранные расходы' }).textContent).toContain('Выбрано 1')
     cancel()
+    await glidesStart()
     expect(container.querySelector('.history-selectbar')).toBeNull()
     expect(container.querySelector('.history-expense.selected')).toBeNull()
     frames(250)
 
     hold(container)
+    await glidesStart()
     frames(250)
     // Ответ сервера приходит позже — дальше настоящие часы.
     vi.useRealTimers()
@@ -859,3 +892,313 @@ describe('history toolbar entering and leaving selection', () => {
   })
 })
 
+
+describe('rows leaving and coming back', () => {
+  const ROW = 50
+  const DATE = 20
+  // Раскладки в jsdom нет: строка — 50 px, день — дата и его строки, у того, чему высоту поставили, — она.
+  const measureRows = () => vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+    if (this.style.height) return parseFloat(this.style.height)
+    if (this.classList.contains('history-expense')) return ROW
+    if (this.classList.contains('history-day')) return DATE + (Array.from(this.children) as HTMLElement[]).filter((node) => node.classList.contains('history-expense')).length * ROW
+    return 0
+  })
+  function StatefulHistory({ initial }: { initial: WorkspaceBootstrap }) {
+    const [bootstrap, setBootstrap] = useState(initial)
+    return <HistoryView {...props} bootstrap={bootstrap} setBootstrap={setBootstrap}/>
+  }
+  const frames = (ms: number) => act(() => vi.advanceTimersByTime(ms))
+  const openAndDelete = (row: Element) => {
+    fireEvent.pointerDown(row, { pointerType: 'mouse', button: 0, clientX: 300, clientY: 20 })
+    fireEvent.pointerMove(row, { pointerType: 'mouse', clientX: 200, clientY: 20 })
+    fireEvent.pointerUp(row, { pointerType: 'mouse', clientX: 200, clientY: 20 })
+    fireEvent.click(row.querySelector('.history-row')!)
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить' }))
+  }
+  const rowOf = (container: HTMLElement, id: string) => container.querySelector<HTMLElement>(`.history-expense[data-id="${id}"]`)
+  // Что лежит в дне по порядку: дата, живые строки по id, копии — как «ghost».
+  const contents = (day: Element) => (Array.from(day.children) as HTMLElement[]).map((node) => node.classList.contains('history-ghost') ? 'ghost' : node.dataset.id ?? node.className)
+  // Дни списка по порядку: живые — датой, копии — как «ghost».
+  const days = (container: HTMLElement) => (Array.from(container.querySelector('.history-list')!.children) as HTMLElement[]).map((node) => node.classList.contains('history-ghost') ? 'ghost' : node.dataset.date)
+  const ghosts = (container: HTMLElement) => Array.from(container.querySelectorAll<HTMLElement>('.history-ghost'))
+  // Выбрать строки долгим нажатием на первую и флажками остальных — и удалить их разом.
+  const deleteSelected = (container: HTMLElement, ids: string[]) => {
+    const [first, ...rest] = ids
+    const row = rowOf(container, first!)!
+    fireEvent.pointerDown(row, { pointerType: 'mouse', button: 0, clientX: 150, clientY: 20 })
+    act(() => { vi.advanceTimersByTime(LONG_PRESS_MS) })
+    fireEvent.pointerUp(row, { pointerType: 'mouse', clientX: 150, clientY: 20 })
+    for (const id of rest) fireEvent.click(rowOf(container, id)!.querySelector('.expense-check input')!)
+    fireEvent.click(screen.getByRole('button', { name: `Удалить выбранные расходы: ${ids.length}` }))
+  }
+  // e0…e2 — 20 сентября, дальше по записи в день: e3 — 19-го, e4 — 18-го, e5 — 17-го.
+  const singleDays = () => {
+    const bootstrap = bootstrapWith(6)
+    for (const [index, date] of [[3, '2026-09-19'], [4, '2026-09-18'], [5, '2026-09-17']] as const) bootstrap.expenses[index] = { ...bootstrap.expenses[index]!, occurredAt: `${date}T12:00:00.000Z` }
+    return bootstrap
+  }
+
+  it('folds a deleted row away in its place, and the rows below follow it up', () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
+    measureRows()
+    vi.useFakeTimers()
+    const { container } = render(<StatefulHistory initial={bootstrapWith(5)}/>)
+    openAndDelete(rowOf(container, 'e1')!)
+
+    const [day] = container.querySelectorAll('.history-day')
+    expect(contents(day!)).toEqual(['history-date', 'e0', 'ghost', 'e2'])
+    const ghost = day!.querySelector<HTMLElement>('.history-ghost')!
+    expect(ghost.getAttribute('aria-hidden')).toBe('true')
+    expect(ghost.querySelector('[data-id]')).toBeNull()
+    expect(ghost.textContent).toContain('10,01')
+    expect(parseFloat(ghost.style.height)).toBe(ROW)
+    frames(ROW_MOTION_MS / 2)
+    expect(parseFloat(ghost.style.height)).toBeGreaterThan(0)
+    expect(parseFloat(ghost.style.height)).toBeLessThan(ROW)
+    frames(ROW_MOTION_MS)
+    expect(ghost.isConnected).toBe(false)
+    expect(contents(day!)).toEqual(['history-date', 'e0', 'e2'])
+  })
+
+  it('folds a whole day away when its only row goes, in its place among the days', () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
+    measureRows()
+    vi.useFakeTimers()
+    // 20 сентября — e0…e2, 19-го — одна e4, 15-го — e3.
+    const bootstrap = bootstrapWith(5)
+    bootstrap.expenses[3] = { ...bootstrap.expenses[3]!, occurredAt: '2026-09-15T12:00:00.000Z' }
+    const { container } = render(<StatefulHistory initial={bootstrap}/>)
+    const list = container.querySelector('.history-list')!
+    openAndDelete(rowOf(container, 'e4')!)
+
+    const children = Array.from(list.children) as HTMLElement[]
+    expect(children.map((node) => node.classList.contains('history-ghost') ? 'ghost' : node.dataset.date)).toEqual(['2026-09-20', 'ghost', '2026-09-15'])
+    expect(parseFloat(children[1]!.style.height)).toBe(DATE + ROW)
+    frames(ROW_MOTION_MS * 1.5)
+    expect(list.querySelector('.history-ghost')).toBeNull()
+  })
+
+  it('folds the deleted rows of one day away each in its place when they are not next to each other', () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperations').mockImplementation(() => new Promise(() => {}))
+    measureRows()
+    vi.useFakeTimers()
+    const { container } = render(<StatefulHistory initial={bootstrapWith(5)}/>)
+    deleteSelected(container, ['e0', 'e2'])
+
+    const [day] = container.querySelectorAll('.history-day')
+    expect(contents(day!)).toEqual(['history-date', 'ghost', 'e1', 'ghost'])
+    const [above, below] = ghosts(container)
+    expect([above!.textContent, below!.textContent]).toEqual([expect.stringContaining('10,00'), expect.stringContaining('10,02')])
+    frames(ROW_MOTION_MS * 1.5)
+    expect(contents(day!)).toEqual(['history-date', 'e1'])
+  })
+
+  it('folds days emptied together away in their order, and a last day at the end of the list', () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperations').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
+    measureRows()
+    vi.useFakeTimers()
+    const { container } = render(<StatefulHistory initial={singleDays()}/>)
+    deleteSelected(container, ['e3', 'e4'])
+    expect(days(container)).toEqual(['2026-09-20', 'ghost', 'ghost', '2026-09-17'])
+    expect(ghosts(container).map((ghost) => ghost.textContent)).toEqual([expect.stringContaining('19 сентября'), expect.stringContaining('18 сентября')])
+    frames(ROW_MOTION_MS * 1.5)
+    expect(days(container)).toEqual(['2026-09-20', '2026-09-17'])
+
+    openAndDelete(rowOf(container, 'e5')!)
+    expect(days(container)).toEqual(['2026-09-20', 'ghost'])
+    expect(ghosts(container)[0]!.textContent).toContain('17 сентября')
+  })
+
+  it('puts an emptied day above the day that still folds away under it', () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
+    measureRows()
+    vi.useFakeTimers()
+    const { container } = render(<StatefulHistory initial={singleDays()}/>)
+    openAndDelete(rowOf(container, 'e4')!)
+    frames(ROW_MOTION_MS / 2)
+    openAndDelete(rowOf(container, 'e3')!)
+    expect(days(container)).toEqual(['2026-09-20', 'ghost', 'ghost', '2026-09-17'])
+    expect(ghosts(container).map((ghost) => ghost.textContent)).toEqual([expect.stringContaining('19 сентября'), expect.stringContaining('18 сентября')])
+  })
+
+  it('keeps a day that goes on past the drawn rows, folding away only its deleted row', () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
+    stubObserver()
+    measureRows()
+    vi.useFakeTimers()
+    // По три записи в день; e117 перенесена в последний день, к e120, и стоит после неё — за краем первых строк.
+    const bootstrap = bootstrapWith(HISTORY_FIRST_ROWS + 1)
+    const last = bootstrap.expenses[HISTORY_FIRST_ROWS]!
+    bootstrap.expenses[117] = { ...bootstrap.expenses[117]!, occurredAt: new Date(Date.parse(last.occurredAt) - 1_800_000).toISOString() }
+    const { container } = render(<StatefulHistory initial={bootstrap}/>)
+    const lastDay = container.querySelector('.history-list')!.lastElementChild!
+    expect(contents(lastDay)).toEqual(['history-date', `e${HISTORY_FIRST_ROWS}`])
+
+    openAndDelete(rowOf(container, `e${HISTORY_FIRST_ROWS}`)!)
+    expect(contents(lastDay)).toEqual(['history-date', 'ghost', 'e117'])
+    expect(container.querySelector('.history-list')!.lastElementChild).toBe(lastDay)
+  })
+
+  it('opens a row back up from nothing when «Вернуть» brings it back', async () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(workspaceApi, 'undoExpenseDeletion').mockImplementation(() => new Promise(() => {}))
+    measureRows()
+    vi.useFakeTimers()
+    const { container } = render(<StatefulHistory initial={bootstrapWith(5)}/>)
+    openAndDelete(rowOf(container, 'e1')!)
+    frames(ROW_MOTION_MS * 1.5)
+    expect(rowOf(container, 'e1')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть' }))
+    const row = rowOf(container, 'e1')!
+    expect(contents(row.parentElement!)).toEqual(['history-date', 'e0', 'e1', 'e2'])
+    expect(parseFloat(row.style.height)).toBe(0)
+    frames(ROW_MOTION_MS / 2)
+    expect(parseFloat(row.style.height)).toBeGreaterThan(0)
+    frames(ROW_MOTION_MS)
+    expect(row.getAttribute('style')).toBe('')
+  })
+
+  it('opens a whole day back up from nothing when «Вернуть» brings back its only row', () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(workspaceApi, 'undoExpenseDeletion').mockImplementation(() => new Promise(() => {}))
+    measureRows()
+    vi.useFakeTimers()
+    const { container } = render(<StatefulHistory initial={singleDays()}/>)
+    openAndDelete(rowOf(container, 'e4')!)
+    frames(ROW_MOTION_MS * 1.5)
+    expect(days(container)).toEqual(['2026-09-20', '2026-09-19', '2026-09-17'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть' }))
+    expect(days(container)).toEqual(['2026-09-20', '2026-09-19', '2026-09-18', '2026-09-17'])
+    const day = container.querySelector<HTMLElement>('.history-day[data-date="2026-09-18"]')!
+    expect(parseFloat(day.style.height)).toBe(0)
+    expect(rowOf(container, 'e4')!.getAttribute('style')).toBeNull()
+    frames(ROW_MOTION_MS / 2)
+    expect(parseFloat(day.style.height)).toBeGreaterThan(0)
+    expect(parseFloat(day.style.height)).toBeLessThan(DATE + ROW)
+    frames(ROW_MOTION_MS)
+    expect(day.getAttribute('style')).toBe('')
+  })
+
+  it('lets a row that comes back while it still folds away take the place of its copy, from where the copy was', () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(workspaceApi, 'undoExpenseDeletion').mockImplementation(() => new Promise(() => {}))
+    measureRows()
+    vi.useFakeTimers()
+    const { container } = render(<StatefulHistory initial={bootstrapWith(5)}/>)
+    openAndDelete(rowOf(container, 'e1')!)
+    frames(ROW_MOTION_MS / 2)
+    const [ghost] = ghosts(container)
+    const left = parseFloat(ghost!.style.height)
+    expect(left).toBeGreaterThan(0)
+    expect(left).toBeLessThan(ROW)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть' }))
+    const row = rowOf(container, 'e1')!
+    // Копии больше нет: строка встаёт на её место с той же высотой и прозрачностью и раскрывается дальше.
+    expect(ghosts(container)).toEqual([])
+    expect(contents(row.parentElement!)).toEqual(['history-date', 'e0', 'e1', 'e2'])
+    expect(parseFloat(row.style.height)).toBeCloseTo(left)
+    expect(Number(row.style.opacity)).toBeCloseTo(left / ROW)
+    frames(ROW_MOTION_MS / 2)
+    expect(parseFloat(row.style.height)).toBeGreaterThan(left)
+    expect(parseFloat(row.style.height)).toBeLessThan(ROW)
+    frames(ROW_MOTION_MS)
+    expect(row.getAttribute('style')).toBe('')
+  })
+
+  it('lets a whole day that comes back while it still folds away take the place of its copy', () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(workspaceApi, 'undoExpenseDeletion').mockImplementation(() => new Promise(() => {}))
+    measureRows()
+    vi.useFakeTimers()
+    const { container } = render(<StatefulHistory initial={singleDays()}/>)
+    openAndDelete(rowOf(container, 'e4')!)
+    frames(ROW_MOTION_MS / 2)
+    const [ghost] = ghosts(container)
+    const left = parseFloat(ghost!.style.height)
+    expect(left).toBeGreaterThan(0)
+    expect(left).toBeLessThan(DATE + ROW)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть' }))
+    expect(days(container)).toEqual(['2026-09-20', '2026-09-19', '2026-09-18', '2026-09-17'])
+    const day = container.querySelector<HTMLElement>('.history-day[data-date="2026-09-18"]')!
+    expect(parseFloat(day.style.height)).toBeCloseTo(left)
+    expect(Number(day.style.opacity)).toBeCloseTo(left / (DATE + ROW))
+    frames(ROW_MOTION_MS * 1.5)
+    expect(day.getAttribute('style')).toBe('')
+  })
+
+  it('keeps a copy while some of its rows are still gone, and opens a row that came back from nothing', async () => {
+    let answer: (results: unknown[]) => void = () => {}
+    vi.spyOn(workspaceApi, 'submitExpenseOperations').mockImplementation(() => new Promise((resolve) => { answer = resolve as (results: unknown[]) => void }))
+    measureRows()
+    vi.useFakeTimers()
+    const { container } = render(<StatefulHistory initial={bootstrapWith(5)}/>)
+    deleteSelected(container, ['e0', 'e1'])
+    frames(ROW_MOTION_MS / 2)
+    const [ghost] = ghosts(container)
+    // Сервер отказал в удалении одной из двух строк общей копии, пока та ещё сворачивается: вторая уходит дальше.
+    await act(async () => answer([{ status: 'error' }, null]))
+    const row = rowOf(container, 'e0')!
+    expect(ghost!.isConnected).toBe(true)
+    expect(parseFloat(row.style.height)).toBe(0)
+    frames(ROW_MOTION_MS * 1.5)
+    expect(ghost!.isConnected).toBe(false)
+    expect(row.getAttribute('style')).toBe('')
+  })
+
+  it('measures all the rows that come back before any of them closes up to open', () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperations').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(workspaceApi, 'undoExpenseDeletions').mockImplementation(() => new Promise(() => {}))
+    const height = measureRows()
+    const measured = height.getMockImplementation()!
+    // Чья высота уже поставлена в момент каждого замера: после такой записи браузеру пришлось бы раскладывать всё заново.
+    const clamped: string[] = []
+    height.mockImplementation(function (this: HTMLElement) {
+      clamped.push(...Array.from(document.querySelectorAll<HTMLElement>('.history-day > .history-expense'), (row) => row.style.height).filter(Boolean))
+      return measured.call(this)
+    })
+    vi.useFakeTimers()
+    const { container } = render(<StatefulHistory initial={bootstrapWith(5)}/>)
+    deleteSelected(container, ['e0', 'e2'])
+    frames(ROW_MOTION_MS * 1.5)
+    clamped.length = 0
+
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть' }))
+    expect([rowOf(container, 'e0')!.style.height, rowOf(container, 'e2')!.style.height]).toEqual(['0px', '0px'])
+    expect(clamped).toEqual([])
+  })
+
+  it('lets rows go and come back at once on a tab that is out of sight', () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(workspaceApi, 'undoExpenseDeletion').mockImplementation(() => new Promise(() => {}))
+    measureRows()
+    vi.useFakeTimers()
+    const { container } = render(<div className="page-slot" inert><StatefulHistory initial={singleDays()}/></div>)
+    const row = rowOf(container, 'e4')!
+    fireEvent.pointerDown(row, { pointerType: 'mouse', button: 0, clientX: 300, clientY: 20 })
+    fireEvent.pointerMove(row, { pointerType: 'mouse', clientX: 200, clientY: 20 })
+    fireEvent.pointerUp(row, { pointerType: 'mouse', clientX: 200, clientY: 20 })
+    fireEvent.click(row.querySelector('.history-row')!)
+    fireEvent.click(row.querySelector('.history-swipe-delete')!)
+    expect(days(container)).toEqual(['2026-09-20', '2026-09-19', '2026-09-17'])
+    fireEvent.click(Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Вернуть')!)
+    expect(container.querySelector<HTMLElement>('.history-day[data-date="2026-09-18"]')!.getAttribute('style')).toBeNull()
+    expect(rowOf(container, 'e4')!.getAttribute('style')).toBeNull()
+  })
+
+  it('lets rows go and come back at once when motion is reduced', () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(() => new Promise(() => {}))
+    vi.spyOn(workspaceApi, 'undoExpenseDeletion').mockImplementation(() => new Promise(() => {}))
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion'), media: query, addEventListener() {}, removeEventListener() {} }))
+    measureRows()
+    const { container } = render(<StatefulHistory initial={bootstrapWith(5)}/>)
+    openAndDelete(rowOf(container, 'e1')!)
+    expect(container.querySelector('.history-ghost')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть' }))
+    expect(rowOf(container, 'e1')!.getAttribute('style')).toBeNull()
+  })
+})

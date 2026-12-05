@@ -7,7 +7,7 @@ import type { AccountSettings, BlockLayout, Category, Currency, Expense, Tag } f
 import { appTimeZone, cachedDateTimeFormat, localDateKey, monthDateRange, shiftDateKey, weekdayFromDateKey, workspaceCurrency } from '../utils'
 import { HISTORY_PERIOD_LABELS, defaultHistoryPreferences, expenseTagNames, filterHistoryExpenses, historyTotals, parseHistoryPreferences } from '../history'
 import type { HistoryPeriod, HistoryPreferences } from '../history'
-import { CardMark, CategoryMark, ChevronIcon, EditBlock, HOLD_MS, LockIcon, MultiSelect, SearchIcon, Toast, TrashIcon, prefersReducedMotion, tap, trackEasing, useDialog, useDragOrder, useFlip, useHold, useOverflowHint, useToast } from '../ui'
+import { CardMark, CategoryMark, ChevronIcon, EditBlock, GlideSlot, HOLD_MS, LockIcon, MultiSelect, SearchIcon, Toast, TrashIcon, prefersReducedMotion, tap, trackEasing, useDialog, useDragOrder, useFlip, useHold, useOverflowHint, useToast } from '../ui'
 import { formatAnalyticsAmount, formatDateRange, formatHistoryDate, money, pluralRu } from '../format'
 import type { Bootstrap } from '../format'
 import { sortTags } from '../tags'
@@ -279,7 +279,7 @@ export const HistoryRow = memo(function HistoryRow({ expense, category, tags, cu
   const categoryName = category?.name || 'Скрытая категория'
   const details = [expense.note, tagList.map((tag) => `#${tag.name}`).join(' ')].filter(Boolean).join(' · ')
   // У строки отменённого платежа слои прежние: её полупрозрачная метка категории без своего слоя рисуется чуть иначе.
-  return <div ref={root} className={`history-expense${checked ? ' selected' : ''}${open ? ' open' : ''}${dragOffset !== null ? ' dragging' : ''}${closing ? ' closing' : ''}${pressed ? ' pressed' : ''}${expense.voidedAt ? ' voided' : ''}`} inert={inert} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd}>
+  return <div ref={root} data-id={expense.id} className={`history-expense${checked ? ' selected' : ''}${open ? ' open' : ''}${dragOffset !== null ? ' dragging' : ''}${closing ? ' closing' : ''}${pressed ? ' pressed' : ''}${expense.voidedAt ? ' voided' : ''}`} inert={inert} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd}>
     <div className="history-swipe" style={{ transform: translate ? `translateX(${translate}px)` : undefined, transition: dragOffset === null ? undefined : 'none', willChange: dragOffset === null ? undefined : 'transform' }} onTransitionEnd={settled}>
       <label className="expense-check" aria-label={`Выбрать расход ${categoryName}`}><input type="checkbox" tabIndex={selecting ? 0 : -1} checked={checked} onChange={() => onToggle(expense.id)}/><span/></label>
       <button type="button" className={`history-row${expense.voidedAt ? ' voided' : ''}`} aria-pressed={selecting ? checked : undefined} onClick={click}><CategoryMark category={category}/><span><b>{categoryName}</b>{details && <small>{details}</small>}</span><strong>{money(expense.amountMinor,expense.currency,currencies)}</strong>{expense.voidedAt && <em className="voided-badge" aria-label="Платёж не прошёл, не учитывается">{expense.voidReason?.kind === 'reversed' ? 'Возврат' : 'Не прошёл'}</em>}</button>
@@ -288,97 +288,34 @@ export const HistoryRow = memo(function HistoryRow({ expense, category, tags, cu
   </div>
 })
 
-/** Карточки и панель фильтров над списком раскрываются, сворачиваются и меняют высоту за столько миллисекунд. */
-export const CARD_MOTION_MS = 200
+/** Строка, убранная удалением, сворачивается, а вернувшаяся раскрывается за столько миллисекунд. */
+export const ROW_MOTION_MS = 220
+// Столько ждут, что убранная строка вернётся («Вернуть», отказ сервера), чтобы раскрыть её, а не поставить рывком.
+const RETURN_WATCH_MS = 30_000
 
-const alwaysGlides = () => true
-
-// Плавная высота по ключу. Обёртка над списком держит одно из состояний `view` (null — обёртки нет) и, когда оно сменилось
-// на показанном экране, едет по высоте от прежней к новой, а список под ней — следом, без скачка. Так появляются и уходят
-// карточки («Сохраните ссылку доступа», «N операций с карты ждут разбора») и так панель фильтров меняет высоту при входе в
-// выбор записей и выходе из него.
-// - Содержимое меняется сразу; на время пути оно обрезано по обёртке, потом стили снимаются. Обёртка — отдельный блочный
-//   контекст: отступ содержимого сверху живёт внутри неё и сворачивается вместе с ним, а в покое всё стоит там же, где
-//   стояло бы без обёртки.
-// - Высота меняется покадрово через requestAnimationFrame, как и блоки в настройке экрана, но по кривой ленты карточек
-//   «Расхода» и сдвига строк (trackEasing), а не по их flipEasing: часы идут с первого кадра, а не с перерисовки, и
-//   CSS-переходов нет — на iPhone ускоренный переход терял содержимое слоя на первом кадре. Обёртки, сменившие вид в одной
-//   перерисовке, получают одно время кадра и едут одним движением.
-// - Прежнюю высоту в момент смены уже не измерить: содержимое новое. Её помнит ResizeObserver — он сообщает размер после
-//   раскладки, в которой тот изменился, и сам ничего не раскладывает; посреди пути прежняя высота — та, что поставлена
-//   обёртке. Без ResizeObserver (старые браузеры, jsdom) обёртка меряется в момент смены: у уходящей карточки
-//   содержимое прежнее, и замер верен, а смена вида панели тогда просто не едет. Новую высоту даёт одно чтение раскладки
-//   в момент смены, а не в каждом рендере.
-// - Уходящее содержимое досматривается с последними данными и не нажимается; вернувшееся едет обратно с той высоты, где
-//   его застали. Какие смены вида едут, решает `glides(было, стало)`; остальные — сразу, как без обёртки.
-// - При первом рендере, на вкладке, которую не видно, в фоне и при «уменьшении движения» — сразу в конечном виде.
-function GlideSlot({ view, glides = alwaysGlides, className, children }: { view: string | null; glides?: (was: string | null, now: string | null) => boolean; className: string; children: React.ReactNode }) {
-  const kept = useRef(children)
-  if (view !== null) kept.current = children
-  const [present, setPresent] = useState(view !== null)
-  if (view !== null && !present) setPresent(true)
-  const slot = useRef<HTMLDivElement>(null)
-  // height — высота, поставленная обёртке в пути (null — своя); seen — последняя, о которой сообщил ResizeObserver.
-  const motion = useRef({ view, frame: 0, height: null as number | null, seen: null as number | null })
-  useLayoutEffect(() => {
-    const node = slot.current
-    const run = motion.current
-    if (!present || !node) return
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => { const entry = entries[entries.length - 1]; if (entry) run.seen = entry.contentRect.height }) : null
-    observer?.observe(node)
-    return () => { observer?.disconnect(); run.seen = null; run.height = null }
-  }, [present])
-  useLayoutEffect(() => {
-    const run = motion.current
-    if (run.view === view) return
-    const was = run.view
-    run.view = view
-    cancelAnimationFrame(run.frame)
-    run.frame = 0
-    const node = slot.current
-    if (!node) return
-    const at = run.height
-    run.height = null
-    if (!glides(was, view) || prefersReducedMotion() || document.hidden || node.closest('.page-slot')?.hasAttribute('inert')) {
-      node.style.height = ''
-      node.style.overflow = ''
-      if (view === null) setPresent(false)
-      return
-    }
-    const from = at ?? (was === null ? 0 : run.seen ?? node.getBoundingClientRect().height)
-    node.style.height = ''
-    const to = view === null ? 0 : node.getBoundingClientRect().height
-    if (Math.abs(to - from) < 0.5) {
-      node.style.overflow = ''
-      if (view === null) setPresent(false)
-      return
-    }
-    node.style.overflow = 'hidden'
-    node.style.height = `${from}px`
-    run.height = from
-    let started = 0
-    const step = (time: number) => {
-      started ||= time
-      const progress = Math.min(1, (time - started) / CARD_MOTION_MS)
-      if (progress < 1) {
-        run.height = from + (to - from) * trackEasing(progress)
-        node.style.height = `${run.height}px`
-        run.frame = requestAnimationFrame(step)
-        return
-      }
-      run.frame = 0
-      // Свёрнутая остаётся нулевой высоты, пока React её не уберёт: иначе на кадр вернулась бы во весь рост.
-      if (view === null) { run.height = 0; node.style.height = '0px'; setPresent(false); return }
-      run.height = null
-      node.style.height = ''
-      node.style.overflow = ''
-    }
-    run.frame = requestAnimationFrame(step)
-  }, [view])
-  useEffect(() => () => cancelAnimationFrame(motion.current.frame), [])
-  if (!present) return null
-  return <div ref={slot} className={className} inert={view === null}>{view !== null ? children : kept.current}</div>
+// Копия убранных строк (или всего опустевшего дня) для досмотра: она встаёт на их место и сворачивается. Без атрибутов,
+// по которым экран находит живые строки и дни; не нажимается и не читается.
+function ghostOf(nodes: HTMLElement[]) {
+  const ghost = document.createElement('div')
+  ghost.className = 'history-ghost'
+  ghost.setAttribute('aria-hidden', 'true')
+  ghost.setAttribute('inert', '')
+  ghost.style.pointerEvents = 'none'
+  for (const node of nodes) {
+    const copy = node.cloneNode(true) as HTMLElement
+    for (const marked of [copy, ...Array.from(copy.querySelectorAll<HTMLElement>('[data-id], [data-date]'))]) { marked.removeAttribute('data-id'); marked.removeAttribute('data-date') }
+    ghost.append(copy)
+  }
+  return ghost
 }
+
+const bottomMargin = (node: HTMLElement) => parseFloat(getComputedStyle(node).marginBottom) || 0
+
+// Убранное одним удалением: копия, id строк в ней, её высота и где она встаёт — после строки `after` дня `date` (null —
+// сразу под датой) или, для целого дня (`day`), перед тем, что стояло за ним, — `next`: днём или копией прошлого удаления
+// (null — в конце).
+type LeavingRows = { ghost: HTMLElement; ids: string[]; height: number; date: string; after: string | null } & ({ whole: false } | { whole: true; day: HTMLElement; next: Element | null })
+
 
 // Панель фильтров едет по высоте, только когда входят в выбор записей или выходят из него. Прочие её перемены (поиск,
 // части итога, «Сбросить», появление с первой записью) и настройка экрана — сразу, как и были.
@@ -667,10 +604,144 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     const what = reason ? `${reason.merchantName ? `${reason.merchantName} · ` : ''}${money(reason.amountMinor, reason.currency, bootstrap.currencies)}` : ''
     return `${reason?.kind === 'reversed' ? 'Банк вернул этот платёж' : 'Этот платёж не прошёл'}${when ? ` ${when}` : ''}${what ? `: ${what}` : ''}. Запись остаётся в истории, но не считается в итогах и аналитике.`
   }
+  // Строки, убранные удалением, не пропадают рывком: на их месте встаёт копия (если день опустел — копия всего дня) и
+  // сворачивается по высоте, а строки ниже подтягиваются следом. Вернувшаяся строка («Вернуть», отказ сервера)
+  // раскрывается с нуля, опустевший было день — вместе с ней. Покадрово и по той же кривой, что обёртки карточек
+  // (GlideSlot): CSS-переходов нет — на iPhone ускоренный переход терял содержимое слоя на первом кадре. Копии
+  // снимаются до того, как React их заметит: они стоят только в пути. На невидимой вкладке, в фоне и при «уменьшении
+  // движения» строки уходят и приходят сразу.
+  // returning — строки, убранные отсюда, которые ещё могут вернуться, со сроком; days — дни прошлой отрисовки;
+  // ghosts — копии в пути по id строк в них.
+  const rowMotion = useRef({ leaving: [] as LeavingRows[], returning: new Map<string, number>(), days: new Set<string>(), frames: new Map<HTMLElement, number>(), ghosts: new Map<string, LeavingRows>() })
+  const rowsGlide = () => !prefersReducedMotion() && !document.hidden && !pageRef.current?.closest('.page-slot')?.hasAttribute('inert')
+  const glideRows = (node: HTMLElement, height: [number, number], margin: [number, number], done: () => void, fade: [number, number] = height[1] > height[0] ? [0, 1] : [1, 0]) => {
+    const frames = rowMotion.current.frames
+    cancelAnimationFrame(frames.get(node) ?? 0)
+    if (Math.abs(height[1] - height[0]) + Math.abs(margin[1] - margin[0]) < 0.5) { frames.delete(node); done(); return }
+    const place = (eased: number) => {
+      node.style.height = `${height[0] + (height[1] - height[0]) * eased}px`
+      node.style.marginBottom = `${margin[0] + (margin[1] - margin[0]) * eased}px`
+      node.style.opacity = String(fade[0] + (fade[1] - fade[0]) * eased)
+    }
+    node.style.boxSizing = 'border-box'
+    node.style.overflow = 'hidden'
+    place(0)
+    let started = 0
+    const step = (time: number) => {
+      started ||= time
+      const progress = Math.min(1, (time - started) / ROW_MOTION_MS)
+      place(trackEasing(progress))
+      if (progress < 1) { frames.set(node, requestAnimationFrame(step)); return }
+      frames.delete(node)
+      done()
+    }
+    frames.set(node, requestAnimationFrame(step))
+  }
+  // Зовётся до того, как удаление поменяет список: строки ещё на своих местах, их можно скопировать и измерить.
+  const captureLeaving = (ids: Set<string>) => {
+    const motion = rowMotion.current
+    const until = Date.now() + RETURN_WATCH_MS
+    for (const id of ids) motion.returning.set(id, until)
+    const list = listRef.current
+    if (!list || !rowsGlide()) return
+    // Опустеет ли день, решают данные, а не строки на экране: последний нарисованный день входит в окно не всегда целиком.
+    const dayItems = new Map(groups.map((day) => [day.date, day.items]))
+    for (const day of Array.from(list.children) as HTMLElement[]) {
+      const date = day.dataset.date
+      if (!date) continue
+      const rows = (Array.from(day.children) as HTMLElement[]).filter((node) => node.classList.contains('history-expense'))
+      const gone = rows.filter((row) => ids.has(row.dataset.id ?? ''))
+      if (!gone.length) continue
+      if (dayItems.get(date)?.every((expense) => ids.has(expense.id)) ?? gone.length === rows.length) {
+        motion.leaving.push({ ghost: ghostOf([day]), ids: gone.map((row) => row.dataset.id ?? ''), height: day.offsetHeight + bottomMargin(day), date, after: null, whole: true, day, next: day.nextElementSibling })
+        continue
+      }
+      // Подряд убранные строки сворачиваются одной копией — сразу после оставшейся строки над ними.
+      let run: HTMLElement[] = []
+      let after: string | null = null
+      const leave = () => { motion.leaving.push({ ghost: ghostOf(run), ids: run.map((row) => row.dataset.id ?? ''), height: run.reduce((sum, row) => sum + row.offsetHeight, 0), date, after, whole: false }); run = [] }
+      for (const row of rows) {
+        if (ids.has(row.dataset.id ?? '')) { run.push(row); continue }
+        if (run.length) leave()
+        after = row.dataset.id ?? null
+      }
+      if (run.length) leave()
+    }
+  }
+  useLayoutEffect(() => {
+    const motion = rowMotion.current
+    const list = listRef.current
+    const leaving = motion.leaving.splice(0)
+    // Вернувшиеся строки ищутся по своим id, а не обходом всего списка: эффект идёт на каждой перерисовке «Истории».
+    // Раскрываются они (или их дни) с доли своей высоты: с нуля — или оттуда, где сворачивалась их копия, если вернулись,
+    // пока она ещё в пути («Вернуть» сразу, быстрый отказ сервера). Копия тогда уступает им место: иначе на миг на экране
+    // две полупрозрачные копии одной записи, а строки ниже подскакивают и опускаются обратно.
+    const expanding = new Map<HTMLElement, number>()
+    const retired = new Set<LeavingRows>()
+    if (list && motion.returning.size) {
+      const now = Date.now()
+      const glides = rowsGlide()
+      const rowOf = (id: string) => list.querySelector<HTMLElement>(`.history-day > .history-expense[data-id="${CSS.escape(id)}"]`)
+      for (const [id, until] of motion.returning) {
+        const row = rowOf(id)
+        if (!row) { if (until < now) motion.returning.delete(id); continue }
+        motion.returning.delete(id)
+        const day = row.parentElement as HTMLElement
+        // Копия уступает место, только когда вернулись все её строки: остальные ещё должны уйти.
+        const leaving = motion.ghosts.get(id)
+        let from = 0
+        if (leaving?.ghost.isConnected && (retired.has(leaving) || leaving.ids.every((other) => other === id || rowOf(other)))) {
+          retired.add(leaving)
+          from = Math.min(1, (parseFloat(leaving.ghost.style.height) || 0) / leaving.height)
+        }
+        // Строка вернулась в день, которого прошлая отрисовка не знала, — раскрывается весь день.
+        const node = motion.days.has(day.dataset.date ?? '') ? row : day
+        if (glides) expanding.set(node, Math.max(expanding.get(node) ?? 0, from))
+      }
+    }
+    // Сначала все замеры, потом все записи: замер после записи заставил бы браузер раскладывать список заново.
+    const opening = Array.from(expanding, ([node, from]) => ({ node, from, height: node.offsetHeight, margin: bottomMargin(node) }))
+    for (const item of retired) {
+      cancelAnimationFrame(motion.frames.get(item.ghost) ?? 0)
+      motion.frames.delete(item.ghost)
+      item.ghost.remove()
+      for (const id of item.ids) if (motion.ghosts.get(id) === item) motion.ghosts.delete(id)
+    }
+    if (list && leaving.length) {
+      const dayOf = (date: string) => (Array.from(list.children) as HTMLElement[]).find((node) => node.dataset.date === date)
+      // С конца: копия опустевшего дня встаёт перед тем, что стояло за ним, а если опустел и тот день — перед его копией.
+      const wholeGhosts = new Map<Element, HTMLElement>()
+      for (const item of leaving.reverse()) {
+        if (item.whole) {
+          const next = item.next && !item.next.isConnected ? wholeGhosts.get(item.next) ?? null : item.next
+          list.insertBefore(item.ghost, next?.parentElement === list ? next : null)
+          wholeGhosts.set(item.day, item.ghost)
+        } else {
+          const day = dayOf(item.date)
+          const anchor = !day ? null : item.after === null ? day.firstElementChild : (Array.from(day.children) as HTMLElement[]).find((node) => node.dataset.id === item.after) ?? null
+          if (!anchor) continue
+          anchor.after(item.ghost)
+        }
+        for (const id of item.ids) motion.ghosts.set(id, item)
+        glideRows(item.ghost, [item.height, 0], [0, 0], () => {
+          item.ghost.remove()
+          for (const id of item.ids) if (motion.ghosts.get(id) === item) motion.ghosts.delete(id)
+        })
+      }
+    }
+    for (const { node, from, height, margin } of opening) {
+      glideRows(node, [height * from, height], [margin * from, margin], () => { for (const property of ['height', 'margin-bottom', 'opacity', 'overflow', 'box-sizing']) node.style.removeProperty(property) }, [from, 1])
+    }
+    motion.days = new Set(shown.days.map((day) => day.date))
+  })
+  useEffect(() => () => {
+    for (const [node, frame] of rowMotion.current.frames) { cancelAnimationFrame(frame); if (node.classList.contains('history-ghost')) node.remove() }
+  }, [])
   // Удаление с «Вернуть» — то же, что на «Расходе» (expense-removal.ts): оно уже в очереди телефона, поэтому «Вернуть»
   // предлагается сразу, а что отправить на сервер, решается по ответу на удаление. Вернувшаяся строка видна сама.
   const removal = { userId, workspaceId, update: (change: (expenses: Expense[]) => Expense[]) => setBootstrap((data) => ({ ...data, expenses: change(data.expenses) })), notify, refreshPending }
   const removeOne = (expense: Expense) => {
+    captureLeaving(new Set([expense.id]))
     setOpenRow(null)
     setSelected((current) => { if (!current.has(expense.id)) return current; const next = new Set(current); next.delete(expense.id); return next })
     tap(8)
@@ -679,6 +750,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   const removeSelected = () => {
     const targets = bootstrap.expenses.filter((expense) => !expense.deletedAt && selected.has(expense.id))
     if (!targets.length) return
+    captureLeaving(new Set(targets.map((expense) => expense.id)))
     setSelected(new Set())
     tap(8)
     // Записи, которые удалить не вышло, снова выбраны — их можно попробовать ещё раз.
@@ -740,7 +812,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
       : <div className="history-inbox history-reminder" inert={editing} data-flip-id="reminder"><span className="reminder-mark"><LockIcon/></span><span><b>Сохраните ссылку доступа</b><small>Иначе без этого телефона расходы не вернуть</small></span><span className="reminder-actions"><button type="button" className="reminder-action" onClick={reminder.onSave}>Сохранить</button><button type="button" className="text-button reminder-later" onClick={reminder.onLater}>Позже</button></span></div>)}</GlideSlot>
     <GlideSlot view={inbox && inbox.count > 0 && !selected.size ? 'card' : null} className="history-card">{inbox && <button type="button" className="history-inbox" inert={editing} data-flip-id="inbox" onClick={inbox.onOpen}><CardMark/><span><b>{inbox.count} {pluralRu(inbox.count, ['операция с карты ждёт', 'операции с карты ждут', 'операций с карты ждут'])} разбора</b><small>Выбрать категории</small></span><ChevronIcon/></button>}</GlideSlot>
     {/* Суммы по дням настраиваются у первого дня: в рамке с «−» или заготовкой на месте суммы. */}
-    <div ref={listRef} className={`history-list${selected.size ? ' selecting' : ''}`} data-flip-id="list">{shown.days.map(({ date, items, total }, index) => <div key={date} className="history-day"><div className="history-date"><span>{formatHistoryDate(date)}</span>{editing && index === 0 ? <EditBlock {...editBlock('day-totals')} className="day-totals-block"><b>{total ?? '—'}</b></EditBlock> : showDayTotals && total && <b>{total}</b>}</div>{items.map((expense) => <HistoryRow key={expense.id} expense={expense} category={categoryMap.get(expense.categoryId)} tags={tags} currencies={bootstrap.currencies} checked={selected.has(expense.id)} selecting={selected.size > 0} open={openRow === expense.id} inert={editing} onOpen={setOpenRow} onToggle={toggle} onEdit={editRow} onDelete={deleteRow} onVoided={setVoided}/>)}</div>)}</div>
+    <div ref={listRef} className={`history-list${selected.size ? ' selecting' : ''}`} data-flip-id="list">{shown.days.map(({ date, items, total }, index) => <div key={date} className="history-day" data-date={date}><div className="history-date"><span>{formatHistoryDate(date)}</span>{editing && index === 0 ? <EditBlock {...editBlock('day-totals')} className="day-totals-block"><b>{total ?? '—'}</b></EditBlock> : showDayTotals && total && <b>{total}</b>}</div>{items.map((expense) => <HistoryRow key={expense.id} expense={expense} category={categoryMap.get(expense.categoryId)} tags={tags} currencies={bootstrap.currencies} checked={selected.has(expense.id)} selecting={selected.size > 0} open={openRow === expense.id} inert={editing} onOpen={setOpenRow} onToggle={toggle} onEdit={editRow} onDelete={deleteRow} onVoided={setVoided}/>)}</div>)}</div>
     {hasRest && <div ref={restRef} className="history-rest" aria-hidden="true"/>}
     {older && (activeFilters.period === 'all' || activeFilters.period === 'range') && !selected.size && <div className="history-older" inert={editing} data-flip-id="older"><span>{older.count === 1 ? 'Ещё одна запись' : `Ещё ${older.count} ${pluralRu(older.count, ['запись', 'записи', 'записей'])}`} до {formatMonthYear(older.since)}</span><button type="button" className="text-button" disabled={older.busy} onClick={older.load}>{older.busy ? 'Загружаем…' : 'Показать'}</button></div>}
     {!groups.length && <div className="list-empty" role="status" inert={editing}><span>{filtersActive ? 'Ничего не найдено' : 'История пока пуста'}</span><p>{filtersActive ? 'Измените фильтры или сбросьте их.' : 'Добавьте первый расход — он сразу появится здесь.'}</p>{!filtersActive && <button type="button" className="primary history-empty-action" onClick={createNew}>Добавить первый расход</button>}</div>}
