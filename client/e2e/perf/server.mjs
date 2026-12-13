@@ -1,9 +1,15 @@
 // Сервер стенда: настоящее Fastify-приложение из снимка кода, отдельная SQLite, клиентская сборка из того же снимка,
 // без планировщиков и исходящих запросов, с синтетическими курсами по дням. Запускается из stand.mjs:
-//   STAND_SRC=<каталог со server/src> STAND_DIST=<сборка клиента> DATABASE_PATH=<файл> PORT=<порт> node --import tsx server.mjs
+//   STAND_SRC=<каталог со server/src> STAND_DIST=<сборка клиента> DATABASE_PATH=<файл> PORT=<порт> \
+//     node --import tsx server.mjs --port=<порт> --stand-run=<id>
+// --port и --stand-run — метки в списке процессов: по ним stand.mjs узнаёт свой сервер (records.mjs, isStandServer).
+// Тот же id сервер отдаёт на GET /__stand: так скрипты проверяют, что на порту отвечает именно этот запуск.
+import { createServer } from 'node:http'
+
+const run = process.argv.find((arg) => arg.startsWith('--stand-run='))?.slice('--stand-run='.length)
 const src = process.env.STAND_SRC
 const port = Number(process.env.PORT ?? 4411)
-if (!src || !process.env.DATABASE_PATH) throw new Error('нужны STAND_SRC и DATABASE_PATH')
+if (!src || !process.env.DATABASE_PATH || !run) throw new Error('нужны STAND_SRC, DATABASE_PATH и --stand-run=<id>: сервер запускает stand.mjs')
 
 process.env.SESSION_SECRET ??= 'moapp-perf-stand-session-secret-000000000000'
 process.env.INTEGRATION_ENCRYPTION_KEY ??= 'moapp-perf-stand-integration-key-00000000000'
@@ -37,8 +43,40 @@ app.db.transaction(() => {
   }
 })()
 
-// STAND_HOST=0.0.0.0 (stand.mjs up --lan) открывает стенд телефону в той же сети; по умолчанию — только этот Mac.
-await app.listen({ host: process.env.STAND_HOST ?? '127.0.0.1', port })
-console.log(`stand server on ${process.env.APP_ORIGIN}`)
-// stand.mjs ждёт этого сообщения: порт держит именно этот процесс, а не ответил чужой сервер на том же порту.
-if (process.send) process.send({ listening: port }, () => process.disconnect())
+// Каждый адрес — свой http-сервер с одним обработчиком (так Fastify сам слушает несколько адресов): GET /__stand
+// отвечает id запуска, всё остальное — приложение.
+await app.ready()
+const handle = (request, response) => {
+  if (request.url !== '/__stand') return app.routing(request, response)
+  response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+  response.end(JSON.stringify({ run, port, pid: process.pid }))
+}
+// Оба loopback и (у up --lan, STAND_HOST) адрес Mac в сети — каждый отдельно. Чужой сервер на любом из них и том же
+// порту не даёт стенду подняться (EADDRINUSE); чужой на всех адресах сразу (0.0.0.0, ::) не перехватывает: соединение
+// достаётся тому, кто слушает именно этот адрес. Поэтому, пока процесс жив, запросы на localhost — fetch уходит на ::1
+// или 127.0.0.1 — и переход браузера по ссылке входа попадают только сюда.
+const hosts = [...new Set(['127.0.0.1', '::1', ...(process.env.STAND_HOST ? [process.env.STAND_HOST] : [])])]
+for (const host of hosts) {
+  try {
+    await new Promise((done, fail) => {
+      const server = createServer(handle)
+      server.once('error', fail)
+      server.listen({ host, port }, done)
+    })
+  } catch (error) {
+    // Без IPv6 на машине localhost — только 127.0.0.1, и чужому на ::1 сесть некуда.
+    if (host === '::1' && ['EADDRNOTAVAIL', 'EAFNOSUPPORT'].includes(error.code)) continue
+    throw error
+  }
+}
+console.log(`stand server ${run} on ${process.env.APP_ORIGIN} (${hosts.join(', ')})`)
+// stand.mjs ждёт этого сообщения: все адреса заняты этим процессом. Сервер посева (STAND_TIED=1) живёт, пока жив
+// посев: канал к нему закрылся — посев упал или убит, и сервер выходит сам, не оставляя порт и базу занятыми.
+if (process.send) {
+  if (process.env.STAND_TIED === '1') {
+    process.on('disconnect', () => process.exit(0))
+    process.send({ listening: port, run })
+  } else {
+    process.send({ listening: port, run }, () => process.disconnect())
+  }
+}

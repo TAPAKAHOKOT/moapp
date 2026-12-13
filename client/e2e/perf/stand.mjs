@@ -4,99 +4,130 @@
 //     сервер; --reuse берёт готовую сборку той же ревизии, не трогая каталог, который раздаёт стенд соседа
 //   node client/e2e/perf/stand.mjs down [--port=N]      — остановить
 //   node client/e2e/perf/stand.mjs link [--port=N]      — ссылка входа для другого браузера (regress.mjs)
-//   … up/link --lan[=IP]                                — стенд для телефона в той же сети: слушает все адреса,
-//     ссылка входа ведёт на адрес Mac в сети
+//   … up --lan[=IP]                                     — стенд для телефона в той же сети: ещё и на адресе Mac в сети,
+//     ссылка входа ведёт туда
 // Все стенды получают копию одной базы, поэтому снимки и замеры разных ревизий сравнимы попиксельно.
 // «Цели и кошельки» (docs/goals-wallets) — свой набор от сегодняшней даты, своя база и свои входы (gw.mjs):
 //   node client/e2e/perf/stand.mjs seed --gw            — «Дом» на двоих (Саша и Женя), траты за 13 месяцев
 //   node client/e2e/perf/stand.mjs up <rev|.> --gw --port=46NN [--lan] — ревизия на этой базе; порт этапа — 4600 + NN,
-//     без --port up --gw не идёт: 4411 по умолчанию — порт стенда замеров
+//     только 4600–4699: 44xx — стенды замеров
 //   node client/e2e/perf/stand.mjs demo --port=46NN     — дописать данные этапов (части из demo/) через API ревизии
 //   node client/e2e/perf/stand.mjs link --port=46NN [--as=Женя] — ссылка входа Саши или Жени
-// up запоминает базу и адрес стенда (stand-<порт>.json), поэтому link и demo флаги --gw и --lan не повторяют.
+// up запоминает, что за стенд на порту (stand-<порт>.json, records.mjs), поэтому link и demo флаги --gw и --lan не
+// повторяют. Запросы с сессиями уходят только своему серверу: тому, чей запуск — в записях порта (common.mjs, reach).
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { basename, resolve } from 'node:path'
 import { chromium, webkit } from 'playwright'
+import { HERE, PHONE, REPO, WORK, api, confirmRun, deviceLink, ownServer, profilePath, readProfile, request, sleep, storagePath } from './common.mjs'
+import { checkGw, plural, runDemo, seedGw } from './gw.mjs'
 import {
-  DEFAULT_PORT, HERE, PHONE, REPO, WORK, api, gwProfilePath, gwSeedDb, gwStoragePath, isStandServer, parseArgs, profilePath,
-  readGwMember, readGwProfile, readProfile, readStand, removeStand, sleep, staleGwMessage, staleGwStand, storagePath, writeStand,
-} from './common.mjs'
-import { GW_MEMBERS, checkGw, plural, runDemo, seedGw } from './gw.mjs'
+  claimPort, cleanupGwSet, dropRecords, gwCurrentDir, gwGenerations, gwProfilePath, gwSeedDb, gwSet, gwSetDir, gwStoragePath,
+  publishGwSet, readStand, recordPid, stopServer, takeLock, writeStand,
+} from './records.mjs'
+import { USAGE, parseStandArgs } from './stand-args.mjs'
 
-const USAGE = 'команды: seed [--gw] | up <rev|.> [--port=N | --gw --port=46NN] [--reuse] [--lan] | down [--port=N] | link [--port=N] [--lan] [--as=Женя] | demo [--port=N]'
-const { positional, flags } = parseArgs(process.argv.slice(2))
-const [command, revArg] = positional
-if (!['seed', 'up', 'down', 'link', 'demo'].includes(command)) {
-  console.error(command ? `нет команды «${command}»\n${USAGE}` : USAGE)
+// Аргументы — строго (stand-args.mjs): неизвестный или повторённый флаг, лишнее «=», пустое значение, порт вне
+// диапазона — ошибка до того, как что-то остановлено, собрано или скопировано.
+let args
+try {
+  args = parseStandArgs(process.argv.slice(2))
+} catch (error) {
+  console.error(`${error.message}\n${USAGE}`)
   process.exit(1)
 }
-// Значения флагов — только через «=»: `--as Женя` дал бы «Женя» отдельным словом, а --as без имени — Сашу.
-const extra = positional.slice(command === 'up' ? 2 : 1)
-if (extra.length) throw new Error(`${command}: лишний аргумент «${extra.join(' ')}» — значения флагов пишутся через «=», например --as=Женя`)
+const { command, rev: revArg, flags, port } = args
 const seedDb = resolve(WORK, 'seed.sqlite')
 const PERF_SEED_PORT = 4499
 // Временный сервер посева «Целей и кошельков» — не на 4499, где сеют замеры: два посева не мешают друг другу.
 const GW_SEED_PORT = 4599
-// Порт проверяется до того, как что-то остановлено или скопировано: опечатка вроде --port=46NN иначе дала бы пути с NaN,
-// а up --gw без порта остановил бы стенд замеров на 4411 и подменил бы его рабочую базу.
-if (command === 'up' && flags.gw && flags.port === undefined) throw new Error('up --gw: укажите порт этапа, --port=46NN (4600 + номер этапа); без него up берёт 4411 — порт стенда замеров')
-const port = Number(flags.port ?? DEFAULT_PORT)
-if (flags.port === true) throw new Error('после --port нужно число: --port=46NN')
-if (!/^\d+$/.test(String(flags.port ?? DEFAULT_PORT)) || port < 1024 || port > 65535) throw new Error(`порт — число от 1024 до 65535, а не «${flags.port}»`)
-if (command === 'up' && [PERF_SEED_PORT, GW_SEED_PORT].includes(port)) throw new Error(`${port} — порт временного сервера посева, стенду нужен другой`)
-// --lan (для up и link): стенд слушает все адреса, а его адрес — адрес Mac в локальной сети, чтобы открыть его с телефона.
+// up --lan: стенд ещё и на адресе Mac в локальной сети, и это его адрес (APP_ORIGIN) — чтобы открыть его с телефона.
 // Без https сервис-воркера на телефоне не будет — для проверки плавности он не нужен.
-if (flags.lan) {
+if (command === 'up' && flags.lan) {
   // Адрес можно задать (--lan=192.168.1.10); иначе — Wi-Fi Mac (en0), затем любой внешний IPv4.
   const ipv4 = (list = []) => list.find((item) => item.family === 'IPv4' && !item.internal)?.address
   const lanIp = typeof flags.lan === 'string' ? flags.lan : ipv4(networkInterfaces().en0) ?? ipv4(Object.values(networkInterfaces()).flat())
   if (!lanIp) throw new Error('не нашёлся адрес в локальной сети')
-  process.env.STAND_HOST = '0.0.0.0'
+  process.env.STAND_HOST = lanIp
   process.env.APP_ORIGIN = `http://${lanIp}:${port}`
 }
 
-// Сервер на порту: метка --port в командной строке — чтобы down и up потом узнали его по `ps` (isStandServer). Ответ —
-// pid, когда сервер сам сообщил, что держит порт; чужой сервер, ответивший на том же порту, сюда не проходит: наш процесс
-// тогда падает на привязке, и посев или up останавливаются с его логом.
-function startServer({ src, dist, db, port: serverPort, gw = false }) {
+// Сервер стенда на порту. run — id запуска: он в командной строке (--stand-run; по нему records.mjs узнаёт свой сервер)
+// и в ответе сервера на GET /__stand. Готов — когда сервер сам сообщил, что занял все свои адреса, и по localhost и по
+// адресу стенда отвечает именно этот запуск; иначе он останавливается, и посев или up падают с его логом. tied — сервер
+// посева: живёт, пока жив этот процесс, и останавливается по своему дескриптору; иначе (up) — дальше сам по себе, с
+// pid и запуском в server-<порт>.pid.
+async function startServer({ src, dist, db, port: serverPort, run, origin, gw = false, tied = false }) {
   const logPath = resolve(WORK, `server-${serverPort}.log`)
   const log = openSync(logPath, 'w')
-  const child = spawn(process.execPath, ['--import', 'tsx', resolve(HERE, 'server.mjs'), `--port=${serverPort}`], {
+  const child = spawn(process.execPath, ['--import', 'tsx', resolve(HERE, 'server.mjs'), `--port=${serverPort}`, `--stand-run=${run}`], {
     cwd: REPO, detached: true, stdio: ['ignore', log, log, 'ipc'],
     env: {
-      ...process.env, STAND_SRC: src, ...(dist ? { STAND_DIST: dist } : {}), DATABASE_PATH: db, PORT: String(serverPort),
+      ...process.env, STAND_SRC: src, ...(dist ? { STAND_DIST: dist } : {}), DATABASE_PATH: db, PORT: String(serverPort), APP_ORIGIN: origin,
+      STAND_TIED: tied ? '1' : '',
       // «Цели и кошельки»: сценарии на стенде с --lan входят каждый раз по свежей ссылке (кука localhost на адрес Mac в
       // сети не идёт), а просмотр и приём ссылок у сервера — до 20 в минуту с адреса. Стенд замеров — как раньше.
       ...(gw ? { ACCESS_PREVIEW_RATE_LIMIT_PER_MINUTE: process.env.ACCESS_PREVIEW_RATE_LIMIT_PER_MINUTE ?? '1000' } : {}),
     },
   })
-  writeFileSync(resolve(WORK, `server-${serverPort}.pid`), String(child.pid))
-  return new Promise((done, fail) => {
-    // Из лога — строка ошибки (EADDRINUSE и т. п.), иначе последние строки.
-    const tail = () => {
-      const lines = readFileSync(logPath, 'utf8').trim().split('\n')
-      return lines.find((line) => /^\w*Error\b/.test(line)) ?? lines.slice(-3).join('\n    ')
+  closeSync(log)
+  if (!tied) recordPid(serverPort, child.pid, run)
+  ownServer(serverPort, { child, run, origin })
+  const exited = new Promise((done) => child.once('exit', () => done(true)))
+  // Таймер ожидания не держит процесс: вышел сервер — посев или up завершаются сразу, а не через 5 с.
+  const within = (ms) => Promise.race([exited, new Promise((done) => setTimeout(done, ms, false).unref())])
+  let stopping = false
+  // Остановить своего ребёнка — по дескриптору: пока он не вышел, его pid ничей другой. expectAlive: сервер, который
+  // вышел сам, — ошибка (после его выхода запрос или переход браузера мог уйти чужому, на освободившийся порт).
+  const stop = async ({ expectAlive = true } = {}) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      ownServer(serverPort, null)
+      if (expectAlive && !stopping) throw new Error(`сервер на ${serverPort} вышел раньше времени (${child.signalCode ?? `код ${child.exitCode}`}), см. ${logPath}`)
+      return
     }
-    const timer = setTimeout(() => {
-      try { process.kill(-child.pid, 'SIGTERM') } catch { /* уже вышел */ }
-      fail(new Error(`сервер на ${serverPort} не поднялся за минуту, см. ${logPath}`))
-    }, 60_000)
-    child.once('exit', (code, signal) => {
-      clearTimeout(timer)
-      fail(new Error(`сервер на ${serverPort} не поднялся (${signal ?? `код ${code}`}), см. ${logPath}:\n    ${tail()}`))
+    stopping = true
+    child.kill('SIGTERM')
+    if (!await within(5000)) {
+      child.kill('SIGKILL')
+      if (!await within(2000)) throw new Error(`сервер на ${serverPort} (pid ${child.pid}) не остановился`)
+    }
+    ownServer(serverPort, null)
+  }
+  // Из лога — строка ошибки (EADDRINUSE и т. п.), иначе последние строки.
+  const tail = () => {
+    const lines = readFileSync(logPath, 'utf8').trim().split('\n')
+    return lines.find((line) => /^\w*Error\b/.test(line)) ?? lines.slice(-3).join('\n    ')
+  }
+  try {
+    await new Promise((done, fail) => {
+      const timer = setTimeout(() => fail(new Error(`сервер на ${serverPort} не поднялся за минуту, см. ${logPath}`)), 60_000)
+      child.once('exit', (code, signal) => {
+        clearTimeout(timer)
+        fail(new Error(`сервер на ${serverPort} не поднялся (${signal ?? `код ${code}`}), см. ${logPath}:\n    ${tail()}`))
+      })
+      child.on('message', (message) => {
+        if (message?.listening !== serverPort || message.run !== run) return
+        clearTimeout(timer)
+        done()
+      })
     })
-    child.on('message', (message) => {
-      if (message?.listening !== serverPort) return
-      clearTimeout(timer)
+    await confirmRun(serverPort, run, origin)
+  } catch (error) {
+    await stop({ expectAlive: false }).catch(() => {})
+    if (!tied) dropRecords(serverPort, run)
+    throw error
+  }
+  return {
+    pid: child.pid, stop,
+    // up: сервер остаётся работать, когда этот процесс выйдет.
+    release() {
       if (child.connected) child.disconnect()
       child.unref()
-      done(child.pid)
-    })
-  })
+    },
+  }
 }
 
 // Отвечает ли кто-то на порту — по IPv4 и IPv6: fetch на localhost может уйти и туда, и туда.
@@ -110,7 +141,8 @@ function answers(host, serverPort) {
 }
 const portInUse = async (serverPort) => await answers('127.0.0.1', serverPort) || await answers('::1', serverPort)
 
-// Порт должен быть свободен до запуска: свой сервер к этому времени уже остановлен, значит, отвечает чужой.
+// Порт должен быть свободен до сборки: свой сервер к этому времени уже остановлен, значит, отвечает чужой. Это ранний
+// отказ; от чужого сервера, севшего на порт во время сборки, защищает сам запуск (EADDRINUSE и проверка запуска).
 async function ensurePortFree(serverPort, why = '') {
   for (let waited = 0; waited < 3000; waited += 100) {
     if (!await portInUse(serverPort)) return
@@ -119,49 +151,15 @@ async function ensurePortFree(serverPort, why = '') {
   throw new Error(`на порту ${serverPort} отвечает чужой сервер — не стенд из ${WORK}${why}: остановите его или возьмите другой порт`)
 }
 
-async function waitHealthy(serverPort) {
-  for (let attempt = 0; attempt < 60; attempt++) {
-    try { if ((await fetch(`http://localhost:${serverPort}/api/health`)).ok) return } catch { /* ещё поднимается */ }
-    await sleep(500)
-  }
-  throw new Error(`сервер на ${serverPort} не ответил, см. ${resolve(WORK, `server-${serverPort}.log`)}`)
-}
-
-const alive = (pid) => { try { process.kill(pid, 0); return true } catch (error) { return error.code === 'EPERM' } }
-
-// Остановить свой сервер на порту и дождаться, пока он выйдет (база закрыта, порт свободен). Сигнал уходит, только если
-// процесс с pid из файла — сервер стенда этого порта; запись упавшего стенда просто удаляется. Ответ: 'stopped', 'stale'
-// (запись устарела и удалена) или 'none'.
-async function stopServer(serverPort) {
-  const pidFile = resolve(WORK, `server-${serverPort}.pid`)
-  removeStand(serverPort)
-  if (!existsSync(pidFile)) return 'none'
-  const pid = Number(readFileSync(pidFile, 'utf8'))
-  rmSync(pidFile, { force: true })
-  if (!isStandServer(pid, serverPort)) return 'stale'
-  const signal = (name) => { try { process.kill(-pid, name) } catch { try { process.kill(pid, name) } catch { /* уже вышел */ } } }
-  signal('SIGTERM')
-  for (let waited = 0; alive(pid) && waited < 5000; waited += 100) await sleep(100)
-  if (alive(pid)) {
-    signal('SIGKILL')
-    for (let waited = 0; alive(pid) && waited < 2000; waited += 100) await sleep(100)
-  }
-  return 'stopped'
-}
-
 const dbFiles = (path) => [path, `${path}-wal`, `${path}-shm`]
 
 // Детерминированный год трат: тот же генератор и тот же якорь (сегодня, полдень) дают одинаковые данные весь день.
 async function seedData(serverPort, count = 1500) {
-  const origin = `http://localhost:${serverPort}`
+  // Через request: запросы уходят только своему серверу посева и прекращаются, если он вышел.
   const call = async (profile, method, path, body) => {
-    const headers = { origin }
-    if (body !== undefined) headers['content-type'] = 'application/json'
-    if (profile) Object.assign(headers, { cookie: profile.cookie, 'x-moapp-expected-user-id': profile.userId, 'x-moapp-expected-session-id': profile.sessionId })
-    const response = await fetch(`${origin}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
-    const text = await response.text()
-    if (!response.ok) throw new Error(`${method} ${path} → ${response.status} ${text}`)
-    return { json: text ? JSON.parse(text) : null, cookie: response.headers.get('set-cookie') }
+    const response = await request(serverPort, method, path, { body, profile: profile ?? undefined })
+    if (!response.ok) throw new Error(`${method} ${path} → ${response.status} ${response.text}`)
+    return response
   }
   let state = 42
   const random = () => { state = (state * 1103515245 + 12345) % 2147483648; return state / 2147483648 }
@@ -242,62 +240,66 @@ if (command === 'seed' && flags.gw) {
   // «Цели и кошельки»: база, профиль и входы — свои; база и входы замеров не трогаются. Сеять — из копии, чья схема не
   // новее, чем у любого поднятого стенда: иначе стенд другого потока примет чужую миграцию за свою.
   const today = new Date()
-  await stopServer(GW_SEED_PORT)
-  await ensurePortFree(GW_SEED_PORT, ' (может быть, сейчас сеют из другого PERF_WORK — дождитесь)')
-  const dist = build(snapshot('.'))
-  // Новый набор собирается рядом, в seed-gw.next/, и подменяет прежний, только когда база сверена и все четыре входа
-  // сохранены: посев, упавший на сборке, сервере, сверке или в браузере, оставляет прежний набор целым.
-  const next = resolve(WORK, 'seed-gw.next')
-  const staged = (file) => resolve(next, basename(file))
-  const files = [...dbFiles(gwSeedDb), gwProfilePath, ...GW_MEMBERS.flatMap((member) => ['webkit', 'chromium'].map((kind) => gwStoragePath(member.key, kind)))]
-  rmSync(next, { recursive: true, force: true })
-  mkdirSync(next)
+  const run = randomUUID()
+  const unlock = takeLock('seed-gw', run)
+  // Новый набор — своё поколение seed-gw.gen/<запуск>/ (records.mjs). Публикуется одним переключением, только когда
+  // база сверена, все четыре входа сохранены и сервер посева вышел; посев, упавший где угодно, оставляет прежний набор
+  // целым.
+  const dir = resolve(gwGenerations, run)
+  const at = (file) => resolve(dir, basename(file))
+  let server
   try {
-    await startServer({ src: REPO, dist, db: staged(gwSeedDb), port: GW_SEED_PORT, gw: true })
-    await waitHealthy(GW_SEED_PORT)
+    await ensurePortFree(GW_SEED_PORT, ' (может быть, сейчас сеют из другого PERF_WORK — дождитесь)')
+    const dist = build(snapshot('.'))
+    mkdirSync(dir, { recursive: true })
+    server = await startServer({ src: REPO, dist, db: at(gwSeedDb), port: GW_SEED_PORT, run, origin: `http://localhost:${GW_SEED_PORT}`, gw: true, tied: true })
     const { expenses, ...profile } = await seedGw(GW_SEED_PORT, today)
-    writeFileSync(staged(gwProfilePath), JSON.stringify(profile, null, 2))
+    writeFileSync(at(gwProfilePath), JSON.stringify(profile, null, 2))
     const months = await checkGw(GW_SEED_PORT, profile, today)
     for (const member of profile.members) {
-      for (const kind of ['webkit', 'chromium']) await login(kind, GW_SEED_PORT, { profile: member, path: staged(gwStoragePath(member.key, kind)) })
+      for (const kind of ['webkit', 'chromium']) await login(kind, GW_SEED_PORT, { profile: member, path: at(gwStoragePath(member.key, kind)) })
     }
-    await stopServer(GW_SEED_PORT)
-    // Сервер вышел, база закрыта. Файла журнала у новой базы может не быть — тогда прежний удаляется, а не остаётся с ней.
-    for (const file of files) {
-      if (existsSync(staged(file))) renameSync(staged(file), file)
-      else rmSync(file, { force: true })
-    }
-    console.log(`«${profile.workspace}» готов: ${profile.members.map((member) => member.name).join(' и ')}, ${plural(expenses, ['трата', 'траты', 'трат'])} за 13 месяцев, входы WebKit и Chromium сохранены`)
+    // Сервер дожил до конца — значит, все запросы и переходы браузера были к нему; вышел — база закрыта.
+    await server.stop()
+    const previous = publishGwSet(dir)
+    try { cleanupGwSet(previous) } catch (error) { console.error(`старые поколения посева не убраны: ${error.message}`) }
+    console.log(`«${profile.workspace}» готов: ${profile.members.map((member) => member.name).join(' и ')}, ${plural(expenses, ['трата', 'траты', 'трат'])} за 13 месяцев, входы WebKit и Chromium сохранены (seed-gw.gen/${run})`)
     console.log(`траты по месяцам — как в «Аналитике»; осталось — после доходов этапа 01:\n  ${months.join('\n  ')}`)
   } finally {
-    await stopServer(GW_SEED_PORT)
-    rmSync(next, { recursive: true, force: true })
+    await server?.stop({ expectAlive: false }).catch((error) => console.error(error.message))
+    if (existsSync(dir) && realpathSync(dir) !== gwCurrentDir()) rmSync(dir, { recursive: true, force: true })
+    unlock()
   }
 } else if (command === 'seed') {
-  const seedPort = PERF_SEED_PORT
-  await stopServer(seedPort)
-  await ensurePortFree(seedPort)
-  for (const file of dbFiles(seedDb)) rmSync(file, { force: true })
-  // Экран входа по ссылке нужен клиенту — берём сборку рабочей копии, для входа годится любая версия.
-  const dist = build(snapshot('.'))
+  const run = randomUUID()
+  const unlock = takeLock('seed', run)
+  let server
   try {
-    await startServer({ src: REPO, dist, db: seedDb, port: seedPort })
-    await waitHealthy(seedPort)
-    const seeded = await seedData(seedPort, Number(flags.count ?? 1500))
+    await ensurePortFree(PERF_SEED_PORT)
+    // Экран входа по ссылке нужен клиенту — берём сборку рабочей копии, для входа годится любая версия.
+    const dist = build(snapshot('.'))
+    for (const file of dbFiles(seedDb)) rmSync(file, { force: true })
+    server = await startServer({ src: REPO, dist, db: seedDb, port: PERF_SEED_PORT, run, origin: `http://localhost:${PERF_SEED_PORT}`, tied: true })
+    const seeded = await seedData(PERF_SEED_PORT, flags.count ?? 1500)
     writeFileSync(profilePath, JSON.stringify(seeded.profile, null, 2))
-    await login('webkit', seedPort)
-    await login('chromium', seedPort)
+    await login('webkit', PERF_SEED_PORT)
+    await login('chromium', PERF_SEED_PORT)
+    await server.stop()
     console.log(`база готова: ${seeded.count} трат за год и ${seeded.older} старше, вход для WebKit и Chromium сохранён`)
   } finally {
-    await stopServer(seedPort)
+    await server?.stop({ expectAlive: false }).catch((error) => console.error(error.message))
+    unlock()
   }
 } else if (command === 'up') {
   const gw = Boolean(flags.gw)
-  const from = gw ? gwSeedDb : seedDb
-  if (!existsSync(from)) throw new Error(`сначала \`node client/e2e/perf/stand.mjs seed${gw ? ' --gw' : ''}\``)
-  if (!revArg) throw new Error('укажите ревизию: up <rev|.>')
-  // «Дом» посева, с которого копируется база: по нему demo, link и сценарии узнают стенд, поднятый до нового seed --gw.
-  const workspaceId = gw ? readGwProfile().workspaceId : undefined
+  const kind = gw ? 'gw' : 'perf'
+  if (gw) gwSet()
+  else if (!existsSync(seedDb)) throw new Error('сначала `node client/e2e/perf/stand.mjs seed`')
+  // Стенд другого вида на этом порту up не гасит: у замеров и у «Целей и кошельков» разные базы и разные люди.
+  const running = readStand(port)
+  if (running && running.kind !== kind) {
+    throw new Error(`на ${port} поднят стенд ${running.kind === 'gw' ? '«Целей и кошельков»' : 'замеров'}, up${gw ? ' --gw' : ' без --gw'} его не заменяет: down --port=${port} или другой порт`)
+  }
   await stopServer(port)
   await ensurePortFree(port)
   const source = snapshot(revArg)
@@ -305,34 +307,36 @@ if (command === 'seed' && flags.gw) {
   // раздавать стенд соседа на другом порту — пересборка на полминуты оставила бы его без файлов.
   const built = resolve(WORK, `dist-${source.label}`)
   const dist = flags.reuse && source.src !== REPO && existsSync(resolve(built, 'index.html')) ? built : build(source)
-  const db = resolve(WORK, `db-${port}.sqlite`)
-  dbFiles(from).forEach((file, index) => { if (existsSync(file)) copyFileSync(file, dbFiles(db)[index]); else rmSync(dbFiles(db)[index], { force: true }) })
+  const run = randomUUID()
+  claimPort(port, run)
   const origin = process.env.APP_ORIGIN ?? `http://localhost:${port}`
-  let pid
+  let server
   try {
-    pid = await startServer({ src: source.src, dist, db, port, gw })
-    await waitHealthy(port)
+    // База — копия посева. У gw профиль («Дом», по нему узнают стенд старше посева) и база — из одного поколения,
+    // взятого прямо перед копированием; пересеяли за время копирования — копия берётся заново, уже из нового.
+    const db = resolve(WORK, `db-${port}.sqlite`)
+    let set
+    for (let attempt = 0; attempt < 3; attempt++) {
+      set = gw ? gwSet() : { db: seedDb }
+      dbFiles(set.db).forEach((file, index) => { if (existsSync(file)) copyFileSync(file, dbFiles(db)[index]); else rmSync(dbFiles(db)[index], { force: true }) })
+      if (!gw || gwSetDir() === set.dir) break
+    }
+    server = await startServer({ src: source.src, dist, db, port, run, origin, gw })
+    writeStand(port, { kind, origin, pid: server.pid, run, rev: source.label, startedAt: new Date().toISOString(), ...(gw ? { workspaceId: set.profile.workspaceId } : {}) })
   } catch (error) {
-    await stopServer(port)
+    await server?.stop({ expectAlive: false }).catch(() => {})
+    dropRecords(port, run)
     throw error
   }
-  writeStand(port, { kind: gw ? 'gw' : 'perf', origin, pid, rev: source.label, startedAt: new Date().toISOString(), ...(gw ? { workspaceId } : {}) })
+  server.release()
   console.log(`${source.label} на ${origin}${gw ? ' — «Цели и кошельки»: дальше demo и link [--as=Женя]' : ''}`)
 } else if (command === 'down') {
   const stopped = await stopServer(port)
-  console.log({ stopped: `стенд на ${port} остановлен`, stale: `на ${port} стенда нет: запись упавшего стенда удалена`, none: `на ${port} стенда нет` }[stopped])
+  console.log({ stopped: `стенд на ${port} остановлен`, stale: `на ${port} стенда нет: устаревшая запись удалена`, none: `на ${port} стенда нет` }[stopped])
 } else if (command === 'link') {
-  // Профиль — по базе стенда: на «Целях и кошельках» Саша или Женя (--as), на замерах — единственный участник. Стенд,
-  // поднятый без записи о базе, считается стендом замеров, если не сказано --gw или --as.
-  const stand = readStand(port)
-  const gw = stand ? stand.kind === 'gw' : Boolean(flags.gw || flags.as !== undefined)
-  if (!gw && flags.as !== undefined) throw new Error(`на ${port} стенд замеров, у него один участник: --as — для стенда up --gw`)
-  const profile = gw ? readGwMember(flags.as) : readProfile()
-  if (staleGwStand(stand)) throw new Error(staleGwMessage(port))
-  if (flags.lan && stand && new URL(stand.origin).hostname === 'localhost') console.error(`стенд на ${port} поднят без --lan: ссылка откроется только на этом Mac`)
-  console.log((await api(port, 'POST', '/api/me/device-links', {}, profile)).url)
+  const { url, note } = await deviceLink(port, flags)
+  if (note) console.error(note)
+  console.log(url)
 } else if (command === 'demo') {
-  const stand = readStand(port)
-  if (stand && stand.kind !== 'gw') throw new Error(`на ${port} стенд замеров: demo дописывает только стенд «Целей и кошельков» (up <rev> --gw)`)
   if (!await runDemo(port)) process.exitCode = 1
 }

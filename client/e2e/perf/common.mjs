@@ -1,20 +1,21 @@
-// Общее для стенда замеров: пути, профиль телефона, инструменты страницы и запуск браузера.
+// Общее для стенда замеров: пути, профиль телефона, запросы к стенду, инструменты страницы и запуск браузера. Записи
+// стендов, проверка своего сервера и набор посева — в records.mjs, аргументы stand.mjs и порт — в stand-args.mjs.
 import { chromium, webkit } from 'playwright'
-import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { dirname, resolve } from 'node:path'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { HERE, STAND_PATH, WORK, gwSet, liveStand, readGwMember, readStand, staleGwMessage } from './records.mjs'
+import { normalizePort } from './stand-args.mjs'
 
-export const HERE = dirname(fileURLToPath(import.meta.url))
-export const REPO = resolve(HERE, '../../..')
-// База, снимки кода и сборки лежат в корне репозитория, вне client/: иначе vitest находит тесты в снимках кода.
-// PERF_WORK — общий каталог, когда стенд запускают из отдельного git worktree.
-export const WORK = process.env.PERF_WORK ? resolve(process.env.PERF_WORK) : resolve(REPO, '.perf-work')
+export {
+  HERE, REPO, SERVER_SCRIPT, STAND_PATH, WORK, gwProfilePath, gwSeedDb, gwSet, gwStoragePath, isStandServer, liveStand,
+  readGwMember, readGwProfile, readStand, removeStand, staleGwMessage, staleGwStand, writeStand,
+} from './records.mjs'
+export { DEFAULT_PORT, normalizePort } from './stand-args.mjs'
+
 export const RESULTS = resolve(HERE, '.results')
-export const DEFAULT_PORT = 4411
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 
-for (const dir of [WORK, RESULTS]) mkdirSync(dir, { recursive: true })
+mkdirSync(RESULTS, { recursive: true })
 
 // iPhone 13 в Safari с панелью: 390×664 CSS px, DPR 3, касания.
 export const PHONE = {
@@ -26,68 +27,61 @@ export const storagePath = (kind) => resolve(WORK, `storage-${kind}.json`)
 export const profilePath = resolve(WORK, 'profile.json')
 export const readProfile = () => JSON.parse(readFileSync(profilePath, 'utf8'))
 
-// Стенд «Целей и кошельков» (seed --gw, up --gw): своя база, свой профиль API и свой вход у каждого участника в каждом
-// движке. База и входы замеров рядом остаются как были.
-export const gwSeedDb = resolve(WORK, 'seed-gw.sqlite')
-export const gwProfilePath = resolve(WORK, 'gw-profile.json')
-export const gwStoragePath = (member, kind) => resolve(WORK, `storage-gw-${member}-${kind}.json`)
-export function readGwProfile() {
-  if (!existsSync(gwProfilePath)) throw new Error('нет посева «Целей и кошельков»: сначала `node client/e2e/perf/stand.mjs seed --gw`')
-  return JSON.parse(readFileSync(gwProfilePath, 'utf8'))
-}
-/**
- * Участник «Дома» по имени или ключу (`--as=Женя`, `--as=zhenya`). Саша — только когда участник не задан вовсе; `--as`
- * без имени (true) или с пустым — ошибка, а не молчаливый Саша.
- */
-export function readGwMember(as) {
-  const { members } = readGwProfile()
-  if (as === undefined || as === null) return members[0]
-  const name = typeof as === 'string' ? as.trim().toLowerCase() : ''
-  if (!name) throw new Error(`участник не назван: --as=Саша или --as=Женя (без --as — ${members[0].name})`)
-  const found = members.find((member) => [member.key, member.name.toLowerCase()].includes(name))
-  if (!found) throw new Error(`в «Доме» нет участника «${as}»: ${members.map((member) => member.name).join(' или ')}`)
-  return found
+/* --- Запросы только своему серверу --- */
+
+// Серверы, которые запустил этот процесс (посев): порт → { child, run, origin }. Пока процесс-сервер жив, порт на обоих
+// loopback держит он (server.mjs), поэтому запросы к localhost попадают к нему; вышел — запросы к порту прекращаются.
+const ownServers = new Map()
+export function ownServer(port, entry) {
+  port = normalizePort(port)
+  if (entry) ownServers.set(port, entry)
+  else ownServers.delete(port)
 }
 
-// Сервер стенда в списке процессов: `node --import tsx …/client/e2e/perf/server.mjs --port=<порт>` (stand.mjs). По этой
-// строке скрипты узнают свой сервер: pid из файла упавшего стенда система могла отдать другому процессу. У стенда,
-// поднятого прежней версией скрипта, метки порта нет — тогда хватает самого server.mjs.
-export const SERVER_SCRIPT = 'client/e2e/perf/server.mjs'
-export function isStandServer(pid, port) {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  let command = ''
-  try { command = execFileSync('ps', ['-ww', '-p', String(pid), '-o', 'command='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return false }
-  if (!command.includes(SERVER_SCRIPT)) return false
-  const marked = command.match(/ --port=(\d+)(?:\s|$)/)
-  return !marked || Number(marked[1]) === port
+/**
+ * Отвечает ли по адресу base (и по localhost — так ходят request и fetch сценариев) именно этот запуск сервера: GET
+ * /__stand отдаёт его id. Иначе — ошибка: на порту чужой сервер, и запросы с сессиями ему не уходят.
+ */
+export async function confirmRun(port, run, origin) {
+  port = normalizePort(port)
+  for (const base of new Set([`http://localhost:${port}`, origin ?? `http://localhost:${port}`])) {
+    let answer = null
+    try { answer = await (await fetch(`${base}${STAND_PATH}`, { signal: AbortSignal.timeout(5000) })).json() } catch { answer = null }
+    if (answer?.run !== run) {
+      throw new Error(`по ${base} отвечает ${answer?.run ? `другой запуск стенда (${answer.run})` : 'не сервер стенда'}, а ждали запуск ${run}: на порту ${port} чужой сервер — к нему не обращаемся`)
+    }
+  }
 }
 
-// Что поднято на порту: `up` пишет рядом с server-<порт>.pid, чья это база (perf — замеры, gw — «Цели и кошельки»),
-// каков адрес стенда и (у gw) из какого посева «Дом», чтобы link, demo и сценарии брали нужный профиль и Origin без
-// повторения флагов. Запись не в счёт, если pid в ней не тот, что в server-<порт>.pid (стенд перезапустили версией
-// скрипта без записи), или процесса с этим pid нет либо это уже не сервер стенда (стенд упал).
-const standPath = (port) => resolve(WORK, `stand-${port}.json`)
-export function readStand(port) {
-  try {
-    const stand = JSON.parse(readFileSync(standPath(port), 'utf8'))
-    if (stand.pid !== Number(readFileSync(resolve(WORK, `server-${port}.pid`), 'utf8'))) return null
-    return isStandServer(stand.pid, port) ? stand : null
-  } catch { return null }
-}
-export const writeStand = (port, stand) => writeFileSync(standPath(port), JSON.stringify(stand, null, 2))
+// Подтверждённые по HTTP запуски: порт → id. Повторно по HTTP не проверяем, но живость процесса из записи — при каждом
+// запросе (liveStand): вышел сервер — запрос не уходит.
+const confirmed = new Map()
+
 /**
- * Стенд «Целей и кошельков», поднятый до последнего seed --gw: его база — копия прежнего посева, и сессии нынешнего
- * профиля в ней не значат ничего. Узнаётся по «Дому» в записи стенда, без запросов к нему; у записи без «Дома» (стенд
- * прежней версии скрипта) — false.
+ * Куда уходят запросы к порту — только к своему серверу: к запущенному этим процессом (пока он жив) или к стенду из
+ * записей порта, чей процесс — свой сервер и чей запуск подтвердил GET /__stand. Устаревшая запись — ошибка до любого
+ * HTTP. Ответ — запись стенда (или свой сервер): run, origin, у стенда — kind и остальное.
  */
-export function staleGwStand(stand) {
-  return Boolean(stand?.kind === 'gw' && stand.workspaceId && existsSync(gwProfilePath) && stand.workspaceId !== readGwProfile().workspaceId)
+export async function reach(port) {
+  port = normalizePort(port)
+  const own = ownServers.get(port)
+  if (own) {
+    if (own.child.exitCode !== null || own.child.signalCode !== null) {
+      throw new Error(`сервер на ${port} вышел (${own.child.signalCode ?? `код ${own.child.exitCode}`}): запросы к порту прекращены, см. ${resolve(WORK, `server-${port}.log`)}`)
+    }
+    return own
+  }
+  const stand = liveStand(port)
+  if (confirmed.get(port) !== stand.run) {
+    await confirmRun(port, stand.run, stand.origin)
+    confirmed.set(port, stand.run)
+  }
+  return stand
 }
-export const staleGwMessage = (port) => `стенд на ${port} поднят до последнего seed --gw, его входы устарели: поднимите его заново (up <rev> --gw --port=${port})`
-export const removeStand = (port) => rmSync(standPath(port), { force: true })
+
 // Сервер принимает изменения только со своего адреса (APP_ORIGIN): у стенда для телефона это адрес Mac в сети. Он
-// записан у стенда; у стенда без записи — как раньше: --lan текущей команды или localhost.
-export const standOrigin = (port) => readStand(port)?.origin ?? process.env.APP_ORIGIN ?? `http://localhost:${port}`
+// записан у стенда; иначе — --lan текущей команды или localhost.
+export const standOrigin = (port) => ownServers.get(normalizePort(port))?.origin ?? readStand(port)?.origin ?? process.env.APP_ORIGIN ?? `http://localhost:${port}`
 
 export function parseArgs(argv) {
   const positional = []
@@ -100,10 +94,13 @@ export function parseArgs(argv) {
   return { positional, flags }
 }
 
-// Запрос к стенду так, как его шлёт приложение: Origin стенда, кука профиля и ожидаемые участник и сессия. Ошибки не
-// бросаются: в ответе статус, разобранное тело и выданная кука.
-export async function request(port, method, path, { body, profile, origin = standOrigin(port) } = {}) {
-  const headers = { origin }
+// Запрос к стенду так, как его шлёт приложение: Origin стенда, кука профиля и ожидаемые участник и сессия. Уходит,
+// только если на порту свой сервер (reach). Ошибки сервера не бросаются: в ответе статус, разобранное тело и выданная
+// кука.
+export async function request(port, method, path, { body, profile, origin } = {}) {
+  port = normalizePort(port)
+  const target = await reach(port)
+  const headers = { origin: origin ?? target.origin ?? `http://localhost:${port}` }
   if (profile) Object.assign(headers, { cookie: profile.cookie, 'x-moapp-expected-user-id': profile.userId, 'x-moapp-expected-session-id': profile.sessionId })
   if (body !== undefined) headers['content-type'] = 'application/json'
   const response = await fetch(`http://localhost:${port}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
@@ -113,13 +110,35 @@ export async function request(port, method, path, { body, profile, origin = stan
   return { status: response.status, ok: response.ok, json, text, cookie: response.headers.get('set-cookie') }
 }
 
-// Профиль по умолчанию — по базе стенда: на «Целях и кошельках» Саша (так sw-install.mjs идёт и там), иначе — замеры.
-const defaultProfile = (port) => readStand(port)?.kind === 'gw' ? readGwMember() : readProfile()
-
-export async function api(port, method, path, body, profile = defaultProfile(port), origin = standOrigin(port)) {
+export async function api(port, method, path, body, profile, origin) {
+  // Профиль по умолчанию — по базе стенда: на «Целях и кошельках» Саша (так sw-install.mjs идёт и там), иначе — замеры.
+  // Стенд сначала проверяется (reach): у устаревшей записи — её ошибка, а не чужой профиль.
+  if (profile === undefined) profile = (await reach(port)).kind === 'gw' ? readGwMember() : readProfile()
   const response = await request(port, method, path, { body, profile, origin })
   if (!response.ok) throw new Error(`${method} ${path} → ${response.status} ${response.text}`)
   return response.json
+}
+
+/**
+ * Ссылка входа на стенд (stand.mjs link): участник — по базе стенда, на «Целях и кошельках» Саша или Женя (as), на
+ * замерах — единственный. Всё, что можно проверить без сети, — до запроса: записи порта, вид стенда, посев и участник.
+ * Ответ — { url, note }; note — предупреждение для --lan у стенда без него.
+ */
+export async function deviceLink(port, { as, gw = false, lan = false } = {}) {
+  port = normalizePort(port)
+  const stand = liveStand(port)
+  let profile
+  if (stand.kind === 'gw') {
+    const set = gwSet()
+    if (stand.workspaceId !== set.profile.workspaceId) throw new Error(staleGwMessage(port))
+    profile = set.member(as)
+  } else {
+    if (as !== undefined || gw) throw new Error(`на ${port} стенд замеров, у него один участник: --as и --gw — для стенда up --gw`)
+    profile = readProfile()
+  }
+  const note = lan && new URL(stand.origin).hostname === 'localhost' ? `стенд на ${port} поднят без --lan: ссылка откроется только на этом Mac` : null
+  const { url } = await api(port, 'POST', '/api/me/device-links', {}, profile, stand.origin)
+  return { url, note }
 }
 
 // Ставится до React: хук в духе React DevTools считает, какие компоненты действительно отрисовались в каждом коммите
