@@ -32,10 +32,16 @@ function parseRates(data: unknown): FrankfurterRate[] {
 export type RateSource = "daily" | "workdays";
 export const rateSource = (url: string): RateSource => (/\/v2\/?$/i.test(url) ? "daily" : "workdays");
 
-/* Дни после `after` по `last` включительно. */
-function daysAfter(after: string, last: string): string[] {
+/* Последний поддерживаемый день. Следующий — уже 10000 год: его дата пишется с «+» и сравнивается со строками неверно. */
+const LAST_DAY = "9999-12-31";
+
+/* Дни с `first` по `last` включительно. На последнем поддерживаемом дне перебор останавливается: следующий не вычисляется. */
+function daysFrom(first: string, last: string): string[] {
   const list: string[] = [];
-  for (let date = shiftDate(after, 1); date <= last; date = shiftDate(date, 1)) list.push(date);
+  for (let date = first; date <= last; date = shiftDate(date, 1)) {
+    list.push(date);
+    if (date >= LAST_DAY) break;
+  }
   return list;
 }
 
@@ -52,16 +58,18 @@ const isCovered = (db: FastifyInstance["db"], date: string) =>
  * update throughout the day»).
  */
 function coveredDays(db: FastifyInstance["db"], from: string, to: string, dates: string[], today: string, source: RateSource): string[] {
-  if (source === "daily" || !dates.length) return dates.filter((date) => date < today);
+  // Конец ограничен вчерашним днём ещё до перебора: сегодняшний и следующие дни всё равно не покрываются.
+  const yesterday = shiftDate(today, -1);
+  if (source === "daily" || !dates.length) return dates.filter((date) => date <= yesterday);
   const first = isCovered(db, shiftDate(from, -1)) ? from : dates[0]!;
-  const last = isCovered(db, shiftDate(to, 1)) ? to : dates.at(-1)!;
-  return [first, ...daysAfter(first, last)].filter((date) => date < today);
+  const last = to < LAST_DAY && isCovered(db, shiftDate(to, 1)) ? to : dates.at(-1)!;
+  return daysFrom(first, last < yesterday ? last : yesterday);
 }
 
 /* Отрезки покрытия не пересекаются и не стыкуются: новый сливается с соседями. */
 function coverSpan(db: FastifyInstance["db"], from: string, to: string): void {
   const touching = db.prepare(`SELECT from_date AS "from", to_date AS "to" FROM exchange_rate_coverage
-    WHERE to_date>=? AND from_date<=?`).all(shiftDate(from, -1), shiftDate(to, 1)) as Span[];
+    WHERE to_date>=? AND from_date<=?`).all(shiftDate(from, -1), to < LAST_DAY ? shiftDate(to, 1) : to) as Span[];
   const start = [from, ...touching.map((span) => span.from)].sort()[0]!;
   const end = [to, ...touching.map((span) => span.to)].sort().at(-1)!;
   const remove = db.prepare("DELETE FROM exchange_rate_coverage WHERE from_date=?");

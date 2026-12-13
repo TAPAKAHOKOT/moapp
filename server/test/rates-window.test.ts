@@ -486,6 +486,23 @@ test("a workday source leaves the days after its last answered day uncovered unt
   } finally { await close(); }
 });
 
+test("a workday source answering for the last supported day is stored, and counting its days stops at that day", async () => {
+  const { app, sasha, close } = await stand({ frankfurterUrl: "https://example.invalid/v1" });
+  try {
+    // Списком, а не через days(): день после 9999-12-31 пишется «+010000-01», и перебор до него не кончился бы.
+    const lastDays = ["9999-12-27", "9999-12-28", "9999-12-29", "9999-12-30", "9999-12-31"];
+    for (const date of lastDays) source.set(date, { RSD: 117 });
+    const converted = await app.inject({ method: "GET", url: "/api/rates/convert?amount=100&from=EUR&to=RSD&date=9999-12-31", headers: sasha.headers });
+    assert.equal(converted.statusCode, 200, converted.body);
+    assert.equal(converted.json().amount, 11_700);
+    assert.deepEqual(asked, ["9999-12-24..9999-12-31"]);
+    // Настал и сам последний день: покрыты дни по вчерашний, а дня после последнего никто не вычисляет.
+    await ensureRates(app, "9999-12-31", "9999-12-31", Date.parse("9999-12-31T12:00:00.000Z"));
+    assert.deepEqual(asked.slice(1), ["9999-12-24..9999-12-31"]);
+    assert.deepEqual(app.db.prepare("SELECT from_date,to_date FROM exchange_rate_coverage").raw().all(), [["9999-12-27", "9999-12-30"]]);
+  } finally { await close(); }
+});
+
 test("today is asked again every half hour until it is over", async () => {
   const { app, close } = await stand();
   try {
