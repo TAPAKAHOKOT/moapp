@@ -442,6 +442,9 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   // Черновик несохранённого нового расхода, чтобы свайп по истории не стирал набранное, и вид, в котором его набрали.
   const draft = useRef(EMPTY_FORM)
   const draftKind = useRef<RecordKind>('expense')
+  // Валюту пустой карточки выбрали руками: она остаётся и при «Расход · Доход», даже если больше ничего не набрано.
+  // Сбрасывается, когда на месте карточки встаёт новая пустая.
+  const currencyChosen = useRef(false)
   const synced = useRef<{ id: string; form: typeof EMPTY_FORM }>({ id: '', form: EMPTY_FORM })
   const formRef = useRef(form)
   formRef.current = form
@@ -569,10 +572,11 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     return categoryId === value.categoryId && tagIds === value.tagIds ? value : { ...value, categoryId, tagIds }
   }
   // Пустая новая форма следует за этой валютой без перезахода: сменили валюту пространства в настройках или выбрали
-  // валюту на другом устройстве, переключили расход на доход. Набранная сумма и сохранённая запись остаются как есть.
+  // валюту на другом устройстве, переключили расход на доход. Набранная сумма, валюта, выбранная руками, и сохранённая
+  // запись остаются как есть.
   useEffect(() => {
     const preferred = defaultCurrency()
-    if (current || formHasContent(formRef.current) || formRef.current.currency === preferred) return
+    if (current || currencyChosen.current || formHasContent(formRef.current) || formRef.current.currency === preferred) return
     const next = { ...formRef.current, currency: preferred }
     if (synced.current.id === '') synced.current = { id: '', form: next }
     setForm(next)
@@ -582,6 +586,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     // Свежую версию записи подхватываем, только пока пользователь не начал править её сам.
     const sameRecord = synced.current.id === (currentId || '')
     if (sameRecord && JSON.stringify(form) !== JSON.stringify(synced.current.form)) return
+    if (!current && !formHasContent(draft.current)) currencyChosen.current = false
     synced.current = { id: currentId || '', form: base }
     setForm(base)
   }, [currentId, current?.version]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -650,6 +655,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       // После дохода карточка снова записывает расход: их вносят гораздо чаще, и трата не уйдёт в доходы по ошибке.
       const next = { ...EMPTY_FORM, currency: submittedKind === 'income' ? defaultCurrencyFor('expense') : submittedForm.currency }
       draft.current = next
+      currencyChosen.current = false
       synced.current = { id: '', form: next }
       setForm(next)
       setBlankKind('expense')
@@ -1174,6 +1180,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       onClose={() => setCurrencySheet(false)}
       onSelect={(currency) => {
         setForm({...form,currency})
+        if (!current) currencyChosen.current = true
         // Валюту нового расхода помнит аккаунт; доход её не сбивает — он начинается в валюте прошлого дохода.
         if (!income) {
           setBootstrap((data) => ({ ...data, settings: patchSettings(data.settings, { lastCurrency: currency }) }))

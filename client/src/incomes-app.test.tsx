@@ -513,6 +513,60 @@ describe('an income written on the phone goes through the queue like an expense 
   })
 })
 
+describe('the currency picked by hand on the blank card', () => {
+  const kinds = () => screen.getByRole('radiogroup', { name: 'Что записываем' })
+  const currency = () => shownSlot().querySelector('.entry-card:not(.aside) .amount-row button')?.textContent
+  async function pickCurrency(code: string) {
+    fireEvent.click(shownSlot().querySelector<HTMLButtonElement>('.entry-card:not(.aside) .amount-row button')!)
+    const sheet = await screen.findByRole('dialog', { name: 'Валюта' }, WAIT)
+    const more = within(sheet).queryByRole('button', { name: 'Другая валюта…' })
+    if (more) fireEvent.click(more)
+    fireEvent.click(within(sheet).getByRole('button', { name: new RegExp(`^${code}`) }))
+  }
+  // Категория из «Ещё».
+  function pickMore(name: string) {
+    fireEvent.click(screen.getByRole('button', { name: /^Ещё \d/ }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Другие категории' })).getByRole('button', { name }))
+  }
+
+  it('stays when «Доход» drops the chosen expense category before anything is typed, and reaches the server', async () => {
+    const home = await household()
+    // Последний доход Жени — в долларах: с них начинается нетронутая карточка дохода.
+    await home.zhenya.call('POST', '/incomes', { id: crypto.randomUUID(), amountMinor: 50_00, currency: 'USD', categoryId: 'salary', note: null, occurredAt: new Date(Date.now() - 60_000).toISOString() })
+    const phone = await openPhone()
+    fireEvent.click(within(kinds()).getByRole('radio', { name: 'Доход' }))
+    expect(currency()).toBe('USD')
+    fireEvent.click(within(kinds()).getByRole('radio', { name: 'Расход' }))
+    expect(currency()).toBe('RSD')
+
+    // EUR и «Прочее» выбраны руками, суммы ещё нет. «Доход» снимает категорию, а валюту оставляет.
+    await pickCurrency('EUR')
+    pickMore('Прочее')
+    fireEvent.click(within(kinds()).getByRole('radio', { name: 'Доход' }))
+    expect(currency()).toBe('EUR')
+    fireEvent.click(screen.getByRole('button', { name: '9' }))
+    fireEvent.click(screen.getByRole('button', { name: /Зарплата/ }))
+    save('Сохранить 9 EUR')
+    await waitFor(async () => expect((await home.zhenya.call('GET', '/incomes') as { incomes: Income[] }).incomes.map((item) => [item.amountMinor, item.currency])).toContainEqual([9_00, 'EUR']), WAIT)
+    phone.unmount()
+  })
+
+  it('stays when «Расход» drops the chosen income category before anything is typed, and reaches the server', async () => {
+    const home = await household()
+    const phone = await openPhone()
+    fireEvent.click(within(kinds()).getByRole('radio', { name: 'Доход' }))
+    await pickCurrency('EUR')
+    pickMore('Другое')
+    fireEvent.click(within(kinds()).getByRole('radio', { name: 'Расход' }))
+    expect(currency()).toBe('EUR')
+    fireEvent.click(screen.getByRole('button', { name: '9' }))
+    pickMore('Прочее')
+    save('Сохранить 9 EUR')
+    await waitFor(async () => expect((await home.zhenya.call('GET', '/expenses') as { expenses: Array<{ amountMinor: number; currency: string }> }).expenses.map((item) => [item.amountMinor, item.currency])).toContainEqual([9_00, 'EUR']), WAIT)
+    phone.unmount()
+  })
+})
+
 describe('reordering income categories in the app', () => {
   const first = ['Подработка', 'Зарплата', 'Кэшбэк и проценты', 'Подарки', 'Другое']
   const second = ['Подработка', 'Кэшбэк и проценты', 'Зарплата', 'Подарки', 'Другое']
