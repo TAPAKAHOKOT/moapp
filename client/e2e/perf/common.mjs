@@ -1,5 +1,6 @@
 // Общее для стенда замеров: пути, профиль телефона, инструменты страницы и запуск браузера.
 import { chromium, webkit } from 'playwright'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
@@ -43,14 +44,29 @@ export function readGwMember(as) {
   return found
 }
 
-// Что поднято на порту: `up` пишет рядом с server-<порт>.pid, чья это база (perf — замеры, gw — «Цели и кошельки») и
-// каков адрес стенда, чтобы link, demo и сценарии брали нужный профиль и Origin без повторения флагов. Файл с чужим pid
-// (стенд перезапустили версией скрипта без этого файла) не в счёт.
+// Сервер стенда в списке процессов: `node --import tsx …/client/e2e/perf/server.mjs --port=<порт>` (stand.mjs). По этой
+// строке скрипты узнают свой сервер: pid из файла упавшего стенда система могла отдать другому процессу. У стенда,
+// поднятого прежней версией скрипта, метки порта нет — тогда хватает самого server.mjs.
+export const SERVER_SCRIPT = 'client/e2e/perf/server.mjs'
+export function isStandServer(pid, port) {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  let command = ''
+  try { command = execFileSync('ps', ['-ww', '-p', String(pid), '-o', 'command='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return false }
+  if (!command.includes(SERVER_SCRIPT)) return false
+  const marked = command.match(/ --port=(\d+)(?:\s|$)/)
+  return !marked || Number(marked[1]) === port
+}
+
+// Что поднято на порту: `up` пишет рядом с server-<порт>.pid, чья это база (perf — замеры, gw — «Цели и кошельки»),
+// каков адрес стенда и (у gw) из какого посева «Дом», чтобы link, demo и сценарии брали нужный профиль и Origin без
+// повторения флагов. Запись не в счёт, если pid в ней не тот, что в server-<порт>.pid (стенд перезапустили версией
+// скрипта без записи), или процесса с этим pid нет либо это уже не сервер стенда (стенд упал).
 const standPath = (port) => resolve(WORK, `stand-${port}.json`)
 export function readStand(port) {
   try {
     const stand = JSON.parse(readFileSync(standPath(port), 'utf8'))
-    return stand.pid === Number(readFileSync(resolve(WORK, `server-${port}.pid`), 'utf8')) ? stand : null
+    if (stand.pid !== Number(readFileSync(resolve(WORK, `server-${port}.pid`), 'utf8'))) return null
+    return isStandServer(stand.pid, port) ? stand : null
   } catch { return null }
 }
 export const writeStand = (port, stand) => writeFileSync(standPath(port), JSON.stringify(stand, null, 2))
