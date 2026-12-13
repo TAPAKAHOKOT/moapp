@@ -488,7 +488,10 @@ type PlaceAmount = { placeId: string; day: string; amountMinor: number; scale: n
 - `POST /api/workspaces/:workspaceId/places` with `{id,name,currency,amountMinor,day}` → `201 {place,amount}` (a retry of
   the same request → `200`, any other request with that id or a deleted place → `409 IDEMPOTENCY_CONFLICT` with
   `details.current = {place,amount}`; both carry the place as it is now and its latest amount).
-  The client sends today's phone day and keeps one id per open sheet, so a retry after a lost answer is harmless.
+  The client sends today's phone day (a repeat of an amount already sent keeps that attempt's day) and keeps one id per
+  open sheet, so a retry after a lost answer is harmless. A retry with other fields that meets `409` puts the saved
+  place on the screen and turns the sheet into that place's own sheet with what the person changed since; nothing more
+  is sent until the next «Сохранить», which goes as ordinary `PATCH`/`PUT`.
 - `PATCH /api/workspaces/:workspaceId/places/:placeId` with `{version,name?,sortOrder?}` → `Place`; a stale version →
   `409 VERSION_CONFLICT` with the current place.
 - `DELETE /api/workspaces/:workspaceId/places/:placeId` with `{}` → `200 Place` (archived); repeating it is harmless.
