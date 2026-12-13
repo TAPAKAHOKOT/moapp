@@ -447,7 +447,7 @@ test("a v2 row with a zero rate is skipped alone: its day stays uncovered, the g
   } finally { await close(); }
 });
 
-test("with a workday source a day of skipped rows is not taken for a holiday, and an answer of skipped rows is not empty", async () => {
+test("with a workday source a day of skipped rows is not taken for a holiday, and an answer without a good date covers nothing", async () => {
   const { app, covered, close } = await stand({ frankfurterUrl: "https://example.invalid/v1" });
   try {
     const coverage = () => app.db.prepare("SELECT from_date,to_date FROM exchange_rate_coverage ORDER BY from_date").raw().all();
@@ -463,8 +463,8 @@ test("with a workday source a day of skipped rows is not taken for a holiday, an
     assert.deepEqual(asked, ["2026-11-16..2026-11-18"]);
     const afterWeek = [["2026-11-09", "2026-11-16"], ["2026-11-18", "2026-11-18"], ["2026-11-23", "2026-11-27"], ["2026-12-01", "2026-12-04"]];
     assert.deepEqual(coverage(), afterWeek, "Tuesday is not covered between Monday and Wednesday");
-    // Выходные и понедельник между покрытыми пятницей и вторником; ответ — одна испорченная строка понедельника. Пустым
-    // он не считается, поэтому не покрыто ничего, и через полчаса спрашивается весь кусок.
+    // Выходные и понедельник между покрытыми пятницей и вторником; ответ — одна испорченная строка понедельника. Годной
+    // даты в нём нет, поэтому не покрыто ничего, и через полчаса спрашивается весь кусок.
     await ensureRates(app, "2026-11-30", "2026-11-30", later);
     assert.deepEqual(asked.slice(1), ["2026-11-28..2026-11-30"]);
     assert.deepEqual(coverage(), afterWeek);
@@ -609,27 +609,31 @@ test("a workday source leaves the days after its last answered day uncovered unt
   } finally { await close(); }
 });
 
-test("an empty workday answer between two covered days closes the weekend between them", async () => {
+test("an empty workday answer covers nothing even between two covered days: the weekend is asked again, at most every half hour", async () => {
   const { app, close } = await stand({ frankfurterUrl: "https://example.invalid/v1" });
   try {
     for (const date of ["2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14"]) {
       source.set(date, { RSD: 117 });
     }
+    const coverage = () => app.db.prepare("SELECT from_date,to_date FROM exchange_rate_coverage ORDER BY from_date").raw().all();
     const later = Date.parse("2026-12-21T09:00:00.000Z");
     // Запрос по воскресенье, 13 декабря: курсы — по пятницу, выходные остались хвостом. Через пять минут период дорос до
     // понедельника; выходные ещё под прежней попыткой, поэтому качается только понедельник.
     await ensureRates(app, "2026-12-09", "2026-12-13", later);
     await ensureRates(app, "2026-12-09", "2026-12-14", later + 5 * MINUTE);
     assert.deepEqual(asked, ["2026-12-02..2026-12-13", "2026-12-14..2026-12-14"]);
-    // Через полчаса выходные спрашиваются отдельно. Пустой ответ между покрытыми пятницей и понедельником их закрывает.
+    // Через полчаса выходные спрашиваются отдельно. Пустой ответ их не покрывает, хотя пятница и понедельник покрыты.
     await ensureRates(app, "2026-12-09", "2026-12-14", later + 36 * MINUTE);
     assert.deepEqual(asked.slice(2), ["2026-12-12..2026-12-13"]);
+    assert.deepEqual(coverage(), [["2026-12-02", "2026-12-11"], ["2026-12-14", "2026-12-14"]]);
+    await ensureRates(app, "2026-12-09", "2026-12-14", later + 60 * MINUTE);
+    assert.equal(asked.length, 3, "not sooner than half an hour after the last try");
     await ensureRates(app, "2026-12-09", "2026-12-14", later + 67 * MINUTE);
-    assert.equal(asked.length, 3, "the weekend is not asked again");
+    assert.deepEqual(asked.slice(3), ["2026-12-12..2026-12-13"]);
   } finally { await close(); }
 });
 
-test("Easter between two covered days is closed only by a proper empty answer", async () => {
+test("nothing covers Easter between two covered days but its own rates: not an error, another base, a foreign date or an empty answer", async () => {
   const { app, close } = await stand({ frankfurterUrl: "https://example.invalid/v1" });
   try {
     // Пасха 2026: Страстная пятница 3 апреля, понедельник 6 апреля. До неё покрыто по четверг, после — со вторника.
@@ -639,8 +643,8 @@ test("Easter between two covered days is closed only by a proper empty answer", 
     await ensureRates(app, "2026-04-02", "2026-04-02", later);
     await ensureRates(app, "2026-04-14", "2026-04-14", later);
     assert.deepEqual(asked, ["2026-03-26..2026-04-02", "2026-04-07..2026-04-14"]);
-    // Ошибка источника, ответ в чужой базе и ответ одним посторонним днём не покрывают ничего: праздники спрашиваются
-    // снова через полчаса. Покрывает их только честный пустой ответ.
+    // Ни ошибка источника, ни ответ в чужой базе, ни ответ одним посторонним днём, ни пустой ответ праздников не
+    // покрывают: каждый раз через полчаса они спрашиваются снова.
     const easter = "2026-04-03..2026-04-06";
     const answers: Array<() => void> = [
       () => { failing = (span) => span === easter; },
@@ -654,7 +658,33 @@ test("Easter between two covered days is closed only by a proper empty answer", 
       assert.deepEqual(asked.slice(2), Array(index + 1).fill(easter));
     }
     await ensureRates(app, "2026-04-06", "2026-04-06", later + 5 * 31 * MINUTE);
-    assert.equal(asked.length, 6, "after the empty answer Easter is covered");
+    assert.deepEqual(asked.slice(2), Array(5).fill(easter), "after the empty answer Easter is still asked again");
+  } finally { await close(); }
+});
+
+test("an empty v1 object dated a day outside the piece covers nothing, and the day gets its rate half an hour later", async () => {
+  const { app, known, covered, call, income, expense, sasha, close } = await stand({ frankfurterUrl: "https://example.invalid/v1" });
+  try {
+    // Покрыты 11–17 и 19 ноября: 17-е по 111, 19-е по 122. Доход и расход — 18-го.
+    known(["2026-11-17"], { RSD: 111 });
+    known(["2026-11-19"], { RSD: 122 });
+    covered("2026-11-11", "2026-11-17");
+    covered("2026-11-19", "2026-11-19");
+    await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
+    await expense(sasha, "2026-11-18T11:00:00.000Z", 10_000);
+    const start = Date.now();
+    answer = () => ({ date: "2026-11-17", base: "EUR", rates: {} });
+    await call(sasha, "GET", balanceOf("2026-11-18", "2026-11-20"));
+    assert.deepEqual(asked, ["2026-11-18..2026-11-18", "2026-11-20..2026-11-20"]);
+    assert.deepEqual(app.db.prepare("SELECT from_date,to_date FROM exchange_rate_coverage ORDER BY from_date").raw().all(),
+      [["2026-11-11", "2026-11-17"], ["2026-11-19", "2026-11-19"]], "18 November is not covered between the two covered days");
+    // Через 31 минуту источник отдаёт настоящие курсы, и 18 ноября спрашивается снова.
+    answer = null;
+    for (const [date, rate] of [["2026-11-18", 117], ["2026-11-20", 118]] as const) source.set(date, { RSD: rate });
+    await ensureRates(app, "2026-11-18", "2026-11-20", start + 31 * MINUTE);
+    assert.deepEqual(asked.slice(2), ["2026-11-18..2026-11-18", "2026-11-20..2026-11-20"]);
+    const balance = (await call(sasha, "GET", balanceOf("2026-11-18", "2026-11-20"))).json();
+    assert.deepEqual([balance.incomeMinor, balance.expenseMinor], [1_170_000, 1_170_000], "100 EUR by 117 is 11 700 RSD");
   } finally { await close(); }
 });
 

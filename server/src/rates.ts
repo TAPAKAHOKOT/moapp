@@ -21,10 +21,9 @@ const isEur = (base: unknown) => typeof base === "string" && base.toUpperCase() 
  * строке чужая или пустая база или форма сломана: не массив и не объект v1, строка не объект, у строки или объекта v1
  * негодная дата. Тогда ни курсов, ни покрытия, прежние курсы остаются, попытка неудачна. База проверяется у каждой
  * строки, и у той, чей курс негоден. Строка с негодным курсом (не конечное положительное число) или пустым кодом
- * валюты, как и раньше, пропускается одна: она не пишется, а её день попадает в `spoiled` и не покрывается. `rows` —
- * сколько строк было всего: ответ из одних пропущенных строк — не пустой.
+ * валюты, как и раньше, пропускается одна: она не пишется, а её день попадает в `spoiled` и не покрывается.
  */
-function parseRates(data: unknown): { rates: FrankfurterRate[]; spoiled: string[]; rows: number } {
+function parseRates(data: unknown): { rates: FrankfurterRate[]; spoiled: string[] } {
   const rows: unknown[] = Array.isArray(data) ? data : v1Rows(data);
   const rates: FrankfurterRate[] = [];
   const spoiled = new Set<string>();
@@ -36,7 +35,7 @@ function parseRates(data: unknown): { rates: FrankfurterRate[]; spoiled: string[
     if (typeof x.quote === "string" && x.quote.trim() && typeof x.rate === "number" && Number.isFinite(x.rate) && x.rate > 0) rates.push(x as FrankfurterRate);
     else spoiled.add(x.date);
   }
-  return { rates, spoiled: [...spoiled], rows: rows.length };
+  return { rates, spoiled: [...spoiled] };
 }
 
 /* Tolerate the v1-shaped response if a compatible mirror is configured: `{date, base, rates: {code: rate}}`. */
@@ -76,18 +75,19 @@ const isCovered = (db: FastifyInstance["db"], date: string) =>
  * Какие дни загрузка куска [from, to] покрыла — то есть что источник действительно отдал (`dates` — пришедшие даты
  * куска по возрастанию). У ежедневного источника это ровно пришедшие даты. У источника рабочих дней — все дни между
  * первой и последней известной датой, его выходные и праздники. Известные даты — пришедшие и, если их уже покрыла
- * прежняя загрузка, дни сразу до и после куска: иначе выходные на стыке двух загрузок не покрылись бы никогда. Поэтому
- * пустой ответ, когда покрыты оба соседа, закрывает весь кусок между ними, а с одним соседом или без них не покрывает
- * ничего. Дни после последней известной даты остаются непокрытыми: их ещё могут опубликовать. Сегодняшний и следующие
- * дни не покрываются никогда: курс дня источник уточняет до его конца («rates update throughout the day»).
+ * прежняя загрузка, дни сразу до и после куска: иначе выходные на стыке двух загрузок не покрылись бы никогда. Ответ без
+ * единой годной даты куска не покрывает ничего ни у какого источника, даже между двумя покрытыми соседями: такие дни
+ * спрашиваются снова, не чаще раза в полчаса. Дни после последней известной даты остаются непокрытыми: их ещё могут
+ * опубликовать. Сегодняшний и следующие дни не покрываются никогда: курс дня источник уточняет до его конца («rates
+ * update throughout the day»).
  */
 function coveredDays(db: FastifyInstance["db"], from: string, to: string, dates: string[], today: string, source: RateSource): string[] {
   // Конец ограничен вчерашним днём ещё до перебора: сегодняшний и следующие дни всё равно не покрываются.
   const yesterday = shiftDate(today, -1);
-  if (source === "daily") return dates.filter((date) => date <= yesterday);
-  const first = isCovered(db, shiftDate(from, -1)) ? from : dates[0];
-  const last = to < LAST_DAY && isCovered(db, shiftDate(to, 1)) ? to : dates.at(-1);
-  return first && last ? daysFrom(first, last < yesterday ? last : yesterday) : [];
+  if (source === "daily" || !dates.length) return dates.filter((date) => date <= yesterday);
+  const first = isCovered(db, shiftDate(from, -1)) ? from : dates[0]!;
+  const last = to < LAST_DAY && isCovered(db, shiftDate(to, 1)) ? to : dates.at(-1)!;
+  return daysFrom(first, last < yesterday ? last : yesterday);
 }
 
 /* Отрезки покрытия не пересекаются и не стыкуются: новый сливается с соседями. */
@@ -134,12 +134,9 @@ export async function refreshRates(app: FastifyInstance, from?: string, to?: str
       VALUES (?,?,?,?,?) ON CONFLICT(rate_date,base_currency,quote_currency) DO UPDATE SET rate=excluded.rate,fetched_at=excluded.fetched_at`);
     for (const rate of rates) stmt.run(rate.date, "EUR", rate.quote.toUpperCase(), rate.rate, now);
     for (const date of dates) stmt.run(date, "EUR", "EUR", 1, now);
-    // Ответ одними посторонними датами или пропущенными строками не покрывает ничего: дни куска не пришли, а пустым
-    // ответ был бы только без единой строки. Дни с пропущенной строкой вычитаются уже после правила промежутка — иначе
-    // источник рабочих дней принял бы такой день за праздник.
-    if (from && to && (dates.length || !answer.rows)) {
-      cover(app.db, coveredDays(app.db, from, to, dates, today, rateSource(app.config.frankfurterUrl)).filter((day) => !spoiled.has(day)));
-    }
+    // Дни с пропущенной строкой вычитаются уже после правила промежутка — иначе источник рабочих дней принял бы такой
+    // день за праздник.
+    if (from && to) cover(app.db, coveredDays(app.db, from, to, dates, today, rateSource(app.config.frankfurterUrl)).filter((day) => !spoiled.has(day)));
   });
   save();
   return { fetched: rates.length, dates };
