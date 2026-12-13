@@ -2,6 +2,16 @@ import type { FastifyInstance } from "fastify";
 import { noStore, requireMutationOrigin } from "./tenant-domain-guard.js";
 import { isCalendarDate, isCurrency, jsonError } from "./validation.js";
 
+type Span = { from: string; to: string };
+
+const shiftDate = (date: string, days: number) => {
+  const shifted = new Date(`${date}T12:00:00Z`);
+  shifted.setUTCDate(shifted.getUTCDate() + days);
+  return shifted.toISOString().slice(0, 10);
+};
+
+const isoDay = (at: number) => new Date(at).toISOString().slice(0, 10);
+
 type FrankfurterRate = { date: string; base: string; quote: string; rate: number };
 
 function parseRates(data: unknown): FrankfurterRate[] {
@@ -15,22 +25,45 @@ function parseRates(data: unknown): FrankfurterRate[] {
   throw new Error("Unexpected Frankfurter response");
 }
 
-export async function refreshRates(app: FastifyInstance, from?: string, to?: string): Promise<{ fetched: number; dates: string[] }> {
+/*
+ * Какие дни источник уже отдал. После удачной загрузки [a, b] покрыто [a, последний день в ответе]: дни после него
+ * ещё могут опубликовать (сегодня, длинные выходные). Сегодняшний день не покрывается никогда: курс дня источник
+ * уточняет до его конца («rates update throughout the day»), поэтому сегодня спрашивается снова, пока не кончится.
+ * Отрезки покрытия не пересекаются и не стыкуются: новый сливается с соседями.
+ */
+function cover(db: FastifyInstance["db"], from: string, to: string): void {
+  const touching = db.prepare(`SELECT from_date AS "from", to_date AS "to" FROM exchange_rate_coverage
+    WHERE to_date>=? AND from_date<=?`).all(shiftDate(from, -1), shiftDate(to, 1)) as Span[];
+  const start = [from, ...touching.map((span) => span.from)].sort()[0]!;
+  const end = [to, ...touching.map((span) => span.to)].sort().at(-1)!;
+  const remove = db.prepare("DELETE FROM exchange_rate_coverage WHERE from_date=?");
+  for (const span of touching) remove.run(span.from);
+  db.prepare("INSERT INTO exchange_rate_coverage(from_date,to_date) VALUES (?,?)").run(start, end);
+}
+
+/* Курсы за период или, без него, последние опубликованные. Загрузка периода записывает и его покрытие — вместе с курсами. */
+export async function refreshRates(app: FastifyInstance, from?: string, to?: string, today = isoDay(Date.now())): Promise<{ fetched: number; dates: string[] }> {
   const query = new URLSearchParams({ base: "EUR" });
   if (from) query.set("from", from);
   if (to) query.set("to", to);
   const response = await fetch(`${app.config.frankfurterUrl}/rates?${query}`, { signal: AbortSignal.timeout(15_000) });
   if (!response.ok) throw new Error(`Frankfurter returned ${response.status}`);
   const rates = parseRates(await response.json());
+  const dates = [...new Set(rates.map((r) => r.date))];
   const now = new Date().toISOString();
   const save = app.db.transaction(() => {
     const stmt = app.db.prepare(`INSERT INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at)
       VALUES (?,?,?,?,?) ON CONFLICT(rate_date,base_currency,quote_currency) DO UPDATE SET rate=excluded.rate,fetched_at=excluded.fetched_at`);
     for (const rate of rates) stmt.run(rate.date, rate.base.toUpperCase(), rate.quote.toUpperCase(), rate.rate, now);
-    for (const date of new Set(rates.map((r) => r.date))) stmt.run(date, "EUR", "EUR", 1, now);
+    for (const date of dates) stmt.run(date, "EUR", "EUR", 1, now);
+    const last = dates.filter(isCalendarDate).sort().at(-1);
+    if (from && to && last) {
+      const end = [to, last, shiftDate(today, -1)].sort()[0]!;
+      if (end >= from) cover(app.db, from, end);
+    }
   });
   save();
-  return { fetched: rates.length, dates: [...new Set(rates.map((r) => r.date))] };
+  return { fetched: rates.length, dates };
 }
 
 type StoredRate = { rate: number; rate_date: string };
@@ -86,87 +119,59 @@ export function convertMajor(app: FastifyInstance, amount: number, source: strin
   return { amount: amount / sourceRate.rate * targetRate.rate, rateDate: sourceRate.rate_date < targetRate.rate_date ? sourceRate.rate_date : targetRate.rate_date };
 }
 
-/* Одно и то же окно курсов спрашиваем не чаще раза в полчаса. */
+/* Одни и те же дни спрашиваем не чаще раза в полчаса. */
 export const RATE_RETRY_MS = 30 * 60_000;
-
-/*
- * Курсы публикуются по рабочим дням, поэтому между соседними известными датами бывают пропуски: выходные, у ECB с
- * праздниками до пяти дней (четверг перед Страстной пятницей → вторник после Пасхи), у отдельных банков до недели.
- * Пропуск длиннее недели — уже дыра: эти дни никто не скачивал.
- */
-export const RATE_GAP_DAYS = 7;
-/* Больше кусков — одно окно от первого до последнего: запросов к источнику не больше, чем частей у периода. */
+/* Больше кусков — одно окно от первого до последнего: запросов к источнику не больше четырёх на один запрос. */
 const MAX_RATE_WINDOWS = 4;
-/* Сколько попыток помнить, прежде чем вычистить истёкшие. Неистёкшие не вычищаются никогда. */
-const RATE_ATTEMPTS_SOFT_LIMIT = 200;
 
-type RateWindow = { from: string; to: string };
-type RateState = { attempts: Map<string, number>; running: Map<string, Promise<void>> };
-const rateStates = new WeakMap<FastifyInstance, RateState>();
+/* Попытка загрузки: какие дни, когда начата и, пока идёт, её обещание. */
+type Attempt = Span & { at: number; download?: Promise<void> };
+const rateAttempts = new WeakMap<FastifyInstance, Attempt[]>();
 
-function rateState(app: FastifyInstance): RateState {
-  let state = rateStates.get(app);
-  if (!state) rateStates.set(app, state = { attempts: new Map(), running: new Map() });
-  return state;
+const overlaps = (a: Span, b: Span) => a.from <= b.to && b.from <= a.to;
+
+/* Куски `pieces` без дней отрезка `cut`. */
+function without(pieces: Span[], cut: Span): Span[] {
+  return pieces.flatMap((piece) => {
+    if (!overlaps(piece, cut)) return [piece];
+    return [
+      ...(piece.from < cut.from ? [{ from: piece.from, to: shiftDate(cut.from, -1) }] : []),
+      ...(piece.to > cut.to ? [{ from: shiftDate(cut.to, 1), to: piece.to }] : [])
+    ];
+  });
 }
 
-const shiftDate = (date: string, days: number) => {
-  const shifted = new Date(`${date}T12:00:00Z`);
-  shifted.setUTCDate(shifted.getUTCDate() + days);
-  return shifted.toISOString().slice(0, 10);
-};
-
-const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000);
-
-/*
- * Каких курсов не хватает для [from, to]. Дню нужен курс этого дня или ближайшего рабочего перед ним, поэтому
- * смотрим и неделю до from. Не хватает головы (за неделю до from и до первого известного дня нет ни одного курса),
- * дыр внутри (соседние известные дни дальше недели друг от друга) и хвоста (после последнего известного дня).
- * Даты берутся по строкам EUR→EUR: refreshRates пишет такую строку на каждый день, который вернул источник.
- */
-export function missingRateWindows(app: FastifyInstance, from: string, to: string): RateWindow[] {
-  const start = shiftDate(from, -RATE_GAP_DAYS);
-  const known = app.db.prepare(`SELECT rate_date FROM exchange_rates WHERE base_currency='EUR' AND quote_currency='EUR'
-    AND rate_date>=? AND rate_date<=? ORDER BY rate_date`).pluck().all(start, to) as string[];
-  if (!known.length) return [{ from: start, to }];
-  const windows: RateWindow[] = [];
-  if (known[0]! > from) windows.push({ from: start, to: shiftDate(known[0]!, -1) });
-  for (let index = 1; index < known.length; index += 1) {
-    if (daysBetween(known[index - 1]!, known[index]!) > RATE_GAP_DAYS) {
-      windows.push({ from: shiftDate(known[index - 1]!, 1), to: shiftDate(known[index]!, -1) });
-    }
-  }
-  if (known.at(-1)! < to) windows.push({ from: shiftDate(known.at(-1)!, 1), to });
-  return windows.length > MAX_RATE_WINDOWS ? [{ from: windows[0]!.from, to: windows.at(-1)!.to }] : windows;
-}
-
-function forgetExpiredAttempts(attempts: Map<string, number>, now: number): void {
-  if (attempts.size <= RATE_ATTEMPTS_SOFT_LIMIT) return;
-  for (const [key, at] of attempts) if (now - at >= RATE_RETRY_MS) attempts.delete(key);
+/* Куски [from, to], которых ещё не отдавала ни одна загрузка. В старой базе покрытия нет: там это весь период. */
+function uncoveredRates(app: FastifyInstance, from: string, to: string): Span[] {
+  const covered = app.db.prepare(`SELECT from_date AS "from", to_date AS "to" FROM exchange_rate_coverage
+    WHERE to_date>=? AND from_date<=? ORDER BY from_date`).all(from, to) as Span[];
+  return covered.reduce(without, [{ from, to }]);
 }
 
 /*
- * Курсы за [from, to] — из базы, а недостающие куски (голова, дыры, хвост) докачиваются. Курса на выходные и на
- * сегодня до публикации просто нет, поэтому каждый кусок спрашивается не чаще раза в полчаса — иначе каждый запрос
- * аналитики заново скачивал бы те же дни. Пока кусок качается, параллельные запросы ждут ту же загрузку, а не
- * считают по старому кэшу.
+ * Курсы за [from, to] — из базы, а непокрытые дни докачиваются. Дню нужен курс этого дня или ближайшего перед ним,
+ * поэтому смотрим и неделю до from. Попытка засчитывается на полчаса всем дням своего окна, и объединённого, и
+ * отвеченного частично: эти дни до конца получаса не спрашиваются снова. Дни, которые уже качаются, не качаются
+ * второй раз — запрос ждёт ту загрузку, и параллельные запросы считают по одним курсам.
  */
 export async function ensureRates(app: FastifyInstance, from: string, to: string, now = Date.now()): Promise<void> {
-  const { attempts, running } = rateState(app);
-  const waits: Promise<void>[] = [];
-  for (const window of missingRateWindows(app, from, to)) {
-    const key = `${window.from}:${window.to}`;
-    const download = running.get(key);
-    if (download) { waits.push(download); continue; }
-    const last = attempts.get(key);
-    if (last !== undefined && now - last < RATE_RETRY_MS) continue;
-    attempts.set(key, now);
-    forgetExpiredAttempts(attempts, now);
-    const started = refreshRates(app, window.from, window.to)
+  const attempts = (rateAttempts.get(app) ?? []).filter((attempt) => attempt.download || now - attempt.at < RATE_RETRY_MS);
+  rateAttempts.set(app, attempts);
+  let pieces = uncoveredRates(app, shiftDate(from, -7), to);
+  const waits = new Set<Promise<void>>();
+  for (const attempt of attempts) {
+    if (attempt.download && pieces.some((piece) => overlaps(piece, attempt))) waits.add(attempt.download);
+    pieces = without(pieces, attempt);
+  }
+  const windows = pieces.length > MAX_RATE_WINDOWS ? [{ from: pieces[0]!.from, to: pieces.at(-1)!.to }] : pieces;
+  for (const window of windows) {
+    const attempt: Attempt = { ...window, at: now };
+    const download = refreshRates(app, window.from, window.to, isoDay(now))
       .then(() => undefined, (error: unknown) => { app.log.warn({ err: error }, "Could not refresh rates; using cache"); })
-      .finally(() => { running.delete(key); });
-    running.set(key, started);
-    waits.push(started);
+      .finally(() => { delete attempt.download; });
+    attempt.download = download;
+    attempts.push(attempt);
+    waits.add(download);
   }
   await Promise.all(waits);
 }

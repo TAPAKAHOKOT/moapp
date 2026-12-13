@@ -729,6 +729,8 @@ export function openDatabase(path: string): Database.Database {
          * категории каскадом. Доход ссылается на категорию составным ключом, поэтому не может взять чужую.
          * Только добавление: memberships и прежние таблицы не перестраиваются. Стартовые категории доходов получает
          * каждое пространство, которое уже есть; новые — при создании (workspaces.ts).
+         * Покрытие курсов — какие дни источник уже отдал (rates.ts). У прежних курсов его нет: период, о котором
+         * спросят, один раз скачивается заново.
          */
         else if (version === 18) {
           db.exec(`
@@ -768,6 +770,10 @@ export function openDatabase(path: string): Database.Database {
             CREATE INDEX incomes_author_idx ON incomes(created_by_user_id);
             ALTER TABLE expenses ADD COLUMN created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL;
             CREATE INDEX expenses_author_idx ON expenses(created_by_user_id);
+            CREATE TABLE exchange_rate_coverage (
+              from_date TEXT PRIMARY KEY,
+              to_date TEXT NOT NULL CHECK(to_date >= from_date)
+            );
           `);
           for (const workspaceId of db.prepare("SELECT id FROM workspaces").pluck().all() as string[]) {
             seedWorkspaceIncomeCategories(db, workspaceId, appliedAt);

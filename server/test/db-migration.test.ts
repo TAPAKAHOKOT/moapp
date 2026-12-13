@@ -150,7 +150,7 @@ test("a clean file reaches the latest schema without hidden identity, workspace,
   try {
     let db = openDatabase(fixture.path);
     assert.equal((db.prepare("SELECT max(version) AS version FROM schema_migrations").get() as { version: number }).version, 18);
-    for (const table of ["users", "workspaces", "memberships", "categories", "legacy_claims", "oauth_clients", "oauth_authorization_codes", "oauth_tokens", "bybit_card_connections", "card_transactions", "workspace_mods", "user_settings", "member_settings", "income_categories", "incomes"] as const) {
+    for (const table of ["users", "workspaces", "memberships", "categories", "legacy_claims", "oauth_clients", "oauth_authorization_codes", "oauth_tokens", "bybit_card_connections", "card_transactions", "workspace_mods", "user_settings", "member_settings", "income_categories", "incomes", "exchange_rate_coverage"] as const) {
       assert.equal((db.prepare(`SELECT count(*) AS count FROM ${table}`).get() as { count: number }).count, 0);
     }
     db.close();
@@ -688,7 +688,8 @@ test("schema 18 gives every workspace its income categories and leaves expenses 
       VALUES (?,'old-expense',4500,'RSD','products',?,1,?,?)`).run(home, now, now, now);
     /* Схема 17 как есть: доходов ещё нет, а расход не знает автора. */
     db.exec(`DROP TABLE incomes; DROP TABLE income_categories; DROP INDEX expenses_author_idx; ALTER TABLE expenses DROP COLUMN created_by_user_id;
-      DELETE FROM schema_migrations WHERE version=18;`);
+      DROP TABLE exchange_rate_coverage; DELETE FROM schema_migrations WHERE version=18;`);
+    db.prepare("INSERT INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at) VALUES ('2026-11-19','EUR','RSD',117,?)").run(now);
     const before = db.prepare("SELECT * FROM expenses WHERE workspace_id=?").all(home);
     db.close();
 
@@ -707,6 +708,9 @@ test("schema 18 gives every workspace its income categories and leaves expenses 
     assert.deepEqual(after.map(({ created_by_user_id: _, ...row }) => row), before, "existing expenses keep every field");
     assert.ok(after.every((row) => row.created_by_user_id === null), "an old expense has no author");
     assert.equal((db.prepare("SELECT count(*) AS count FROM incomes").get() as { count: number }).count, 0);
+    // Прежние курсы остаются, но покрытия у них нет: о каком периоде спросят, тот скачается заново.
+    assert.equal((db.prepare("SELECT count(*) AS count FROM exchange_rates").get() as { count: number }).count, 1);
+    assert.equal((db.prepare("SELECT count(*) AS count FROM exchange_rate_coverage").get() as { count: number }).count, 0);
 
     // Доход ссылается только на категорию доходов своего пространства.
     assert.throws(() => db.prepare(`INSERT INTO incomes(workspace_id,id,amount_minor,currency,category_id,occurred_at,created_at,updated_at)
