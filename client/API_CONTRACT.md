@@ -227,8 +227,8 @@ Without the `filters` block the saved history filters do not apply (they return 
 
 A screen is arranged right on it, in the «Настройка экрана» mode. It opens from the «Настроить экран» icon in the header,
 by holding a block for half a second (the tiles or the note and tags on «Расход», the blocks above the history list or a
-day header, any analytics card), and from Settings → «Мои экраны», which picks a screen («История» and «Аналитика» wait
-for the first expense or income). The header becomes «Настройка экрана · Готово» and the parts that always stay are dimmed and
+day header, any analytics card), and from Settings → «Мои экраны», which picks a screen («История» waits for the first
+expense or income; «Аналитика» does not wait: «Деньги» need no records). The header becomes «Настройка экрана · Готово» and the parts that always stay are dimmed and
 inert. A standing block gets a frame with «−» in its left corner if it can be removed and ≡ in its right corner if it
 can move; removed blocks wait as dashed «+ name» that brings them back to their place. On «Расход» the keypad folds into
 a plate while the tiles and tags are laid out in place; analytics cards fold into plates with a size switch. A small
