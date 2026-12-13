@@ -333,9 +333,20 @@ The client writes incomes only through the shared outbox, the same path as expen
 `submitExpenseOperation` and `submitExpenseOperations` accept `createIncome`, `updateIncome` and `deleteIncome` with an
 `Income`. Income payloads are the expense payloads without `tagIds`. They take their place in the same ordered send turn
 of the workspace, so an income saved offline goes out with the rest of the queue when the connection comes back and
-takes its server version on the screen the same way as an expense (see the sync section above). Saving is the expense
-flow: the record joins `bootstrap.incomes` at once, the card flies away without a save notice, and a refusal puts it
-back.
+takes its server version on the screen the same way as an expense (see the sync section above).
+
+Saving is the expense flow. At the tap `submitExpenseOperation` puts the operation into the outbox and, online, sends it
+in the workspace's turn; the form is ready for the next record at once. A new income joins `bootstrap.incomes` when the
+card's flight ends (the card flies away without a save notice), at once with reduced motion; an edit joins at once. The
+screen takes the answer of its own send only once the record is in the list, and for an edit opened from «История»
+once the pager has slid back there: `result.income` replaces the record, no answer (offline, a lost answer) marks it
+`pending`, and a refusal takes a new income out again (back into the blank card if nothing was typed there since) or
+returns an edit to its previous version with the change back in the form. What the queue sends in the background
+afterwards follows the expense rule of the sync section: its answers change only the outbox. A record marked `pending`
+keeps the mark until the next bootstrap, also when the queue has delivered it meanwhile; one the server refused stays on
+the author's phone until then, while the refusal waits in «Не отправлено». The same holds when the connection comes
+back while the card is still flying: the send at the tap found no network, and the queue sends the income in the
+background before it joins the list.
 
 Deleting goes through `expense-removal.ts` (`removeExpense`/`removeExpenses` with `kind: 'income'`), which says
 «Доход удалён · Вернуть» at the tap. «Вернуть» is `undoIncomeDeletion` (one record) or `undoIncomeDeletions` (several):
