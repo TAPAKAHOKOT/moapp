@@ -1,4 +1,4 @@
-// «Деньги» (этап 08) на стенде «Целей и кошельков», WebKit 430×932.
+// «Деньги» (этап 08) на стенде «Целей и кошельков», WebKit 430×932. Идёт и на чистом стенде, и после demo.
 //   node client/e2e/perf/stand.mjs up . --gw --port=4608 && node client/e2e/gw-places.mjs --port=4608
 //  1. Новое пространство без трат (новый человек на чистом телефоне): аналитику уже можно настроить, пунктирная
 //     «Деньги» ставит пустую карточку 4.4.
@@ -8,8 +8,9 @@
 //  3. У Жени открыта шторка этого места, Саша переименовывает его и меняет сумму. Женя возвращается в приложение: в
 //     нетронутых полях уже новое, «Сохранить» ничего старого не отправляет. Потом Женя вписывает свою сумму, Саша тем
 //     временем — свою; шторка Жени сначала говорит, что сумму уже обновили, и записывает свою по второму нажатию.
-//  4. Саша удаляет место с подтверждением — у Жени оно пропадает. Саша делает свою карточку маленькой — у Жени она
-//     остаётся большой: раскладка у каждого своя.
+//  4. Саша удаляет место с подтверждением — у Жени оно пропадает. Саша делает свою карточку маленькой; когда это
+//     сохранено в её аккаунте, оба возвращаются в приложение: у Саши карточка маленькая, у Жени — большая (мест в ней
+//     может и не быть: на чистом стенде место прогона было единственным). Раскладка у каждого своя.
 // Места и пространство заводятся свои, с меткой этого прогона; место в конце удаляется, места demo не трогаются.
 import assert from 'node:assert/strict'
 import { chromium, devices, webkit } from 'playwright'
@@ -197,16 +198,26 @@ try {
   await row(zhenya.page, renamed).waitFor({ state: 'detached' })
   console.log('удалено, у Жени пропало без перезагрузки')
 
-  // Раскладка у каждого своя: маленькая карточка Саши не трогает большую у Жени.
+  // Раскладка у каждого своя: маленькая карточка Саши не трогает большую у Жени. Настройка уходит в аккаунт с
+  // задержкой — сначала ждём, что сервер её принял.
+  const small = page.waitForResponse((response) => response.request().method() === 'PATCH' && new URL(response.url()).pathname === '/api/me/settings'
+    && response.ok() && /"small":\["money"\]/.test(response.request().postData() ?? ''))
   await page.locator('.screen-edit-open[aria-label="Настроить экран"]').click()
   await page.getByRole('button', { name: 'Размер «Деньги»: большая, сделать маленькой' }).click()
   await page.locator('.screen-edit-done').click()
+  await small
+  // Оба возвращаются в приложение и перечитывают свой аккаунт и пространство.
+  for (const member of [page, zhenya.page]) {
+    const reread = member.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/bootstrap') && response.ok())
+    await backToForeground(member)
+    await reread
+  }
   await page.waitForSelector('.analytics-cards .money-card.small')
-  await backToForeground(zhenya.page)
-  await zhenya.page.waitForTimeout(500)
-  assert.equal(await zhenya.page.locator('.analytics-cards .money-card.small').count(), 0)
-  assert.ok(await zhenya.page.locator('.analytics-cards .money-card .money-place').count() > 0, 'у Жени по-прежнему большая карточка с местами')
-  console.log('у Саши маленькая карточка, у Жени — большая')
+  await zhenya.page.waitForSelector('.analytics-cards .money-card:not(.small)')
+  assert.equal(await page.locator('.analytics-cards .money-card:not(.small)').count(), 0, 'у Саши карточка маленькая')
+  assert.equal(await zhenya.page.locator('.analytics-cards .money-card.small').count(), 0, 'у Жени карточка большая')
+  assert.equal(await zhenya.page.locator('.analytics-cards .money-card h2').textContent(), 'Деньги')
+  console.log(`у Саши маленькая карточка, у Жени — большая (мест в ней: ${await zhenya.page.locator('.analytics-cards .money-card .money-place').count()})`)
   console.log('gw-places: ok')
 } finally {
   await patchSettings(sasha.page, { analyticsBlocks: null }).catch(() => {})
