@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AnalyticsBlocksEditor, AnalyticsView } from './screens/Analytics'
-import { MoneyCard } from './screens/Money'
+import { MoneyCard, MoneySheets } from './screens/Money'
+import type { MoneySheet } from './screens/Money'
 import { screenBlocks } from './screen-blocks'
 import * as workspaceApi from './workspace-api'
 import type { Place, PlaceAmount, WorkspaceBootstrap } from './types'
@@ -55,14 +56,19 @@ function workspace(overrides: Partial<WorkspaceBootstrap> = {}): WorkspaceBootst
   }
 }
 
-// Карточка с настоящим состоянием пространства: что вернул сервер, сразу видно на ней. refresh — новый снимок
-// пространства, как после возврата приложения на передний план. checkDay — просьба карточки сверить календарь.
+// Карточка с настоящим состоянием пространства: что вернул сервер, сразу видно на ней. Шторки — рядом с карточкой, как
+// на экране аналитики. refresh — новый снимок пространства, как после возврата приложения на передний план. checkDay —
+// просьба шторки сверить календарь.
 let refresh: (data: WorkspaceBootstrap) => void = () => {}
 const checkDay = vi.fn()
 function Harness({ initial, online = true }: { initial: WorkspaceBootstrap; online?: boolean }) {
   const [bootstrap, setBootstrap] = useState(initial)
+  const [sheet, setSheet] = useState<MoneySheet | null>(null)
   refresh = (data) => act(() => setBootstrap(data))
-  return <div className="analytics-cards"><MoneyCard workspaceId="workspace-a" bootstrap={bootstrap} setBootstrap={setBootstrap} online={online} today={today} checkDay={checkDay}/></div>
+  return <div className="analytics-cards">
+    <MoneyCard bootstrap={bootstrap} online={online} today={today} onOpen={setSheet}/>
+    {sheet && <MoneySheets sheet={sheet} onSheet={setSheet} workspaceId="workspace-a" bootstrap={bootstrap} setBootstrap={setBootstrap} online={online} today={today} checkDay={checkDay}/>}
+  </div>
 }
 
 /** Ответ правки места, после отправки которой ничего новее не легло (workspace-api.ts). */
@@ -695,11 +701,14 @@ describe('a new place', () => {
     expect(row('Копилка')).toBeTruthy()
   })
 
+  const valueOf = (sheet: HTMLElement, label: 'Название' | 'Сколько сейчас') => plain((within(sheet).getByLabelText(label) as HTMLInputElement).value)
+
   /*
-   * Ревью, замечание 7: первая попытка дошла (800 €), ответ потерялся, человек поправил сумму на 900 и нажал снова. Сервер
-   * отвечает 409 с тем, что сохранено: шторка берёт это место и отправляет поправленную сумму обычной правкой.
+   * Ревью, замечание 7, и ревью круга 5, блокер 1: первая попытка дошла (800 €), ответ потерялся, человек поправил сумму
+   * на 900 и нажал снова. Сервер отвечает 409 с тем, что сохранено: шторка становится шторкой этого места с поправленной
+   * суммой и строкой о том, что место уже было, и ничего не отправляет. «Сохранить» отправляет сумму обычной правкой.
    */
-  it('meets a retry with changed fields with the saved place, and sends the change as an ordinary edit', async () => {
+  it('meets a retry with changed fields with the saved place: the sheet becomes its sheet with the draft, and «Сохранить» sends the change as an ordinary edit', async () => {
     const create = vi.spyOn(workspaceApi, 'createPlace')
       .mockRejectedValueOnce(new TypeError('Load failed'))
       .mockResolvedValueOnce(savedEarlier(saved(80_000)))
@@ -716,13 +725,20 @@ describe('a new place', () => {
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '900' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
     expect(create.mock.calls[1]![1].id).toBe(create.mock.calls[0]![1].id)
+    const placeSheet = screen.getByRole('dialog', { name: 'Копилка' })
+    expect(within(placeSheet).getByRole('alert').textContent).toBe('Это место уже было добавлено. Нажмите «Сохранить», чтобы записать правки.')
+    expect(valueOf(placeSheet, 'Сколько сейчас')).toBe('900')
+    expect(put).not.toHaveBeenCalled()
+    expect(textOf(row('Копилка'))).toBe('Копилка94 096800 € · сегодня')
+
+    await act(async () => { fireEvent.click(within(placeSheet).getByRole('button', { name: 'Сохранить' })) })
     expect(put).toHaveBeenCalledWith('workspace-a', 'kept', today, 90_000, signal)
     expect(rename).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(textOf(row('Копилка'))).toBe('Копилка105 858900 € · сегодня')
   })
 
-  it('says the currency of a saved place stays, and sends only the changed name', async () => {
+  it('says the currency of a saved place stays: the amount typed in another currency stays out, and «Сохранить» sends only the changed name', async () => {
     vi.spyOn(workspaceApi, 'createPlace')
       .mockRejectedValueOnce(new TypeError('Load failed'))
       .mockResolvedValueOnce(savedEarlier(saved(80_000)))
@@ -737,9 +753,15 @@ describe('a new place', () => {
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Кошелёк' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
     // Человек добавлял в динарах, а сохранено в евро: валюту не поменять, сумма в динарах к месту не переходит.
+    const placeSheet = screen.getByRole('dialog', { name: 'Копилка' })
+    expect(within(placeSheet).getByRole('alert').textContent).toBe('Это место уже было добавлено в EUR — валюту места не поменять. Нажмите «Сохранить», чтобы записать правки.')
+    expect([valueOf(placeSheet, 'Название'), valueOf(placeSheet, 'Сколько сейчас')]).toEqual(['Кошелёк', '800'])
+    expect(rename).not.toHaveBeenCalled()
+
+    await act(async () => { fireEvent.click(within(placeSheet).getByRole('button', { name: 'Сохранить' })) })
     expect(rename).toHaveBeenCalledWith('workspace-a', 'kept', { name: 'Кошелёк', version: 1 }, signal)
     expect(put).not.toHaveBeenCalled()
-    expect(within(sheet).getByRole('alert').textContent).toBe('Место уже добавлено в EUR — валюту места не поменять.')
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(textOf(row('Кошелёк'))).toBe('Кошелёк94 096800 € · сегодня')
   })
 
@@ -764,9 +786,10 @@ describe('a new place', () => {
 
   /*
    * Ревью круга 2, блокер 1: «Карта» с 800 RSD сохранилась, ответ потерялся; Женя записал 900. Саша поправил только
-   * название и нажал снова. Уходит только название — 900 Жени старыми 800 не перезаписываются.
+   * название и нажал снова. Шторка места несёт только поменянное: название; в сумме — 900 Жени, и «Сохранить» отправляет
+   * только название — 900 старыми 800 не перезаписываются.
    */
-  it('sends only the fields the person changed after the first send: a new name keeps the other member’s amount', async () => {
+  it('carries only the fields the person changed after the first send: a new name, while the amount shows the other member’s', async () => {
     const zhenya = { place: place('kept', 'Карта', 'RSD', 4), amount: { placeId: 'kept', day: today, amountMinor: 90_000, scale: 2 } }
     vi.spyOn(workspaceApi, 'createPlace')
       .mockRejectedValueOnce(new TypeError('Load failed'))
@@ -781,13 +804,18 @@ describe('a new place', () => {
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Общая' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
+    const placeSheet = screen.getByRole('dialog', { name: 'Карта' })
+    expect([valueOf(placeSheet, 'Название'), valueOf(placeSheet, 'Сколько сейчас')]).toEqual(['Общая', '900'])
+    expect(rename).not.toHaveBeenCalled()
+
+    await act(async () => { fireEvent.click(within(placeSheet).getByRole('button', { name: 'Сохранить' })) })
     expect(rename).toHaveBeenCalledWith('workspace-a', 'kept', { name: 'Общая', version: 1 }, signal)
     expect(put).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(textOf(row('Общая'))).toBe('Общая900сегодня')
   })
 
-  it('sends only a changed amount: the name stays as the other member renamed it', async () => {
+  it('carries only a changed amount: the name shows the other member’s, and «Сохранить» sends only the amount', async () => {
     const zhenya = { place: { ...place('kept', 'Сейф', 'RSD', 4), version: 2 }, amount: { placeId: 'kept', day: today, amountMinor: 90_000, scale: 2 } }
     vi.spyOn(workspaceApi, 'createPlace')
       .mockRejectedValueOnce(new TypeError('Load failed'))
@@ -802,6 +830,11 @@ describe('a new place', () => {
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '850' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
+    const placeSheet = screen.getByRole('dialog', { name: 'Сейф' })
+    expect([valueOf(placeSheet, 'Название'), valueOf(placeSheet, 'Сколько сейчас')]).toEqual(['Сейф', '850'])
+    expect(put).not.toHaveBeenCalled()
+
+    await act(async () => { fireEvent.click(within(placeSheet).getByRole('button', { name: 'Сохранить' })) })
     expect(put).toHaveBeenCalledWith('workspace-a', 'kept', today, 85_000, signal)
     expect(rename).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -897,6 +930,40 @@ describe('on the analytics screen', () => {
     expect(textOf(document.querySelector('.money-card.small')!)).toBe('Деньгина сегодня0без GBP: нет курса')
     rerender(<AnalyticsView {...props} bootstrap={workspace({ expenses: [expense], places: [...PLACES, gbp.place, chf.place], placeAmounts: [...AMOUNTS, gbp.amount, chf.amount] })} blocks={small}/>)
     expect(textOf(document.querySelector('.money-card.small')!)).toBe('Деньгина сегодня768 тыс.▲ 48 тыс. с 1-гобез GBP, CHF: нет курса')
+  })
+
+  /*
+   * Ревью круга 5, замечание 8: шторка «Денег» живёт выше карточки. Карточка сама уходит в пунктир — шторка остаётся, а
+   * удалённое место говорит об этом; явно убранная карточка и другое пространство закрывают её насовсем.
+   */
+  it('keeps an open sheet when the card goes back to waiting by itself, and closes it for good when the card is removed by hand or the workspace changes', () => {
+    const online = { ...props, online: true }
+    const places = workspace({ expenses: [expense] })
+    const none = workspace({ expenses: [expense], places: [], placeAmounts: [] })
+    const { rerender } = render(<AnalyticsView {...online} bootstrap={places}/>)
+    fireEvent.click(row('Т-Банк'))
+    rerender(<AnalyticsView {...online} bootstrap={none}/>)
+    expect(document.querySelector('.money-card')).toBeNull()
+    expect(within(screen.getByRole('dialog', { name: 'Т-Банк' })).getByRole('alert').textContent).toBe('Место уже удалено.')
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Т-Банк' })).getByRole('button', { name: 'Закрыть' }))
+
+    rerender(<AnalyticsView {...online} bootstrap={places}/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
+    fireEvent.change(within(screen.getByRole('dialog', { name: 'Новое место' })).getByLabelText('Название'), { target: { value: 'Копилка' } })
+    rerender(<AnalyticsView {...online} bootstrap={none}/>)
+    expect((within(screen.getByRole('dialog', { name: 'Новое место' })).getByLabelText('Название') as HTMLInputElement).value).toBe('Копилка')
+    // Карточку убрали «−» (здесь или на другом телефоне) — шторки нет, и с возвратом карточки она не всплывает.
+    rerender(<AnalyticsView {...online} bootstrap={places} blocks={{ shown: ['trend', 'categories'], hidden: ['money'] }}/>)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    rerender(<AnalyticsView {...online} bootstrap={places}/>)
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    // Другое пространство закрывает шторку насовсем: вернулись — её нет.
+    fireEvent.click(row('Т-Банк'))
+    rerender(<AnalyticsView {...online} workspaceId="workspace-b" bootstrap={{ ...places, workspaceId: 'workspace-b' }}/>)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    rerender(<AnalyticsView {...online} bootstrap={places}/>)
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('waits dashed in the screen settings until the workspace has a live place, then stands first by itself; «−» is for good', () => {

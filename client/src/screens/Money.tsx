@@ -16,18 +16,14 @@ import type { MoneyRow } from '../places'
  * прибавилось с 1-го; ниже — места: сумма в валюте пространства и когда обновляли. Касание по месту — его шторка:
  * новая сумма, «Раньше», название, удаление. Места меняются только при сети, как категории; без сети шторки
  * показывают то, что сохранено на телефоне.
+ *
+ * Шторки живут не в карточке, а рядом с ней (MoneySheets): экран держит открытую шторку, даже когда карточка сама уходит
+ * в пунктир — пропало последнее место. Явно убранная карточка, выход и другое пространство шторку закрывают
+ * (Analytics.tsx), и её сохранение останавливается (useOwnSave).
  */
 
-type MoneyProps = {
-  workspaceId: string
-  bootstrap: Bootstrap
-  setBootstrap: React.Dispatch<React.SetStateAction<Bootstrap>>
-  online: boolean
-  /** Сегодняшний день по календарю телефона. */
-  today: string
-  /** Сверить календарь приложения с часами телефона: шторка могла простоять открытой за полночь. */
-  checkDay?: () => void
-}
+/** Открытая шторка «Денег». `carry` — черновик шторки «Новое место», которая стала шторкой уже добавленного места. */
+export type MoneySheet = { kind: 'new' } | { kind: 'place'; placeId: string; carry?: PlaceCarry }
 
 const nothing = () => {}
 
@@ -45,60 +41,85 @@ const tone = (value: number) => `money-${changeTone(value)}`
 /** «без GBP: нет курса», «без GBP, CHF: нет курса». */
 const missingCaption = (codes: string[]) => (codes.length ? `без ${codes.join(', ')}: нет курса` : null)
 
-type SheetState = { kind: 'place'; placeId: string } | { kind: 'new' } | null
+type CardProps = {
+  bootstrap: Bootstrap
+  online: boolean
+  /** Сегодняшний день по календарю телефона. */
+  today: string
+  onOpen: (sheet: MoneySheet) => void
+}
 
-export function MoneyCard({ workspaceId, bootstrap, setBootstrap, online, today, checkDay = nothing }: MoneyProps) {
+export function MoneyCard({ bootstrap, online, today, onOpen }: CardProps) {
   const { currency, summary } = useMoney(bootstrap, today)
-  const [sheet, setSheet] = useState<SheetState>(null)
-  const open = (next: NonNullable<SheetState>) => { tap(4); setSheet(next) }
-  const close = () => setSheet(null)
-  const found = sheet?.kind === 'place' ? summary.rows.find((row) => row.place.id === sheet.placeId) : undefined
+  const open = (next: MoneySheet) => { tap(4); onOpen(next) }
+  const empty = summary.rows.length === 0
+  const missing = missingCaption(summary.missingRates)
+  return <div className="chart-card money-card">
+    <div><h2>Деньги</h2><p>{empty ? 'Где сколько лежит: карты, наличные, крипта, брокер' : totalCaption(currency)}</p></div>
+    <GlideSlot view={empty ? 'empty' : 'places'} className="money-body">
+      {empty ? <>
+        <p className="money-empty">Добавьте места и обновляйте суммы, когда захотите. Траты их не трогают.</p>
+        <div className="money-places"><AddPlace label="Добавить первое место" online={online} onClick={() => open({ kind: 'new' })}/></div>
+      </> : <>
+        <p className="money-total">{formatWhole(summary.total)} <small>{currency}</small></p>
+        {summary.change !== null && <p className="money-change"><span className={tone(Math.round(summary.change))}>{formatChange(summary.change)}</span> с {formatDayMonth(summary.firstDay, today)}</p>}
+        {missing && <p className="money-missing">{missing}</p>}
+        <div className="money-places">
+          <PlaceRows rows={summary.rows} currency={currency} onOpen={(placeId) => open({ kind: 'place', placeId })}/>
+          <AddPlace label="Добавить место" online={online} onClick={() => open({ kind: 'new' })}/>
+        </div>
+      </>}
+    </GlideSlot>
+  </div>
+}
+
+type SheetsProps = {
+  sheet: MoneySheet
+  onSheet: (sheet: MoneySheet | null) => void
+  workspaceId: string
+  bootstrap: Bootstrap
+  setBootstrap: React.Dispatch<React.SetStateAction<Bootstrap>>
+  online: boolean
+  today: string
+  /** Сверить календарь приложения с часами телефона: шторка могла простоять открытой за полночь. */
+  checkDay?: () => void
+}
+
+/** Открытая шторка «Денег»: «Новое место» или шторка места. */
+export function MoneySheets({ sheet, onSheet, workspaceId, bootstrap, setBootstrap, online, today, checkDay = nothing }: SheetsProps) {
+  const { currency, summary } = useMoney(bootstrap, today)
+  const close = () => onSheet(null)
+  const found = sheet.kind === 'place' ? summary.rows.find((row) => row.place.id === sheet.placeId) : undefined
   // Место, удалённое при открытой шторке (кем-то ещё или на другом устройстве), шторка держит до закрытия: в ней
   // «Место уже удалено», а не внезапно пропавшая шторка.
   const lastRow = useRef<MoneyRow | undefined>(undefined)
   if (found) lastRow.current = found
-  const editing = found ?? (sheet?.kind === 'place' && lastRow.current?.place.id === sheet.placeId ? lastRow.current : undefined)
-  const empty = summary.rows.length === 0
-  const missing = missingCaption(summary.missingRates)
+  const editing = found ?? (sheet.kind === 'place' && lastRow.current?.place.id === sheet.placeId ? lastRow.current : undefined)
   // Ответы сервера ложатся на данные, какими они стали к приходу ответа (places.ts): удалённое тем временем место не
-  // возвращается, новая версия места не сменяется старой. Сумму и созданное место шторки кладут, только если после
-  // отправки не легло ничего новее (`fresh`, workspace-api.ts).
+  // возвращается, новая версия места не сменяется старой. Сумму кладут, только если после отправки не легло ничего новее
+  // (`fresh`, workspace-api.ts).
   const savePlace = (place: Place) => setBootstrap((data) => ({ ...data, places: withPlace(data.places, place) }))
   const saveAmount = (amount: PlaceAmount) => setBootstrap((data) => ({ ...data, placeAmounts: withPlaceAmount(data, amount) }))
-  // Созданное место ложится вместе с суммой, одним обновлением; место, которое сервер назвал удалённым, — нет.
-  const addPlace = (place: Place, amount: PlaceAmount | null) => setBootstrap((data) => {
+  // Место из ответа на создание ложится вместе с суммой, одним обновлением. После отправки легло новее — место ложится,
+  // только если его на телефоне нет: иначе человек его не увидит и заведёт второй раз. Место, которое сервер назвал
+  // удалённым (свой DELETE или 404), не ложится никогда.
+  const addPlace = (place: Place, amount: PlaceAmount | null, fresh: boolean) => setBootstrap((data) => {
     if (isPlaceGone(workspaceId, place.id)) return data
+    if (!fresh && (data.places ?? []).some((item) => item.id === place.id)) return data
     const next = { ...data, places: withPlace(data.places, place, { add: true }) }
     return amount ? { ...next, placeAmounts: withPlaceAmount(next, amount) } : next
   })
   const dropPlace = (placeId: string) => { forgetPlace(workspaceId, placeId); setBootstrap((data) => ({ ...data, ...withoutPlace(data, placeId) })) }
-  return <>
-    <div className="chart-card money-card">
-      <div><h2>Деньги</h2><p>{empty ? 'Где сколько лежит: карты, наличные, крипта, брокер' : totalCaption(currency)}</p></div>
-      <GlideSlot view={empty ? 'empty' : 'places'} className="money-body">
-        {empty ? <>
-          <p className="money-empty">Добавьте места и обновляйте суммы, когда захотите. Траты их не трогают.</p>
-          <div className="money-places"><AddPlace label="Добавить первое место" online={online} onClick={() => open({ kind: 'new' })}/></div>
-        </> : <>
-          <p className="money-total">{formatWhole(summary.total)} <small>{currency}</small></p>
-          {summary.change !== null && <p className="money-change"><span className={tone(Math.round(summary.change))}>{formatChange(summary.change)}</span> с {formatDayMonth(summary.firstDay, today)}</p>}
-          {missing && <p className="money-missing">{missing}</p>}
-          <div className="money-places">
-            <PlaceRows rows={summary.rows} currency={currency} onOpen={(placeId) => open({ kind: 'place', placeId })}/>
-            <AddPlace label="Добавить место" online={online} onClick={() => open({ kind: 'new' })}/>
-          </div>
-        </>}
-      </GlideSlot>
-    </div>
-    {editing && sheet?.kind === 'place' && <PlaceSheet key={editing.place.id} row={editing} removed={!found} workspaceId={workspaceId} bootstrap={bootstrap} currency={currency}
-      online={online} today={today} checkDay={checkDay} onClose={close} onPlace={savePlace} onAmount={saveAmount} onGone={dropPlace}/>}
-    {sheet?.kind === 'new' && <NewPlaceSheet workspaceId={workspaceId} bootstrap={bootstrap} currency={currency} online={online} today={today} checkDay={checkDay}
-      onClose={close} onGone={dropPlace} onAdd={addPlace} onPlace={savePlace} onAmount={saveAmount}/>}
-  </>
+  if (sheet.kind === 'new') {
+    return <NewPlaceSheet workspaceId={workspaceId} bootstrap={bootstrap} currency={currency} online={online} today={today} checkDay={checkDay}
+      onClose={close} onGone={dropPlace} onAdd={addPlace} onExisting={(placeId, carry) => onSheet({ kind: 'place', placeId, carry })}/>
+  }
+  return editing ? <PlaceSheet key={editing.place.id} row={editing} removed={!found} carry={sheet.carry} workspaceId={workspaceId} bootstrap={bootstrap} currency={currency}
+    online={online} today={today} checkDay={checkDay} onClose={close} onPlace={savePlace} onAmount={saveAmount} onGone={dropPlace}/> : null
 }
 
 /** Маленький вид: итог коротко и рост с 1-го; места без курса не входят в итог — об этом коротко ниже. */
-export function MoneySmallCard({ bootstrap, today }: Pick<MoneyProps, 'bootstrap' | 'today'>) {
+export function MoneySmallCard({ bootstrap, today }: Pick<CardProps, 'bootstrap' | 'today'>) {
   const { summary } = useMoney(bootstrap, today)
   const missing = missingCaption(summary.missingRates)
   return <div className="chart-card small money-card">
@@ -246,71 +267,51 @@ function useOwnSave(workspaceId: string): () => Own {
   }
 }
 
-type Edits = {
-  name?: { value: string; version: number }
-  /** `sending` — сумма уходит на сервер: с этого момента её повтор идёт за её день. */
-  amount?: { minor: number; day: string; sending?: () => void }
-}
+/** Сумма, которая уже ушла на сервер и могла записаться, и её день: повтор той же суммы идёт за её день. */
+type Sent = { minor: number; day: string }
 
 /**
- * Правки места обычными запросами — одна модель для обеих шторок. Название уходит с версией, как у категорий: 409
- * приносит текущее место, оно ложится (телефон мог знать место и новее — тогда берётся его). Совпало с введённым —
- * название сохранено; нет — это место возвращается в `renamed`: черновик остаётся, следующее сохранение уйдёт с его
- * версией. 409 сумму не останавливает. Сумма уходит за свой день: последний сохранивший побеждает. null — сохранение уже
- * не своё (useOwnSave): дальше ничего не ушло и не легло.
+ * Черновик шторки «Новое место», когда место уже было добавлено одной из прошлых попыток (409): название и сумма — те,
+ * что человек поменял после попытки, которая место записала (не поменял — они уже у места, и место показывает своё,
+ * даже если его потом поменял кто-то ещё); `sent` — сумма и день той попытки; `note` — строка под полями.
  */
-async function saveEdits(workspaceId: string, placeId: string, edits: Edits, own: Own, known: () => Place | undefined,
-  onPlace: (place: Place) => void, onAmount: (amount: PlaceAmount) => void): Promise<{ renamed: Place | null } | null> {
-  let renamed: Place | null = null
-  if (edits.name) {
-    try {
-      const saved = await updatePlace(workspaceId, placeId, { name: edits.name.value, version: edits.name.version }, own.signal)
-      if (!own.live()) return null
-      onPlace(saved)
-    } catch (reason) {
-      const current = versionConflict(reason)
-      if (!current || !own.live()) throw reason
-      onPlace(current)
-      const shown = known()
-      const latest = shown && shown.version > current.version ? shown : current
-      if (latest.name !== edits.name.value) renamed = latest
-    }
-  }
-  if (edits.amount) {
-    edits.amount.sending?.()
-    const saved = await putPlaceAmount(workspaceId, placeId, edits.amount.day, edits.amount.minor, own.signal)
-    if (!own.live()) return null
-    if (saved.fresh) onAmount(saved.value)
-  }
-  return { renamed }
-}
+type PlaceCarry = { name: string | null; amount: string | null; sent: Sent | null; note: string }
 
 /*
  * Шторка места. Сумма — последний сохранивший побеждает: «Сохранить» записывает её за день, определённый в момент
  * нажатия, — сегодня телефона (шторка могла простоять за полночь: приложение сразу переходит на этот день), а повтор
- * отправленной суммы — за её день. Вторая сумма за день заменяет первую. Подсказка сравнивает сумму с прошлым разом,
- * «Раньше» — дни обновлений, новые сверху. Название — по версии (saveEdits).
+ * отправленной суммы — за её день, что бы ни стало с названием. Вторая сумма за день заменяет первую. Подсказка
+ * сравнивает сумму с прошлым разом, «Раньше» — дни обновлений, новые сверху.
+ *
+ * Название — по версии, как у категорий: уходит с версией, от которой человек начал. 409 приносит нынешнее место, оно
+ * ложится (телефон мог знать место и новее — тогда берётся его): совпало с введённым — название сохранено, нет — черновик
+ * остаётся, а следующее «Сохранить» уйдёт с версией того места, которое человеку показали. 409 сумму не останавливает.
+ * Каждый ответ сразу становится основой шторки: сохранённое название и записанная сумма больше не отправляются, а если
+ * что-то не дошло, повтор отправит только недошедшее.
  *
  * Нетронутое поле следует за свежими данными: вернулось приложение на передний план, второй участник переименовал место
- * — в поле уже новое. Тронутое хранит ввод. Отправляется только то, что человек поменял.
+ * — в поле уже новое. Тронутое хранит ввод. Отправляется только то, что человек поменял. Шторку «Новое место», которая
+ * стала шторкой этого места, человек уже заполнил: её черновик (`carry`) — тронутые поля.
  */
-function PlaceSheet({ row, removed, workspaceId, bootstrap, currency, online, today, checkDay, onClose, onPlace, onAmount, onGone }: {
-  row: MoneyRow; removed: boolean; workspaceId: string; bootstrap: Bootstrap; currency: string; online: boolean; today: string; checkDay: () => void
+function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, online, today, checkDay, onClose, onPlace, onAmount, onGone }: {
+  row: MoneyRow; removed: boolean; carry?: PlaceCarry; workspaceId: string; bootstrap: Bootstrap; currency: string; online: boolean; today: string; checkDay: () => void
   onClose: () => void; onPlace: (place: Place) => void; onAmount: (amount: PlaceAmount) => void; onGone: (placeId: string) => void
 }) {
   const { place, amount: shown } = row
   const { symbol, decimals } = currencyInfo(bootstrap, place.currency)
   // Тронутые поля: введённая сумма; название — с именем и версией места, от которых человек начал (с ней уходит PATCH).
-  const [amountDraft, setAmountDraft] = useState<string | null>(null)
-  const [nameEdit, setNameEdit] = useState<{ draft: string; from: string; version: number } | null>(null)
+  const [amountDraft, setAmountDraft] = useState<string | null>(carry?.amount ?? null)
+  const [nameEdit, setNameEdit] = useState<{ draft: string; from: string; version: number } | null>(() => (
+    carry?.name != null && carry.name.trim() !== place.name ? { draft: carry.name, from: place.name, version: place.version } : null
+  ))
   const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState<string | null>(null)
+  const [problem, setProblem] = useState<string | null>(carry?.note ?? null)
   // Место, сеть и удаление на сейчас: после ответа сервера и подтверждения шторка сверяется с ними, а не с тем, что было
   // при нажатии.
   const now = useRef({ online, removed, place })
   now.current = { online, removed, place }
   // Повтор отправленной суммы идёт на её день: первая попытка могла дойти, и сумма не должна разъехаться на два дня.
-  const sent = useRef<{ minor: number; day: string } | null>(null)
+  const sent = useRef<Sent | null>(carry?.sent ?? null)
   const own = useOwnSave(workspaceId)
   const dialogRef = useDialog(onClose, !busy)
   const { confirm, confirmation, dismiss } = useConfirm()
@@ -345,22 +346,51 @@ function PlaceSheet({ row, removed, workspaceId, bootstrap, currency, online, to
     const mine = own()
     setProblem(null)
     setBusy(true)
+    // Место, чьё название человек не видел, когда сохранял (409); null — конфликта названия нет.
+    let renamed: Place | null = null
+    // Конфликт названия сверяется с местом на экране — телефон мог узнать версию новее. Совпало с введённым — название
+    // сохранено; нет — черновик остаётся, и следующее нажатие уйдёт с версией этого места.
+    const settle = (current: Place) => {
+      const onScreen = now.current.place
+      const latest = onScreen.id === current.id && onScreen.version > current.version ? onScreen : current
+      if (latest.name === trimmed) { setNameEdit(null); return null }
+      setNameEdit({ draft: trimmed, from: latest.name, version: latest.version })
+      return latest
+    }
     try {
-      const saved = await saveEdits(workspaceId, place.id, {
-        name: renaming ? { value: trimmed, version: nameEdit.version } : undefined,
-        amount: putting ? { minor, day, sending: () => { sent.current = { minor, day } } } : undefined,
-      }, mine, () => now.current.place, onPlace, onAmount)
-      if (!saved) return
-      if (putting) { sent.current = null; setAmountDraft(null) }
-      const latest = saved.renamed
-      if (!latest) { onClose(); return }
-      setNameEdit((edit) => edit && { ...edit, from: latest.name, version: latest.version })
-      setProblem(`${putting ? 'Сумма сохранена. ' : ''}${nameConflict(latest.name)}`)
+      if (renaming) {
+        try {
+          const saved = await updatePlace(workspaceId, place.id, { name: trimmed, version: nameEdit.version }, mine.signal)
+          if (!mine.live()) return
+          onPlace(saved)
+          // Название сохранено: поле снова идёт за данными, и повтор после сбоя суммы его не отправит.
+          setNameEdit(null)
+        } catch (reason) {
+          const current = versionConflict(reason)
+          if (!current || !mine.live()) throw reason
+          onPlace(current)
+          renamed = settle(current)
+        }
+      }
+      if (putting) {
+        sent.current = { minor, day }
+        const saved = await putPlaceAmount(workspaceId, place.id, day, minor, mine.signal)
+        if (!mine.live()) return
+        if (saved.fresh) onAmount(saved.value)
+        sent.current = null
+        setAmountDraft(null)
+      }
+      // После всех ожиданий: о конфликте говорим по месту, которое на экране сейчас, — с его версией уйдёт следующее нажатие.
+      if (renamed) renamed = settle(renamed)
+      if (!renamed) { onClose(); return }
+      setProblem(`${putting ? 'Сумма сохранена. ' : ''}${nameConflict(renamed.name)}`)
     } catch (reason) {
       if (!mine.live()) return
       // Место удалили, пока шторка была открыта: оно уходит из карточки, шторка остаётся с «Место уже удалено».
       if (isObjectNotFound(reason)) { onGone(place.id); return }
-      setProblem(errorText(reason, 'Не удалось сохранить место. Проверьте связь и повторите.'))
+      if (renamed) renamed = settle(renamed)
+      const failed = errorText(reason, 'Не удалось сохранить место. Проверьте связь и повторите.')
+      setProblem(renamed ? `${failed} ${nameConflict(renamed.name)}` : failed)
     } finally {
       setBusy(false)
     }
@@ -427,37 +457,60 @@ function PlaceSheet({ row, removed, workspaceId, bootstrap, currency, online, to
   </div>{confirmation}</>
 }
 
+/** Попытка «Добавить» без ответа: могла записать место. */
+type Attempt = Sent & { name: string; currency: string }
+
+const lastOf = <T,>(list: T[], test: (item: T) => boolean) => [...list].reverse().find(test)
+
+/*
+ * Что из «Нового места» переходит в шторку места, которое уже было добавлено (409). Записала его одна из прошлых попыток
+ * без ответа — первая дошедшая: повтор с другими полями сервер не пишет. Поле переходит, если человек ввёл не то, что
+ * сейчас у места, и поменял его после записавшей попытки. Какая попытка записала, видно по сохранённому: попытка с тем
+ * же значением в этом поле. Такой нет — поле после записи поменял кто-то ещё: значение, которое уже уходило, тогда не
+ * переходит (шторка показывает то, что у места), а новое — переходит.
+ */
+function carryOver(earlier: Attempt[], place: Place, amount: PlaceAmount | null, typed: { name: string; currency: string; minor: number; draft: string }): PlaceCarry {
+  const changed = <T,>(value: T, saved: T, sent: T[]) => value !== saved && (sent.includes(saved) || !sent.includes(value))
+  const same = place.currency === typed.currency
+  // Сумма записывается в валюте места: попытки в другой валюте её не записали.
+  const here = earlier.filter((item) => item.currency === place.currency)
+  const saved = amount?.amountMinor ?? null
+  const wrote = lastOf(here, (item) => item.minor === saved) ?? here.at(-1)
+  return {
+    name: changed(typed.name.trim(), place.name, earlier.map((item) => item.name)) ? typed.name : null,
+    amount: same && changed<number | null>(typed.minor, saved, here.map((item) => item.minor)) ? typed.draft : null,
+    sent: wrote ? { minor: wrote.minor, day: wrote.day } : null,
+    note: `Это место уже было добавлено${same ? '' : ` в ${place.currency} — валюту места не поменять`}. Нажмите «Сохранить», чтобы записать правки.`,
+  }
+}
+
 /*
  * «Новое место»: название, валюта (та же шторка валют, что на «Расходе») и сколько там сейчас. Один id на шторку и
- * один день на одну и ту же отправку: повтор после сбоя сети — тот же запрос, и сервер узнаёт его (200 с тем, что
- * сохранено). Если человек после сбоя что-то поправил, а первая попытка всё-таки дошла, сервер отвечает 409 с
- * сохранённым местом: шторка берёт его и отправляет то, что человек поменял после первой отправки, обычными правками
- * (saveEdits). Историю, которая успела появиться у места на сервере, приносит следующая загрузка: шторка её не ждёт и не
- * показывает больше, чем ответил сервер.
+ * один день на одну и ту же сумму: повтор после сбоя сети — тот же запрос, и сервер узнаёт его (200 с тем, что
+ * сохранено); день суммы, которая уже ушла, остаётся её днём, что бы ни стало с названием. Если человек после сбоя
+ * что-то поправил, а прошлая попытка всё-таки дошла, сервер отвечает 409 с сохранённым местом: оно ложится, и шторка
+ * становится обычной шторкой этого места с тем, что человек поменял (carryOver). Ничего не уходит до следующего
+ * нажатия — дальше всё как у шторки места (PlaceSheet). Историю, которая успела появиться у места на сервере, приносит
+ * следующая загрузка.
  */
-type CreateInput = { name: string; currency: string; amountMinor: number; day: string }
-
-function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkDay, onClose, onGone, onAdd, onPlace, onAmount }: {
+function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkDay, onClose, onGone, onAdd, onExisting }: {
   workspaceId: string; bootstrap: Bootstrap; currency: string; online: boolean; today: string; checkDay: () => void
   onClose: () => void; onGone: (placeId: string) => void
-  /** Место из ответа сервера вместе с суммой. */
-  onAdd: (place: Place, amount: PlaceAmount | null) => void
-  onPlace: (place: Place) => void; onAmount: (amount: PlaceAmount) => void
+  /** Место из ответа сервера вместе с суммой; `fresh` — после отправки не легло ничего новее. */
+  onAdd: (place: Place, amount: PlaceAmount | null, fresh: boolean) => void
+  /** Место уже было добавлено (409): шторка становится его шторкой с черновиком. */
+  onExisting: (placeId: string, carry: PlaceCarry) => void
 }) {
   const id = useRef('')
   if (!id.current) id.current = crypto.randomUUID()
-  // Первая отправка с этим id — с ней сравнивается, что человек поменял потом; последняя — её повторяет повтор.
-  const first = useRef<CreateInput | null>(null)
-  const last = useRef<CreateInput | null>(null)
+  // Попытки без ответа — каждая могла записать место.
+  const attempts = useRef<Attempt[]>([])
   const [name, setName] = useState('')
   const [code, setCode] = useState(currency)
   const [draft, setDraft] = useState('')
   const [currencyOpen, setCurrencyOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  // Данные мест на сейчас: после 409 на название шторка берёт самое новое место, какое знает телефон.
-  const latest = useRef(bootstrap)
-  latest.current = bootstrap
   const own = useOwnSave(workspaceId)
   const dialogRef = useDialog(onClose, !busy)
   const { symbol, decimals, name: currencyName } = currencyInfo(bootstrap, code)
@@ -470,46 +523,37 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
     ...bootstrap.expenses.filter((item) => !item.deletedAt).map((item) => item.currency),
     ...PINNED_CURRENCIES,
   ])], [currency, bootstrap.places, bootstrap.expenses])
-  // Место из первой попытки уже удалили: на телефоне его больше нет, «Добавить» заведёт новое с новым id.
+  // Место из прошлой попытки уже удалили: на телефоне его больше нет, «Добавить» заведёт новое с новым id.
   const startOver = (placeId: string) => {
     onGone(placeId)
     id.current = crypto.randomUUID()
-    first.current = null
-    last.current = null
+    attempts.current = []
     setProblem('Это место уже успели удалить. «Добавить» заведёт его заново.')
   }
   const submit = async () => {
     if (minor === null || !trimmed || busy || !online) return
-    const repeat = last.current?.name === trimmed && last.current.currency === code && last.current.amountMinor === minor
-    const phoneDay = phoneToday()
     // Шторка могла простоять за полночь: место заводится с суммой на сегодня телефона, и приложение сразу на этом дне.
+    const phoneDay = phoneToday()
     if (phoneDay !== today) checkDay()
-    const input = repeat && last.current ? last.current : { name: trimmed, currency: code, amountMinor: minor, day: phoneDay }
-    const sent = first.current ?? input
-    first.current = sent
-    last.current = input
+    const earlier = attempts.current
+    const day = lastOf(earlier, (item) => item.minor === minor && item.currency === code)?.day ?? phoneDay
+    attempts.current = [...earlier, { name: trimmed, currency: code, minor, day }]
     const mine = own()
     setBusy(true); setProblem(null)
     try {
-      const created = await createPlace(workspaceId, { id: id.current, ...input }, mine.signal)
+      const created = await createPlace(workspaceId, { id: id.current, name: trimmed, currency: code, amountMinor: minor, day }, mine.signal)
       if (!mine.live()) return
       const { place, amount, conflict } = created.value
       if (place.archivedAt) { startOver(place.id); return }
-      if (created.fresh) onAdd(place, amount)
+      onAdd(place, amount, created.fresh)
       if (!conflict) { onClose(); return }
-      // Первая попытка дошла, а человек потом поменял поля: поменянное уходит обычными правками. Сумма в другой валюте к
-      // месту не перейдёт — валюту места не поменять.
-      const sameCurrency = input.currency === place.currency
-      const saved = await saveEdits(workspaceId, place.id, {
-        name: input.name !== sent.name && input.name !== place.name ? { value: input.name, version: place.version } : undefined,
-        amount: sameCurrency && input.amountMinor !== sent.amountMinor ? { minor: input.amountMinor, day: input.day } : undefined,
-      }, mine, () => latest.current.places?.find((item) => item.id === place.id), onPlace, onAmount)
-      if (!saved) return
-      const notes = [saved.renamed ? nameConflict(saved.renamed.name, 'Добавить') : '', sameCurrency ? '' : `Место уже добавлено в ${place.currency} — валюту места не поменять.`].filter(Boolean)
-      if (notes.length) setProblem(notes.join(' '))
-      else onClose()
+      // Место добавила прошлая попытка, эта ничего не записала: шторка становится шторкой места с тем, что человек
+      // поменял. Сумма в другой валюте к месту не перейдёт — валюту места не поменять.
+      onExisting(place.id, carryOver(earlier, place, amount, { name, currency: code, minor, draft }))
     } catch (reason) {
       if (!mine.live()) return
+      // Отказ ничего не записал: могли записаться только прежние попытки.
+      if (reason instanceof ApiError && reason.status >= 400 && reason.status < 500) attempts.current = earlier
       setProblem(errorText(reason, 'Не удалось добавить место. Проверьте связь и повторите.'))
     } finally {
       setBusy(false)
