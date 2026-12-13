@@ -18,6 +18,7 @@ export type ExpenseRow = {
   voided_at: string | null;
   void_reason: string | null;
   source_transaction_id: string | null;
+  created_by_user_id?: string | null;
   tag_ids?: string | null;
 };
 
@@ -89,7 +90,8 @@ export function expenseJson(row: ExpenseRow) {
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at,
     voidedAt: row.voided_at,
-    voidReason: parseVoidReason(row.void_reason)
+    voidReason: parseVoidReason(row.void_reason),
+    createdByUserId: row.created_by_user_id ?? null
   };
 }
 
@@ -136,13 +138,14 @@ function readExpense(app: FastifyInstance, workspaceId: string, id: string): Exp
 
 /*
  * `sourceTransactionId` is never taken from the request body: only the provider review path passes it,
- * so a client cannot claim that an expense of its own came from a card operation.
+ * so a client cannot claim that an expense of its own came from a card operation. The author is the member
+ * the route authenticated, never a field of the body.
  */
 export function createExpense(
   app: FastifyInstance,
   workspaceId: string,
   input: ExpenseInput,
-  sourceTransactionId: string | null = null
+  options: { sourceTransactionId?: string | null; createdByUserId?: string | null } = {}
 ): { status: "created" | "existing"; expense: ExpenseJson } | { error: string; code?: string; current?: ExpenseJson } {
   const error = validate(input);
   if (error) return { error };
@@ -165,10 +168,11 @@ export function createExpense(
   if (missingTag(app, workspaceId, tagIds)) return { error: "Tag not found", code: "TAG_INVALID" };
   const now = new Date().toISOString();
   app.db.prepare(`INSERT INTO expenses
-    (workspace_id,id,amount_minor,currency,category_id,occurred_at,note,version,created_at,updated_at,source_transaction_id)
-    VALUES (?,?,?,?,?,?,?,1,?,?,?)`)
+    (workspace_id,id,amount_minor,currency,category_id,occurred_at,note,version,created_at,updated_at,source_transaction_id,created_by_user_id)
+    VALUES (?,?,?,?,?,?,?,1,?,?,?,?)`)
     .run(workspaceId, input.id, input.amountMinor, input.currency, input.categoryId,
-      new Date(input.occurredAt).toISOString(), normalizedNote(input.note), now, now, sourceTransactionId);
+      new Date(input.occurredAt).toISOString(), normalizedNote(input.note), now, now,
+      options.sourceTransactionId ?? null, options.createdByUserId ?? null);
   if (tagIds.length) replaceTags(app, workspaceId, input.id, tagIds);
   return { status: "created", expense: expenseJson(readExpense(app, workspaceId, input.id)!) };
 }
@@ -310,7 +314,8 @@ export function splitExpense(
       occurredAt: current.occurred_at,
       note: part.note === undefined ? current.note : part.note,
       tagIds: part.tagIds ?? inheritedTags
-    }, current.source_transaction_id);
+    // Части — та же покупка, поэтому автор у них тот же, что у исходной записи, а не тот, кто её разделил.
+    }, { sourceTransactionId: current.source_transaction_id, createdByUserId: current.created_by_user_id ?? null });
     if ("error" in created) throw new ExpenseSplitError(created);
     expenses.push(created.expense);
   }
@@ -373,7 +378,7 @@ export async function registerExpenseRoutes(app: FastifyInstance): Promise<void>
     if (typeof body.currency === "string") body.currency = body.currency.toUpperCase();
     const outcome = app.db.transaction(() => {
       if (!hasWorkspaceMembership(app, workspaceId, userId)) return { member: false as const };
-      return { member: true as const, result: createExpense(app, workspaceId, body) };
+      return { member: true as const, result: createExpense(app, workspaceId, body, { createdByUserId: userId }) };
     })();
     if (!outcome.member) return sendWorkspaceNotFound(reply);
     if ("error" in outcome.result) return sendResult(reply, outcome.result);

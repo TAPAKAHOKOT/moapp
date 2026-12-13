@@ -1,5 +1,5 @@
 import type { Database } from "better-sqlite3";
-import { seedWorkspaceCategories } from "./db.js";
+import { seedWorkspaceCategories, seedWorkspaceIncomeCategories } from "./db.js";
 import type { Participant, WorkspaceRow, WorkspaceSummary } from "./types.js";
 import { hasHiddenCharacters } from "./validation.js";
 
@@ -50,6 +50,7 @@ export function createWorkspace(
     db.prepare(`INSERT INTO memberships(workspace_id,user_id,joined_at,added_by_user_id)
       VALUES (?,?,?,NULL)`).run(input.id, input.ownerUserId, now);
     seedWorkspaceCategories(db, input.id);
+    seedWorkspaceIncomeCategories(db, input.id, now);
     return {
       workspace: { id: input.id, name: input.name, currency: input.currency, role: "owner" as const, version: 1, joinedAt: now },
       replayed: false

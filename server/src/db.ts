@@ -71,7 +71,16 @@ const seeds = [
   ["other", "Прочее", "additional", 3, "#A8A8A8"]
 ] as const;
 
-const LATEST_SCHEMA_VERSION = 17;
+// Стартовые категории доходов. Список у доходов свой, поэтому имена могут совпадать с категориями трат.
+const incomeSeeds = [
+  ["salary", "Зарплата", 0, "#7CB98B"],
+  ["side-job", "Подработка", 1, "#79A9D1"],
+  ["cashback", "Кэшбэк и проценты", 2, "#E9A76F"],
+  ["gifts", "Подарки", 3, "#A493D1"],
+  ["other", "Другое", 4, "#A8A8A8"]
+] as const;
+
+const LATEST_SCHEMA_VERSION = 18;
 
 type TableCount = {
   categories: number;
@@ -333,6 +342,16 @@ export function seedWorkspaceCategories(db: Database.Database, workspaceId: stri
     VALUES (?,?,?,?,?,?,1,?,?)`);
   const now = new Date().toISOString();
   for (const seed of seeds) insert.run(workspaceId, ...seed, now, now);
+}
+
+/** Ключ уникальности имени категории дохода: регистр складывается в JS, кириллица тоже. */
+export const incomeCategoryNameKey = (name: string) => name.toLowerCase();
+
+export function seedWorkspaceIncomeCategories(db: Database.Database, workspaceId: string, now = new Date().toISOString()): void {
+  const insert = db.prepare(`INSERT OR IGNORE INTO income_categories
+    (workspace_id,id,name,name_key,sort_order,color,version,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,1,?,?)`);
+  for (const [id, name, order, color] of incomeSeeds) insert.run(workspaceId, id, name, incomeCategoryNameKey(name), order, color, now, now);
 }
 
 // Валюта пространства появилась в схеме 11. Существующим пространствам ставим ту, в которой записывали чаще всего
@@ -700,6 +719,60 @@ export function openDatabase(path: string): Database.Database {
         `);
         // Значок-эмодзи категории: общий для пространства, как имя и цвет. У существующих категорий его нет.
         else if (version === 17) db.exec("ALTER TABLE categories ADD COLUMN emoji TEXT");
+        /*
+         * Доходы живут отдельно от трат: своя таблица и свой список категорий. Так ни одна сумма расходов не может
+         * случайно захватить зарплату, а «Подарки» бывают и среди трат, и среди доходов. Имя категории дохода
+         * уникально внутри её списка: ключ name_key складывает регистр в JS, потому что NOCASE не знает кириллицы.
+         * Заодно запись начинает помнить, кто её внёс, — и доход, и расход. У старых расходов автора нет; индекс по
+         * автору нужен, чтобы удаление профиля не просматривало все записи всех пространств.
+         * Обе таблицы держатся за пространство, как теги и моды: удалённое пространство уносит свои доходы и их
+         * категории каскадом. Доход ссылается на категорию составным ключом, поэтому не может взять чужую.
+         * Только добавление: memberships и прежние таблицы не перестраиваются. Стартовые категории доходов получает
+         * каждое пространство, которое уже есть; новые — при создании (workspaces.ts).
+         */
+        else if (version === 18) {
+          db.exec(`
+            CREATE TABLE income_categories (
+              workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+              id TEXT NOT NULL,
+              name TEXT NOT NULL,
+              name_key TEXT NOT NULL,
+              sort_order INTEGER NOT NULL DEFAULT 0,
+              color TEXT,
+              emoji TEXT,
+              version INTEGER NOT NULL DEFAULT 1,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              archived_at TEXT,
+              PRIMARY KEY(workspace_id, id),
+              UNIQUE(workspace_id, name_key)
+            );
+            CREATE INDEX income_categories_order_idx ON income_categories(workspace_id, sort_order);
+            CREATE TABLE incomes (
+              workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+              id TEXT NOT NULL,
+              amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
+              currency TEXT NOT NULL CHECK(length(currency) = 3),
+              category_id TEXT NOT NULL,
+              occurred_at TEXT NOT NULL,
+              note TEXT CHECK(note IS NULL OR length(note) <= 500),
+              created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+              version INTEGER NOT NULL DEFAULT 1,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              deleted_at TEXT,
+              PRIMARY KEY(workspace_id, id),
+              FOREIGN KEY(workspace_id, category_id) REFERENCES income_categories(workspace_id, id)
+            );
+            CREATE INDEX incomes_occurred_idx ON incomes(workspace_id, occurred_at DESC) WHERE deleted_at IS NULL;
+            CREATE INDEX incomes_author_idx ON incomes(created_by_user_id);
+            ALTER TABLE expenses ADD COLUMN created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL;
+            CREATE INDEX expenses_author_idx ON expenses(created_by_user_id);
+          `);
+          for (const workspaceId of db.prepare("SELECT id FROM workspaces").pluck().all() as string[]) {
+            seedWorkspaceIncomeCategories(db, workspaceId, appliedAt);
+          }
+        }
         db.prepare("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)").run(version, appliedAt);
       }
     });

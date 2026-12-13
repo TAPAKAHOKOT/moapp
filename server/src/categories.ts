@@ -18,9 +18,9 @@ export type CategoryRow = {
 };
 
 // SQLite NOCASE складывает только латиницу, поэтому имена сравниваем в JS: «Для дома» и «для дома» — одно имя.
-const categoryNameKey = (name: string) => name.toLowerCase();
+export const categoryNameKey = (name: string) => name.toLowerCase();
 
-function normalizeCategoryName(value: unknown): string | undefined {
+export function normalizeCategoryName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const normalized = value.normalize("NFKC").trim();
   const length = Array.from(normalized).length;
@@ -44,7 +44,7 @@ export function categoryJson(row: CategoryRow) {
 
 // Значок категории — один эмодзи, общий для пространства, как имя и цвет. undefined — поле не передано,
 // null — значка нет, false — прислали не эмодзи.
-function parseEmoji(value: unknown): string | null | undefined | false {
+export function parseEmoji(value: unknown): string | null | undefined | false {
   if (value === undefined) return undefined;
   if (value === null || value === "") return null;
   return normalizeEmoji(value) ?? false;

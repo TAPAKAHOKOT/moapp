@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { ExpenseRow } from "./expenses.js";
-import { convertMajor, ensureRates } from "./rates.js";
+import { buildRateLookup, convertMajor, ensureRates } from "./rates.js";
 import { hasWorkspaceMembership, noStore, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
 import { isCalendarDate, isCurrency, jsonError, minorDigits } from "./validation.js";
 import { localDateKey, requestTimeZone } from "./calendar.js";
@@ -9,6 +9,28 @@ import { getWorkspaceCurrency } from "./workspaces.js";
 type Point = { amountMinor: number; count: number };
 
 const UNTAGGED = "none";
+
+/* «Итог» строит ряд по месяцам; двадцати лет хватает любому периоду, который можно выбрать в календаре. */
+const MAX_BALANCE_MONTHS = 240;
+
+function shiftDay(date: string, days: number): string {
+  const shifted = new Date(`${date}T12:00:00Z`);
+  shifted.setUTCDate(shifted.getUTCDate() + days);
+  return shifted.toISOString().slice(0, 10);
+}
+
+function monthsBetween(from: string, to: string): string[] {
+  const months: string[] = [];
+  let year = Number(from.slice(0, 4)), month = Number(from.slice(5, 7));
+  const last = to.slice(0, 7);
+  for (;;) {
+    const key = `${year}-${String(month).padStart(2, "0")}`;
+    months.push(key);
+    if (key >= last || months.length > MAX_BALANCE_MONTHS) return months;
+    month += 1;
+    if (month > 12) { month = 1; year += 1; }
+  }
+}
 
 export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/workspaces/:workspaceId/analytics", {
@@ -125,6 +147,101 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
         .sort((a, b) => b.amountMinor - a.amountMinor),
       weekdays: weekdays.map((point, weekday) => ({ weekday, ...point })),
       calendar: [...daily].map(([date, point]) => ({ date, ...point }))
+    };
+  });
+
+  /*
+   * «Итог»: сколько пришло и сколько ушло. Итоги и категории доходов считаются за [from, to], ряд по месяцам — за
+   * [seriesFrom, to], чтобы блок одним запросом получил и период, и несколько месяцев до него. Траты берутся все,
+   * без фокуса на категории или теге, и без отменённых банком; переводы курсом дня — те же, что у аналитики трат.
+   * Даты — календарь клиента: SQL отбирает окно с запасом в сутки по краям, точная граница считается в памяти.
+   */
+  app.get("/api/workspaces/:workspaceId/analytics/balance", {
+    preHandler: app.requireWorkspaceMember,
+    onSend: noStore
+  }, async (request, reply) => {
+    const { workspaceId, userId } = workspaceContext(request);
+    const q = request.query as { from?: string; to?: string; seriesFrom?: string; currency?: string; tz?: string };
+    const timeZone = requestTimeZone(q.tz);
+    const today = localDateKey(new Date(), timeZone);
+    const from = q.from ?? `${today.slice(0, 8)}01`;
+    const to = q.to ?? today;
+    const seriesFrom = q.seriesFrom ?? from;
+    const target = (q.currency ?? getWorkspaceCurrency(app.db, workspaceId) ?? app.config.defaultAnalyticsCurrency).toUpperCase();
+    if (!isCalendarDate(from) || !isCalendarDate(to) || !isCalendarDate(seriesFrom) || from > to || seriesFrom > from || !isCurrency(target)) {
+      return reply.code(400).send(jsonError("VALIDATION", "Valid from, to, seriesFrom and currency are required"));
+    }
+    const months = monthsBetween(seriesFrom, to);
+    if (months.length > MAX_BALANCE_MONTHS) {
+      return reply.code(400).send(jsonError("VALIDATION", `seriesFrom must be within ${MAX_BALANCE_MONTHS} months of to`));
+    }
+
+    await ensureRates(app, seriesFrom, to);
+    // ensureRates ходит в сеть: членство проверяется ещё раз, прежде чем читать данные пространства.
+    if (!hasWorkspaceMembership(app, workspaceId, userId)) return sendWorkspaceNotFound(reply);
+
+    const lower = `${shiftDay(seriesFrom, -1)}T00:00:00.000Z`;
+    const upper = `${shiftDay(to, 2)}T00:00:00.000Z`;
+    const expenses = app.db.prepare(`SELECT amount_minor,currency,occurred_at FROM expenses
+      WHERE workspace_id=? AND deleted_at IS NULL AND voided_at IS NULL AND occurred_at >= ? AND occurred_at < ?`)
+      .all(workspaceId, lower, upper) as Array<{ amount_minor: number; currency: string; occurred_at: string }>;
+    const incomes = app.db.prepare(`SELECT amount_minor,currency,occurred_at,category_id FROM incomes
+      WHERE workspace_id=? AND deleted_at IS NULL AND occurred_at >= ? AND occurred_at < ?`)
+      .all(workspaceId, lower, upper) as Array<{ amount_minor: number; currency: string; occurred_at: string; category_id: string }>;
+    const lookup = buildRateLookup(app, [target, ...expenses.map((row) => row.currency), ...incomes.map((row) => row.currency)]);
+    const targetDigits = minorDigits(target);
+    const missing = new Set<string>();
+    // Каждая запись округляется до копеек отдельно, как в аналитике трат, чтобы «Ушло» совпадало с её итогом.
+    const convert = (amountMinor: number, currency: string, date: string): number | undefined => {
+      if (currency === target) return amountMinor;
+      const sourceRate = lookup(currency, date);
+      const targetRate = lookup(target, date);
+      if (!sourceRate || !targetRate) { missing.add(currency); return undefined; }
+      return Math.round(amountMinor / 10 ** minorDigits(currency) / sourceRate * targetRate * 10 ** targetDigits);
+    };
+
+    const series = new Map(months.map((month) => [month, { incomeMinor: 0, expenseMinor: 0 }]));
+    let incomeMinor = 0, incomeCount = 0, expenseMinor = 0, expenseCount = 0;
+    const byCategory = new Map<string, Point>();
+    // Счётчики — все записи периода, как expenseCount у аналитики трат; в суммы идут только те, что удалось перевести.
+    for (const row of expenses) {
+      const date = localDateKey(row.occurred_at, timeZone);
+      if (date < seriesFrom || date > to) continue;
+      if (date >= from) expenseCount++;
+      const amount = convert(row.amount_minor, row.currency, date);
+      if (amount === undefined) continue;
+      series.get(date.slice(0, 7))!.expenseMinor += amount;
+      if (date >= from) expenseMinor += amount;
+    }
+    for (const row of incomes) {
+      const date = localDateKey(row.occurred_at, timeZone);
+      if (date < seriesFrom || date > to) continue;
+      const amount = convert(row.amount_minor, row.currency, date);
+      if (amount !== undefined) series.get(date.slice(0, 7))!.incomeMinor += amount;
+      if (date < from) continue;
+      incomeCount++;
+      const category = byCategory.get(row.category_id) ?? { amountMinor: 0, count: 0 };
+      category.count++;
+      if (amount !== undefined) { incomeMinor += amount; category.amountMinor += amount; }
+      byCategory.set(row.category_id, category);
+    }
+    const names = new Map((app.db.prepare("SELECT id,name,color,emoji FROM income_categories WHERE workspace_id=?")
+      .all(workspaceId) as Array<{ id: string; name: string; color: string | null; emoji: string | null }>).map((row) => [row.id, row]));
+    return {
+      currency: target,
+      timeZone,
+      from,
+      to,
+      seriesFrom,
+      incomeMinor,
+      incomeCount,
+      expenseMinor,
+      expenseCount,
+      missingCurrencies: [...missing],
+      months: [...series].map(([month, point]) => ({ month, ...point })),
+      incomeCategories: [...byCategory]
+        .map(([id, point]) => ({ categoryId: id, name: names.get(id)?.name ?? "Unknown", color: names.get(id)?.color ?? null, emoji: names.get(id)?.emoji ?? null, ...point }))
+        .sort((a, b) => b.amountMinor - a.amountMinor)
     };
   });
 }

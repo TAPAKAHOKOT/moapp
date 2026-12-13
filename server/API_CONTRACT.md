@@ -164,7 +164,7 @@ Owner-only actions return `403 FORBIDDEN` to a member. Membership/owner mutation
 
 ## Workspace bootstrap
 
-`GET /api/workspaces/:workspaceId/bootstrap` returns all archived and active categories, all tags, active expenses only, currency metadata, the latest RSD rate snapshot, and the current workspace summary:
+`GET /api/workspaces/:workspaceId/bootstrap` returns all archived and active categories, all tags, active expenses only, all archived and active income categories, every active income (incomes are few, so they have no twelve-month window), currency metadata, the latest RSD rate snapshot, and the current workspace summary:
 
 ```ts
 type WorkspaceBootstrap = {
@@ -173,6 +173,8 @@ type WorkspaceBootstrap = {
   categories: Category[]
   tags: Tag[]
   expenses: Expense[]
+  incomeCategories: IncomeCategory[]
+  incomes: Income[]
   currencies: { code: string; name: string; symbol: string; decimals: number }[]
   rates: { base: 'RSD'; date: string | null; ratesToRsd: Record<string, number> }
   defaultAnalyticsCurrency: string
@@ -180,7 +182,7 @@ type WorkspaceBootstrap = {
 }
 ```
 
-`ratesToRsd` is the number of RSD per major unit of the source currency and always contains `RSD: 1`. `defaultAnalyticsCurrency` equals `workspace.currency`; the field keeps its historical name so cached bootstraps stay readable.
+`ratesToRsd` is the number of RSD per major unit of the source currency and always contains `RSD: 1`. `defaultAnalyticsCurrency` equals `workspace.currency`; the field keeps its historical name so cached bootstraps stay readable. The day rates (`rates.daily`, by the calendar of `?tz=`) cover every day that has an expense or an income. A client that does not know incomes ignores `incomeCategories` and `incomes`.
 
 ## Expenses
 
@@ -193,6 +195,7 @@ type Expense = {
   occurredAt: string
   note: string | null
   tagIds: string[]
+  createdByUserId: string | null
   version: number
   createdAt: string
   updatedAt: string
@@ -200,7 +203,7 @@ type Expense = {
 }
 ```
 
-`tagIds` is always present and sorted. Create and update accept an optional `tagIds` array (unique, at most 20, every id must belong to the workspace); an unknown id returns `400 TAG_INVALID`. Omitting `tagIds` on `PATCH` keeps the current tags, sending `[]` clears them. The idempotent `POST` retry compares `tagIds` only when the retry includes them.
+`createdByUserId` is the member whose request created the expense (the route's session, never a body field); expenses written before the server started recording authors have `null`. `tagIds` is always present and sorted. Create and update accept an optional `tagIds` array (unique, at most 20, every id must belong to the workspace); an unknown id returns `400 TAG_INVALID`. Omitting `tagIds` on `PATCH` keeps the current tags, sending `[]` clears them. The idempotent `POST` retry compares `tagIds` only when the retry includes them.
 
 - `GET /api/workspaces/:workspaceId/expenses?from=&to=&categoryId=&tagId=&currency=&cursor=&limit=50&includeDeleted=false` returns `{expenses,nextCursor}`. `limit` is capped at 200 and `nextCursor` is `string | null`.
 - `GET /api/workspaces/:workspaceId/expenses/:id` returns one `Expense`.
@@ -251,6 +254,58 @@ type Category = {
 
 A stale category version returns `409 VERSION_CONFLICT` with `error.details.current`.
 
+## Incomes
+
+Incomes are a separate ledger next to expenses: their own table, their own category list and their own routes. They meet expenses only in `GET /analytics/balance`. An income has the expense contract without tags, splitting, provider origin or voiding:
+
+```ts
+type Income = {
+  id: string
+  amountMinor: number
+  currency: string
+  categoryId: string
+  occurredAt: string
+  note: string | null
+  createdByUserId: string | null
+  version: number
+  createdAt: string
+  updatedAt: string
+  deletedAt: string | null
+}
+```
+
+- `GET /api/workspaces/:workspaceId/incomes?from=&to=&categoryId=&currency=&cursor=&limit=50&includeDeleted=false` returns `{incomes,nextCursor}`.
+- `GET /api/workspaces/:workspaceId/incomes/:id` returns one `Income`.
+- `POST /api/workspaces/:workspaceId/incomes` accepts complete `{id,amountMinor,currency,categoryId,occurredAt,note?}` and returns an `Income` with `201`; a compatible ID retry returns `200`, incompatible reuse `409 IDEMPOTENCY_CONFLICT`.
+- `PATCH /api/workspaces/:workspaceId/incomes/:id` accepts changed fields plus required `version`.
+- `DELETE /api/workspaces/:workspaceId/incomes/:id` requires JSON `{version}` and returns `204`; deletion is soft.
+
+`categoryId` must name an active income category of the workspace; a spending category, an unknown id or an archived income category returns `400 CATEGORY_INVALID` (an income may keep the archived category it already has). The author is the session member.
+
+## Income categories
+
+```ts
+type IncomeCategory = {
+  id: string
+  name: string
+  sortOrder: number
+  color: string | null
+  emoji: string | null
+  version: number
+  createdAt: string
+  updatedAt: string
+  archivedAt: string | null
+}
+```
+
+Every workspace starts with «Зарплата», «Подработка», «Кэшбэк и проценты», «Подарки» and «Другое» (ids `salary`, `side-job`, `cashback`, `gifts`, `other`). Names are unique inside the income list only (case-insensitive, including Cyrillic), so a spending category and an income category may share a name.
+
+- `GET /api/workspaces/:workspaceId/income-categories?includeArchived=false` returns `{categories}` ordered by `sortOrder`.
+- `POST /api/workspaces/:workspaceId/income-categories` accepts `{id?,name,sortOrder?,color?,emoji?}`; without `sortOrder` the category goes to the end. It returns `201`, or `200` for a compatible retry or when the name belongs to a hidden category, which comes back. A name of an active category returns `409 DUPLICATE` with `error.details.current`.
+- `PATCH /api/workspaces/:workspaceId/income-categories/:id` accepts `name`, `sortOrder`, `color`, `emoji`, `archived` or `archivedAt` plus required `version`.
+- `DELETE /api/workspaces/:workspaceId/income-categories/:id` requires JSON `{version}`, archives the category and returns `204`.
+- `PUT /api/workspaces/:workspaceId/income-categories/order` with `{ids}` (every active income category once) returns `{categories}`.
+
 ## Tags
 
 Tags are short workspace-level labels that can be attached to any expense regardless of its category. An expense carries at most 20 tags.
@@ -282,7 +337,7 @@ A stale tag version returns `409 VERSION_CONFLICT` with `error.details.current`.
 ```ts
 type SyncOperation = {
   operationId: string
-  type: 'createExpense' | 'updateExpense' | 'deleteExpense'
+  type: 'createExpense' | 'updateExpense' | 'deleteExpense' | 'createIncome' | 'updateIncome' | 'deleteIncome'
   payload: Record<string, unknown>
 }
 
@@ -290,13 +345,14 @@ type SyncResult = {
   operationId: string
   status: 'applied' | 'unchanged' | 'conflict' | 'error'
   expense?: Expense
-  current?: Expense
+  income?: Income
+  current?: Expense | Income
   error?: { code: string; message: string }
   replayed?: boolean
 }
 ```
 
-The response is exactly `{workspaceId,results,serverTime}`. Replay identity is `(workspaceId, operationId)`: a retry in the same workspace returns the stored result with `replayed: true` and never reapplies the mutation. Conflict results include the current expense when available. Membership is rechecked as the first read inside the batch transaction.
+The response is exactly `{workspaceId,results,serverTime}`. Replay identity is `(workspaceId, operationId)`: a retry in the same workspace returns the stored result with `replayed: true` and never reapplies the mutation. Conflict results include the current expense or income when available. Income operations take the same payloads as the income routes and answer with `income` instead of `expense`. Membership is rechecked as the first read inside the batch transaction.
 
 ## Mods
 
@@ -417,6 +473,27 @@ boundary: the first upload may bring any period.
 ```
 
 All four query parameters are optional: `from` defaults to the first day of the current Belgrade month, `to` to the current Belgrade date, and `currency` to the configured analytics currency. `categoryId` narrows the result. Missing conversions are omitted from converted totals and reported in `missingCurrencies`; `expenseCount` still counts all matching expenses.
+
+`GET /api/workspaces/:workspaceId/analytics/balance?from=YYYY-MM-DD&to=YYYY-MM-DD&seriesFrom=YYYY-MM-DD&currency=RSD&tz=` is where incomes meet expenses («Итог»):
+
+```ts
+{
+  currency: string
+  timeZone: string
+  from: string
+  to: string
+  seriesFrom: string
+  incomeMinor: number
+  incomeCount: number
+  expenseMinor: number
+  expenseCount: number
+  missingCurrencies: string[]
+  months: { month: string; incomeMinor: number; expenseMinor: number }[]
+  incomeCategories: { categoryId: string; name: string; color: string | null; emoji: string | null; amountMinor: number; count: number }[]
+}
+```
+
+Totals and `incomeCategories` cover `[from, to]`; `months` lists every calendar month of `[seriesFrom, to]` (empty months included, at most 240), so one request gives a period and the months before it. `seriesFrom` defaults to `from` and may not be later than it. Spending counts every category, without declined or reversed card payments. Amounts are converted by the rate of each record's day, one record at a time, exactly like the expense analytics.
 
 Rate routes are global rather than workspace-scoped, but still require a normal session and expected-context headers:
 

@@ -266,7 +266,7 @@ export async function registerCardQueueRoutes(app: FastifyInstance): Promise<voi
         const created = createExpense(app, workspaceId, {
           id: randomUUID(), amountMinor: row.amount_minor, currency: row.currency, categoryId,
           occurredAt: row.occurred_at, note, tagIds
-        }, row.id);
+        }, { sourceTransactionId: row.id, createdByUserId: userId });
         if ("error" in created) throw new ClassifyFailed(created.code, created.error);
         app.db.prepare(`UPDATE card_transactions SET review_status='classified',expense_id=?,updated_at=? WHERE workspace_id=? AND id=?`)
           .run(created.expense.id, new Date().toISOString(), workspaceId, transactionId);

@@ -3,6 +3,7 @@ import { registerAnalyticsRoutes } from "./analytics.js";
 import { categoryJson, registerCategoryRoutes, type CategoryRow } from "./categories.js";
 import { EXPENSE_SELECT, expenseJson, registerExpenseRoutes, type ExpenseRow } from "./expenses.js";
 import { registerTagRoutes, TAGS_ORDERED, tagJson, type TagRow } from "./tags.js";
+import { INCOME_CATEGORIES_ORDERED, incomeCategoryJson, incomeJson, registerIncomeRoutes, type IncomeCategoryRow, type IncomeRow } from "./incomes.js";
 import { buildRateLookup, registerRateRoutes } from "./rates.js";
 import { registerSyncRoutes } from "./sync.js";
 import { noStore, workspaceContext } from "./tenant-domain-guard.js";
@@ -24,16 +25,16 @@ function availableCurrencies() {
 }
 
 /*
- * Rates for every day that has an expense, in the same "to RSD" shape as the latest snapshot. The client converts
- * history totals and its offline analytics by the rate of the purchase day, exactly like the server's analytics,
- * so both screens show one number. Codes cover the expense currencies and the usual analytics targets. Days are
- * the client's calendar days (?tz=…), the same ones the analytics endpoint groups by.
+ * Rates for every day that has an expense or an income, in the same "to RSD" shape as the latest snapshot. The client
+ * converts history totals and its offline analytics by the rate of the purchase day, exactly like the server's
+ * analytics, so both screens show one number. Codes cover the record currencies and the usual analytics targets.
+ * Days are the client's calendar days (?tz=…), the same ones the analytics endpoint groups by.
  */
-function dailyRates(app: FastifyInstance, expenses: ExpenseRow[], timeZone: string, workspaceCurrency: string) {
-  const codes = new Set(["RSD", "EUR", "USD", workspaceCurrency, ...expenses.map((row) => row.currency)]);
+function dailyRates(app: FastifyInstance, records: Array<{ occurred_at: string; currency: string }>, timeZone: string, workspaceCurrency: string) {
+  const codes = new Set(["RSD", "EUR", "USD", workspaceCurrency, ...records.map((row) => row.currency)]);
   const lookup = buildRateLookup(app, codes);
   const daily: Record<string, Record<string, number>> = {};
-  for (const date of new Set(expenses.map((row) => localDateKey(row.occurred_at, timeZone)))) {
+  for (const date of new Set(records.map((row) => localDateKey(row.occurred_at, timeZone)))) {
     const rsd = lookup("RSD", date);
     if (!rsd) continue;
     const table: Record<string, number> = { RSD: 1 };
@@ -88,6 +89,10 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     const expensesSince = bootstrapWindowStart(localDateKey(new Date(), timeZone));
     const expenses = allExpenses.filter((row) => localDateKey(row.occurred_at, timeZone) >= expensesSince);
     const tags = app.db.prepare(TAGS_ORDERED).all(workspaceId) as TagRow[];
+    // Доходов в месяц единицы, поэтому они приходят все, без окна в двенадцать месяцев: история и «Итог» их не догружают.
+    const incomeCategories = app.db.prepare(INCOME_CATEGORIES_ORDERED).all(workspaceId) as IncomeCategoryRow[];
+    const incomes = app.db.prepare(`SELECT * FROM incomes WHERE workspace_id=? AND deleted_at IS NULL
+      ORDER BY occurred_at DESC,id DESC`).all(workspaceId) as IncomeRow[];
     return {
       workspaceId,
       workspace,
@@ -96,8 +101,10 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
       expenses: expenses.map(expenseJson),
       expensesSince,
       olderExpenses: allExpenses.length - expenses.length,
+      incomeCategories: incomeCategories.map(incomeCategoryJson),
+      incomes: incomes.map(incomeJson),
       currencies: currencyList(),
-      rates: { ...bootstrapRates(app.db), daily: dailyRates(app, expenses, timeZone, workspace.currency) },
+      rates: { ...bootstrapRates(app.db), daily: dailyRates(app, [...expenses, ...incomes], timeZone, workspace.currency) },
       timeZone,
       // Итоги по умолчанию показываются в валюте пространства; поле оставлено под именем, которое знают старые кэши.
       defaultAnalyticsCurrency: workspace.currency,
@@ -134,6 +141,7 @@ export async function registerTenantDomainRoutes(app: FastifyInstance): Promise<
   await registerCategoryRoutes(app);
   await registerTagRoutes(app);
   await registerExpenseRoutes(app);
+  await registerIncomeRoutes(app);
   await registerAnalyticsRoutes(app);
   await registerSyncRoutes(app);
   await registerRateRoutes(app);

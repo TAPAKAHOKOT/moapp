@@ -149,15 +149,15 @@ test("a clean file reaches the latest schema without hidden identity, workspace,
   const fixture = temporaryDatabase();
   try {
     let db = openDatabase(fixture.path);
-    assert.equal((db.prepare("SELECT max(version) AS version FROM schema_migrations").get() as { version: number }).version, 17);
-    for (const table of ["users", "workspaces", "memberships", "categories", "legacy_claims", "oauth_clients", "oauth_authorization_codes", "oauth_tokens", "bybit_card_connections", "card_transactions", "workspace_mods", "user_settings", "member_settings"] as const) {
+    assert.equal((db.prepare("SELECT max(version) AS version FROM schema_migrations").get() as { version: number }).version, 18);
+    for (const table of ["users", "workspaces", "memberships", "categories", "legacy_claims", "oauth_clients", "oauth_authorization_codes", "oauth_tokens", "bybit_card_connections", "card_transactions", "workspace_mods", "user_settings", "member_settings", "income_categories", "incomes"] as const) {
       assert.equal((db.prepare(`SELECT count(*) AS count FROM ${table}`).get() as { count: number }).count, 0);
     }
     db.close();
     const sizeAfterFirstStart = statSync(fixture.path).size;
 
     db = openDatabase(fixture.path);
-    assert.equal((db.prepare("SELECT count(*) AS count FROM schema_migrations").get() as { count: number }).count, 17);
+    assert.equal((db.prepare("SELECT count(*) AS count FROM schema_migrations").get() as { count: number }).count, 18);
     assert.equal((db.prepare("SELECT count(*) AS count FROM users").get() as { count: number }).count, 0);
     assert.equal(statSync(fixture.path).size, sizeAfterFirstStart);
     db.close();
@@ -213,7 +213,8 @@ for (const version of [1, 2] as const) {
         deleted_at: null,
         voided_at: null,
         void_reason: null,
-        source_transaction_id: null
+        source_transaction_id: null,
+        created_by_user_id: null
       });
       assert.equal((db.prepare("SELECT deleted_at FROM expenses WHERE id='deleted-expense'").get() as { deleted_at: string }).deleted_at,
         "2025-06-09T10:11:12.000Z");
@@ -424,7 +425,7 @@ test("an existing v3 database receives the singleton hardening migration", () =>
     db.close();
 
     db = openDatabase(fixture.path);
-    assert.equal((db.prepare("SELECT max(version) AS version FROM schema_migrations").get() as { version: number }).version, 17);
+    assert.equal((db.prepare("SELECT max(version) AS version FROM schema_migrations").get() as { version: number }).version, 18);
     assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='legacy_claims_singleton_idx'").get());
     db.close();
   } finally {
@@ -449,7 +450,7 @@ test("a copy failure rolls v3 back and leaves a retryable v2 database", () => {
     db.close();
 
     db = openDatabase(fixture.path);
-    assert.equal((db.prepare("SELECT max(version) AS version FROM schema_migrations").get() as { version: number }).version, 17);
+    assert.equal((db.prepare("SELECT max(version) AS version FROM schema_migrations").get() as { version: number }).version, 18);
     assert.equal((db.prepare("SELECT count(*) AS count FROM expenses").get() as { count: number }).count, 2);
     assert.deepEqual(db.pragma("foreign_key_check"), []);
     db.close();
@@ -540,7 +541,7 @@ test("schemas 14 and 15 move Bybit operations, split parts included, into the sh
     db.close();
 
     db = openDatabase(fixture.path);
-    assert.equal((db.prepare("SELECT max(version) AS version FROM schema_migrations").get() as { version: number }).version, 17);
+    assert.equal((db.prepare("SELECT max(version) AS version FROM schema_migrations").get() as { version: number }).version, 18);
     assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bybit_card_transactions'").get(), undefined);
     assert.deepEqual(db.prepare("SELECT id,source,connection_id,external_key,review_status,split_of_id,split_index FROM card_transactions ORDER BY id").all(), [
       { id: "parent", source: "bybit-card", connection_id: "connection", external_key: "1:parent", review_status: "split", split_of_id: null, split_index: 0 },
@@ -614,7 +615,7 @@ test("schema 15 adds the mods a workspace already uses and forgets the key of so
     db.close();
 
     db = openDatabase(fixture.path);
-    assert.equal((db.prepare("SELECT max(version) AS version FROM schema_migrations").get() as { version: number }).version, 17);
+    assert.equal((db.prepare("SELECT max(version) AS version FROM schema_migrations").get() as { version: number }).version, 18);
     const mods = db.prepare("SELECT workspace_id,mod_id,added_by_user_id,added_at FROM workspace_mods").all() as Array<Record<string, string | null>>;
     const modsOf = (workspaceId: string) => mods.filter((mod) => mod.workspace_id === workspaceId).map(({ workspace_id: _, ...mod }) => mod);
     assert.deepEqual(modsOf(withCard), [{ mod_id: "bybit-card", added_by_user_id: bybitOwner, added_at: now }]);
@@ -658,7 +659,7 @@ test("schema 17 gives categories a place for an emoji and leaves every existing 
     db.close();
 
     db = openDatabase(fixture.path);
-    assert.equal((db.prepare("SELECT max(version) AS version FROM schema_migrations").get() as { version: number }).version, 17);
+    assert.equal((db.prepare("SELECT max(version) AS version FROM schema_migrations").get() as { version: number }).version, 18);
     const after = db.prepare("SELECT * FROM categories WHERE workspace_id=? ORDER BY id").all(workspaceId) as Array<Record<string, unknown>>;
     assert.deepEqual(after.map(({ emoji: _, ...row }) => row), before, "names, colours and «Вафля» of an existing workspace stay");
     assert.ok(after.every((row) => row.emoji === null));
@@ -668,6 +669,63 @@ test("schema 17 gives categories a place for an emoji and leaves every existing 
     seedWorkspaceCategories(db, fresh);
     assert.deepEqual(db.prepare("SELECT name FROM categories WHERE workspace_id=? ORDER BY placement DESC,sort_order").pluck().all(fresh),
       ["Продукты", "Кафе и рестораны", "Для дома", "Развлечения", "Подписки", "Прочее"], "a new workspace starts without «Вафля»");
+    db.close();
+  } finally {
+    rmSync(fixture.directory, { recursive: true, force: true });
+  }
+});
+
+test("schema 18 gives every workspace its income categories and leaves expenses without an author", () => {
+  const fixture = temporaryDatabase();
+  try {
+    let db = openDatabase(fixture.path);
+    const [ownerId, home, trip] = [randomUUID(), randomUUID(), randomUUID()];
+    createWorkspace(db, home, ownerId, "Дом");
+    createWorkspace(db, trip, ownerId, "Поездка");
+    seedWorkspaceCategories(db, home);
+    const now = "2026-11-20T10:00:00.000Z";
+    db.prepare(`INSERT INTO expenses(workspace_id,id,amount_minor,currency,category_id,occurred_at,version,created_at,updated_at)
+      VALUES (?,'old-expense',4500,'RSD','products',?,1,?,?)`).run(home, now, now, now);
+    /* Схема 17 как есть: доходов ещё нет, а расход не знает автора. */
+    db.exec(`DROP TABLE incomes; DROP TABLE income_categories; DROP INDEX expenses_author_idx; ALTER TABLE expenses DROP COLUMN created_by_user_id;
+      DELETE FROM schema_migrations WHERE version=18;`);
+    const before = db.prepare("SELECT * FROM expenses WHERE workspace_id=?").all(home);
+    db.close();
+
+    db = openDatabase(fixture.path);
+    assert.equal((db.prepare("SELECT max(version) AS version FROM schema_migrations").get() as { version: number }).version, 18);
+    for (const workspaceId of [home, trip]) {
+      assert.deepEqual(db.prepare("SELECT id,name,sort_order FROM income_categories WHERE workspace_id=? ORDER BY sort_order").all(workspaceId), [
+        { id: "salary", name: "Зарплата", sort_order: 0 },
+        { id: "side-job", name: "Подработка", sort_order: 1 },
+        { id: "cashback", name: "Кэшбэк и проценты", sort_order: 2 },
+        { id: "gifts", name: "Подарки", sort_order: 3 },
+        { id: "other", name: "Другое", sort_order: 4 }
+      ]);
+    }
+    const after = db.prepare("SELECT * FROM expenses WHERE workspace_id=?").all(home) as Array<Record<string, unknown>>;
+    assert.deepEqual(after.map(({ created_by_user_id: _, ...row }) => row), before, "existing expenses keep every field");
+    assert.ok(after.every((row) => row.created_by_user_id === null), "an old expense has no author");
+    assert.equal((db.prepare("SELECT count(*) AS count FROM incomes").get() as { count: number }).count, 0);
+
+    // Доход ссылается только на категорию доходов своего пространства.
+    assert.throws(() => db.prepare(`INSERT INTO incomes(workspace_id,id,amount_minor,currency,category_id,occurred_at,created_at,updated_at)
+      VALUES (?,'wrong',100,'RSD','products',?,?,?)`).run(home, now, now, now), /FOREIGN KEY/);
+    db.prepare(`INSERT INTO income_categories(workspace_id,id,name,name_key,sort_order,created_at,updated_at)
+      VALUES (?,'bonus','Премия','премия',5,?,?)`).run(trip, now, now);
+    assert.throws(() => db.prepare(`INSERT INTO incomes(workspace_id,id,amount_minor,currency,category_id,occurred_at,created_at,updated_at)
+      VALUES (?,'borrowed',100,'RSD','bonus',?,?,?)`).run(home, now, now, now), /FOREIGN KEY/, "a category of another workspace is not reachable");
+    db.prepare(`INSERT INTO incomes(workspace_id,id,amount_minor,currency,category_id,occurred_at,created_at,updated_at)
+      VALUES (?,'salary-1',100,'RSD','salary',?,?,?)`).run(home, now, now, now);
+    db.close();
+
+    // Повторное открытие ничего не повторяет: ни миграцию, ни стартовые категории.
+    db = openDatabase(fixture.path);
+    assert.equal((db.prepare("SELECT count(*) AS count FROM schema_migrations").get() as { count: number }).count, 18);
+    assert.deepEqual(db.prepare("SELECT workspace_id,count(*) AS count FROM income_categories GROUP BY workspace_id ORDER BY count").all(),
+      [{ workspace_id: home, count: 5 }, { workspace_id: trip, count: 6 }]);
+    assert.deepEqual(db.prepare("SELECT id FROM incomes").pluck().all(), ["salary-1"]);
+    assert.deepEqual(db.pragma("foreign_key_check"), []);
     db.close();
   } finally {
     rmSync(fixture.directory, { recursive: true, force: true });
