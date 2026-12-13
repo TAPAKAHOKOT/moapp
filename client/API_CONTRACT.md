@@ -200,9 +200,10 @@ something to show it stands, otherwise it waits among the removed ones. The pers
 then for good and in every workspace. Moving it or other blocks and making it small are remembered — its place is kept
 in `shown` and the block is listed in `waiting` — but do not decide its visibility: in a workspace with nothing to show
 it does not appear until the person puts it there with «+», which puts it at its remembered place. A waiting block
-without a remembered place stands in its catalog place. The one waiting block is `balance` («Итог») in analytics: it
-waits for the first income that is not deleted, so it stands up by itself on every member's phone once anyone records
-the first income. Put there by «+» before that, it shows an empty view.
+without a remembered place stands in its catalog place. The waiting blocks are `balance` («Итог») and `money`
+(«Деньги»), both on «Аналитика». `balance` waits for the first income that is not deleted, so it stands up by itself
+on every member's phone once anyone records the first income. Put there by «+» before that, it shows an empty view.
+`money` waits for the first place (below).
 
 | Screen | Blocks (default order) | Always there |
 |---|---|---|
@@ -216,7 +217,10 @@ and a tap fills them into the form. `pace` projects the period at the current pa
 `top` lists the five biggest expenses of the period under the current focus, and `calendar` tints each day of the
 period by its share of the busiest day. `balance` («Итог») is the waiting block described above: what came in, what went
 out and what is left (see «Incomes»). `money` («Деньги») is about today rather than the period: where the money lies
-(see [Places](#places)); its small view is the total in short and the growth since the 1st.
+(see [Places](#places)); its small view is the total in short and the growth since the 1st. It is a waiting block: it
+has something to show once the workspace has a place that is not deleted, and then, for whoever has not decided about
+it, stands first or, when `balance` stands, right after it; «+» on its dashed slot puts the empty card, and «−»
+removes it while the places stay.
 
 Without the `filters` block the saved history filters do not apply (they return with the block). Without the `categories` or
 `tags` card the analytics focus on a category or tag does not apply.

@@ -230,6 +230,24 @@ test("a block put with «＋» is not made waiting again by a device that has no
   assert.deepEqual(reset.json().settings.analyticsBlocks, { shown: ["balance", "trend"], hidden: [], waiting: ["balance"] });
 });
 
+/*
+ * «Деньги» (этап 08) — ждущий блок аналитики. Раскладки — те же литералы, что отправляет приложение в
+ * client/src/app-places.test.tsx: карточку поставили «＋», она встала сама с первым местом и её сделали маленькой,
+ * её убрали «−». Сервер принимает все три как есть.
+ */
+test("the layouts the app sends for «Деньги» pass the check: put with «＋», stood by itself and made small, removed", async () => {
+  const putWithPlus = { shown: ["money", "trend", "categories", "tags", "weekdays"], hidden: ["pace", "top", "calendar"] };
+  const stoodBySelfAndSmall = { shown: ["money", "trend", "categories", "tags", "weekdays"], hidden: ["pace", "top", "calendar"], small: ["money"], waiting: ["money"] };
+  const removed = { shown: ["trend", "categories", "tags", "weekdays"], hidden: ["money", "pace", "top", "calendar"] };
+  for (const layout of [putWithPlus, stoodBySelfAndSmall, removed]) {
+    const phone = person("Женя");
+    const saved = await saveAccount(phone, { analyticsBlocks: layout });
+    assert.equal(saved.statusCode, 200, saved.body);
+    assert.deepEqual(saved.json().settings.analyticsBlocks, layout);
+    assert.deepEqual((await session(device(phone.userId))).json().settings.analyticsBlocks, layout, "another device gets it as sent");
+  }
+});
+
 test("the old app moving another card keeps a card it does not know in its place and size", async () => {
   for (const waiting of [[], ["balance"]]) {
     const phone = person("Аня");

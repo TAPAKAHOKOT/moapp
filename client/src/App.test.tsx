@@ -2012,13 +2012,13 @@ describe('screens made of blocks', () => {
     expect(screen.queryByRole('button', { name: 'Настроить экран' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Убрать «Категории»' }))
-    expect(change).toHaveBeenLastCalledWith({ analyticsBlocks: { shown: ['trend', 'tags'], hidden: ['categories', 'weekdays', 'money', 'pace', 'top', 'calendar'] } })
+    expect(change).toHaveBeenLastCalledWith({ analyticsBlocks: { shown: ['trend', 'tags'], hidden: ['categories', 'weekdays', 'pace', 'top', 'calendar'] } })
     fireEvent.click(screen.getByRole('button', { name: 'Вернуть «По дням недели»' }))
-    expect(change).toHaveBeenLastCalledWith({ analyticsBlocks: { shown: ['trend', 'categories', 'tags', 'weekdays'], hidden: ['money', 'pace', 'top', 'calendar'] } })
+    expect(change).toHaveBeenLastCalledWith({ analyticsBlocks: { shown: ['trend', 'categories', 'tags', 'weekdays'], hidden: ['pace', 'top', 'calendar'] } })
     fireEvent.keyDown(screen.getAllByRole('button', { name: /Перетащить/ })[1]!, { key: 'ArrowUp' })
-    expect(change).toHaveBeenLastCalledWith({ analyticsBlocks: { shown: ['categories', 'trend', 'tags'], hidden: ['weekdays', 'money', 'pace', 'top', 'calendar'] } })
+    expect(change).toHaveBeenLastCalledWith({ analyticsBlocks: { shown: ['categories', 'trend', 'tags'], hidden: ['weekdays', 'pace', 'top', 'calendar'] } })
     fireEvent.click(screen.getByRole('button', { name: 'Размер «Категории»: большая, сделать маленькой' }))
-    expect(change).toHaveBeenLastCalledWith({ analyticsBlocks: { shown: ['trend', 'categories', 'tags'], hidden: ['weekdays', 'money', 'pace', 'top', 'calendar'], small: ['categories'] } })
+    expect(change).toHaveBeenLastCalledWith({ analyticsBlocks: { shown: ['trend', 'categories', 'tags'], hidden: ['weekdays', 'pace', 'top', 'calendar'], small: ['categories'] } })
     // Новые карточки ждут пунктиром, пока их не поставят.
     expect(screen.getByRole('button', { name: 'Вернуть «Темп»' })).not.toBeNull()
   })

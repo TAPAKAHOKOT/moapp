@@ -80,8 +80,10 @@ export const SCREENS: Readonly<Record<BlockScreen, ScreenInfo>> = {
     blocks: [
       { id: 'balance', name: 'Итог', hint: 'пришло, ушло, осталось — если есть доходы', optional: true, resizable: true,
         waitsFor: (data) => (data.incomes ?? []).some((income) => !income.deletedAt) },
-      // «Деньги» — про сегодня, а не про период: стоят первыми, а с «Итогом» (этап 01) — сразу за ним.
-      { id: 'money', name: 'Деньги', hint: 'где сколько лежит', optional: true, resizable: true },
+      // «Деньги» — про сегодня, а не про период: стоят первыми, а с «Итогом» (этап 01) — сразу за ним. Ждут, пока в
+      // пространстве не появится первое место (08-places.md).
+      { id: 'money', name: 'Деньги', hint: 'где сколько лежит', optional: true, resizable: true,
+        waitsFor: (data) => (data.places ?? []).some((place) => !place.archivedAt) },
       { id: 'trend', name: 'Динамика', hint: 'график трат по дням', resizable: true },
       { id: 'pace', name: 'Темп', hint: 'сколько выйдет к концу недели или месяца', optional: true, resizable: true },
       { id: 'categories', name: 'Категории', hint: 'круг и список категорий', resizable: true },

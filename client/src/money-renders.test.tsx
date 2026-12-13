@@ -899,8 +899,19 @@ describe('on the analytics screen', () => {
     expect(textOf(document.querySelector('.money-card.small')!)).toBe('Деньгина сегодня768 тыс.▲ 48 тыс. с 1-гобез GBP, CHF: нет курса')
   })
 
-  it('is not on the screen until the person adds it: it waits dashed in the screen settings', () => {
-    render(<AnalyticsView {...props} bootstrap={workspace({ expenses: [expense] })}/>)
+  it('waits dashed in the screen settings until the workspace has a live place, then stands first by itself; «−» is for good', () => {
+    const cardIds = () => [...document.querySelectorAll('.analytics-cards > .chart-card')].map((card) => card.classList.contains('money-card'))
+    const deleted = { ...PLACES[0]!, archivedAt: at }
+    const { rerender } = render(<AnalyticsView {...props} bootstrap={workspace({ expenses: [expense], places: [], placeAmounts: [] })}/>)
+    expect(document.querySelector('.money-card')).toBeNull()
+    rerender(<AnalyticsView {...props} bootstrap={workspace({ expenses: [expense], places: [deleted], placeAmounts: [] })}/>)
+    expect(document.querySelector('.money-card')).toBeNull()
+    // Тот, кто про карточку не решал: с первым живым местом она встаёт сама, первой — «Итога» в каталоге ещё нет.
+    rerender(<AnalyticsView {...props} bootstrap={workspace({ expenses: [expense] })}/>)
+    expect(cardIds()[0]).toBe(true)
+    expect(textOf(document.querySelector('.money-total')!)).toBe('768 336 RSD')
+    // Убранная «−» не возвращается, хотя места есть.
+    rerender(<AnalyticsView {...props} bootstrap={workspace({ expenses: [expense] })} blocks={{ shown: ['trend', 'categories'], hidden: ['money'] }}/>)
     expect(document.querySelector('.money-card')).toBeNull()
     cleanup()
     render(<AnalyticsBlocksEditor blocks={screenBlocks('analytics')} onChange={() => {}}/>)

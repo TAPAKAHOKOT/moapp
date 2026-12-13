@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import * as workspaceApi from './workspace-api'
 import * as workspaceOffline from './workspace-offline'
-import { queuedMemberSettings } from './settings'
-import type { AuthenticatedSession, Expense, MemberSettings, Place, PlaceAmount, WorkspaceBootstrap } from './types'
+import { patchSettings, queuedMemberSettings } from './settings'
+import type { SettingsPatch } from './settings'
+import type { AccountSettings, AuthenticatedSession, Expense, MemberSettings, Place, PlaceAmount, WorkspaceBootstrap } from './types'
 
 // Графики «Аналитики» в jsdom не рисуются: холст заменён пустым.
 vi.mock('react-chartjs-2', async () => {
@@ -20,7 +21,7 @@ vi.mock('react-chartjs-2', async () => {
  * и отправкой настроек. Сервер — в памяти этого файла; любой его ответ тест может задержать: запрос «дошёл» и ответ
  * сформирован сразу, но вернётся, когда скажет тест (after), или запрос «дошёл» только по команде теста (before). Ответ
  * может и потеряться: сервер всё записал, а телефон получил обрыв связи (lost). Женя — второй участник: его правки
- * идут прямо в сервер.
+ * идут прямо в сервер. Настройки аккаунта сервер хранит у каждого свои (accounts) и помнит, что ему прислали (accountSaves).
  */
 const plain = (text: string | null | undefined) => (text ?? '').replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim()
 
@@ -39,7 +40,8 @@ const card: Place = { id: 'card', name: 'Карта', currency: 'RSD', kind: 'su
 const amount = (day: string, major: number): PlaceAmount => ({ placeId: 'card', day, amountMinor: major * 100, scale: 2 })
 const otherExpense: Expense = { id: 'other', amountMinor: 50_000, currency: 'RSD', categoryId: 'products', note: 'хлеб', tagIds: [], occurredAt: '2026-12-13T08:00:00.000Z', createdAt: '2026-12-13T08:00:00.000Z', updatedAt: '2026-12-13T08:00:00.000Z', version: 1, deletedAt: null }
 
-type Server = { places: Place[]; amounts: PlaceAmount[]; expenses: Expense[]; settings: MemberSettings; snapshotFails?: boolean; syncFails?: boolean; created: Map<string, string> }
+type Server = { places: Place[]; amounts: PlaceAmount[]; expenses: Expense[]; settings: MemberSettings; snapshotFails?: boolean; syncFails?: boolean; created: Map<string, string>
+  accounts: Map<string, AccountSettings>; accountSaves: Array<{ userId: string; settings: SettingsPatch<AccountSettings> }> }
 let server: Server
 let requests: string[]
 type Gate = { match: (method: string, path: string) => boolean; mode: 'before' | 'after' | 'lost'; arrived: Promise<void>; arrive: () => void; release: () => void; released: Promise<void> }
@@ -113,7 +115,7 @@ const zhenya = {
   },
 }
 
-function answer(method: string, url: URL, body: Record<string, unknown> | undefined): Response {
+function answer(method: string, url: URL, body: Record<string, unknown> | undefined, userId: string): Response {
   const path = url.pathname.replace('/api/workspaces/workspace-a', '')
   if (url.pathname === '/api/health') return json({ ok: true })
   if (path === '/bootstrap') return server.snapshotFails ? json({ error: { code: 'SERVICE_UNAVAILABLE', message: 'Database unavailable' } }, 503) : json(snapshot())
@@ -140,7 +142,12 @@ function answer(method: string, url: URL, body: Record<string, unknown> | undefi
     server.settings = { ...server.settings, ...(body?.settings as MemberSettings) }
     return json({ settings: server.settings })
   }
-  if (url.pathname === '/api/me/settings' && method === 'PATCH') return json({ settings: body?.settings ?? {} })
+  if (url.pathname === '/api/me/settings' && method === 'PATCH') {
+    const patch = (body?.settings ?? {}) as SettingsPatch<AccountSettings>
+    server.accountSaves.push({ userId, settings: patch })
+    server.accounts.set(userId, patchSettings(server.accounts.get(userId), patch))
+    return json({ settings: server.accounts.get(userId) })
+  }
   if (path === '/analytics') {
     const query = url.searchParams
     return json({ currency: query.get('currency'), from: query.get('from'), to: query.get('to'), totalMinor: 0, expenseCount: 0, convertedCount: 0, rateDate: TODAY, missingCurrencies: [], daily: [], categories: [], tags: [], weekdays: [], calendar: [] })
@@ -175,7 +182,7 @@ async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
   const gate = index >= 0 ? gates.splice(index, 1)[0] : undefined
   const wait = async () => { gate!.arrive(); await Promise.race([gate!.released, aborted(init?.signal)]) }
   if (gate?.mode === 'before') await wait()
-  const response = answer(method, url, body)
+  const response = answer(method, url, body, new Headers(init?.headers).get('X-Moapp-Expected-User-Id') ?? '')
   if (gate?.mode === 'after') await wait()
   if (gate?.mode === 'lost') { gate.arrive(); throw new TypeError('Load failed') }
   return response
@@ -196,7 +203,7 @@ function deleteDatabase(): Promise<void> {
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(MORNING)
-  server = { places: [card], amounts: [amount(YESTERDAY, 100)], expenses: [], settings: { analyticsCurrency: 'RSD' }, created: new Map() }
+  server = { places: [card], amounts: [amount(YESTERDAY, 100)], expenses: [], settings: { analyticsCurrency: 'RSD' }, created: new Map(), accounts: new Map(), accountSaves: [] }
   requests = []
   gates = []
   vi.stubGlobal('fetch', vi.fn(serve))
@@ -816,5 +823,163 @@ describe('a place added again after its answer was lost', () => {
     await start()
     await goTo('Аналитика')
     expect(historyOf(await openPlace('Копилка'))).toEqual(history)
+  })
+})
+
+/*
+ * «Деньги» ждут первого места (08-places.md, механизм ждущих блоков — screen-blocks.ts). У того, кто про карточку не
+ * решал, она встаёт сама, первой, когда в пространстве появилось живое место; «＋» на пунктире и «−» — решения насовсем.
+ * Раскладка аккаунта лежит на сервере этого файла: что телефон прислал, то вернёт следующая сессия. Саша и Женя открывают
+ * приложение по очереди; правки участника, которого сейчас нет в приложении, идут прямо в сервер.
+ */
+describe('«Деньги» waiting for the first place', () => {
+  const sasha: AuthenticatedSession = { ...session, user: { ...session.user, displayName: 'Саша' }, settings: {} }
+  const zhenyaApp: AuthenticatedSession = { ...session, user: { ...session.user, id: 'user-b', displayName: 'Женя' }, currentSessionId: 'session-b', settings: {} }
+  const other = zhenya
+  const putWithPlus = { shown: ['money', 'trend', 'categories', 'tags', 'weekdays'], hidden: ['pace', 'top', 'calendar'] }
+  // Этот же литерал проверяет настоящий сервер: server/test/settings.test.ts.
+  const stoodBySelfAndSmall = { shown: ['money', 'trend', 'categories', 'tags', 'weekdays'], hidden: ['pace', 'top', 'calendar'], small: ['money'], waiting: ['money'] }
+  const layoutSaves = (who: AuthenticatedSession) => server.accountSaves.filter((save) => save.userId === who.user.id).map((save) => save.settings)
+  const moneyCard = () => document.querySelector<HTMLElement>('.analytics-cards > .money-card')
+  const firstCard = () => document.querySelector('.analytics-cards')?.firstElementChild ?? null
+
+  /** Человек открывает приложение на «Аналитике»; сессия приносит его раскладку с сервера. */
+  async function open(who: AuthenticatedSession) {
+    vi.spyOn(workspaceApi, 'getSession').mockImplementation(async () => ({ ...who, settings: structuredClone(server.accounts.get(who.user.id) ?? {}) }))
+    const loads = bootstrapRequests()
+    await start()
+    await goTo('Аналитика')
+    await waitFor(() => expect(bootstrapRequests()).toBeGreaterThan(loads))
+    await waitFor(() => expect(document.querySelector('.analytics-cards')).not.toBeNull())
+    await pause()
+  }
+
+  /** У каждого свой телефон: приложение закрыто, память телефона (кто входил, кэш, очереди) — чистая. */
+  async function otherPhone() {
+    cleanup()
+    workspaceApi.setSessionContext(null)
+    localStorage.clear()
+    await workspaceOffline.waitForWorkspaceOfflineWrites()
+    await deleteDatabase()
+  }
+
+  /** Возврат в приложение: сессия и пространство загружены заново и легли. */
+  async function backToApp() {
+    const loads = bootstrapRequests()
+    await foreground()
+    await waitFor(() => expect(bootstrapRequests()).toBeGreaterThan(loads))
+    await pause()
+  }
+
+  async function arrange(change: () => void) {
+    fireEvent.click(await screen.findByRole('button', { name: 'Настроить экран' }))
+    change()
+    fireEvent.click(screen.getByRole('button', { name: 'Готово' }))
+  }
+
+  /** Настройка уходит в аккаунт с задержкой: ждём, пока сервер получит столько сохранений этого человека. */
+  const savesOf = (who: AuthenticatedSession, count: number) => waitFor(() => expect(layoutSaves(who)).toHaveLength(count))
+
+  it('Саша ставит её «＋» и добавляет первое место — у Жени, которая про неё не решала, карточка встаёт сама', async () => {
+    server.places = []; server.amounts = []
+    await open(zhenyaApp)
+    expect(moneyCard()).toBeNull()
+    await otherPhone()
+
+    await open(sasha)
+    expect(moneyCard()).toBeNull()
+    await arrange(() => fireEvent.click(screen.getByRole('button', { name: 'Вернуть «Деньги»' })))
+    fireEvent.click(await screen.findByRole('button', { name: 'Добавить первое место' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Новое место' })
+    fireEvent.change(field(sheet, 'Название'), { target: { value: 'Наличные' } })
+    fireEvent.change(field(sheet, 'Сколько сейчас'), { target: { value: '800' } })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' }))
+    await waitFor(() => expect(placeAmount('Наличные')).toBe('800'))
+    // «＋» — решение: карточка сохранена стоящей, а не ждущей.
+    await savesOf(sasha, 1)
+    expect(layoutSaves(sasha)).toEqual([{ analyticsBlocks: putWithPlus }])
+    await otherPhone()
+
+    // Женя снова открывает приложение: место есть — карточка стоит сама, первой. Женя ничего не решала, и в её аккаунт
+    // ничего не записано.
+    await open(zhenyaApp)
+    await waitFor(() => expect(firstCard()).toBe(moneyCard()))
+    expect(placeAmount('Наличные')).toBe('800')
+    await pause(450)
+    expect(layoutSaves(zhenyaApp)).toEqual([])
+  })
+
+  it('does not come back after «−», even while there are places and new ones appear; only «＋» returns it', async () => {
+    await open(sasha)
+    expect(firstCard()).toBe(moneyCard())
+    expect(placeAmount('Карта')).toBe('100')
+    await arrange(() => fireEvent.click(screen.getByRole('button', { name: 'Убрать «Деньги»' })))
+    expect(moneyCard()).toBeNull()
+    await savesOf(sasha, 1)
+    expect(layoutSaves(sasha)).toEqual([{ analyticsBlocks: { shown: ['trend', 'categories', 'tags', 'weekdays'], hidden: ['money', 'pace', 'top', 'calendar'] } }])
+
+    // Второй участник добавляет ещё место; Саша возвращается в приложение, потом открывает его заново.
+    other.create('safe', 'Сейф', 500)
+    await backToApp()
+    expect(moneyCard()).toBeNull()
+    cleanup()
+    await open(sasha)
+    expect(moneyCard()).toBeNull()
+
+    await arrange(() => fireEvent.click(screen.getByRole('button', { name: 'Вернуть «Деньги»' })))
+    expect(firstCard()).toBe(moneyCard())
+    expect(placeAmount('Сейф')).toBe('500')
+    await savesOf(sasha, 2)
+    expect(layoutSaves(sasha)[1]).toEqual({ analyticsBlocks: putWithPlus })
+  })
+
+  it('waits dashed in a workspace without places: the analytics looks as before and nothing is saved; «＋» puts the empty card', async () => {
+    server.places = []; server.amounts = []
+    await open(sasha)
+    expect(moneyCard()).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: 'Настроить экран' }))
+    const slot = screen.getByRole('button', { name: 'Вернуть «Деньги»' })
+    expect(slot.textContent).toBe('Деньгигде сколько лежит')
+    expect(slot.className).toBe('edit-slot edit-card')
+    await pause(450)
+    expect(layoutSaves(sasha)).toEqual([])
+
+    fireEvent.click(slot)
+    fireEvent.click(screen.getByRole('button', { name: 'Готово' }))
+    const empty = moneyCard()!
+    expect(firstCard()).toBe(empty)
+    expect(plain(empty.querySelector('.money-empty')?.textContent)).toBe('Добавьте места и обновляйте суммы, когда захотите. Траты их не трогают.')
+    expect(within(empty).getByRole('button', { name: 'Добавить первое место' })).not.toBeNull()
+    await savesOf(sasha, 1)
+    expect(layoutSaves(sasha)).toEqual([{ analyticsBlocks: putWithPlus }])
+    // Решение помнится: после возврата в приложение пустая карточка на месте.
+    await backToApp()
+    expect(within(moneyCard()!).getByRole('button', { name: 'Добавить первое место' })).not.toBeNull()
+  })
+
+  it('stands up by itself in an open app once the first place appears; a layout saved then keeps it waiting and passes the server check', async () => {
+    server.places = []; server.amounts = []
+    await open(zhenyaApp)
+    expect(moneyCard()).toBeNull()
+    // Саша добавляет первое место, Женя возвращается в приложение.
+    other.create('cash', 'Наличные', 800)
+    await backToApp()
+    await waitFor(() => expect(firstCard()).toBe(moneyCard()))
+    expect(placeAmount('Наличные')).toBe('800')
+
+    // Женя делает карточку маленькой: раскладка запоминает её место и размер, но карточка по-прежнему ждёт — её не ставили.
+    await arrange(() => fireEvent.click(screen.getByRole('button', { name: 'Размер «Деньги»: большая, сделать маленькой' })))
+    await savesOf(zhenyaApp, 1)
+    expect(layoutSaves(zhenyaApp)).toEqual([{ analyticsBlocks: stoodBySelfAndSmall }])
+    expect(firstCard()?.className).toBe('chart-card small money-card')
+
+    // Место удалили — показывать нечего, и карточка снова ждёт; с новым местом встаёт на своё место, маленькой.
+    other.remove('cash')
+    await backToApp()
+    expect(document.querySelector('.money-card')).toBeNull()
+    other.create('safe', 'Сейф', 500)
+    await backToApp()
+    await waitFor(() => expect(firstCard()?.className).toBe('chart-card small money-card'))
+    expect(layoutSaves(zhenyaApp)).toHaveLength(1)
   })
 })

@@ -41,7 +41,8 @@ describe('screens made of blocks', () => {
     // Переставленные блоки не мешают: вернувшийся встаёт сразу за тем, кто обычно стоит перед ним.
     const moved = hideBlock(reorderBlocks(start, ['weekdays', 'tags', 'trend', 'categories']), 'trend')
     expect(ids(showBlock(moved, 'trend').shown)).toEqual(['trend', 'weekdays', 'tags', 'categories'])
-    expect(toBlockLayout(reorderBlocks(back, ['categories', 'trend']))).toEqual({ shown: ['categories', 'trend', 'tags', 'weekdays'], hidden: ['money', 'pace', 'top', 'calendar'] })
+    // «Деньги» ждут первого места и, пока про них не решали, в раскладку не попадают.
+    expect(toBlockLayout(reorderBlocks(back, ['categories', 'trend']))).toEqual({ shown: ['categories', 'trend', 'tags', 'weekdays'], hidden: ['pace', 'top', 'calendar'] })
     expect(showBlock(back, 'trend')).toBe(back)
   })
 
@@ -50,7 +51,7 @@ describe('screens made of blocks', () => {
     expect(blocks.small).toEqual(['categories'])
     const both = toggleSize(blocks, 'trend')
     expect([isSmall(both, 'trend'), isSmall(toggleSize(both, 'trend'), 'trend')]).toEqual([true, false])
-    expect(toBlockLayout(both)).toEqual({ shown: ['trend', 'tags', 'weekdays'], hidden: ['categories', 'money', 'pace', 'top', 'calendar'], small: ['categories', 'trend'] })
+    expect(toBlockLayout(both)).toEqual({ shown: ['trend', 'tags', 'weekdays'], hidden: ['categories', 'pace', 'top', 'calendar'], small: ['categories', 'trend'] })
     expect(screenBlocks('entry', { shown: [], hidden: [], small: ['tiles'] }).small).toEqual([])
   })
 
@@ -197,6 +198,25 @@ describe('blocks that wait until they have something to show', () => {
 })
 
 describe('the block catalog', () => {
+  // «Деньги» (08-places.md): ждут, пока в пространстве не появится живое место, и встают первыми — с «Итогом» этапа 01
+  // окажутся сразу за ним. Кэш, записанный до «Денег», полей мест не знает: показывать нечего.
+  it('stands «Деньги» up first once the workspace has a live place; a deleted place does not count', () => {
+    const place = (id: string, archivedAt: string | null) => ({ id, name: id, currency: 'EUR', kind: 'sum' as const, sortOrder: 0, version: 1, createdAt: `${today}T08:00:00.000Z`, createdByUserId: null, archivedAt })
+    expect(readyBlocks('analytics', workspace('home'), today)).toEqual([])
+    expect(readyBlocks('analytics', workspace('home', { places: [] }), today)).toEqual([])
+    expect(readyBlocks('analytics', workspace('home', { places: [place('old', `${today}T09:00:00.000Z`)] }), today)).toEqual([])
+    const ready = readyBlocks('analytics', workspace('home', { places: [place('old', `${today}T09:00:00.000Z`), place('cash', null)] }), today)
+    expect(ready).toEqual(['money'])
+    const blocks = screenBlocks('analytics', undefined, ready)
+    expect([ids(blocks.shown), blocks.undecided]).toEqual([['money', 'trend', 'categories', 'tags', 'weekdays'], ['money']])
+    // Стоит сама, пока про неё не решали; раскладка помнит её место и что она ждёт.
+    expect(toBlockLayout(toggleSize(blocks, 'money'))).toEqual({ shown: ['money', 'trend', 'categories', 'tags', 'weekdays'], hidden: ['pace', 'top', 'calendar'], small: ['money'], waiting: ['money'] })
+    // «−» — решение: убрана насовсем, хотя места есть.
+    const removed = toBlockLayout(hideBlock(blocks, 'money'))
+    expect(removed).toEqual({ shown: ['trend', 'categories', 'tags', 'weekdays'], hidden: ['money', 'pace', 'top', 'calendar'] })
+    expect(isShown(screenBlocks('analytics', removed, ready), 'money')).toBe(false)
+  })
+
   it('keeps ids the server stores and waiting blocks that can always be removed', () => {
     for (const screen of BLOCK_SCREENS) {
       const blocks = SCREENS[screen].blocks
