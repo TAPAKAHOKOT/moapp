@@ -136,12 +136,12 @@ async function stand(overrides: Partial<AppConfig> = {}) {
   };
   const call = (who: Member, method: "GET" | "POST" | "PATCH", path: string, payload?: unknown) =>
     app.inject({ method, url: `/api/workspaces/${workspaceId}${path}`, headers: who.headers, ...(payload === undefined ? {} : { payload }) });
-  const income = async (who: Member, occurredAt: string, amountMinor: number) => {
-    const answer = await call(who, "POST", "/incomes", { id: randomUUID(), amountMinor, currency: "EUR", categoryId: "salary", occurredAt });
+  const income = async (who: Member, occurredAt: string, amountMinor: number, currency = "EUR") => {
+    const answer = await call(who, "POST", "/incomes", { id: randomUUID(), amountMinor, currency, categoryId: "salary", occurredAt });
     assert.equal(answer.statusCode, 201, answer.body);
   };
-  const expense = async (who: Member, occurredAt: string, amountMinor: number) => {
-    const answer = await call(who, "POST", "/expenses", { id: randomUUID(), amountMinor, currency: "EUR", categoryId: "products", occurredAt });
+  const expense = async (who: Member, occurredAt: string, amountMinor: number, currency = "EUR") => {
+    const answer = await call(who, "POST", "/expenses", { id: randomUUID(), amountMinor, currency, categoryId: "products", occurredAt });
     assert.equal(answer.statusCode, 201, answer.body);
   };
   // Упавший тест не должен зависнуть на придержанном ответе: перед закрытием источник отпускает всех.
@@ -590,6 +590,51 @@ test("a rate the old server stored as text is dropped by migration 18, and its d
       assert.equal((await call(sasha, "GET", spendingOf("2026-11-18", "2026-11-18"))).json().totalMinor, 1_110_000);
       assert.equal((await call(sasha, "GET", "/bootstrap?tz=Europe/Belgrade")).json().rates.daily["2026-11-18"].EUR, 111);
       assert.deepEqual(asked, []);
+    } finally { await close(); }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("an infinite rate the old server stored is dropped by migration 18 too, so its day counts by the nearest good rate", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "moapp-rates-"));
+  const path = join(directory, "moapp.sqlite");
+  try {
+    // База схемы 17. Прежний сервер писал ответ источника как есть: за 18 ноября у динара строка, у доллара 1e999 —
+    // JSON читает его как бесконечность, и SQLite хранит её как REAL.
+    const old = openDatabase(path);
+    old.exec(`DROP TABLE incomes; DROP TABLE income_categories; DROP INDEX expenses_author_idx; ALTER TABLE expenses DROP COLUMN created_by_user_id;
+      DROP TABLE exchange_rate_coverage; DELETE FROM schema_migrations WHERE version=18;`);
+    const write = old.prepare(`INSERT INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at)
+      VALUES (?,?,?,?,?) ON CONFLICT(rate_date,base_currency,quote_currency) DO UPDATE SET rate=excluded.rate,fetched_at=excluded.fetched_at`);
+    const answers = [
+      '{"date":"2026-11-17","base":"EUR","rates":{"RSD":117,"USD":1.25}}',
+      '{"date":"2026-11-18","base":"EUR","rates":{"RSD":"N/A","USD":1e999}}',
+      '{"date":"2026-11-19","base":"EUR","rates":{"RSD":120,"USD":1.5}}'
+    ];
+    for (const text of answers) {
+      const { date, base, rates } = JSON.parse(text) as { date: string; base: string; rates: Record<string, number | string> };
+      for (const [quote, rate] of Object.entries(rates)) write.run(date, base, quote, rate, created);
+      write.run(date, base, base, 1, created);
+    }
+    assert.deepEqual(old.prepare("SELECT quote_currency,typeof(rate),rate FROM exchange_rates WHERE rate_date='2026-11-18' ORDER BY quote_currency").raw().all(),
+      [["EUR", "real", 1], ["RSD", "text", "N/A"], ["USD", "real", Infinity]]);
+    old.close();
+    const { app, covered, call, income, expense, sasha, close } = await stand({ databasePath: path });
+    try {
+      covered("2026-11-11", "2026-11-19");
+      await income(sasha, "2026-11-18T10:00:00.000Z", 10_000, "USD");
+      await expense(sasha, "2026-11-18T11:00:00.000Z", 10_000, "USD");
+      // 100 USD по курсам 17 ноября: 100 / 1,25 × 117 = 9 360 RSD. С оставшейся бесконечностью выходил ноль.
+      const balance = (await call(sasha, "GET", balanceOf("2026-11-18", "2026-11-18"))).json();
+      assert.deepEqual([balance.incomeMinor, balance.expenseMinor, balance.missingCurrencies], [936_000, 936_000, []], "by the rates of 17 November, not zero");
+      assert.equal((await call(sasha, "GET", spendingOf("2026-11-18", "2026-11-18"))).json().totalMinor, 936_000);
+      const converted = await app.inject({ method: "GET", url: "/api/rates/convert?amount=100&from=USD&to=RSD&date=2026-11-18", headers: sasha.headers });
+      assert.equal(converted.json().amount, 9_360);
+      assert.equal((await call(sasha, "GET", "/bootstrap?tz=Europe/Belgrade")).json().rates.daily["2026-11-18"].USD, 93.6);
+      assert.deepEqual(asked, []);
+      assert.deepEqual(app.db.prepare("SELECT rate_date,quote_currency,rate FROM exchange_rates ORDER BY rate_date,quote_currency").raw().all(), [
+        ["2026-11-17", "EUR", 1], ["2026-11-17", "RSD", 117], ["2026-11-17", "USD", 1.25], ["2026-11-18", "EUR", 1],
+        ["2026-11-19", "EUR", 1], ["2026-11-19", "RSD", 120], ["2026-11-19", "USD", 1.5]
+      ], "the good rates stay, the text and the infinite ones are gone");
     } finally { await close(); }
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });

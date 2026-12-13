@@ -731,7 +731,8 @@ export function openDatabase(path: string): Database.Database {
          * каждое пространство, которое уже есть; новые — при создании (workspaces.ts).
          * Покрытие курсов — какие дни источник уже отдал (rates.ts). У прежних курсов его нет: период, о котором
          * спросят, один раз скачивается заново. Прежний сервер не проверял курс и мог записать строку (`"N/A"`): SQLite
-         * кладёт её в REAL как текст, а суммы по такому курсу выходили `null`. Такие курсы и курсы не больше нуля
+         * кладёт её в REAL как текст, а суммы по такому курсу выходили `null`. Мог записать и бесконечность (`1e999`
+         * в ответе): она хранится как REAL, и суммы по ней выходили нулём. Такие курсы, бесконечные и не больше нуля
          * удаляются, день считается по ближайшему годному; новые курсы проверяются при разборе ответа.
          */
         else if (version === 18) {
@@ -776,7 +777,7 @@ export function openDatabase(path: string): Database.Database {
               from_date TEXT PRIMARY KEY,
               to_date TEXT NOT NULL CHECK(to_date >= from_date)
             );
-            DELETE FROM exchange_rates WHERE typeof(rate) NOT IN ('integer', 'real') OR rate <= 0;
+            DELETE FROM exchange_rates WHERE typeof(rate) NOT IN ('integer', 'real') OR rate <= 0 OR rate > 1.7976931348623157e308;
           `);
           for (const workspaceId of db.prepare("SELECT id FROM workspaces").pluck().all() as string[]) {
             seedWorkspaceIncomeCategories(db, workspaceId, appliedAt);
