@@ -83,7 +83,8 @@ describe('balance of a month', () => {
       ],
       incomeCategories: [salary, freelance],
       currencies: bootstrapWith().currencies,
-      rates: bootstrapWith().rates,
+      // Курсы дня записей, как их кладёт сервер: евро по 117 динаров.
+      rates: { ...bootstrapWith().rates, daily: Object.fromEntries(['2026-11-06', '2026-11-12', '2026-11-13'].map((date) => [date, { RSD: 1, EUR: 117 }])) },
     }
     const balance = fallbackBalance(source, 'RSD', { from: '2026-11-01', to: '2026-11-20', seriesFrom: '2026-10-01' })
     // Доход без курса считается записью периода, но не входит в сумму.
@@ -91,6 +92,32 @@ describe('balance of a month', () => {
     expect(balance.months).toEqual([{ month: '2026-10', incomeMinor: 140_000_00, expenseMinor: 30_000_00 }, { month: '2026-11', incomeMinor: 173_400_00, expenseMinor: 51_700_00 }])
     expect(balance.incomeCategories.map((item) => [item.name, item.amountMinor, item.count])).toEqual([['Зарплата', 150_000_00, 1], ['Подработка', 23_400_00, 2]])
     expect(balance.missingCurrencies).toEqual(['XXX'])
+  })
+})
+
+describe('rates of the balance', () => {
+  const month = { from: '2026-11-01', to: '2026-11-30', seriesFrom: '2026-11-01' }
+  const currencies = [...bootstrapWith().currencies, { code: 'USD', name: 'Доллар США', symbol: '$', decimals: 2 }, { code: 'GBP', name: 'Фунт', symbol: '£', decimals: 2 }]
+  const totals = (incomes: Income[], rates: WorkspaceBootstrap['rates'], target: string) => {
+    const balance = fallbackBalance({ expenses: [], incomes, incomeCategories: [salary], currencies, rates }, target, month)
+    return [balance.incomeMinor, balance.incomeCount, balance.missingCurrencies]
+  }
+
+  it('turns a fractional sum the way the server does: 13 USD at 1 EUR = 117,21 RSD = 1,2 USD is 1 269,78 RSD', () => {
+    const rates = { base: 'RSD' as const, date: '2026-11-20', ratesToRsd: { RSD: 1 }, daily: { '2026-11-04': { RSD: 1, EUR: 117.21, USD: 117.21 / 1.2 } } }
+    expect(totals([earned('side', 13_00, '2026-11-04T10:00:00.000Z', { currency: 'USD' })], rates, 'RSD')).toEqual([1_269_78, 1, []])
+  })
+
+  it('takes the rate of the day and never the latest one for an earlier day: without it the total is incomplete', () => {
+    // В день дохода 1 EUR = 117 RSD = 0,8 GBP, последний курс — 0,9 GBP.
+    const latest = { RSD: 1, EUR: 117, GBP: 117 / 0.9 }
+    const pay = [earned('pay', 11_700_00, '2026-11-03T10:00:00.000Z')]
+    const withoutPound = { base: 'RSD' as const, date: '2026-11-20', ratesToRsd: latest, daily: { '2026-11-03': { RSD: 1, EUR: 117 } } }
+    expect(totals(pay, withoutPound, 'GBP')).toEqual([0, 1, ['RSD']])
+    const withPound = { ...withoutPound, daily: { '2026-11-03': { RSD: 1, EUR: 117, GBP: 117 / 0.8 } } }
+    expect(totals(pay, withPound, 'GBP')).toEqual([80_00, 1, []])
+    // День с последним курсом и позже сервер считает по последнему курсу: запись, внесённая после снимка, тоже.
+    expect(totals([earned('late', 11_700_00, '2026-11-21T10:00:00.000Z')], withoutPound, 'GBP')).toEqual([90_00, 1, []])
   })
 })
 

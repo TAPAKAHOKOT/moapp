@@ -1,0 +1,163 @@
+// @vitest-environment node
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { balancePeriod, fallbackBalance } from './balance'
+import type { BalancePeriod } from './balance'
+import type { BalanceData, Income, WorkspaceBootstrap } from './types'
+import { localDateKey, monthDateRange, shiftDateKey } from './utils'
+
+/*
+ * Сверка «Итога»: один и тот же набор записей и курсов считают настоящий маршрут сервера (/analytics/balance) и
+ * телефон — по снимку пространства, который отдал тот же сервер. Числа совпадают до копейки: в валюте пространства,
+ * в кросс-курсах, на дробных суммах, где другой порядок действий сдвигает округление (13 USD → 1 269,78 RSD), и в
+ * валюте без копеек. Сервер поднимается в памяти из его собственной тестовой обвязки. Путь к нему собирается на ходу:
+ * проверка типов клиента не должна уходить в код сервера.
+ *
+ * Даты — от сегодняшнего дня: снимок отдаёт записи за последние двенадцать месяцев, и набор с датами-константами через
+ * год выпал бы из него.
+ */
+type Inject = (options: { method: string; url: string; headers: Record<string, string>; payload?: unknown }) => Promise<{ statusCode: number; body: string; json: () => any }> // eslint-disable-line @typescript-eslint/no-explicit-any
+type ServerApp = { inject: Inject; db: any; signCookie: (value: string) => string; close: () => Promise<void> } // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const server = (path: string) => import(/* @vite-ignore */ new URL(`../../server/${path}`, import.meta.url).href)
+const TZ = 'Europe/Belgrade'
+const today = localDateKey(new Date(), TZ)
+const previous = monthDateRange(today, -1)
+const before = monthDateRange(today, -2)
+const middle = shiftDateKey(previous.from, 14)
+const day = (month: { from: string }, number: number) => shiftDateKey(month.from, number - 1)
+// Момент по часам Белграда: у границы суток запись должна попасть в свой день и там, и там.
+const local = (date: string, time = '12:00') => new Date(`${date}T${time}:00`).toISOString()
+
+// Курсы к евро на каждый день. В середине прошлого месяца курсы меняются, а последний курс фунта — не тот, что был
+// в прошлые месяцы: телефон не должен подставить его вместо курса дня.
+const quotes = (date: string): Record<string, number> => ({
+  EUR: 1,
+  RSD: date < middle ? 117.21 : 117.35,
+  USD: date < middle ? 1.2 : 1.1785,
+  GBP: date < monthDateRange(today).from ? 0.8 : 0.9,
+  JPY: 161.42,
+})
+
+let app: ServerApp
+let config: { appOrigin: string }
+let tools: Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+const now = new Date().toISOString()
+
+beforeAll(async () => {
+  const [testApp, auth, db, tenant, settings, users] = await Promise.all([server('test/test-app.ts'), server('src/auth.ts'), server('src/db.ts'), server('src/tenant-domain.ts'), server('src/settings.ts'), server('src/users.ts')])
+  tools = { ...auth, ...db, ...users }
+  config = testApp.testConfig()
+  app = await testApp.buildTestApp({ config, plugins: [tenant.registerTenantDomainRoutes, settings.registerSettingsRoutes] })
+  const first = shiftDateKey(monthDateRange(today, -7).from, -10)
+  const insert = app.db.prepare(`INSERT INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at) VALUES (?,'EUR',?,?,?)`)
+  app.db.transaction(() => {
+    for (let date = first; date <= today; date = shiftDateKey(date, 1)) for (const [quote, rate] of Object.entries(quotes(date))) insert.run(date, quote, rate, now)
+    // Дни покрыты: маршрут не пойдёт за курсами в сеть.
+    app.db.prepare('INSERT INTO exchange_rate_coverage(from_date,to_date) VALUES (?,?)').run(first, today)
+  })()
+})
+afterAll(async () => { await app?.close() })
+
+async function member(name: string) {
+  const user = tools.createUser(app.db, name, now)
+  const session = tools.createSession(app.db, config, { userId: user.id })
+  const workspaceId = crypto.randomUUID()
+  app.db.transaction(() => {
+    app.db.prepare('INSERT INTO workspaces(id,name,owner_user_id,version,created_at,updated_at) VALUES (?,?,?,1,?,?)').run(workspaceId, 'Дом', user.id, now, now)
+    tools.seedWorkspaceCategories(app.db, workspaceId)
+    tools.seedWorkspaceIncomeCategories(app.db, workspaceId, now)
+    app.db.prepare('INSERT INTO memberships(workspace_id,user_id,joined_at,added_by_user_id) VALUES (?,?,?,?)').run(workspaceId, user.id, now, null)
+  })()
+  const headers = { cookie: `${tools.sessionCookieName(config)}=${app.signCookie(session.token)}`, origin: config.appOrigin, 'x-moapp-expected-user-id': user.id, 'x-moapp-expected-session-id': session.id }
+  const call = async (method: string, path: string, payload?: unknown) => {
+    const answer = await app.inject({ method, url: `/api/workspaces/${workspaceId}${path}`, headers, ...(payload === undefined ? {} : { payload }) })
+    if (answer.statusCode >= 300) throw new Error(`${method} ${path}: ${answer.statusCode} ${answer.body}`)
+    return answer.statusCode === 204 ? null : answer.json()
+  }
+  const write = (kind: 'expenses' | 'incomes', amountMinor: number, currency: string, occurredAt: string, categoryId: string) =>
+    call('POST', `/${kind}`, { id: crypto.randomUUID(), amountMinor, currency, categoryId, note: null, occurredAt })
+  return { workspaceId, call, write }
+}
+
+type Member = Awaited<ReturnType<typeof member>>
+const snapshot = async (who: Member) => await who.call('GET', `/bootstrap?tz=${encodeURIComponent(TZ)}`) as WorkspaceBootstrap
+const routeBalance = async (who: Member, period: Pick<BalancePeriod, 'from' | 'to' | 'seriesFrom'>, currency: string) =>
+  await who.call('GET', `/analytics/balance?${new URLSearchParams({ ...period, currency, tz: TZ })}`) as BalanceData
+const phoneBalance = (data: WorkspaceBootstrap, period: Pick<BalancePeriod, 'from' | 'to' | 'seriesFrom'>, currency: string, incomes = data.incomes ?? []) =>
+  fallbackBalance({ expenses: data.expenses, incomes, incomeCategories: data.incomeCategories ?? [], currencies: data.currencies, rates: data.rates }, currency, period, TZ)
+const pick = ({ from, to, seriesFrom }: BalancePeriod) => ({ from, to, seriesFrom })
+
+describe('«Итог» on the phone and on the server', () => {
+  let home: Member
+  beforeAll(async () => {
+    home = await member('Саша')
+    await home.write('incomes', 11_700_00, 'RSD', local(day(previous, 2)), 'salary')
+    await home.write('incomes', 13_00, 'USD', local(day(previous, 3)), 'side-job')
+    await home.write('incomes', 100_05, 'EUR', local(day(previous, 20)), 'gifts')
+    await home.write('incomes', 250_37, 'GBP', local(day(before, 10)), 'cashback')
+    await home.write('incomes', 12_345, 'JPY', local(day(before, 5)), 'other')
+    // Полчаса после полуночи по Белграду — уже прошлый месяц, а не позапрошлый.
+    await home.write('incomes', 2_00, 'RSD', local(previous.from, '00:30'), 'salary')
+    await home.write('expenses', 4_321_99, 'RSD', local(day(previous, 4)), 'products')
+    await home.write('expenses', 7_77, 'USD', local(day(previous, 16)), 'products')
+    await home.write('expenses', 1, 'EUR', local(day(previous, 17)), 'products')
+    await home.write('expenses', 33_33, 'GBP', local(day(before, 11)), 'products')
+    await home.write('expenses', 999, 'JPY', local(day(previous, 18)), 'products')
+    await home.write('expenses', 1_50, 'USD', local(before.to, '23:50'), 'products')
+    // Отменённая банком и удалённая траты не считаются ни там, ни там.
+    const voided = await home.write('expenses', 5_000_00, 'RSD', local(day(previous, 6)), 'products')
+    app.db.prepare('UPDATE expenses SET voided_at=? WHERE id=?').run(now, voided.id)
+    const removed = await home.write('expenses', 6_000_00, 'USD', local(day(previous, 7)), 'products')
+    await home.call('DELETE', `/expenses/${removed.id}`, { version: removed.version })
+  })
+
+  const periods = () => [
+    pick(balancePeriod('month', previous.from, previous.to, today)),
+    pick(balancePeriod('range', day(before, 9), day(previous, 17), today)),
+  ]
+
+  it.each(['RSD', 'EUR', 'USD', 'GBP', 'JPY'])('counts the same totals, months and sources in %s', async (currency) => {
+    const data = await snapshot(home)
+    for (const period of periods()) {
+      const phone = phoneBalance(data, period, currency)
+      expect(phone.missingCurrencies).toEqual([])
+      expect(phone).toEqual(await routeBalance(home, period, currency))
+    }
+  })
+
+  it('turns 13 USD into 1 269,78 RSD at 1 EUR = 117,21 RSD = 1,2 USD, like the server', async () => {
+    const data = await snapshot(home)
+    const period = { from: day(previous, 3), to: day(previous, 3), seriesFrom: day(previous, 3) }
+    expect([phoneBalance(data, period, 'RSD').incomeMinor, (await routeBalance(home, period, 'RSD')).incomeMinor]).toEqual([1_269_78, 1_269_78])
+  })
+
+  it('counts a record written after the snapshot by the latest rate, as the server counts that day', async () => {
+    const data = await snapshot(home)
+    const late = await home.write('incomes', 13_00, 'USD', local(today, '00:05'), 'side-job') as Income
+    const period = pick(balancePeriod('month', monthDateRange(today).from, today, today))
+    for (const currency of ['RSD', 'EUR', 'GBP']) {
+      expect(phoneBalance(data, period, currency, [{ ...late, pending: true }, ...data.incomes ?? []])).toEqual(await routeBalance(home, period, currency))
+    }
+  })
+})
+
+describe('«Итог» without the day rate of its currency', () => {
+  it('is marked incomplete on the phone instead of using the latest rate', async () => {
+    const flat = await member('Женя')
+    await flat.write('incomes', 11_700_00, 'RSD', local(day(previous, 2)), 'salary')
+    await flat.write('expenses', 1_170_00, 'RSD', local(day(previous, 5)), 'products')
+    await flat.call('PATCH', '/me/settings', { settings: { analyticsCurrency: 'GBP' } })
+    const data = await snapshot(flat)
+    const period = pick(balancePeriod('month', previous.from, previous.to, today))
+    const phone = phoneBalance(data, period, 'GBP')
+    const answer = await routeBalance(flat, period, 'GBP')
+    // Курсы дня для валюты аналитики сервер пока в снимок не кладёт (задача его части). Пока их нет, телефон честно
+    // говорит, что посчитал не всё; когда появятся — итог совпадает с сервером.
+    if (Object.values(data.rates.daily ?? {}).every((table) => 'GBP' in table)) expect(phone).toEqual(answer)
+    else {
+      expect([phone.incomeMinor, phone.incomeCount, phone.expenseMinor, phone.expenseCount, phone.missingCurrencies]).toEqual([0, 1, 0, 1, ['RSD']])
+      // Сервер считает по курсу дня: 11 700 / 117,21 × 0,8 = 79,86 GBP, а не 89,84 по последнему курсу 0,9.
+      expect([answer.incomeMinor, answer.expenseMinor]).toEqual([79_86, 7_99])
+    }
+  })
+})

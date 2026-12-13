@@ -1,5 +1,5 @@
 import type { AnalyticsPeriod, BalanceData, Currency, Expense, Income, IncomeCategory, RateSnapshot } from './types'
-import { convertExpense, hasRate, localDateKey, monthDateRange } from './utils'
+import { localDateKey, monthDateRange } from './utils'
 
 /*
  * «Итог»: сколько пришло, сколько ушло и что осталось. Доходы и траты живут каждый в своём списке и встречаются только
@@ -33,20 +33,41 @@ export function balanceMonths(seriesFrom: string, to: string) {
   return months
 }
 
+/*
+ * Курс валюты в день записи так, как его держит сервер: сколько единиц валюты дают за один евро. В снимке курсы дня —
+ * к динару, но динар и евро в нём есть всегда, и курс к евро из них восстанавливается до последнего знака: курсы ЕЦБ —
+ * короткие десятичные числа, а пятнадцати значащих цифр хватает, чтобы снять погрешность деления. Дни после последнего
+ * курса сервер считает по последнему курсу — телефон тоже. Для более ранних дней последний курс не подставляется:
+ * без курса дня запись не посчитана, и итог помечен неполным.
+ */
+function eurRate(rates: RateSnapshot, code: string, date: string): number | undefined {
+  if (code === 'EUR') return 1
+  const rsdPer = (currency: string) => rates.daily?.[date]?.[currency] ?? (rates.date && date >= rates.date ? rates.ratesToRsd[currency] : undefined)
+  const rsdPerEur = rsdPer('EUR'), rsdPerUnit = code === 'RSD' ? 1 : rsdPer(code)
+  if (!rsdPerEur || !rsdPerUnit) return undefined
+  return code === 'RSD' ? rsdPerEur : Number((rsdPerEur / rsdPerUnit).toPrecision(15))
+}
+
 /**
- * Тот же итог, что считает сервер, — по записям на телефоне и курсам дня: его видно сразу и без сети. Каждая запись
- * округляется до копеек отдельно, как в аналитике трат, чтобы «Ушло» совпало с её суммой.
+ * Тот же итог, что считает сервер, — по записям на телефоне и курсам дня: его видно сразу и без сети. Перевод — тем же
+ * действием, что на сервере (/analytics/balance): сумма делится на курс своей валюты к евро, умножается на курс валюты
+ * итога и округляется до копеек отдельно для каждой записи. Поэтому суммы совпадают до копейки и на дробных числах,
+ * где другой порядок действий сдвигает округление.
  */
 export function fallbackBalance(source: BalanceSource, target: string, period: Pick<BalancePeriod, 'from' | 'to' | 'seriesFrom'>, timeZone?: string): BalanceData {
-  const decimals = source.currencies.find((currency) => currency.code === target)?.decimals ?? 2
+  const digits = (code: string) => source.currencies.find((currency) => currency.code === code)?.decimals ?? 2
+  const decimals = digits(target)
   const months = balanceMonths(period.seriesFrom, period.to)
   const series = new Map(months.map((month) => [month, { month, incomeMinor: 0, expenseMinor: 0 }]))
   const missing = new Set<string>()
   const byCategory = new Map<string, { amountMinor: number; count: number }>()
   let incomeMinor = 0, incomeCount = 0, expenseMinor = 0, expenseCount = 0
   const convert = (record: Expense | Income, date: string) => {
-    if (!hasRate(source.rates, record.currency, target, date)) { missing.add(record.currency); return undefined }
-    return Math.round(convertExpense(record, target, source.currencies, source.rates) * 10 ** decimals)
+    if (record.currency === target) return record.amountMinor
+    const sourceRate = eurRate(source.rates, record.currency, date)
+    const targetRate = eurRate(source.rates, target, date)
+    if (!sourceRate || !targetRate) { missing.add(record.currency); return undefined }
+    return Math.round(record.amountMinor / 10 ** digits(record.currency) / sourceRate * targetRate * 10 ** decimals)
   }
   // Счётчики — все записи периода, как у сервера; в суммы идут только те, что удалось перевести.
   for (const expense of source.expenses) {
