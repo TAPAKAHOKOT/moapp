@@ -167,15 +167,22 @@ width, two in a row; a removed card keeps its size) and the waiting blocks of `s
 24 lowercase ids with dashes, `shown` and `hidden` never share an id, `small` only names ids from them and `waiting`
 only ids from `shown`; an empty `small` or `waiting` is left out. The catalog lives in the client (`screen-blocks.ts`),
 so the server accepts any well-formed id. An id unknown to the client is not drawn, but a save keeps it where it was,
-with its size and its mark in `waiting`; if a list would grow past 24, unknown ids give way first. A block in neither
+in `shown` or in `hidden`, with its size and its mark in `waiting`; if a list would grow past 24, unknown ids give way
+first. A block in neither
 list — added to the app later — stands in its default place, and a new optional block waits among the removed ones. A
 block that cannot be removed stays on the screen even if a layout lists it as removed. A removed block comes back to
 its default place. The layout is one for all workspaces.
 
-The server never brings a removed block back by itself: an id the stored layout has in `hidden` stays there, with its
-size, when the incoming layout leaves it out or sends it in `waiting`. Only a layout that sends it in `shown` outside
-`waiting` (the «+» of a newer screen) returns it. So a phone with an older app that does not know the block, or a
-screen built before the block was removed on another device, cannot return it. `null` still resets the whole screen.
+The server merges an incoming layout into the stored one. An id the incoming layout leaves out entirely — an older app
+that does not know the block — keeps its stored state: a shown block stays right after the block it followed that is
+still shown, with its mark in `waiting` and its size; a removed block stays among the removed ones in its place, with
+its size. A removed block comes back only when a layout sends it in `shown` outside `waiting` (the «+» of a newer
+screen); sent in `waiting` — a screen built before the block was removed on another device — it stays removed, with its
+size. Everything else follows the incoming layout, and `null` still resets the whole screen. The merged layout is checked
+like an incoming one before it is written: if it cannot hold every stored decision within 24 ids per list, the request
+is `400 VALIDATION` and none of its keys change. Between two explicit decisions the last save wins: a screen built
+before a block was put with «+» elsewhere still has it in `waiting` and makes it a waiting block again, and a screen
+that put a block with «+» before it was removed elsewhere sends it in `shown` and returns it.
 
 A waiting block is an optional block that has nothing to show at first (`waitsFor` in the catalog: a condition on the
 workspace's bootstrap and today's date). Whether it stands on the screen is decided by the workspace's data: with
