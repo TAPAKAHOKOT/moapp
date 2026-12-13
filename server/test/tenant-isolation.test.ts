@@ -251,6 +251,26 @@ test("analytics and rate conversion reject impossible calendar dates before load
   }
 });
 
+test("the spending analytics refuse a repeated query parameter instead of failing", async () => {
+  for (const query of ["currency=RSD&currency=EUR", "categoryId=products&categoryId=other", "tagId=a&tagId=b",
+    "from=2026-08-01&from=2026-08-02&to=2026-08-04", "tz=UTC&tz=Europe/Belgrade"]) {
+    const response = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceA}/analytics?${query}`, headers: identityA.headers });
+    assert.equal(response.statusCode, 400, `${query}: ${response.body}`);
+    assert.equal(response.json().error.code, "VALIDATION");
+  }
+});
+
+test("the expense list refuses a repeated query parameter instead of failing", async () => {
+  for (const query of ["currency=RSD&currency=EUR", "categoryId=products&categoryId=other", "tagId=a&tagId=b", "limit=1&limit=2",
+    "cursor=a&cursor=b", "to=2026-08-04T10:00:00.000Z&to=2026-08-05T10:00:00.000Z", "includeDeleted=true&includeDeleted=false"]) {
+    const response = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceA}/expenses?${query}`, headers: identityA.headers });
+    assert.equal(response.statusCode, 400, `${query}: ${response.body}`);
+    assert.equal(response.json().error.code, "VALIDATION");
+  }
+  const single = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceA}/expenses?currency=RSD&limit=1`, headers: identityA.headers });
+  assert.equal(single.statusCode, 200, single.body);
+});
+
 test("membership removal blocks mutations, old APIs are 410, and rates require a normal expected context", async () => {
   const removedWorkspace = randomUUID();
   app.db.transaction(() => {

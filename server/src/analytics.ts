@@ -38,6 +38,8 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
     onSend: noStore
   }, async (request, reply) => {
     const { workspaceId, userId } = workspaceContext(request);
+    const repeated = repeatedQueryParam(request.query);
+    if (repeated) return reply.code(400).send(jsonError("VALIDATION", `${repeated} must be given once`));
     const q = request.query as { from?: string; to?: string; currency?: string; categoryId?: string; tagId?: string; tz?: string };
     const timeZone = requestTimeZone(q.tz);
     const today = localDateKey(new Date(), timeZone);
