@@ -250,3 +250,70 @@ test("an operation shifted by the time zone is recognised at the very end of the
   assert.equal(balance.statusCode, 200, balance.body);
   assert.equal(balance.json().expenseMinor, 0, "«Итог» has nothing left");
 });
+
+/*
+ * Две покупки одной картой по 240 RSD, через час одна после другой. Файл загрузили по UTC, раньшую покупку (А) записали
+ * расходом. Та же выгрузка пришла с компьютера в другом поясе, и позднюю покупку (Б) банк там отклонил. Обе строки
+ * сдвинуты, и каждая подходит к обеим прежним; узнать её нужно по её собственному моменту в UTC. Отказ Б не снимает
+ * расход А, итог дня — 240 RSD, в очереди ничего не остаётся; повтор одной отклонённой Б тоже ничего не меняет.
+ * Случай идёт в своём пространстве, чтобы в его итоге и очереди были только эти две покупки.
+ */
+async function refusedNeighbour(item: { date: string; utc: [string, string]; zone: string; there: [string, string]; laterFirst: boolean }) {
+  const home = workspaceId;
+  workspaceId = randomUUID();
+  try {
+    const space = await app.inject({ method: "POST", url: "/api/workspaces", headers: { ...origin, ...contextHeaders() }, payload: { id: workspaceId, name: "Case" } });
+    assert.equal(space.statusCode, 201, space.body);
+    const mod = await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/mods/tbank`, headers: { ...origin, ...contextHeaders() }, payload: {} });
+    assert.equal(mod.statusCode, 200, mod.body);
+    const purchase = (time: string, description: string): Line => ({ card: "*3333", at: `${item.date} ${time}`, amount: "-240,00", currency: "RSD", description });
+    const first = await upload(statement([purchase(item.utc[0], "покупка А"), purchase(item.utc[1], "покупка Б")]), "UTC");
+    assert.deepEqual(first.json(), { imported: 2, known: 0, skipped: 0, pendingCount: 2 });
+    const pending = (await queue()).transactions.find((entry) => entry.merchantName === "покупка А")!;
+    const classified = await app.inject({
+      method: "POST", url: `/api/workspaces/${workspaceId}/integrations/card-queue/transactions/${pending.id}/classify`,
+      headers: { ...origin, ...contextHeaders() }, payload: { categoryId: "products" }
+    });
+    assert.equal(classified.statusCode, 200, classified.body);
+    const day = `${item.date.slice(6)}-${item.date.slice(3, 5)}-${item.date.slice(0, 2)}`;
+    // Покрытие курсов у приложения общее, и эти дни мог покрыть прежний тест файла.
+    app.db.prepare("INSERT OR IGNORE INTO exchange_rate_coverage(from_date,to_date) VALUES (?,?)")
+      .run(new Date(Date.parse(`${day}T00:00:00.000Z`) - 7 * 86_400_000).toISOString().slice(0, 10), day);
+    const keeps = async (moment: string) => {
+      const expense = app.db.prepare("SELECT voided_at FROM expenses WHERE workspace_id=? AND id=?").get(workspaceId, classified.json().expense.id) as { voided_at: string | null };
+      assert.equal(expense.voided_at, null, `${moment}: the expense of А stays`);
+      const balance = await app.inject({
+        method: "GET", url: `/api/workspaces/${workspaceId}/analytics/balance?from=${day}&to=${day}&currency=RSD&tz=UTC`, headers: contextHeaders()
+      });
+      assert.equal(balance.statusCode, 200, balance.body);
+      assert.equal(balance.json().expenseMinor, 24_000, `${moment}: «Итог» has 240 RSD`);
+    };
+    const earlier = purchase(item.there[0], "покупка А");
+    const refused: Line = { ...purchase(item.there[1], "покупка Б"), status: "Ошибка", counted: "Нет" };
+    const again = await upload(statement(item.laterFirst ? [refused, earlier] : [earlier, refused]), item.zone);
+    assert.equal(again.statusCode, 200, again.body);
+    assert.deepEqual(again.json(), { imported: 0, known: 2, skipped: 0, pendingCount: 0 }, "both are recognised, Б leaves the queue, nothing is added");
+    await keeps("after the repeated file");
+    const alone = await upload(statement([refused]), item.zone);
+    assert.deepEqual(alone.json(), { imported: 0, known: 1, skipped: 0, pendingCount: 0 }, "Б alone is recognised again");
+    await keeps("after Б alone");
+  } finally { workspaceId = home; }
+}
+
+test("a shifted row takes the stored operation of its own moment: a refused later purchase keeps the earlier expense at the end of 9999", async () => {
+  // Случай Codex: по UTC А в 20:30 и Б в 21:30; в Нью-Йорке это 15:30 и 16:30, и первой идёт отклонённая Б.
+  await refusedNeighbour({ date: "31.12.9999", utc: ["20:30:00", "21:30:00"], zone: "America/New_York", there: ["15:30:00", "16:30:00"], laterFirst: true });
+});
+
+test("a shifted row takes the stored operation of its own moment with the rows of the repeated file in the other order", async () => {
+  await refusedNeighbour({ date: "31.12.9999", utc: ["20:30:00", "21:30:00"], zone: "America/New_York", there: ["15:30:00", "16:30:00"], laterFirst: false });
+});
+
+test("a shifted row takes the stored operation of its own moment at the beginning of 1970 in Moscow", async () => {
+  // По UTC А в 00:00 и Б в 01:00 первого дня 1970 года; в Москве это 03:00 и 04:00.
+  await refusedNeighbour({ date: "01.01.1970", utc: ["00:00:00", "01:00:00"], zone: "Europe/Moscow", there: ["03:00:00", "04:00:00"], laterFirst: true });
+});
+
+test("a shifted row takes the stored operation of its own moment on ordinary dates in the middle of the range", async () => {
+  await refusedNeighbour({ date: "18.11.2026", utc: ["20:30:00", "21:30:00"], zone: "America/New_York", there: ["15:30:00", "16:30:00"], laterFirst: true });
+});

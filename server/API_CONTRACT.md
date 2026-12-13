@@ -455,7 +455,9 @@ account-currency amount and status are left out because they change. When the
 exporting computer changed time zone, the same operation arrives shifted by a whole
 number of quarter hours; it is matched to a stored row with the same card, amount
 and seconds within 14 hours, but only if that row's own key is not in the same file
-(a row skipped for its moment still counts as a key of its file). A recognised row
+(a row skipped for its moment still counts as a key of its file). Of several such
+rows, the one at the same moment in UTC is taken first, so a refused purchase does
+not void a neighbouring purchase of the same card and amount. A recognised row
 refreshes its status and description; a row that turns into a failure (`Ошибка`)
 voids expenses already created from it exactly like a Bybit decline. Operations
 missing from a newer file are left alone. The first upload may bring any period

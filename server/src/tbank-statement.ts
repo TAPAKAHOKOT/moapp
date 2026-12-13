@@ -198,6 +198,7 @@ function storedMetadata(row: StatementRow): string {
 }
 
 type ExistingRow = { id: string; external_key: string; provider_status: string };
+type NearbyRow = ExistingRow & { occurred_at: string };
 
 /*
  * Операции кладутся в очередь одной транзакцией. Строка, чей отпечаток уже есть, только обновляет статус
@@ -222,7 +223,7 @@ export function importTbankStatement(app: FastifyInstance, workspaceId: string, 
   const claimed = new Set<string>();
   const exact = app.db.prepare(`SELECT id,external_key,provider_status FROM card_transactions
     WHERE workspace_id=? AND source='tbank' AND external_key=?`);
-  const nearby = app.db.prepare(`SELECT id,external_key,provider_status FROM card_transactions
+  const nearby = app.db.prepare(`SELECT id,external_key,provider_status,occurred_at FROM card_transactions
     WHERE workspace_id=? AND source='tbank' AND split_of_id IS NULL AND currency=? AND amount_minor=? AND occurred_at BETWEEN ? AND ?
     ORDER BY occurred_at,external_key`);
   const insert = app.db.prepare(`INSERT INTO card_transactions
@@ -241,14 +242,17 @@ export function importTbankStatement(app: FastifyInstance, workspaceId: string, 
     // Момент прежней строки считался по поясу её загрузки, поэтому окно поиска вдвое шире самого сдвига. Верхняя граница —
     // не позже последнего поддерживаемого момента: дата 10000 года пишется с «+» и при сравнении строк вышла бы раньше всех.
     const candidates = nearby.all(workspaceId, row.currency, row.amountMinor, new Date(at - 2 * MAX_ZONE_SHIFT_MS).toISOString(),
-      new Date(Math.min(at + 2 * MAX_ZONE_SHIFT_MS, LAST_MOMENT_MS)).toISOString()) as ExistingRow[];
-    return candidates.find((candidate) => {
+      new Date(Math.min(at + 2 * MAX_ZONE_SHIFT_MS, LAST_MOMENT_MS)).toISOString()) as NearbyRow[];
+    const fitting = candidates.filter((candidate) => {
       if (claimed.has(candidate.id) || fileKeys.has(candidate.external_key)) return false;
       const parts = keyParts(candidate.external_key);
       if (!parts || parts.card !== (row.card || "-")) return false;
       const shift = Date.parse(`${parts.wall}Z`) - Date.parse(`${row.wall}Z`);
       return shift !== 0 && Math.abs(shift) <= MAX_ZONE_SHIFT_MS && shift % ZONE_STEP_MS === 0;
     });
+    // Первой берётся строка того же момента в UTC — это та же операция. Иначе раньше по времени подошла бы соседняя
+    // покупка той же карты и суммы, и отказ одной снял бы расход другой.
+    return fitting.find((candidate) => Date.parse(candidate.occurred_at) === at) ?? fitting[0];
   };
   let imported = 0;
   let known = 0;
