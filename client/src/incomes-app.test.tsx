@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import App, { AnalyticsView } from './App'
 import * as workspaceApi from './workspace-api'
+import * as offline from './workspace-offline'
 import { queueMutation, readCachedBootstrap, readOutbox, removeMutation } from './workspace-offline'
 import type { Income, IncomeCategory, WorkspaceBootstrap } from './types'
 import { localDateKey, shiftDateKey } from './utils'
@@ -322,6 +323,42 @@ describe('«Итог» and the queue of the phone', () => {
     expect(balanceAnswers()).toHaveLength(asked)
 
     // Доход дошёл, очередь опустела — итог снова с сервера, уже с ним.
+    slow.release()
+    await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([]), WAIT)
+    await waitFor(() => expect(balanceAnswers().at(-1)).toBe(105_00), WAIT)
+    expect(waiting.rows()[0]).toBe('Пришло · Зарплата+105 RSD')
+    phone.unmount()
+  }, 20_000)
+
+  it('takes a failed read of the queue for an unknown queue, not an empty one, keeps its own count and reads again', async () => {
+    const home = await household()
+    await home.zhenya.income(100_00)
+    const phone = await openPhone()
+    await balanceRows()
+    await waitFor(() => expect(balanceAnswers().at(-1)).toBe(100_00), WAIT)
+    const slow = holdOnTheWay(isSync)
+    await writeIncome('5', /Зарплата/)
+    await slow.arrived
+    const waiting = await balanceRows()
+    expect(waiting.rows()[0]).toBe('Пришло · Зарплата+105 RSD')
+    const asked = balanceAnswers().length
+
+    // Приложение вернулось на передний план, а IndexedDB один раз не дала прочитать очередь.
+    const reads = vi.spyOn(offline, 'readOutbox')
+    act(() => {
+      reads.mockRejectedValueOnce(new DOMException('The operation failed for reasons unrelated to the database itself.', 'UnknownError'))
+      window.dispatchEvent(new Event('focus'))
+    })
+    expect(reads).toHaveBeenCalledTimes(1)
+    // С запасом дольше, чем запросы ждут отправки: доход по-прежнему ждёт в очереди, и итог сервера без него карточка не
+    // берёт.
+    await elapse(workspaceApi.SEND_WAIT_MS + 1500)
+    expect(waiting.rows()[0]).toBe('Пришло · Зарплата+105 RSD')
+    expect(balanceAnswers()).toHaveLength(asked)
+    // Очередь прочитана снова — уже без ошибки.
+    expect(reads.mock.calls.length).toBeGreaterThan(1)
+    expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([['createIncome', 'queued', 5_00]])
+
     slow.release()
     await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([]), WAIT)
     await waitFor(() => expect(balanceAnswers().at(-1)).toBe(105_00), WAIT)

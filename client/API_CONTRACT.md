@@ -375,7 +375,9 @@ workspace holds an operation the server has not confirmed yet (status `queued`),
 the phone (`fallbackBalance` in `balance.ts`) and does not ask the server. It reads the outbox itself and hears of every
 change to it (`subscribeOutbox` in `workspace-offline.ts`) instead of the outbox counts the app refreshes from answers,
 so a slow send does not let the server total without the new record through; refusals waiting in «Не отправлено» and
-the `pending` marks of records do not hold it back. Every change of the outbox drops the server answers taken before it:
+the `pending` marks of records do not hold it back. A failed read of the outbox is not an empty outbox: the outbox stays
+unknown, the card shows the phone's count and reads it again after a second, then less often (at most every 30 s). Only
+without IndexedDB at all there is no outbox to wait for. Every change of the outbox drops the server answers taken before it:
 once the outbox is empty the card asks the server again even when the records and the snapshot are the same, for
 example after «Сохранить мою версию» was accepted while the bootstrap with it is still on its way. Coming back to the
 foreground the card reads the outbox again. A card taken off the screen in the screen settings does not follow the
