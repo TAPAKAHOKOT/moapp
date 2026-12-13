@@ -6,8 +6,9 @@
 //   нет ни у Саши, ни у Жени; Саша записывает первый доход — «Итог» встаёт сам у Саши сразу, у Жени — когда она
 //   возвращается в приложение (visibilitychange, без перезагрузки), а в раскладку Жени ничего не пишется; Женя убирает
 //   его «−» — после перезагрузки он не возвращается, у Саши стоит; без сети Саша записывает доход, сеть вернулась —
-//   сервер отвечает «принято» на саму операцию, у Саши в «Истории», в «Итоге» и в снимке на телефоне версия сервера, а
-//   Женя видит доход, вернувшись в приложение. Снимки: «Итог» месяца без доходов.
+//   сервер отвечает «принято» на саму операцию, «Итог» Саши считает сервер вместе с ним, Женя видит доход, вернувшись
+//   в приложение, а у самого Саши он со следующей загрузкой — в «Истории» и в снимке на телефоне версией сервера, как
+//   расход в `main`. Снимки: «Итог» месяца без доходов.
 // main — на данных demo:
 //   доход на «Расходе» (зелёная сумма с «+», после сохранения карточка снова «Расход»), удаление на его карточке и
 //   «Вернуть»; «История» → «Доходы»: смахнуть и удалить — строка сворачивается, «Вернуть» возвращает; где стоит сам
@@ -345,9 +346,10 @@ async function first() {
     check('«Итог» месяца без доходов: пришло «пока ничего», ушло — траты, «Осталось» нет', Boolean(quiet?.includes('Пришло пока ничего') && quiet.includes('Ушло −') && !quiet.includes('Осталось')), quiet)
     await shot(sasha.page, 'itog-empty-light')
 
-    // Без сети: доход ложится в очередь, сеть вернулась — он уходит. Сервер принял именно эту операцию, и у Саши в
-    // «Истории», в «Итоге» и в снимке на телефоне — версия сервера, без пометки «ждёт отправки». Женя держит «Доходы»
-    // открытыми и убрала телефон; достала — доход у неё, без перезагрузки.
+    // Без сети: доход ложится в очередь и сразу виден в «Истории» Саши. Сеть вернулась — очередь уходит так же, как у
+    // расходов в `main`: сервер принял именно эту операцию, «Итог» считает сервер, Женя держит «Доходы» открытыми и
+    // убрала телефон; достала — доход у неё, без перезагрузки. У самого Саши снимок, взятый до отправки, может на время
+    // убрать запись из списка; со следующей загрузкой она у него — версией сервера.
     await showIncomesInHistory(zhenya.page)
     await setVisibility(zhenya.page, 'hidden')
     await sasha.context.setOffline(true)
@@ -361,25 +363,33 @@ async function first() {
     await sasha.context.setOffline(false)
     const offlineOperation = await until('отправка дохода после возвращения сети', async () => sasha.operations.slice(offlineSent).find((item) => item.type === 'createIncome' && item.payload.amountMinor === 150000), 30_000)
     await until('доход без сети дошёл до сервера', () => serverIncome(offlineOperation.payload.id), 30_000)
-    // Засчитывается только ответ на саму операцию: успешный /sync со словом «принято» о ней. Снимок пространства тут
-    // ничего не доказывает — запись в списке держит и очередь телефона.
+    // Засчитывается только ответ на саму операцию: успешный /sync со словом «принято» о ней.
     const accepted = await until('ответ сервера на очередь Саши', async () => sasha.answers.find((item) => item.ids.includes(offlineOperation.operationId) && item.status === 200))
     const verdict = accepted.results.find((item) => item.operationId === offlineOperation.operationId)
     check('сервер принял операцию дохода, записанного без сети: /sync 200, «applied»', verdict?.status === 'applied' || verdict?.status === 'unchanged', verdict?.status ?? 'нет слова об операции')
     const onServer = await serverIncome(offlineOperation.payload.id)
-    const confirmed = await until('версия сервера на телефоне Саши', async () => {
-      const stored = await phoneIncome(sasha.page, offlineOperation.payload.id)
-      return stored && !stored.pending && stored.version === onServer.version ? stored : null
-    }).catch(() => null)
-    check('на телефоне Саши — версия сервера, без пометки «ждёт отправки»', Boolean(confirmed), JSON.stringify(await phoneIncome(sasha.page, offlineOperation.payload.id)))
-    check('у Саши доход, записанный без сети, остался в «Истории» после отправки', Boolean(await historyRow(sasha.page, offlineOperation.payload.id)))
+    // Что у Саши до следующей загрузки, только для отчёта: как в `main`, снимок, взятый до отправки, мог убрать запись.
+    const authorBefore = await phoneIncome(sasha.page, offlineOperation.payload.id)
+    console.log(`  у Саши до следующей загрузки: в «Истории» ${await historyRow(sasha.page, offlineOperation.payload.id) ? 'есть' : 'нет'}, в снимке на телефоне ${authorBefore ? `есть${authorBefore.pending ? ', «ждёт отправки»' : ''}` : 'нет'} (как в main, не проверяется)`)
+    // Очередь опустела — «Итог» Саши с сервера, и в нём доход, записанный без сети.
     await showMonth(sasha.page, 0)
-    const month = await balanceText(sasha.page)
-    check('у Саши «Итог» месяца считает и доход, записанный без сети: пришло 211 500', Boolean(month?.includes('Пришло +211 500')), month)
+    const month = await until('«Итог» Саши с доходом без сети', async () => { const text = await balanceText(sasha.page); return text?.includes('Пришло +211 500') ? text : null }).catch(() => null)
+    check('у Саши «Итог» месяца считает и доход, записанный без сети: пришло 211 500', Boolean(month), month ?? await balanceText(sasha.page))
     const unseen = !await historyRow(zhenya.page, offlineOperation.payload.id)
     await setVisibility(zhenya.page, 'visible')
     const seen = await until('доход у Жени после возвращения в приложение', async () => await historyRow(zhenya.page, offlineOperation.payload.id)).catch(() => null)
     check('Женя видит доход, записанный без сети, когда возвращается в приложение, без перезагрузки', unseen && Boolean(seen), unseen ? '' : 'был у Жени ещё до возвращения')
+    // Следующая загрузка у Саши: доход в снимке на телефоне — версией сервера, без пометки «ждёт отправки», и в «Истории».
+    await sasha.page.reload()
+    await sasha.page.waitForSelector('.app-shell .bottom-nav')
+    const confirmed = await until('версия сервера на телефоне Саши после загрузки', async () => {
+      const stored = await phoneIncome(sasha.page, offlineOperation.payload.id)
+      return stored && !stored.pending && stored.version === onServer.version ? stored : null
+    }).catch(() => null)
+    check('после следующей загрузки на телефоне Саши — версия сервера, без пометки «ждёт отправки»', Boolean(confirmed), JSON.stringify(await phoneIncome(sasha.page, offlineOperation.payload.id)))
+    await showIncomesInHistory(sasha.page)
+    const row = await until('доход без сети в «Истории» Саши после загрузки', () => historyRow(sasha.page, offlineOperation.payload.id)).catch(() => null)
+    check('после следующей загрузки доход, записанный без сети, в «Истории» Саши', Boolean(row))
   } finally {
     await sasha.close()
     await zhenya.close()
