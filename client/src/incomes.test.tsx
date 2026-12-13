@@ -429,14 +429,21 @@ describe('incomes in the history', () => {
   })
 })
 
-function SettingsHarness({ initial }: { initial: WorkspaceBootstrap }) {
+const member = (id: string, displayName: string, sessionId: string): AuthenticatedSession => ({ authenticated: true, user: { id, displayName, recoveryConfigured: true, recoveryGeneration: 1 }, currentSessionId: sessionId, currentSessionExpiresAt: '2030-01-01T00:00:00.000Z', serverTime: at, restrictedToRecovery: false, workspaces: [bootstrapWith().workspace], legacyWorkspaceId: null })
+const sasha = member('user-a', 'Саша', 'session-a')
+const zhenya = member('user-b', 'Женя', 'session-b')
+
+// Настройки на телефоне: `control.set` подменяет снимок пространства, как свежая загрузка.
+function SettingsHarness({ initial, user = sasha, workspaceId, control }: { initial: WorkspaceBootstrap; user?: AuthenticatedSession; workspaceId?: string; control?: { set?: React.Dispatch<React.SetStateAction<WorkspaceBootstrap>> } }) {
   const [bootstrap, setBootstrap] = useState(initial)
-  const user: AuthenticatedSession = { authenticated: true, user: { id: 'user-a', displayName: 'Аня', recoveryConfigured: true, recoveryGeneration: 1 }, currentSessionId: 'session-a', currentSessionExpiresAt: '2030-01-01T00:00:00.000Z', serverTime: at, restrictedToRecovery: false, workspaces: [bootstrap.workspace], legacyWorkspaceId: null }
-  return <SettingsView user={user} workspace={bootstrap.workspace} workspaceId={bootstrap.workspaceId} bootstrap={bootstrap} setBootstrap={setBootstrap} pendingCount={0} refreshPending={vi.fn()} onLogout={vi.fn()} onSession={vi.fn()} online/>
+  if (control) control.set = setBootstrap
+  return <SettingsView user={user} workspace={bootstrap.workspace} workspaceId={workspaceId ?? bootstrap.workspaceId} bootstrap={bootstrap} setBootstrap={setBootstrap} pendingCount={0} refreshPending={vi.fn()} onLogout={vi.fn()} onSession={vi.fn()} online/>
 }
 
 describe('income categories in the settings', () => {
+  afterEach(() => { workspaceApi.setSessionContext(null) })
   const quietAccess = () => {
+    workspaceApi.setSessionContext(sasha)
     vi.spyOn(workspaceApi, 'listInvitations').mockResolvedValue({ invitations: [] } as never)
     vi.spyOn(workspaceApi, 'listMembers').mockResolvedValue({ members: [] } as never)
     vi.spyOn(workspaceApi, 'listSessions').mockResolvedValue({ sessions: [] } as never)
@@ -473,7 +480,7 @@ describe('income categories in the settings', () => {
     const sheet = screen.getByRole('dialog', { name: 'Категории' })
     fireEvent.keyDown(within(sheet).getAllByRole('button', { name: 'Перетащить, чтобы изменить порядок' })[1]!, { key: 'ArrowUp' })
     expect(names(sheet)).toEqual(['Продукты', '# Доходы', 'Подработка', 'Зарплата', '# Скрытые доходы'])
-    await waitFor(() => expect(reorder).toHaveBeenCalledWith('workspace-a', ['freelance', 'salary']))
+    await waitFor(() => expect(reorder).toHaveBeenCalledWith('workspace-a', ['freelance', 'salary'], expect.any(AbortSignal)))
   })
 
   describe('reordering income categories', () => {
@@ -482,12 +489,14 @@ describe('income categories in the settings', () => {
     const answer = (ids: string[]) => ({ categories: ids.map((id, index) => ({ ...all.find((item) => item.id === id)!, sortOrder: index, version: 2 })) })
     const open = () => {
       quietAccess()
-      render(<SettingsHarness initial={bootstrapWith({ incomeCategories: [...all, gifts] })}/>)
+      const control: { set?: React.Dispatch<React.SetStateAction<WorkspaceBootstrap>> } = {}
+      const initial = bootstrapWith({ incomeCategories: [...all, gifts] })
+      const shown = render(<SettingsHarness initial={initial} control={control}/>)
       fireEvent.click(screen.getByRole('button', { name: /^Категории/ }))
       const sheet = screen.getByRole('dialog', { name: 'Категории' })
       // У единственной категории расходов ручки нет: ручки — только у доходов, по порядку строк.
       const up = (index: number) => fireEvent.keyDown(within(sheet).getAllByRole('button', { name: 'Перетащить, чтобы изменить порядок' })[index]!, { key: 'ArrowUp' })
-      return { sheet, up, order: () => names(sheet).slice(2, 5) }
+      return { sheet, up, order: () => names(sheet).slice(2, 5), control, rerender: (props: { user?: AuthenticatedSession; workspaceId?: string }) => shown.rerender(<SettingsHarness initial={initial} control={control} {...props}/>), unmount: shown.unmount }
     }
 
     it('sends one reorder at a time, so a quick answer to the later one cannot be overwritten by the earlier one', async () => {
@@ -530,6 +539,50 @@ describe('income categories in the settings', () => {
       // Первая перестановка сохранена, вторую сервер не принял: порядок — как после первой, новая категория на месте.
       expect(names(sheet).slice(2, 6)).toEqual(['Подработка', 'Зарплата', 'Кэшбэк', 'Бонус'])
       expect(await screen.findByText('Сервер временно недоступен. Повторите позже.')).not.toBeNull()
+    })
+
+    it('rolls back to the order of the latest snapshot, not to the one it started from', async () => {
+      let refuse = () => {}
+      vi.spyOn(workspaceApi, 'reorderIncomeCategories').mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = () => reject(new workspaceApi.WorkspaceApiError(400, 'VALIDATION', 'Проверьте заполненные данные.')) }))
+      const { up, order, control } = open()
+      up(1)
+      expect(order()).toEqual(['Подработка', 'Зарплата', 'Кэшбэк'])
+      await waitFor(() => expect(workspaceApi.reorderIncomeCategories).toHaveBeenCalledTimes(1))
+      // Пока перестановка в пути, Женя поставила «Кэшбэк» первым и добавила «Бонус», и телефон получил свежий снимок.
+      const bonus: IncomeCategory = { ...freelance, id: 'bonus', name: 'Бонус', emoji: null, sortOrder: 3 }
+      const theirs = [{ ...cashback, sortOrder: 0, version: 2 }, { ...salary, sortOrder: 1, version: 2 }, { ...freelance, sortOrder: 2, version: 2 }, bonus, gifts]
+      act(() => control.set!((data) => ({ ...data, incomeCategories: theirs, serverTime: '2026-11-20T15:00:00.000Z' })))
+      expect(order()).toEqual(['Кэшбэк', 'Зарплата', 'Подработка'])
+      await act(async () => { refuse() })
+      expect(order()).toEqual(['Кэшбэк', 'Зарплата', 'Подработка'])
+      expect(await screen.findByText('Проверьте заполненные данные.')).not.toBeNull()
+    })
+
+    it.each([
+      ['another person signs in on the phone', 'user'],
+      ['the phone switches to another workspace', 'workspace'],
+      ['the screen goes away', 'unmount'],
+      ['the session behind the screen changes', 'context'],
+    ])('does not send the reorders still waiting when %s', async (_name, change) => {
+      let answerFirst = () => {}
+      let firstSignal: AbortSignal | undefined
+      const reorder = vi.spyOn(workspaceApi, 'reorderIncomeCategories')
+        .mockImplementationOnce((_workspaceId, ids, signal) => { firstSignal = signal; return new Promise((resolve) => { answerFirst = () => resolve(answer(ids)) }) })
+        .mockImplementation(async (_workspaceId, ids) => answer(ids))
+      const { up, rerender, unmount } = open()
+      up(1)
+      up(2)
+      await waitFor(() => expect(reorder).toHaveBeenCalledTimes(1))
+      // Саша вышел, и на телефоне Женя; или он перешёл в другое пространство; или экран закрыли; или сессию сменили в
+      // другой вкладке.
+      workspaceApi.setSessionContext(change === 'user' || change === 'context' ? zhenya : sasha)
+      if (change === 'user') rerender({ user: zhenya })
+      if (change === 'workspace') rerender({ workspaceId: 'workspace-b' })
+      if (change === 'unmount') unmount()
+      await act(async () => { answerFirst() })
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+      expect(reorder).toHaveBeenCalledTimes(1)
+      expect(firstSignal?.aborted).toBe(change !== 'context')
     })
   })
 

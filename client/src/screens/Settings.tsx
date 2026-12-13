@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
-import { WorkspaceApiError as ApiError, changeWorkspaceCurrency, createCategory, createDeviceLink, createIncomeCategory, createInvitation, createTag, deleteTag, getSession, leaveWorkspace, listInvitations, listMembers, listSessions, prepareInitialOrManualRecovery, removeMember, renameWorkspace, reorderIncomeCategories, revokeInvitation, revokeSession, saveMemberSettings, transferOwnership, updateCategory, updateIncomeCategory, updateProfile, updateTag } from '../workspace-api'
+import { WorkspaceApiError as ApiError, changeWorkspaceCurrency, createCategory, createDeviceLink, createIncomeCategory, createInvitation, createTag, deleteTag, getSession, getSessionContext, leaveWorkspace, listInvitations, listMembers, listSessions, prepareInitialOrManualRecovery, removeMember, renameWorkspace, reorderIncomeCategories, revokeInvitation, revokeSession, saveMemberSettings, transferOwnership, updateCategory, updateIncomeCategory, updateProfile, updateTag } from '../workspace-api'
 import { clearWorkspaceOfflineData } from '../workspace-offline'
 import { patchSettings } from '../settings'
 import { ACCENTS, DEFAULT_APPEARANCE, TEXT_SIZES, accentInfo } from '../appearance'
@@ -400,21 +400,33 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
    * Новый порядок виден сразу, а на сервер перестановки уходят по одной: следующая ждёт ответа на предыдущую, и ответы
    * не лягут в обратном порядке. Ответ двигает строки, только если после его перестановки ничего не переставляли, —
    * иначе на экране уже более поздний порядок, и его ответ придёт следом. Отказ возвращает порядок, который сервер
-   * подтвердил последним, и только порядок: имена и новые категории, сохранённые тем временем, остаются. Об отказе
-   * говорит последняя перестановка: в каждой весь порядок целиком, и следующая всё равно отправит его заново.
+   * подтвердил последним, — из последнего полученного снимка пространства или ответа на перестановку, что пришло позже, —
+   * и только порядок: имена и новые категории, сохранённые тем временем, остаются. Об отказе говорит последняя
+   * перестановка: в каждой весь порядок целиком, и следующая всё равно отправит его заново.
+   * Очередь принадлежит человеку, сессии и пространству, в которых её начали: перед каждой отправкой они сверяются, а
+   * выход, смена пространства и уход с экрана отменяют всё, что ещё не ушло, и обрывают то, что в пути.
    */
-  const incomeOrder=useRef<{queue:Promise<void>;last:number;confirmed:Map<string,number>|null}>({queue:Promise.resolve(),last:0,confirmed:null})
+  const incomeOrder=useRef({queue:Promise.resolve(),last:0,generation:0,abort:new AbortController()})
+  const ownerId=user.user.id,ownerSessionId=user.currentSessionId
+  useEffect(()=>()=>{const order=incomeOrder.current;order.generation++;order.abort.abort();order.abort=new AbortController()},[ownerId,ownerSessionId,workspaceId])
+  const placesOf=(categories:IncomeCategory[]|undefined)=>new Map((categories??[]).map((x)=>[x.id,x.sortOrder]))
+  const serverOrder=useRef({serverTime:bootstrap.serverTime,places:placesOf(bootstrap.incomeCategories)})
+  // Свежий снимок пространства приносит порядок, который сейчас на сервере.
+  useEffect(()=>{if(serverOrder.current.serverTime!==bootstrap.serverTime)serverOrder.current={serverTime:bootstrap.serverTime,places:placesOf(bootstrap.incomeCategories)}},[bootstrap.serverTime]) // eslint-disable-line react-hooks/exhaustive-deps
   const reorderIncome=(ids:string[])=>{
     const order=incomeOrder.current
     const turn=++order.last
-    order.confirmed??=new Map((bootstrap.incomeCategories??[]).map((x)=>[x.id,x.sortOrder]))
+    const {generation}=order
     const sort=(places:Map<string,number>)=>setBootstrap((b)=>({...b,incomeCategories:(b.incomeCategories??[]).map((x)=>places.has(x.id)?{...x,sortOrder:places.get(x.id)!}:x)}))
     sort(new Map(ids.map((id,index)=>[id,index])))
     order.queue=order.queue.then(async()=>{
+      const current=getSessionContext()
+      if(order.generation!==generation||current?.user.id!==ownerId||current.currentSessionId!==ownerSessionId)return
       try{
-        const {categories:saved}=await reorderIncomeCategories(workspaceId,ids)
+        const {categories:saved}=await reorderIncomeCategories(workspaceId,ids,order.abort.signal)
+        if(order.generation!==generation)return
         const latest=turn===order.last
-        order.confirmed=latest?null:new Map(saved.map((x)=>[x.id,x.sortOrder]))
+        serverOrder.current={...serverOrder.current,places:placesOf(saved)}
         // Версии берутся из каждого ответа, если они не старше тех, что уже на экране: по ним сохраняется следующая
         // правка категории. Порядок из ответа ложится, только если ответ последний.
         setBootstrap((b)=>{
@@ -424,8 +436,8 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
           return{...b,incomeCategories:latest?[...merged,...saved.filter((x)=>!list.some((item)=>item.id===x.id))]:merged}
         })
       }catch(error){
-        if(turn!==order.last)return
-        if(order.confirmed){sort(order.confirmed);order.confirmed=null}
+        if(order.generation!==generation||turn!==order.last)return
+        sort(serverOrder.current.places)
         setNotice(error instanceof ApiError?error.message:'Не удалось сохранить порядок',undefined,true)
       }
     })
