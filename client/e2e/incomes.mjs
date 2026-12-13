@@ -3,18 +3,21 @@
 //   PERF_WORK=… node client/e2e/incomes.mjs main --port=4601 [--shots=<папка>]    после `demo`
 // first — до первого дохода и сразу после него:
 //   точки входа (переключатель «Расход · Доход», чип «Доходы» с пустым списком, раздел «Доходы» в «Категориях»), «Итога»
-//   нет ни у Саши, ни у Жени; Саша записывает первый доход — «Итог» встаёт сам у Саши сразу, у Жени после перезагрузки,
-//   а в раскладку Жени ничего не пишется; Женя убирает его «−» — после перезагрузки он не возвращается, у Саши стоит;
-//   без сети Саша записывает доход, сеть вернулась — Женя видит его после перезагрузки. Снимки: «Итог» месяца без доходов.
+//   нет ни у Саши, ни у Жени; Саша записывает первый доход — «Итог» встаёт сам у Саши сразу, у Жени — когда она
+//   возвращается в приложение (visibilitychange, без перезагрузки), а в раскладку Жени ничего не пишется; Женя убирает
+//   его «−» — после перезагрузки он не возвращается, у Саши стоит; без сети Саша записывает доход, сеть вернулась —
+//   доход уходит и остаётся у Саши в «Истории» и «Итоге» после нового снимка пространства, а Женя видит его, вернувшись
+//   в приложение. Снимки: «Итог» месяца без доходов.
 // main — на данных demo:
 //   доход на «Расходе» (зелёная сумма с «+», после сохранения карточка снова «Расход»), удаление на его карточке и
-//   «Вернуть»; «История» → «Доходы»: смахнуть и удалить — строка сворачивается, «Вернуть» возвращает; правка из
+//   «Вернуть»; «История» → «Доходы»: смахнуть и удалить — строка сворачивается, «Вернуть» возвращает; где стоит сам
+//   тост «Доход удалён · Вернуть» (в «Истории» — прямо над капсулой вкладок, на «Расходе» — у верхнего края); правка из
 //   «Истории» и возврат туда с подсвеченной строкой; «Итог» месяца в плюс и в минус («в минус» цветом --pending, без
 //   красного); «Настройки» → «Категории» → «Доходы».
 //   Снимки в светлой и тёмной теме: «Доход» на «Расходе», «Вернуть» после удаления, «История» с чипом, «Итог»,
 //   «Категории».
 // Каждый сценарий пишет на стенд свои записи, поэтому повтор — с нового `up` (main — ещё и после `demo`).
-// Код выхода 1, если хоть одна проверка не прошла.
+// Код выхода 1, если хоть одна проверка не прошла; необработанная ошибка страницы (pageerror) — тоже непройденная проверка.
 import { mkdirSync } from 'node:fs'
 import { openGwStand } from './gw-stand.mjs'
 import { guard, pinLocalState, sleep, touchDrag } from './common.mjs'
@@ -61,14 +64,31 @@ async function tab(page, label) {
 async function open(as, theme = 'light') {
   const stand = await openGwStand({ port, as, theme, setup: pinLocalState })
   const operations = []
+  const sent = (request) => { try { return request.postDataJSON()?.operations ?? [] } catch { return [] /* не JSON — не наш запрос */ } }
   // Что телефон отправил на сервер: id записи, сделанной через экран, берётся отсюда.
   stand.page.on('request', (request) => {
-    if (request.method() !== 'POST' || !request.url().endsWith('/sync')) return
-    try { operations.push(...(request.postDataJSON()?.operations ?? [])) } catch { /* не JSON — не наш запрос */ }
+    if (request.method() === 'POST' && request.url().endsWith('/sync')) operations.push(...sent(request))
   })
-  stand.page.on('pageerror', (error) => console.log(`  pageerror (${as}): ${error.message}`))
+  // Ответы по порядку прихода: после ответа на очередь телефон заново берёт снимок пространства.
+  const answers = []
+  stand.page.on('response', (response) => {
+    const url = response.url()
+    if (url.includes('/bootstrap?')) answers.push({ kind: 'bootstrap', at: Date.now() })
+    else if (response.request().method() === 'POST' && url.endsWith('/sync')) answers.push({ kind: 'sync', at: Date.now(), ids: sent(response.request()).map((operation) => operation.operationId) })
+  })
+  stand.page.on('pageerror', (error) => check(`страница ${as} без необработанных ошибок`, false, error.message))
   await sleep(600)
-  return { ...stand, operations }
+  return { ...stand, operations, answers }
+}
+// Телефон убрали и достали: приложение уходит в фон и возвращается на передний план без перезагрузки страницы.
+async function setVisibility(page, state) {
+  await page.evaluate((state) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => state === 'hidden' })
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    // На переднем плане отвечает сама страница: она видна.
+    if (state === 'visible') { delete document.visibilityState; delete document.hidden }
+  }, state)
 }
 async function shot(page, name) {
   if (!shots) return
@@ -185,6 +205,25 @@ async function undoToast(page) {
   await toast.waitFor({ state: 'visible', timeout: 5000 })
   return { toast, text: (await toast.innerText()).replace(/\s+/g, ' ').trim() }
 }
+// Где стоит сам тост и не закрыт ли он (середину касание отдаёт ему). Обычно он прямо над капсулой вкладок; на
+// «Расходе» — у верхнего края, в строке шапки, чтобы не закрыть клавиатуру и «Сохранить» (floating.css). Мерится
+// одним вызовом в странице: тост живёт несколько секунд.
+async function toastPlace(toast) {
+  await sleep(400)
+  return toast.evaluate((node) => {
+    const rect = node.getBoundingClientRect()
+    const capsule = document.querySelector('.bottom-nav').getBoundingClientRect()
+    const keypad = document.querySelectorAll('.page-slot')[0]?.querySelector('.keypad:not([inert])')?.getBoundingClientRect()
+    const onTop = node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+    const bottom = Math.round(rect.bottom)
+    const gap = Math.round(capsule.top) - bottom
+    return {
+      overCapsule: rect.top >= 0 && gap >= 0 && gap <= 24 && onTop,
+      atTop: rect.top >= 0 && bottom <= 100 && Boolean(keypad) && bottom < keypad.top && onTop,
+      detail: `тост ${Math.round(rect.top)}–${bottom}, капсула с ${Math.round(capsule.top)}${keypad ? `, клавиатура с ${Math.round(keypad.top)}` : ''}${onTop ? '' : ', тост закрыт'}`,
+    }
+  })
+}
 
 async function cssColor(page, selector) {
   return page.evaluate((selector) => { const node = document.querySelector(selector); return node ? getComputedStyle(node).color : null }, selector)
@@ -232,6 +271,8 @@ async function first() {
       await tab(stand.page, 'Аналитика')
       check(`«Итога» нет у ${name}, пока нет доходов`, !(await analyticsCards(stand.page)).includes('balance'))
     }
+    // Женя убирает телефон с открытой «Аналитикой» и достаёт его после первого дохода Саши.
+    await setVisibility(zhenya.page, 'hidden')
 
     // Первый доход Саши — с экрана, как на телефоне: 210 000 «Зарплата».
     await typeIncome(sasha, { amount: 210000, category: 'Зарплата', save: false })
@@ -251,13 +292,12 @@ async function first() {
     check('«Итог» встал сам у Саши, первым', sashaCards[0] === 'balance', sashaCards.join(', '))
     check('«Итог» Саши: пришло 210 000 · Зарплата', (await balanceText(sasha.page))?.includes('Пришло · Зарплата +210 000'), await balanceText(sasha.page))
 
+    // Женя достала телефон: «Итог» встаёт без перезагрузки.
     const zhenyaBefore = (await accountSettings(ZHENYA)).analyticsBlocks ?? null
-    await zhenya.page.reload()
-    await zhenya.page.waitForSelector('.app-shell .bottom-nav')
-    await sleep(600)
-    await tab(zhenya.page, 'Аналитика')
-    const zhenyaCards = await analyticsCards(zhenya.page)
-    check('«Итог» встал сам у Жени после перезагрузки, первым', zhenyaCards[0] === 'balance', zhenyaCards.join(', '))
+    check('пока Женя не вернулась в приложение, «Итога» у неё нет', !(await analyticsCards(zhenya.page)).includes('balance'))
+    await setVisibility(zhenya.page, 'visible')
+    const zhenyaCards = await until('«Итог» у Жени после возвращения в приложение', async () => { const cards = await analyticsCards(zhenya.page); return cards[0] === 'balance' ? cards : null }).catch(async () => analyticsCards(zhenya.page))
+    check('«Итог» встал сам у Жени, когда она вернулась в приложение, первым', zhenyaCards[0] === 'balance', zhenyaCards.join(', '))
     await sleep(800)
     const zhenyaAfter = (await accountSettings(ZHENYA)).analyticsBlocks ?? null
     check('раскладка Жени не изменилась от того, что «Итог» встал', JSON.stringify(zhenyaAfter) === JSON.stringify(zhenyaBefore), JSON.stringify(zhenyaAfter))
@@ -290,7 +330,11 @@ async function first() {
     check('«Итог» месяца без доходов: пришло «пока ничего», ушло — траты, «Осталось» нет', Boolean(quiet?.includes('Пришло пока ничего') && quiet.includes('Ушло −') && !quiet.includes('Осталось')), quiet)
     await shot(sasha.page, 'itog-empty-light')
 
-    // Без сети: доход ложится в очередь, сеть вернулась — он уходит, Женя видит его после перезагрузки.
+    // Без сети: доход ложится в очередь, сеть вернулась — он уходит. У Саши он остаётся в «Истории» и в «Итоге» и после
+    // нового снимка пространства, который телефон берёт, когда сервер принял очередь. Женя держит «Доходы» открытыми и
+    // убрала телефон; достала — доход у неё, без перезагрузки.
+    await showIncomesInHistory(zhenya.page)
+    await setVisibility(zhenya.page, 'hidden')
     await sasha.context.setOffline(true)
     await sleep(500)
     const offlineSent = sasha.operations.length
@@ -302,11 +346,18 @@ async function first() {
     await sasha.context.setOffline(false)
     const offlineOperation = await until('отправка дохода после возвращения сети', async () => sasha.operations.slice(offlineSent).find((item) => item.type === 'createIncome' && item.payload.amountMinor === 150000), 30_000)
     await until('доход без сети дошёл до сервера', () => serverIncome(offlineOperation.payload.id), 30_000)
-    await zhenya.page.reload()
-    await zhenya.page.waitForSelector('.app-shell .bottom-nav')
-    await sleep(600)
-    await showIncomesInHistory(zhenya.page)
-    check('Женя видит доход, записанный без сети, после перезагрузки', Boolean(await historyRow(zhenya.page, offlineOperation.payload.id)))
+    const accepted = await until('ответ сервера на очередь Саши', async () => sasha.answers.find((item) => item.kind === 'sync' && item.ids.includes(offlineOperation.operationId)))
+    const fresh = await until('новый снимок пространства у Саши после ответа на очередь', async () => sasha.answers.find((item) => item.kind === 'bootstrap' && item.at > accepted.at)).catch(() => null)
+    check('сервер принял очередь — телефон Саши заново взял снимок пространства', Boolean(fresh))
+    await sleep(800)
+    check('у Саши доход, записанный без сети, остался в «Истории» после отправки и нового снимка', Boolean(await historyRow(sasha.page, offlineOperation.payload.id)))
+    await showMonth(sasha.page, 0)
+    const month = await balanceText(sasha.page)
+    check('у Саши «Итог» месяца считает и доход, записанный без сети: пришло 211 500', Boolean(month?.includes('Пришло +211 500')), month)
+    const unseen = !await historyRow(zhenya.page, offlineOperation.payload.id)
+    await setVisibility(zhenya.page, 'visible')
+    const seen = await until('доход у Жени после возвращения в приложение', async () => await historyRow(zhenya.page, offlineOperation.payload.id)).catch(() => null)
+    check('Женя видит доход, записанный без сети, когда возвращается в приложение, без перезагрузки', unseen && Boolean(seen), unseen ? '' : 'был у Жени ещё до возвращения')
   } finally {
     await sasha.close()
     await zhenya.close()
@@ -348,6 +399,8 @@ async function main() {
     await slot(sasha.page, ENTRY).getByRole('button', { name: 'Удалить доход' }).click()
     const entryToast = await undoToast(sasha.page)
     check('удаление на карточке: «Доход удалён · Вернуть»', entryToast.text.startsWith('Доход удалён') && entryToast.text.endsWith('Вернуть'), entryToast.text)
+    const entryPlace = await toastPlace(entryToast.toast)
+    check('тост на «Расходе» у верхнего края, над клавиатурой и ничем не закрыт', entryPlace.atTop, entryPlace.detail)
     await until('удаление на сервере', async () => (await serverIncome(operation.payload.id)).deletedAt ? true : null).catch(() => null)
     await entryToast.toast.getByRole('button', { name: 'Вернуть' }).click()
     const back = await until('возврат на сервере', async () => { const income = await serverIncome(operation.payload.id); return income.deletedAt === null && income.version > stored.version ? income : null })
@@ -365,7 +418,9 @@ async function main() {
     check('строка сворачивается: копия строки сжимается до нуля по кадрам', folds, heights.join(' '))
     check('удалённой строки в списке нет', !await historyRow(sasha.page, operation.payload.id))
     const historyToast = await undoToast(sasha.page)
-    check('«Доход удалён · Вернуть» над капсулой', historyToast.text.startsWith('Доход удалён'), historyToast.text)
+    check('«Доход удалён · Вернуть» после смахивания', historyToast.text.startsWith('Доход удалён') && historyToast.text.endsWith('Вернуть'), historyToast.text)
+    const historyPlace = await toastPlace(historyToast.toast)
+    check('тост в «Истории» прямо над капсулой вкладок и ничем не закрыт', historyPlace.overCapsule, historyPlace.detail)
     await historyToast.toast.getByRole('button', { name: 'Вернуть' }).click()
     await sleep(800)
     check('«Вернуть» возвращает строку', Boolean(await historyRow(sasha.page, operation.payload.id)))
