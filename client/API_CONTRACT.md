@@ -295,16 +295,45 @@ type SyncResult = {
 The canonical response is `{workspaceId,results,serverTime}`. The server stores replay results by `(workspaceId, operationId)`. The client persists an operation before its first attempt and retains the same operation ID after an abort or lost response. Applied/unchanged results leave the outbox. A conflict stays in the outbox with status `conflict` and the server's `current` record: an `Expense`, or an `Income` for an income operation. An error result stays with status `failed`, its `error` and `errorCode`, on every path: the sync of the queue, a batch submission and the single-operation submission, which also throws `WorkspaceApiError(422, code)` to its caller. Conflicts and failures leave the outbox only through `retryOutboxIssue`, `discardOutboxIssues` or `forgetOutboxIssue` (a deletion the person took back with «Вернуть»). Sync is performed separately per workspace. The current helper rejects a mismatching response `workspaceId`, although its compatibility typing still permits that field to be omitted; the implemented server always includes it.
 
 `syncAllWorkspaces(userId, workspaces, activeWorkspaceId, signal?, onProgress?)` sends the queue of the active workspace
-first, then of every other workspace. `onProgress(workspaceId, accepted)` is called once per workspace after its queue was
-sent; `accepted` is `true` when the server applied at least one change (`applied` or `unchanged`). The app then reloads
-the bootstrap of the active workspace, so records written offline take their server versions, the author included.
+first, then of every other workspace. `onProgress(workspaceId)` is called once per workspace after its queue was sent, so
+the app can refresh its outbox counts. There is no bootstrap reload after a send.
 
-`getBootstrap(workspaceId)` waits up to 5 s for a send turn of the workspace that is in flight, fetches
-`/bootstrap?tz=`, and lays two things over the answer before caching it: the queued personal settings
-(`withMemberSettings`) and the records whose operations still wait in the outbox with status `queued`. Such a record
-keeps the local version from the cached bootstrap: a record written offline stays in the list until the server has it,
-a queued edit keeps the edited fields and a queued deletion keeps its tombstone. Records of operations that ended in
-`conflict` or `failed` take the server's version.
+Every `/sync` answer about a record is applied to that record at once, on every path: the queue sent by
+`syncAllWorkspaces`, a single or batch submission, the earlier operations a submission takes with it, and a retry from
+«Не отправлено». The client patches the cached bootstrap in IndexedDB atomically (`patchCachedBootstrap`) and then
+tells its listeners (`subscribeSettledRecords(listener)`, `withSettledRecords(data, settled)` replaces or removes the
+records named in `settled` and never adds new ones). For each record the last answer about it in the batch decides:
+
+- `applied`/`unchanged`: the record becomes the server's `expense` or `income`, without `pending`; an applied deletion
+  keeps its tombstone (`deletedAt`), which every list skips;
+- `conflict`: the record becomes the server's `current`; the own version stays in the outbox with status `conflict`;
+- `error`: a create, or an answer with `NOT_FOUND`, removes the record; any other refused update or deletion makes the
+  client read the record with `GET …/expenses/:id` or `GET …/incomes/:id` (deleted records included; `404 NOT_FOUND`
+  removes it). If that read fails on the transport, the record stays as the phone has it and the refusal waits in
+  «Не отправлено»; an abort or an authoritative error stops the send like any other request of it.
+
+A record whose later change still waits in the outbox, or is being sent by another turn, is left alone: the answer to
+that later change decides it. A refusal of a change the screen sent itself (`submitExpenseOperation` and friends) is
+left to that screen, which restores the record and puts the edit back into the form; the retry from «Не отправлено»
+(`retryOutboxIssue`) is applied by the client like a queued change.
+
+`getBootstrap(workspaceId)` waits up to 5 s for a send turn of the workspace that is in flight and fetches
+`/bootstrap?tz=`. Records the server confirmed while the request was on its way are merged into the answer by version:
+the newer version wins, a confirmed deletion removes the record and a confirmed record the answer lacks is added. Over
+that lie the queued personal settings (`withMemberSettings`) and the records whose operations still wait in the outbox
+with status `queued`. Such a record keeps the local version from the cached bootstrap: a record written offline stays in
+the list until the server has it, a queued edit keeps the edited fields and a queued deletion keeps its tombstone. The
+outbox is read again after every answer heard meanwhile, so an operation that has just ended in `conflict` or `failed`
+does not keep its local version on top; records of such operations take the server's version. An operation without an
+object `payload` or a string `payload.id` is skipped by this overlay; the server answers it like any other. Confirmed
+records heard while the snapshot is being written are merged into it too, so the snapshot cached last never erases them.
+An expense older than the bootstrap window that was confirmed in this session stays in the list until the next load; the
+next bootstrap leaves it to «Ещё … · Показать», as for any older expense.
+
+«Итог» (`useBalance`) knows whether the outbox of the workspace still has `queued` operations (`queued`). While it has,
+the server has not counted them: the card shows the phone's own count, or, where the phone cannot count (a period older
+than the expenses on the phone, a record without the rate of its day), says it will count once the records are sent. It
+does not read the `pending` marks of records.
 
 ## Incomes
 
@@ -360,10 +389,15 @@ block the list shows expenses.
 
 «Итог» (`balance`) asks `getBalance(workspaceId, {from,to,seriesFrom}, currency)`, which waits up to 5 s for the
 workspace's earlier sends like `getAnalytics`. A week or a month of the analytics period gives the whole calendar month
-up to today and six months of bars before it; own dates are taken as they are. Offline, or while an income or an
-expense is still queued, the card shows the same sums computed on the phone (`fallbackBalance` in `balance.ts`, rate of
-each record's day). A month where more went out than came in reads «Осталось −8 000 RSD» with «в минус» in the
-warning colour (`--pending`). The analytics total and the other cards stay expense-only.
+up to today and six months of bars before it; own dates are taken as they are. Offline, or while the outbox still has
+queued operations, the card shows the same sums computed on the phone (`fallbackBalance` in `balance.ts`). The phone
+converts a record only by the rate of its day from the bootstrap's `rates.daily`, never by the latest `ratesToRsd`:
+every currency there has its own latest date, which may lie after the record's day. A record without its day rate is
+left out and its currency goes to `missingCurrencies`. Online such an incomplete count is not shown, the server counts;
+offline it is shown with «Не все суммы удалось перевести в GBP», naming the analytics currency (the small card says
+«Посчитано не всё»). An answer the server did not give within 15 s reads «Не удалось посчитать итог за этот период»
+with «Повторить». A month where more went out than came in reads «Осталось −8 000 RSD» with «в минус» in the warning
+colour (`--pending`). The analytics total and the other cards stay expense-only.
 
 ## Income categories
 
