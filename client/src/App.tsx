@@ -1,6 +1,6 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { appTimeZone, localDateKey, localInputToIso, workspaceCurrency } from './utils'
-import { WorkspaceApiError as ApiError, allowWorkspaceMutations, blockWorkspaceMutations, discardOutboxIssues, flushSettings, getBootstrap, getCardQueueStatus, getSession, listExpenses, listMods, logoutExpected, prepareInitialOrManualRecovery, probeServer, retryOutboxIssue, saveAccountSettings, setSessionContext, syncAllWorkspaces } from './workspace-api'
+import { WorkspaceApiError as ApiError, allowWorkspaceMutations, blockWorkspaceMutations, discardOutboxIssues, flushSettings, getBootstrap, getCardQueueStatus, getSession, keepNewerPlaces, listExpenses, listMods, logoutExpected, prepareInitialOrManualRecovery, probeServer, retryOutboxIssue, saveAccountSettings, setSessionContext, syncAllWorkspaces, workspaceChangeCount, workspaceChangeCounts } from './workspace-api'
 import { cacheBootstrap, cacheProfile, migrateLegacyOfflineData, outboxStats, readCachedProfile, waitForWorkspaceOfflineWrites } from './workspace-offline'
 import { patchSettings, sameButHistoryFilters } from './settings'
 import type { SettingsPatch } from './settings'
@@ -325,6 +325,13 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     setState((value)=>{const next=updater(value);stateRef.current=next;return next})
   },[])
   const commitState=useCallback((next:AppState)=>{stateRef.current=next;setState(next)},[])
+  // Данные пространств, прочитанные с телефона, пока менялось место, старше экрана: места остаются с экрана
+  // (keepNewerPlaces в workspace-api.ts).
+  const commitBuilt=useCallback((built:AppState,since:ReadonlyMap<string,number>)=>{
+    const shown=stateRef.current
+    const same=built.session?.authenticated&&shown.session?.authenticated&&shown.session.user.id===built.session.user.id
+    commitState(same?{...built,runtimes:Object.fromEntries(Object.entries(built.runtimes).map(([id,runtime])=>[id,runtime.bootstrap?{...runtime,bootstrap:keepNewerPlaces(id,since.get(id)??0,shown.runtimes[id]?.bootstrap,runtime.bootstrap)}:runtime]))}:built)
+  },[commitState])
   const stopNetwork=useCallback(()=>{
     requestAbort.current.abort();syncAbort.current.abort();sessionAbort.current.abort();refreshEpoch.current+=1;identityEpoch.current+=1
     requestAbort.current=new AbortController();syncAbort.current=new AbortController()
@@ -336,11 +343,12 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   },[])
   const hydrate=useCallback(async(next:SessionState,announce=false,expectedIdentityEpoch=identityEpoch.current)=>{
     if(expectedIdentityEpoch!==identityEpoch.current){setSessionContext(stateRef.current.session);return}
+    const since=workspaceChangeCounts()
     const built=await buildState(next)
     if(expectedIdentityEpoch!==identityEpoch.current){setSessionContext(stateRef.current.session);return}
-    commitState(built)
+    commitBuilt(built,since)
     if(announce&&next.authenticated)coordinator.current?.announce(next.user.id,next.currentSessionId)
-  },[buildState,commitState])
+  },[buildState,commitBuilt])
 
   const refresh=useCallback(async(reloadWorkspace=false)=>{
     if(reloadWorkspace){
@@ -351,6 +359,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     const controller=new AbortController();sessionAbort.current=controller
     const epoch=++refreshEpoch.current
     const current=()=>!controller.signal.aborted&&refreshEpoch.current===epoch
+    const since=workspaceChangeCounts()
     const settled=await settlePendingLogout(navigator.onLine,controller.signal)
     if(!current())return
     if(!settled){
@@ -364,7 +373,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
       if(!current())return
       const built=await buildState(next)
       if(!current()){setSessionContext(stateRef.current.session);return}
-      commitState(built)
+      commitBuilt(built,since)
       if(reloadWorkspace)setWorkspaceReloadEpoch((value)=>value+1)
     }
     catch{
@@ -379,7 +388,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
           if(!current()){setSessionContext(stateRef.current.session);return}
           if(Object.values(offline.runtimes).some((runtime)=>runtime.bootstrap)){
             const activeWorkspaceId=chooseCachedWorkspace(known,candidate.workspaces,offline.runtimes)
-            commitState({...offline,activeWorkspaceId,runtimes:Object.fromEntries(Object.entries(offline.runtimes).map(([id,runtime])=>[id,{...runtime,offline:Boolean(runtime.bootstrap)}]))})
+            commitBuilt({...offline,activeWorkspaceId,runtimes:Object.fromEntries(Object.entries(offline.runtimes).map(([id,runtime])=>[id,{...runtime,offline:Boolean(runtime.bootstrap)}]))},since)
             return
           }
         }
@@ -390,7 +399,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
       const guest=createAppState(capabilityRef.current);guest.session=currentState.session?.authenticated?null:currentState.session;guest.phase=capabilityRef.current?'capability':'guest';commitState(guest)
       setError('Нет подключения к серверу.')
     }
-  },[buildState,commitState])
+  },[buildState,commitBuilt,commitState])
 
   useEffect(()=>{void refresh()},[refresh])
   useEffect(()=>{
@@ -600,11 +609,12 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     const id=stateRef.current.activeWorkspaceId;const session=stateRef.current.session
     if(!id||!session?.authenticated)return
     const userId=session.user.id,sessionId=session.currentSessionId
+    const since=workspaceChangeCount(id)
     void getBootstrap(id).then((value)=>{
       if(value.offline)return
       updateState((current)=>{
         if(!current.session?.authenticated||current.session.user.id!==userId||current.session.currentSessionId!==sessionId||!current.runtimes[id])return current
-        return updateWorkspace(current,id,(runtime)=>({...runtime,bootstrap:value.data,source:'network',offline:false}))
+        return updateWorkspace(current,id,(runtime)=>({...runtime,bootstrap:keepNewerPlaces(id,since,runtime.bootstrap,value.data),source:'network',offline:false}))
       })
     }).catch(()=>{/* the next regular load refreshes it */})
   },[updateState])
@@ -622,11 +632,13 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     const id=workspaceId,userId=auth.user.id,sessionId=auth.currentSessionId,workspaces=auth.workspaces
     const epoch=(requestEpoch.current[id]??0)+1;requestEpoch.current[id]=epoch
     updateState((value)=>value.runtimes[id]?updateWorkspace(value,id,(runtime)=>({...runtime,status:'loading',requestEpoch:epoch})):value)
+    const since=workspaceChangeCount(id)
     void getBootstrap(id,controller.signal).then((value)=>{
       if(controller.signal.aborted)return
       updateState((current)=>{
         if(!current.session?.authenticated||current.session.user.id!==userId||current.session.currentSessionId!==sessionId||!current.runtimes[id]||current.runtimes[id].requestEpoch!==epoch)return current
-        return updateWorkspace(current,id,(runtime)=>({...runtime,bootstrap:value.data,source:value.offline?'cache':'network',offline:value.offline,status:'ready'}))
+        // И ответ сервера, и копия с телефона (без сети) могут не знать правки места, закончившейся за время загрузки.
+        return updateWorkspace(current,id,(runtime)=>({...runtime,bootstrap:keepNewerPlaces(id,since,runtime.bootstrap,value.data),source:value.offline?'cache':'network',offline:value.offline,status:'ready'}))
       })
       void flushSettings(userId)
       void syncAllWorkspaces(userId,workspaces,id,syncAbort.current.signal,(syncedId)=>void refreshWorkspaceStats(userId,syncedId)).catch((reason)=>{

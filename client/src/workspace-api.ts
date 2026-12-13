@@ -233,50 +233,50 @@ export async function legacyClaim(pin: string, displayName: string, attemptToken
 
 // Tenant-scoped domain API.  Workspace ID is deliberately the first argument.
 /*
- * Правки, которые идут на сервер мимо очереди (места «Денег»), снимок пространства не ждёт, а они не ждут его. Снимок,
- * начатый до такой правки, мог бы прийти позже её ответа и откатить её — и на экране, и в кэше телефона. Поэтому каждая
- * такая правка, завершившись (успехом или ошибкой — ответ мог потеряться уже после записи), сдвигает счётчик своего
- * пространства, а getBootstrap сверяет его перед записью в кэш и перед тем, как отдать снимок: сдвинулся — снимок
- * устарел и запрашивается заново.
+ * Правки мест «Денег» идут на сервер мимо очереди: снимок пространства их не ждёт, а они не ждут его. Снимок, начатый
+ * до такой правки, может прийти позже её ответа и не знать о ней. Поэтому каждая правка места, закончившись (успехом
+ * или ошибкой — ответ мог потеряться уже после записи), сдвигает счётчик своего пространства. Снимок, за время которого
+ * счётчик сдвинулся, отдаёт места и суммы текущим данным, а остальное берётся из него как обычно: так и на экране
+ * (keepNewerPlaces), и в кэше телефона (getBootstrap). Две вкладки с общим кэшем друг друга не видят — принятое
+ * ограничение.
  */
 const directChanges = new Map<string, number>()
 export const workspaceChangeCount = (workspaceId: string) => directChanges.get(workspaceId) ?? 0
+/** Счётчики всех пространств на сейчас: для снимков, которые читают сразу несколько пространств. */
+export const workspaceChangeCounts = (): ReadonlyMap<string, number> => new Map(directChanges)
 async function directChange<T>(workspaceId: string, send: () => Promise<T>): Promise<T> {
   try { return await send() } finally { directChanges.set(workspaceId, workspaceChangeCount(workspaceId) + 1) }
 }
-const BOOTSTRAP_ATTEMPTS = 3
+/** Снимок, начатый при счётчике `since`: если места с тех пор менялись, они остаются из `current`. */
+export function keepNewerPlaces<T extends Pick<WorkspaceBootstrap, 'places' | 'placeAmounts'>>(workspaceId: string, since: number, current: T | null | undefined, incoming: T): T {
+  if (!current || workspaceChangeCount(workspaceId) === since) return incoming
+  return { ...incoming, places: current.places, placeAmounts: current.placeAmounts }
+}
 
 export async function getBootstrap(workspaceId: string, signal?: AbortSignal): Promise<{ data: WorkspaceBootstrap; offline: boolean }> {
   const snapshot = context
-  const startChanges = workspaceChangeCount(workspaceId)
+  const since = workspaceChangeCount(workspaceId)
   try {
     // Снимок без изменения, которое ещё в пути, вытеснил бы его из списка до следующей загрузки.
     const sending = afterSends(workspaceId, signal)
     if (sending) await sending
-    for (let attempt = 1; ; attempt += 1) {
-      const changes = workspaceChangeCount(workspaceId)
-      const fresh = () => workspaceChangeCount(workspaceId) === changes
-      // Курсы по дням и «сегодня» сервер считает по календарю телефона.
-      const answer = await request<WorkspaceBootstrap>(workspacePath(workspaceId, `/bootstrap?tz=${encodeURIComponent(appTimeZone())}`), { signal })
+    // Курсы по дням и «сегодня» сервер считает по календарю телефона.
+    const answer = await request<WorkspaceBootstrap>(workspacePath(workspaceId, `/bootstrap?tz=${encodeURIComponent(appTimeZone())}`), { signal })
+    assertCurrentContext(snapshot)
+    if (answer.workspaceId !== workspaceId) throw new WorkspaceApiError(409, 'WORKSPACE_RESPONSE_MISMATCH', 'Ответ сервера относится к другому пространству')
+    // Неотправленные изменения настроек перекрывают ответ сервера, пока не уйдут.
+    const data = snapshot ? withMemberSettings(snapshot.user.id, answer) : answer
+    if (snapshot) {
+      // Места, изменённые за время загрузки, в кэше уже новее снимка: запись оставляет их.
+      await (workspaceChangeCount(workspaceId) === since ? cacheBootstrap(snapshot.user.id, workspaceId, data) : cacheBootstrap(snapshot.user.id, workspaceId, data, { keepPlaces: true }))
       assertCurrentContext(snapshot)
-      if (answer.workspaceId !== workspaceId) throw new WorkspaceApiError(409, 'WORKSPACE_RESPONSE_MISMATCH', 'Ответ сервера относится к другому пространству')
-      // Неотправленные изменения настроек перекрывают ответ сервера, пока не уйдут.
-      const data = snapshot ? withMemberSettings(snapshot.user.id, answer) : answer
-      if (fresh() && snapshot) {
-        await cacheBootstrap(snapshot.user.id, workspaceId, data)
-        assertCurrentContext(snapshot)
-      }
-      if (fresh()) return { data, offline: false }
-      // Правка успела раньше: на экране и в кэше уже она. Снимок, который её не видел, не нужен — берём новый.
-      if (attempt === BOOTSTRAP_ATTEMPTS) throw new WorkspaceApiError(503, 'WORKSPACE_CHANGING', 'Данные пространства менялись во время загрузки. Повторите позже.')
     }
+    return { data, offline: false }
   } catch (error) {
     // These responses are authoritative access changes, not offline failures.
     // Falling back to a cached bootstrap here would keep a removed workspace
     // visible or let a stale tab render data for the wrong session.
     if (isAbortError(error) || isAuthoritativeWorkspaceError(error)) throw error
-    // Пока шла загрузка, правка мимо очереди уже легла на экран; копия в кэше могла её ещё не застать.
-    if (workspaceChangeCount(workspaceId) !== startChanges) throw error
     const cached = snapshot ? await readCachedBootstrap(snapshot.user.id, workspaceId) : undefined
     assertCurrentContext(snapshot)
     if (snapshot && cached?.workspaceId === workspaceId) return { data: withMemberSettings(snapshot.user.id, cached), offline: true }

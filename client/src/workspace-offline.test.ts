@@ -134,3 +134,32 @@ describe('workspace offline isolation', () => {
     expect(await readOutbox('user-b', 'workspace-a')).toHaveLength(1)
   })
 })
+
+describe('a cached snapshot that missed a place change', () => {
+  const place = { id: 'card', name: 'Карта', currency: 'RSD', kind: 'sum' as const, sortOrder: 0, version: 1, createdAt: '2026-12-01T00:00:00.000Z', createdByUserId: null, archivedAt: null }
+  const amount = (day: string, amountMinor: number) => ({ placeId: 'card', day, amountMinor, scale: 2 })
+
+  it('keeps the places and amounts stored on the phone and takes everything else from the snapshot', async () => {
+    const onPhone = { ...bootstrap('workspace-a'), places: [{ ...place, version: 2 }], placeAmounts: [amount('2026-12-12', 10_000), amount('2026-12-13', 44_400)] }
+    const snapshot = { ...bootstrap('workspace-a'), places: [place], placeAmounts: [amount('2026-12-12', 10_000)], defaultAnalyticsCurrency: 'EUR', serverTime: '2026-12-13T10:00:00.000Z' }
+    await cacheBootstrap('user-a', 'workspace-a', onPhone)
+    await cacheBootstrap('user-a', 'workspace-a', snapshot, { keepPlaces: true })
+
+    expect(await readCachedBootstrap('user-a', 'workspace-a')).toEqual({ ...snapshot, places: onPhone.places, placeAmounts: onPhone.placeAmounts })
+  })
+
+  it('reads what the screen wrote just before it, in the same order the writes were started', async () => {
+    const snapshot = { ...bootstrap('workspace-a'), places: [place], placeAmounts: [amount('2026-12-12', 10_000)] }
+    const screen = { ...snapshot, placeAmounts: [amount('2026-12-12', 10_000), amount('2026-12-13', 44_400)] }
+    await cacheBootstrap('user-a', 'workspace-a', snapshot)
+    await Promise.all([cacheBootstrap('user-a', 'workspace-a', screen), cacheBootstrap('user-a', 'workspace-a', { ...snapshot, serverTime: 'later' }, { keepPlaces: true })])
+
+    expect(await readCachedBootstrap('user-a', 'workspace-a')).toMatchObject({ serverTime: 'later', placeAmounts: screen.placeAmounts })
+  })
+
+  it('is stored whole when nothing is cached yet', async () => {
+    const snapshot = { ...bootstrap('workspace-a'), places: [place], placeAmounts: [amount('2026-12-12', 10_000)] }
+    await cacheBootstrap('user-a', 'workspace-a', snapshot, { keepPlaces: true })
+    expect(await readCachedBootstrap('user-a', 'workspace-a')).toEqual(snapshot)
+  })
+})

@@ -93,9 +93,22 @@ export async function readCachedProfile(userId: string): Promise<CachedProfile |
   return transaction<CachedProfile | undefined>('profiles', 'readonly', (tx) => tx.objectStore('profiles').get(userId))
 }
 
-export async function cacheBootstrap(userId: string, workspaceId: string, data: WorkspaceBootstrap): Promise<void> {
+/**
+ * `keepPlaces` — снимок не знает правок мест, сделанных, пока он шёл: места и суммы остаются от записи, что уже лежит
+ * на телефоне. Чтение и запись идут одной транзакцией, и запись экрана, успевшая между ними, не теряется.
+ */
+export async function cacheBootstrap(userId: string, workspaceId: string, data: WorkspaceBootstrap, options: { keepPlaces?: boolean } = {}): Promise<void> {
   if (data.workspaceId !== workspaceId) throw new Error('Bootstrap workspace does not match its storage scope')
-  await transaction('workspace-cache', 'readwrite', (tx) => tx.objectStore('workspace-cache').put({ userId, workspaceId, data, cachedAt: new Date().toISOString() } satisfies CachedWorkspace))
+  const row = (value: WorkspaceBootstrap): CachedWorkspace => ({ userId, workspaceId, data: value, cachedAt: new Date().toISOString() })
+  await transaction('workspace-cache', 'readwrite', (tx) => {
+    const store = tx.objectStore('workspace-cache')
+    if (!options.keepPlaces) return store.put(row(data))
+    const stored = store.get(workspaceKey(userId, workspaceId))
+    stored.onsuccess = () => {
+      const kept = (stored.result as CachedWorkspace | undefined)?.data
+      store.put(row(kept ? { ...data, places: kept.places, placeAmounts: kept.placeAmounts } : data))
+    }
+  })
 }
 
 export async function readCachedBootstrap(userId: string, workspaceId: string): Promise<WorkspaceBootstrap | undefined> {
