@@ -1061,15 +1061,47 @@ describe('places in a workspace snapshot', () => {
   })
 
   // Повтор создания с тем же id и другими полями: сервер ничего не записал и ответил 409 тем, что сохранено. Это ответ,
-  // а не ошибка, и порядок он не сдвигает.
-  it('turns a create retry with other fields into what is saved, and holds nothing back by it', async () => {
+  // а не ошибка. Сохранённое ложится на экран с номером, с которым ушёл повтор (ревью круга 5, блокер 6): снимок, ушедший
+  // раньше повтора, его не откатывает, а ушедший после — ложится.
+  it('turns a create retry with other fields into what is saved, which lands with the ticket the retry left with', async () => {
     const current = { place: { ...place, id: 'new', name: 'Касса' }, amount: { ...zhenya, placeId: 'new' } }
     const server = slowSnapshots(async () => new Response(JSON.stringify({ error: { code: 'IDEMPOTENCY_CONFLICT', message: 'conflict', details: { current } } }), { status: 409, headers: { 'Content-Type': 'application/json' } }))
     const loading = getBootstrap('workspace-a')
     await settle()
     await expect(createPlace('workspace-a', { id: 'new', name: 'Касса 2', currency: 'RSD', amountMinor: 100, day: '2026-12-13' })).resolves.toEqual({ value: { ...current, conflict: true }, fresh: true })
+    server.release(0, stale)
+    expect(withLoadedPlaces('workspace-a', (await loading).ticket, shown, stale).placeAmounts).toEqual([yesterday, saved])
+    expect(withLoadedPlaces('workspace-a', (await loadNow(server, fresher)).ticket, shown, fresher).placeAmounts).toEqual([yesterday, zhenya])
+  })
+
+  // Ревью круга 5, блокер 5: подтверждённая правка учитывается с номером, выданным при отправке. Её ответ нового номера
+  // не берёт: снимок, ушедший после отправки, ложится, когда бы ни пришёл.
+  it('counts a confirmed change with the ticket it left with: a snapshot sent after it lands though it comes after the answer', async () => {
+    let answer = (_value: Response) => {}
+    const server = slowSnapshots(() => new Promise<Response>((resolve) => { answer = resolve }))
+    const put = putPlaceAmount('workspace-a', 'card', '2026-12-13', 44_400)
+    await settle()
+    const after = getBootstrap('workspace-a')
+    await settle()
+    answer(response(saved))
+    await expect(put).resolves.toEqual({ value: saved, fresh: true })
     server.release(0, fresher)
-    expect(withLoadedPlaces('workspace-a', (await loading).ticket, shown, fresher).placeAmounts).toEqual([yesterday, zhenya])
+    expect(withLoadedPlaces('workspace-a', (await after).ticket, shown, fresher).placeAmounts).toEqual([yesterday, zhenya])
+  })
+
+  it('gives a late answer no new ticket: a snapshot that left after the one that landed still lands', async () => {
+    let answer = (_value: Response) => {}
+    const server = slowSnapshots(() => new Promise<Response>((resolve) => { answer = resolve }))
+    const put = putPlaceAmount('workspace-a', 'card', '2026-12-13', 44_400)
+    await settle()
+    const landed = withLoadedPlaces('workspace-a', (await loadNow(server, fresher)).ticket, shown, fresher)
+    const next = getBootstrap('workspace-a')
+    await settle()
+    answer(response(saved))
+    await expect(put).resolves.toEqual({ value: saved, fresh: false })
+    const newest = { ...fresher, placeAmounts: [yesterday, { ...zhenya, amountMinor: 40_000 }] } as WorkspaceBootstrap
+    server.release(1, newest)
+    expect(withLoadedPlaces('workspace-a', (await next).ticket, landed, newest).placeAmounts).toEqual(newest.placeAmounts)
   })
 
   it('falls back to the phone’s copy as before; the copy only fills places the screen does not have yet', async () => {

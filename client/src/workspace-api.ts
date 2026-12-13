@@ -245,9 +245,12 @@ export async function legacyClaim(pin: string, displayName: string, attemptToken
  *
  * Номер берётся прямо перед сетевым запросом: у загрузки — после ожидания очереди трат (getBootstrap), у правки — при
  * отправке. Данные ложатся на экран (а оттуда — в кэш телефона), только если после их номера не легло ничего новее:
- * места загрузки — в withLoadedPlaces, ответы на создание и сумму — по `fresh` из directChange. Правка, которую сервер
- * принял или исход которой неизвестен (транспортная ошибка, 5xx, потерянный ответ), делает устаревшими загрузки, ушедшие
- * до её конца. Отказ 4xx ничего не записал и ничего не сдвигает.
+ * места загрузки — в withLoadedPlaces, ответы на создание и сумму — по `fresh` из directChange. Ответ сервера с его
+ * данными — подтверждённая правка, а у повтора создания и 409 с сохранённым местом — ложится с номером, выданным при
+ * отправке: загрузки, ушедшие до отправки, после него не ложатся, а ушедшие после — ложатся, когда бы ни пришёл ответ.
+ * Поздний ответ нового номера не получает. Исход неизвестен (транспортная ошибка, 5xx, потерянный ответ) — сервер мог
+ * записать в любой момент до конца запроса: устаревают загрузки, ушедшие до его конца. Отказ 4xx ничего не записал и
+ * ничего не сдвигает.
  *
  * Название — по версии: более новая известная версия места не откатывается более старой загрузкой. Удалённым место
  * считается только по слову сервера — свой успешный DELETE или 404 (forgetPlace); отсутствие в загрузке место не
@@ -262,12 +265,15 @@ let placeClock = 0
 const placesLanded = new Map<string, number>()
 const gonePlaces = new Map<string, Set<string>>()
 const placesTicket = () => ++placeClock
-function placesChanged(workspaceId: string) { placesLanded.set(workspaceId, ++placeClock) }
+/** Легли данные с номером `ticket`: всё, что ушло раньше, им уже не перекрыть. */
+function placesLandedAt(workspaceId: string, ticket: number) { placesLanded.set(workspaceId, Math.max(ticket, placesLanded.get(workspaceId) ?? 0)) }
+/** Исход правки неизвестен: она могла записаться до самого конца запроса — номер на этот момент. */
+function placesChanged(workspaceId: string) { placesLandedAt(workspaceId, ++placeClock) }
 // Отказ 4xx — сервер ничего не записал. Транспортная ошибка или 5xx — мог записать.
 const refused = (error: unknown) => error instanceof WorkspaceApiError && error.status >= 400 && error.status < 500
 /** Ответ правки места: `fresh` — после отправки не легло ничего новее, и ответ может лечь на экран. */
 export type PlaceAnswer<T> = { value: T; fresh: boolean }
-async function directChange<T>(workspaceId: string, signal: AbortSignal | undefined, send: () => Promise<T>, wrote: (value: T) => boolean = () => true): Promise<PlaceAnswer<T>> {
+async function directChange<T>(workspaceId: string, signal: AbortSignal | undefined, send: () => Promise<T>): Promise<PlaceAnswer<T>> {
   const snapshot = context
   const ticket = placesTicket()
   // Человек или сессия сменились, отправивший отменил — ответ уже не свой: ничего не трогаем.
@@ -285,7 +291,7 @@ async function directChange<T>(workspaceId: string, signal: AbortSignal | undefi
   }
   own()
   const fresh = ticket >= (placesLanded.get(workspaceId) ?? 0)
-  if (wrote(value)) placesChanged(workspaceId)
+  placesLandedAt(workspaceId, ticket)
   return { value, fresh }
 }
 /** Та же сессия, что `snapshot` (getSessionContext() в начале действия): человек и сессия не сменились. */
@@ -315,7 +321,7 @@ function keepNewerVersions(current: PlaceData['places'], incoming: PlaceData['pl
 export function withLoadedPlaces<T extends PlaceData>(workspaceId: string, ticket: number, current: PlaceData | null | undefined, incoming: T): T {
   const landed = placesLanded.get(workspaceId) ?? 0
   if (current && ticket < landed) return withoutGone(workspaceId, { ...incoming, places: current.places, placeAmounts: current.placeAmounts })
-  placesLanded.set(workspaceId, Math.max(ticket, landed))
+  placesLandedAt(workspaceId, ticket)
   return withoutGone(workspaceId, { ...incoming, places: keepNewerVersions(current?.places, incoming.places) })
 }
 /**
@@ -401,7 +407,8 @@ export async function deleteTag(workspaceId: string, tagId: string, version: num
 const placePath = (workspaceId: string, placeId = '', suffix = '') => workspacePath(workspaceId, `/places${placeId ? `/${encodeURIComponent(placeId)}` : ''}${suffix}`)
 /**
  * Сохранённое место с последней суммой. `conflict` — повтор с тем же id и другими полями: сервер ничего не записал и
- * ответил 409 тем, что сохранено (у удалённого места есть archivedAt).
+ * ответил 409 тем, что сохранено (у удалённого места есть archivedAt). Сохранённое ложится так же, как ответ на
+ * создание: с номером отправки.
  */
 export type CreatedPlace = { place: Place; amount: PlaceAmount | null; conflict: boolean }
 export function createPlace(workspaceId: string, input: { id: string; name: string; currency: string; amountMinor: number; day: string }, signal?: AbortSignal): Promise<PlaceAnswer<CreatedPlace>> {
@@ -415,7 +422,7 @@ export function createPlace(workspaceId: string, input: { id: string; name: stri
       if (current) return { ...current, conflict: true }
       throw error
     }
-  }, (created) => !created.conflict)
+  })
 }
 // Название сверяет версия, удалённое место сервер не возвращает: этим ответам `fresh` не нужен.
 export function updatePlace(workspaceId: string, placeId: string, update: { name?: string; sortOrder?: number; version: number }, signal?: AbortSignal): Promise<Place> {
