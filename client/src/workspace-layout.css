@@ -3107,6 +3107,17 @@ button.settings-row:disabled .settings-row-value {
   color: var(--text-tertiary);
 }
 
+/* «Повторить», когда сервер так и не посчитал итог, — как у строки «Не удалось обновить» над аналитикой. */
+.chart-card .balance-retry {
+  min-height: 44px;
+  padding: 0 2px;
+  color: inherit;
+  font-size: inherit;
+  font-weight: 750;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .chart-card .pace-value.income {
   color: var(--income);
 }

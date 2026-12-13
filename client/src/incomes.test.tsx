@@ -7,7 +7,7 @@ import { balanceCaption, balanceMonths, balancePeriod, fallbackBalance } from '.
 import { usualIncomes } from './screens/Entry'
 import * as workspaceApi from './workspace-api'
 import type { AuthenticatedSession, BlockLayout, Expense, Income, IncomeCategory, WorkspaceBootstrap } from './types'
-import { localDateKey } from './utils'
+import { localDateKey, shiftDateKey } from './utils'
 
 vi.mock('./AnalyticsCharts', () => ({ default: () => null }))
 
@@ -558,6 +558,21 @@ describe('«Итог» in the analytics', () => {
     rerender(<AnalyticsView {...online} bootstrap={{ ...second, serverTime: new Date(now.getTime() + 60_000).toISOString() }}/>)
     await waitFor(() => expect(came()).toBe('Пришло+12 000 RSD'))
     expect(balance).toHaveBeenCalledTimes(3)
+  })
+
+  it('says the total of a period older than the phone was not counted and asks again on «Повторить»', async () => {
+    const now = new Date()
+    const today = localDateKey(now)
+    vi.spyOn(workspaceApi, 'getAnalytics').mockResolvedValue(noSpending(today))
+    const balance = vi.spyOn(workspaceApi, 'getBalance').mockRejectedValueOnce(new TypeError('Failed to fetch')).mockImplementation(async (_workspaceId, period, currency) => answer(period, currency, 100_000_00))
+    // Траты на телефоне — только с завтрашнего дня: месяц начинается раньше, его итог считает лишь сервер.
+    const bootstrap = bootstrapWith({ incomes: [earned('pay', 100_000_00, now.toISOString())], olderExpenses: 3, expensesSince: shiftDateKey(today, 1) })
+    const { container } = render(<AnalyticsView {...online} bootstrap={bootstrap}/>)
+    await waitFor(() => expect(container.querySelector('.balance-card .balance-empty')?.textContent).toBe('Не удалось посчитать итог за этот период. Повторить'))
+    expect(container.querySelector('.balance-card')?.textContent).not.toContain('Считаем')
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+    await waitFor(() => expect(plain(container.querySelector('.balance-row')?.textContent)).toBe('Пришло+100 000 RSD'))
+    expect(balance).toHaveBeenCalledTimes(2)
   })
 
   it('asks the server when online and shows its answer', async () => {

@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getBalance } from '../workspace-api'
 import type { BalanceData, Currency, IncomeCategory, RateSnapshot } from '../types'
 import { BALANCE_MONTHS, fallbackBalance, monthName, shortMonth } from '../balance'
 import type { BalancePeriod, BalanceSource } from '../balance'
 import { formatAnalyticsAmount, formatCompactNumber } from '../format'
+
+// Ответа на итог ждут не дольше этого: зависший запрос иначе оставил бы «Считаем…» навсегда.
+export const BALANCE_WAIT_MS = 15000
 
 // У каждого объекта курсов — свой номер: свежий снимок пространства всегда приносит новый объект.
 const ratesNumbers = new WeakMap<RateSnapshot, number>()
@@ -23,7 +26,7 @@ const ratesNumber = (rates: RateSnapshot) => {
 export function useBalance({ workspaceId, online, shown, source, target, period, revision, snapshot, timeZone }: {
   workspaceId: string; online: boolean; shown: boolean; source: BalanceSource; target: string
   period: Pick<BalancePeriod, 'from' | 'to' | 'seriesFrom'>; revision: string; snapshot: string; timeZone: string
-}): { data: BalanceData; local: boolean } | null {
+}): { data: BalanceData; local: boolean; failed: boolean; retry: () => void } | null {
   const { from, to, seriesFrom } = period
   const fallback = useMemo(() => shown ? fallbackBalance(source, target, { from, to, seriesFrom }, timeZone) : null, [shown, source, target, from, to, seriesFrom, timeZone])
   // Запись, которая ещё едет на сервер, там пока не посчитана: до её отправки итог — с телефона.
@@ -31,20 +34,25 @@ export function useBalance({ workspaceId, online, shown, source, target, period,
   const key = `${ratesNumber(source.rates)}:${snapshot}:${revision}:${from}:${to}:${seriesFrom}:${target}:${timeZone}`
   const cache = useRef(new Map<string, BalanceData>())
   const [remote, setRemote] = useState<{ key: string; data: BalanceData } | null>(null)
+  // Ключ запроса, который не удался: ошибка относится только к нему, другой период спрашивается как обычно.
+  const [failure, setFailure] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (!shown || !online || !settled) return
     const cached = cache.current.get(key)
     if (cached) { setRemote({ key, data: cached }); return }
     const controller = new AbortController()
+    const timer = setTimeout(() => { controller.abort(); setFailure(key) }, BALANCE_WAIT_MS)
     getBalance(workspaceId, { from, to, seriesFrom }, target, controller.signal).then((data) => {
       cache.current.set(key, data)
       if (cache.current.size > 24) cache.current.delete(cache.current.keys().next().value!)
       setRemote({ key, data })
-    }).catch(() => {})
-    return () => controller.abort()
-  }, [workspaceId, shown, online, settled, key, from, to, seriesFrom, target])
-  if (settled && remote?.key === key) return { data: remote.data, local: false }
-  return fallback && { data: fallback, local: true }
+    }).catch(() => { if (!controller.signal.aborted) setFailure(key) }).finally(() => clearTimeout(timer))
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [workspaceId, shown, online, settled, key, from, to, seriesFrom, target, attempt])
+  const retry = useCallback(() => { setFailure(null); setAttempt((value) => value + 1) }, [])
+  if (settled && remote?.key === key) return { data: remote.data, local: false, failed: false, retry }
+  return fallback && { data: fallback, local: true, failed: online && settled && failure === key, retry }
 }
 
 /**
@@ -52,8 +60,8 @@ export function useBalance({ workspaceId, online, shown, source, target, period,
  * Месяц в минус — без красного: «Осталось −8 000 RSD» и подпись «в минус» цветом предупреждения. Без доходов за период
  * карточка, которую человек поставил сам, показывает, что ушло, а в строке «Пришло» — «пока ничего».
  */
-export function BalanceCard({ data, local, onPhoneFrom, online, small, caption, currencies, categories, emptyText }: {
-  data: BalanceData; local: boolean; onPhoneFrom: string | null; online: boolean; small: boolean; caption: string
+export function BalanceCard({ data, local, failed = false, onRetry = () => {}, onPhoneFrom, online, small, caption, currencies, categories, emptyText }: {
+  data: BalanceData; local: boolean; failed?: boolean; onRetry?: () => void; onPhoneFrom: string | null; online: boolean; small: boolean; caption: string
   currencies: Currency[]; categories: IncomeCategory[]; emptyText: string
 }) {
   const divisor = 10 ** (currencies.find((currency) => currency.code === data.currency)?.decimals ?? 2)
@@ -67,10 +75,12 @@ export function BalanceCard({ data, local, onPhoneFrom, online, small, caption, 
   // Доходы телефон хранит все, а траты — за последний год. Итог периода старше года без сервера был бы «всё пришло,
   // ничего не ушло»: такой не показываем, а пока сервер считает, говорим об этом.
   const notOnPhone = local && Boolean(onPhoneFrom) && data.from < onPhoneFrom!
-  const waitText = online ? 'Считаем…' : 'Записи этого периода ещё не загружены на телефон — их можно подгрузить в конце «Истории»'
+  // Сервер не ответил — вместо вечного «Считаем…» сказано, что итог не посчитан, и его можно спросить ещё раз.
+  const retry = <button type="button" className="text-button balance-retry" onClick={onRetry}>Повторить</button>
+  const waitText = !online ? 'Записи этого периода ещё не загружены на телефон — их можно подгрузить в конце «Истории»' : failed ? <>Не удалось посчитать итог за этот период. {retry}</> : 'Считаем…'
   if (small) return <div className="chart-card small balance-card">
     <h2>Итог</h2>
-    {notOnPhone ? <p className="mini-empty">{online ? 'Считаем…' : 'Не загружено'}</p> : hasIncome
+    {notOnPhone ? <p className="mini-empty">{!online ? 'Не загружено' : failed ? <>Не посчитано. {retry}</> : 'Считаем…'}</p> : hasIncome
       ? <><p className={`pace-value small${net > 0 ? ' income' : ''}`}>{net > 0 ? '+' : net < 0 ? '−' : ''}{formatCompactNumber(Math.abs(net))}</p><p className={`mini-empty${minus ? ' balance-minus' : ''}`}>{minus ? 'в минус' : 'осталось'} {lower}</p></>
       : <p className="mini-empty">{data.expenseCount ? `Доходов ${lower} нет` : 'Пока пусто'}</p>}
   </div>
