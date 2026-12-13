@@ -1,0 +1,1389 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Цели и кошельки в moapp</title>
+<meta name="claude:search" content="Целевые экраны приложения семейного учёта moapp под iPhone 16 Plus по шести темам: доход, цель «откладывать X в месяц» и своя сумма на любой месяц, строка «по сколько тратить в неделю», кошельки «Деньги», акции и крипта, расширенная аналитика, которую каждый настраивает под себя. Для каждой темы — все связанные экраны, где что настраивается, главные правила, план и вопросы.">
+<style>
+/* VOICE  work: a proposal to the app's two owners; short, household words
+   IDEA   six topic bands; each = what we propose + where it is set up + every screen it touches
+   PICTURE production-target phone screens at iPhone 16 Plus size (430×932 pt), drawn 1:1 from moapp's measured layout
+   COLOUR moapp tokens (styles.css, floating.css); income green; nothing new
+   TYPE   system-ui as in the app; app text inside phones keeps the app's own sizes (11 pt labels) — a deliberate exception to the 13 px page minimum
+   LAYOUT laptop: 2–3 phones per row; phone: phones scale down to fit, everything else stacks */
+:root{color-scheme:light dark;
+--paper:light-dark(#f5f2eb,#111212);--band:light-dark(#ece9e1,#17181a);--card:light-dark(#fffdf8,#202121);--ink:light-dark(#20251f,#f4f4f1);--muted:light-dark(#62685f,#b3b3ae);--ter:light-dark(#8a8f86,#858681);--line:light-dark(#d0cec6,#303131);--cline:light-dark(#8f958b,#454646);--soft:light-dark(#e5eae0,#292a2a);--sage:light-dark(#58704f,#b1cfa3);--danger:light-dark(#9b433a,#e07f75);--pending:light-dark(#895a0b,#efbd69);--income:light-dark(#3b7a4c,#8fcf9c);--float:light-dark(#fffdf8,#1d1e1e);--navon:light-dark(#e5eae0,#2a3227);--onink:light-dark(#ffffff,#141414);--key:light-dark(#fffdf8,#202121);--keydim:light-dark(rgba(255,253,248,.5),rgba(32,33,33,.5));--dim:light-dark(rgba(34,37,31,.32),rgba(0,0,0,.55));--bezel:light-dark(#1d1e1d,#000);--ring:light-dark(rgba(32,37,31,.09),#2e2f2f);--sh:light-dark(rgba(60,55,40,.15),rgba(0,0,0,.55));--sh2:light-dark(rgba(60,55,40,.1),rgba(0,0,0,.4));
+--c-prod:#7cb98b;--c-cafe:#e9a76f;--c-rent:#7a8ca8;--c-home:#79a9d1;--c-util:#8f9a6a;--c-phone:#a08bb5;--c-fun:#a99cd9;--c-subs:#8dbdb4;--c-misc:#a8a8a8;--c-sal:#7cb98b;--c-side:#79a9d1;--c-cash:#e9a76f}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:16px}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+.wrap{max-width:1500px;margin:0 auto;padding-left:max(16px,3vw);padding-right:max(16px,3vw)}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 12px;font-weight:800;text-wrap:balance}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.12;letter-spacing:-.015em;margin:0;font-weight:800;text-wrap:balance}
+p{margin:0}
+button{font:inherit;color:inherit}
+button:focus-visible{outline:3px solid var(--sage);outline-offset:2px}
+
+/* ——— страница ——— */
+.top{padding-top:clamp(28px,5vw,56px);padding-bottom:36px}
+.lead{font-size:18px;color:var(--muted);max-width:68ch}
+.lead b{color:var(--ink);font-weight:650}
+.over{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:26px 0 0;list-style:none;padding:0}
+.over a{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;text-decoration:none;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:14px 16px;height:100%}
+.over a:hover{border-color:var(--ink)}
+.over .n{grid-row:span 3;width:30px;height:30px;border-radius:50%;background:var(--ink);color:var(--paper);display:grid;place-items:center;font-weight:800;font-size:15px}
+.over .t{font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ter)}
+.over .p{font-size:16px;font-weight:650;line-height:1.3}
+.over .s{font-size:13px;color:var(--muted);margin-top:4px}
+.over .new .n{background:var(--sage)}
+.sec{border-top:1px solid var(--line);padding:52px 0 60px}
+.sec:nth-of-type(even){background:var(--band)}
+.sh{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 18px;align-items:start;margin-bottom:24px}
+.sh .num{width:52px;height:52px;border-radius:16px;background:var(--ink);color:var(--paper);display:grid;place-items:center;font-size:26px;font-weight:800;grid-row:span 3}
+.sh .topic{font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--ter)}
+.sh .said{font-size:15px;color:var(--muted);margin-top:6px;max-width:80ch}
+.step{grid-column:3;grid-row:1/span 2;justify-self:end;font-size:13px;font-weight:700;white-space:nowrap;border-radius:999px;padding:5px 12px;background:var(--card);border:1px solid var(--line)}
+.step.done{color:var(--income)}
+.info{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px 40px;margin-bottom:30px}
+.info h3{font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--ter);margin:0 0 10px}
+.info ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.info li{font-size:16px;line-height:1.42;padding-left:20px;position:relative}
+.info li::before{content:"";position:absolute;left:2px;top:.55em;width:8px;height:8px;border-radius:50%;background:var(--sage)}
+.where{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px 18px;align-self:start}
+.where ol{margin:0;padding:0;list-style:none;display:grid;gap:10px}
+.where li{font-size:15px;padding:0}
+.where li::before{display:none}
+.where b{font-weight:650}
+.path{display:inline;font-size:14px;color:var(--muted)}
+.path span{color:var(--ink);font-weight:600}
+.no{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:15px;color:var(--muted)}
+.no b{color:var(--ink)}
+.f{margin-top:12px;font-size:14px;color:var(--muted)}
+.f b{color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,450px);gap:44px 32px;justify-content:start}
+.fig{margin:0;width:calc(450px * var(--z,1))}
+.fig figcaption{font-size:15px;color:var(--muted);margin-top:12px;text-wrap:pretty}
+.fig figcaption b{color:var(--ink);font-weight:650}
+.fig figcaption .k{display:inline-block;min-width:30px;font-weight:800;color:var(--ink);font-variant-numeric:tabular-nums}
+.ctrl{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.ctrl button{font-size:14px;font-weight:650;min-height:40px;padding:6px 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--muted);cursor:pointer}
+.ctrl button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:transparent}
+.crop{margin-top:16px;width:calc(430px * var(--z,1))}
+.crop .ph-crop{zoom:var(--z,1);width:430px;background:var(--paper);border:1px solid var(--line);border-radius:24px;padding:12px 16px}
+.plan{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin-top:22px;list-style:none;padding:0}
+.plan li{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px}
+.plan li b{display:block;font-size:16px}
+.plan li span{font-size:14px;color:var(--muted)}
+.plan li i{font-style:normal;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--ink);color:var(--paper);font-size:13px;font-weight:800;margin-bottom:6px}
+.plan li.later{background:transparent;border-style:dashed}
+.plan li.later i{background:transparent;color:var(--ter);box-shadow:inset 0 0 0 2px var(--line)}
+.tot{margin-top:14px;font-size:16px;color:var(--muted);max-width:84ch}
+.tot b{color:var(--ink)}
+.flow{list-style:none;margin:18px 0 0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.flow li{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;font-size:14px;color:var(--muted);line-height:1.35}
+.flow li b{display:block;font-size:16px;color:var(--ink);margin-bottom:2px}
+.lanes{margin-top:16px;display:grid;gap:8px}
+.lane{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.lane>span{width:84px;font-size:13px;font-weight:700;color:var(--muted)}
+.lane em{font-style:normal;font-size:13px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:5px 11px;white-space:nowrap}
+.lane em i{font-style:normal;font-weight:800;margin-right:5px;color:var(--muted)}
+.lane.later em{background:transparent;border-style:dashed}
+.tot code{font-size:14px;white-space:nowrap}
+.asks{list-style:none;margin:18px 0 0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.asks li{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;font-size:16px;font-weight:650;line-height:1.35}
+.asks li small{display:block;font-weight:400;font-size:14px;color:var(--muted);margin-top:4px}
+details{margin-top:26px;border-top:1px solid var(--line);padding-top:14px;color:var(--muted);font-size:15px}
+summary{cursor:pointer;font-weight:650;color:var(--ink);min-height:32px}
+details p{margin-top:8px;max-width:90ch}
+footer{padding:26px 0 40px;font-size:13px;color:var(--ter)}
+@media(max-width:1100px){.flow{grid-template-columns:repeat(3,minmax(0,1fr))}.over{grid-template-columns:repeat(2,minmax(0,1fr))}.plan{grid-template-columns:repeat(3,minmax(0,1fr))}.asks{grid-template-columns:repeat(2,minmax(0,1fr))}.info{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:620px){.over,.asks,.flow{grid-template-columns:minmax(0,1fr)}.lane>span{width:100%}.plan{grid-template-columns:repeat(2,minmax(0,1fr))}.sh{grid-template-columns:44px minmax(0,1fr);align-items:center}.sh .num{grid-row:auto;width:44px;height:44px;font-size:22px;border-radius:14px}.sh h2,.sh .said{grid-column:1/-1}.sh h2{margin-top:6px}.step{grid-column:1/-1;grid-row:auto;justify-self:start;margin-top:8px}.grid{grid-template-columns:minmax(0,1fr)}}
+
+/* ——— телефон: iPhone 16 Plus, 430×932 pt, 1:1 ——— */
+.ph{zoom:var(--z,1);width:450px;border:10px solid var(--bezel);border-radius:64px;background:var(--bezel);box-shadow:0 0 0 1px var(--line),0 24px 60px rgba(0,0,0,.18)}
+.scr{position:relative;width:430px;height:932px;overflow:hidden;border-radius:54px;background:var(--paper);color:var(--ink);font:16px/1.25 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;isolation:isolate;text-align:left}
+.scr svg{flex:none}
+.ic{width:22px;height:22px}
+.scr .ic{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sb{position:absolute;inset:0 0 auto;height:59px;z-index:9;display:flex;justify-content:space-between;align-items:center;padding:4px 34px 0 52px;font-size:17px;font-weight:600;letter-spacing:-.01em}
+.sb .di{position:absolute;left:50%;top:11px;width:126px;height:37px;margin-left:-63px;border-radius:20px;background:#000}
+.sb .r{display:flex;gap:6px;align-items:center}
+.sb .r svg{height:13px;fill:currentColor}
+.home{position:absolute;left:50%;bottom:8px;width:144px;height:5px;margin-left:-72px;border-radius:3px;background:var(--ink);z-index:9}
+.scr.navd::after{content:"";position:absolute;left:0;right:0;bottom:0;height:104px;background:linear-gradient(180deg,color-mix(in srgb,var(--paper) 0%,transparent),var(--paper) 66%);z-index:3;pointer-events:none}
+.hdr{position:absolute;left:0;right:0;top:59px;height:56px;z-index:4;background:var(--paper);display:flex;justify-content:space-between;align-items:center;padding:0 16px}
+.ws{height:44px;display:inline-flex;align-items:center;gap:6px;padding:0 12px 0 16px;border-radius:999px;background:var(--float);box-shadow:inset 0 0 0 1px var(--ring),0 3px 12px var(--sh2);font-size:16px;font-weight:650}
+.ws svg{width:16px;height:16px;color:var(--muted)}
+.edit{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--float);box-shadow:inset 0 0 0 1px var(--ring),0 3px 12px var(--sh2)}
+.hdr.arr .t b{display:block;font-size:13px;font-weight:800}
+.hdr.arr .t small{font-size:11px;color:var(--muted)}
+.done{height:38px;padding:0 18px;border-radius:999px;background:var(--sage);color:var(--onink);display:grid;place-items:center;font-size:13px;font-weight:700}
+.body{position:absolute;left:0;right:0;top:115px;bottom:0}
+.nav{position:absolute;left:16px;right:16px;bottom:26px;height:64px;z-index:5;border-radius:999px;background:var(--float);box-shadow:inset 0 0 0 1px var(--ring),0 12px 30px var(--sh),0 2px 6px var(--sh2);display:grid;grid-template-columns:repeat(4,1fr);padding:5px}
+.nav span{display:grid;justify-items:center;align-content:center;gap:3px;border-radius:999px;color:var(--muted);font-size:11px}
+.nav span.on{background:var(--navon);color:var(--ink);font-weight:650}
+.nav span.on svg{color:var(--sage)}
+/* «Расход» */
+.entry{display:flex;flex-direction:column;padding-bottom:104px}
+.kind{height:28px;padding:14px 0 0 14px;display:flex;align-items:center;gap:5px;font-size:11px;font-weight:700;letter-spacing:1.43px;color:var(--ter)}
+.kind span{padding:2px 6px;border-radius:999px}
+.kind .on{background:var(--soft);color:var(--sage)}
+.kind .on.in{color:var(--income)}
+.datec{height:44px;margin-left:12px;padding:0 8px;display:inline-flex;align-items:center;gap:4px;font-size:14px;color:var(--muted);align-self:flex-start}
+.datec svg{width:14px;height:14px}
+.amt{height:94px;display:flex;justify-content:center;align-items:center;gap:10px;padding:0 20px}
+.amt b{font-size:68.8px;font-weight:500;letter-spacing:-2.75px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.amt b.z{color:light-dark(#747a70,#8a8e86)}
+.amt b.in{color:var(--income)}
+.cur{height:44px;padding:0 12px;border-radius:999px;background:var(--soft);display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:700}
+.cur svg{width:14px;height:14px}
+.sp{flex:1}
+.today{margin:0 20px;padding:6px 0 2px;display:flex;align-items:baseline;gap:6px;font-size:12px;color:var(--muted)}
+.today b{font-size:13px;font-weight:750;color:var(--ink)}
+.today small{font-size:11px;color:var(--ter)}
+.week{margin:0 12px 4px;padding:8px 8px;min-height:44px;border-radius:12px;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);text-align:left;border:0;background:transparent;width:calc(100% - 24px);cursor:pointer}
+.week .w1{display:flex;align-items:baseline;gap:5px;flex-wrap:wrap;flex:1}
+.week b{font-size:13px;font-weight:750;color:var(--ink)}
+.week b.warn{color:var(--pending)}
+.week small{font-size:11px;color:var(--ter)}
+.week svg{width:16px;height:16px;color:var(--ter)}
+.usual{margin:0 16px;padding:6px 4px 2px;display:flex;gap:6px;overflow:hidden}
+.usual span{height:32px;padding:0 11px;border-radius:999px;border:1px solid var(--line);background:var(--card);display:inline-flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap}
+.usual span b{font-weight:750}
+.usual span.in b{color:var(--income)}
+.kp{padding:6px 16px;display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.kp span{height:var(--kh,68px);border-radius:14px;background:var(--key);box-shadow:0 1px 2px rgba(42,40,31,.05),inset 0 0 0 1px light-dark(transparent,#292a2a);display:grid;place-items:center;font-size:28px;font-weight:500}
+.kp span.d{background:light-dark(rgba(255,253,248,.5),#181919);box-shadow:none;color:var(--muted);font-size:22px}
+.kp span.d svg{width:26px;height:26px}
+.tiles{padding:10px 16px 0;display:grid;grid-template-columns:repeat(var(--n,3),1fr);gap:7px}
+.tiles>span{position:relative;height:67px;border-radius:14px;border:1px solid var(--cline);background:var(--card);display:grid;justify-items:center;align-content:center;gap:7px;font-size:11px;font-weight:600;padding:0 6px}
+.tiles>span>i{width:16px;height:16px;border-radius:6px;background:var(--c)}
+.tiles>span>em{font-style:normal;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tiles>span.on{border-color:light-dark(var(--sage),color-mix(in srgb,#b1cfa3 45%,transparent));box-shadow:inset 0 0 0 1px light-dark(var(--sage),transparent);background:light-dark(#e5eae0,color-mix(in srgb,#b1cfa3 7%,#202121))}
+.tiles .more i{width:16px;height:16px;border-radius:0;background:radial-gradient(circle,var(--muted) 2.6px,transparent 3px) 0 0/8px 8px}
+.extras{height:40px;padding:10px 20px 0;display:flex;gap:6px}
+.extras span{height:30px;padding:0 11px;border-radius:999px;border:1px dashed var(--cline);display:inline-flex;align-items:center;font-size:11px;font-weight:600;color:var(--muted)}
+.save{height:74px;padding:12px 16px 14px}
+.save span{height:48px;border-radius:999px;display:grid;place-items:center;font-size:16px;font-weight:600;background:var(--ink);color:var(--onink)}
+.save span.off{background:var(--soft);color:var(--muted)}
+.save span.in{background:var(--income);color:var(--onink)}
+/* «Аналитика» */
+.atop{position:relative;padding:20px 20px 0}
+.eye{font-size:11px;font-weight:700;letter-spacing:1.43px;color:var(--sage);text-transform:uppercase}
+.atop h4{margin:5px 0 0;font-size:38px;font-weight:700;letter-spacing:-1.52px;line-height:45px;font-variant-numeric:tabular-nums}
+.atop p{font-size:11px;color:var(--muted);margin-top:4px;line-height:1.45}
+.atop .curo{position:absolute;right:16px;top:34px;height:40px;padding:0 10px 0 12px;border-radius:999px;border:1px solid var(--cline);display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:700}
+.atop .curo svg{width:14px;height:14px}
+.segc{margin:14px 16px 0;height:44px;border-radius:999px;background:light-dark(#e5eae0,#181919);padding:3px;display:grid;grid-template-columns:repeat(3,1fr);gap:3px;font-size:11px;font-weight:700;color:var(--muted);text-align:center}
+.segc span{display:grid;place-items:center;border-radius:999px}
+.segc span.on{background:light-dark(#fffdf8,#2d2e2e);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08),inset 0 0 0 1px light-dark(transparent,#343535)}
+.per{margin:11px 16px 0;height:56px;border-radius:16px;border:1px solid var(--cline);display:flex;justify-content:space-between;align-items:center;padding:0 14px;text-align:center}
+.per b{display:block;font-size:13px;font-weight:700}
+.per small{font-size:11px;color:var(--muted)}
+.per svg{width:20px;height:20px;color:var(--sage)}
+.per svg.off{color:var(--line)}
+.cards{padding:10px 16px 0;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cc{grid-column:1/-1;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px}
+.cc.sm{grid-column:auto;padding:12px 12px 10px}
+.cc h5{margin:0;font-size:13px;font-weight:700}
+.cc .s{font-size:11px;color:var(--muted);margin-top:3px}
+.big{font-size:26px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin-top:10px;line-height:1.1}
+.big small{font-size:13px;font-weight:700;letter-spacing:0;color:var(--muted)}
+.cc .m{font-size:11px;color:var(--muted);margin-top:5px}
+.cc .m b{color:var(--ink)}
+.up{color:var(--income);font-weight:650}
+.dn{color:var(--muted);font-weight:650}
+.rows{margin-top:10px}
+.br{display:grid;grid-template-columns:8px minmax(0,1fr) auto;align-items:center;gap:8px;min-height:38px;border-top:1px solid var(--line);font-size:13px}
+.br>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.br>span small{font-size:12px;color:var(--muted)}
+.br b{font-variant-numeric:tabular-nums;font-weight:700;text-align:right;white-space:nowrap}
+.br b.in{color:var(--income)}
+.br>i{width:8px;height:8px;border-radius:3px;background:var(--ter)}
+.br>i.in{background:var(--income)}
+.br>i.ring{border-radius:50%;background:transparent;box-shadow:inset 0 0 0 2px var(--ink)}
+.br.src{min-height:26px;border-top:0;font-size:12px;color:var(--muted);padding-left:16px;grid-template-columns:minmax(0,1fr) auto}
+.br.src b{font-weight:600;color:var(--muted)}
+.br.net{grid-template-columns:minmax(0,1fr) auto;min-height:48px;padding-top:4px;font-size:15px;font-weight:700}
+.br.net b{display:flex;flex-direction:column;align-items:flex-end;font-size:18px;font-weight:800;letter-spacing:-.01em}
+.br.net b small{font-size:11px;font-weight:600;color:var(--muted);letter-spacing:0}
+.br.goal,.br.add{min-height:44px}
+.br.goal b{display:flex;align-items:center;gap:2px}
+.br.goal b svg,.br.add b svg{width:16px;height:16px;color:var(--ter)}
+.br.goal>span small{display:block;font-size:11px;font-weight:500}
+.br.add b{color:var(--sage);display:flex;align-items:center;gap:2px}
+.br.add b svg{color:var(--sage)}
+.ms{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px;margin-top:14px}
+.ms>div{display:flex;flex-direction:column;align-items:center;gap:5px}
+.ms .bb{display:flex;align-items:flex-end;justify-content:center;gap:3px;width:100%;height:56px}
+.ms .bb i{width:8px;border-radius:3px 3px 1px 1px;background:var(--ter);opacity:.55}
+.ms .bb i.in{background:var(--income);opacity:1}
+.ms small{font-size:10px;font-weight:600;color:var(--ter)}
+.ms .cur2 small{color:var(--ink);font-weight:800}
+.ms em{font-style:normal;height:12px;line-height:12px;font-size:12px;font-weight:800;color:var(--income)}
+.legend{display:flex;gap:12px;font-size:11px;color:var(--muted);margin-top:10px}
+.legend i{display:inline-block;width:8px;height:8px;border-radius:3px;margin-right:5px;vertical-align:0}
+/* шторки */
+.dim{position:absolute;inset:0;background:var(--dim);z-index:6}
+.sheet{position:absolute;left:8px;right:8px;bottom:8px;z-index:7;background:var(--paper);border-radius:34px;padding:8px 16px 48px;box-shadow:0 -15px 50px rgba(34,34,34,.2),inset 0 0 0 1px light-dark(transparent,#2a2b2b)}
+.sheet.tall{top:67px}
+.handle{width:38px;height:4px;border-radius:2px;background:var(--cline);opacity:.55;margin:0 auto 6px}
+.stitle{display:flex;justify-content:space-between;align-items:center;min-height:44px}
+.stitle h6{margin:0;font-size:18px;font-weight:700}
+.stitle .x{width:44px;height:44px;display:grid;place-items:center;color:var(--muted);margin-right:-10px}
+.stitle .x svg{width:20px;height:20px}
+.copy{font-size:12px;color:var(--muted);line-height:1.45}
+.lbl{display:block;font-size:11px;color:var(--muted);margin-top:14px}
+.inp{margin-top:4px;height:45px;border-radius:14px;border:1px solid var(--line);background:var(--card);padding:0 12px;display:flex;align-items:center;justify-content:space-between;font-size:16px}
+.inp.focus{border-color:var(--sage);box-shadow:0 0 0 3px color-mix(in srgb,var(--sage) 22%,transparent)}
+.inp .ph{color:var(--ter)}
+.inp b{font-weight:500;font-variant-numeric:tabular-nums}
+.inp small{font-size:14px;color:var(--muted);font-weight:600}
+.inp.sel{border-color:var(--cline)}
+.inp.sel svg{width:16px;height:16px;color:var(--muted)}
+.hint{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.4}
+.hint b{color:var(--ink)}
+.pri{margin-top:16px;height:48px;border-radius:999px;background:var(--ink);color:var(--onink);display:grid;place-items:center;font-size:16px;font-weight:600}
+.sec2{margin-top:10px;height:48px;border-radius:999px;border:1px solid var(--cline);display:grid;place-items:center;font-size:16px;font-weight:600}
+.dl{height:44px;display:grid;place-items:center;font-size:12px;color:var(--danger)}
+.box{margin-top:12px;border-radius:16px;background:var(--card);border:1px solid var(--line);padding:12px 14px}
+.box h6{margin:0;font-size:12px;font-weight:700}
+.grp{margin-top:12px;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+.grp .row{min-height:48px;padding:0 12px 0 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;font-weight:600}
+.grp .row+.row{border-top:1px solid var(--line)}
+.grp .row span:last-child{display:flex;align-items:center;gap:4px;font-size:12px;font-weight:500;color:var(--muted);min-width:0;overflow:hidden;white-space:nowrap}
+.grp .row svg{width:16px;height:16px}
+.list .li{display:grid;grid-template-columns:14px minmax(0,1fr) auto 26px;align-items:center;gap:12px;min-height:50px;border-bottom:1px solid var(--line);font-size:13px;font-weight:600}
+.list .li i{width:14px;height:36px;border-radius:7px;background:var(--c)}
+.list .li small{font-size:12px;font-weight:500;color:var(--muted);white-space:nowrap}
+.chk{width:24px;height:24px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--cline);display:grid;place-items:center}
+.chk.on{background:var(--sage);box-shadow:none;color:var(--onink)}
+.chk svg{width:15px;height:15px;stroke-width:2.6}
+.curl .cr{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border-radius:14px;font-size:14px}
+.curl .cr b{width:46px;font-weight:700}
+.curl .cr span{flex:1;color:var(--muted)}
+.curl .cr.on{background:var(--soft)}
+.curl .cr svg{width:18px;height:18px;color:var(--sage)}
+.curl .gh{margin:12px 0 4px 12px;font-size:11px;font-weight:700;letter-spacing:1.1px;color:var(--ter);text-transform:uppercase}
+/* настройки, история */
+.sth{padding:12px 22px 7px;font-size:11px;font-weight:700;letter-spacing:1.1px;color:var(--ter);text-transform:uppercase}
+.sgrp{margin:0 16px;border:1px solid var(--line);border-radius:20px;background:var(--card)}
+.sgrp .row{height:48px;padding:0 12px 0 14px;display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:600}
+.sgrp .row+.row{border-top:1px solid var(--line)}
+.sgrp .row>span:last-child{display:flex;align-items:center;gap:4px;font-size:12px;font-weight:500;color:var(--muted)}
+.sgrp .row svg{width:16px;height:16px}
+.sgrp .row.new{background:color-mix(in srgb,var(--sage) 9%,transparent)}
+.sgrp .row.new>span:first-child::after{content:"новое";margin-left:8px;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--sage)}
+.fchips{display:flex;align-items:center;gap:8px;padding:10px 16px 0}
+.fchips span{height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--cline);background:var(--card);display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600}
+.fchips span svg{width:12px;height:12px}
+.fchips span.on{background:var(--sage);border-color:var(--sage);color:var(--onink)}
+.fchips .srch{margin-left:auto;width:36px;padding:0;justify-content:center}
+.fchips .srch svg{width:18px;height:18px}
+.htot{padding:14px 16px 4px;font-size:15px;font-weight:800;font-variant-numeric:tabular-nums}
+.htot.in{color:var(--income)}
+.htot.in small{color:var(--muted)}
+.htot small{font-size:11px;font-weight:500;color:var(--muted)}
+.hday{display:flex;justify-content:space-between;padding:14px 22px 2px 22px;font-size:11px;font-weight:600;letter-spacing:.07em;color:var(--muted);text-transform:uppercase}
+.hday b{font-weight:800;color:var(--ink);letter-spacing:0}
+.hrow{margin:0 16px;min-height:62px;display:grid;grid-template-columns:12px minmax(0,1fr) auto;align-items:center;gap:11px;border-bottom:1px solid var(--line)}
+.hrow i{width:12px;height:36px;border-radius:6px;background:var(--c)}
+.hrow span{font-size:13px;font-weight:700}
+.hrow span small{display:block;font-size:11px;font-weight:500;color:var(--muted)}
+.hrow b{font-size:12px;font-weight:800;font-variant-numeric:tabular-nums}
+.hrow b.in{color:var(--income)}
+/* деньги */
+.pl{margin-top:10px}
+.pl .p{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 10px;padding:9px 0;border-top:1px solid var(--line)}
+.pl .p span{font-size:13px;font-weight:600}
+.pl .p b{font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;text-align:right}
+.pl .p small{grid-column:1;font-size:11px;color:var(--muted)}
+.pl .p small.old{color:var(--pending)}
+.pl .p em{grid-column:2;grid-row:2;font-style:normal;font-size:11px;text-align:right}
+.pl .add{display:flex;align-items:center;gap:6px;min-height:44px;border-top:1px solid var(--line);font-size:13px;font-weight:650;color:var(--sage)}
+.pl .add svg{width:18px;height:18px}
+.hist .h{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:baseline;padding:9px 0;border-top:1px solid var(--line);font-size:13px}
+.hist .h span{color:var(--muted)}
+.hist .h b{font-weight:700;font-variant-numeric:tabular-nums}
+.hist .h em{font-style:normal;font-size:12px;width:76px;text-align:right}
+/* настройка экрана */
+.arr-row{position:relative;margin:0 22px 16px;min-height:64px;border-radius:20px;border:1px solid var(--line);background:var(--card);display:grid;grid-template-columns:36px minmax(0,1fr) auto 24px;align-items:center;gap:12px;padding:0 10px 0 14px}
+.arr-row .bi{width:36px;height:36px;border-radius:12px;background:var(--soft);color:var(--sage);display:grid;place-items:center}
+.arr-row .bi svg{width:20px;height:20px}
+.arr-row b{display:block;font-size:13px;font-weight:650}
+.arr-row small{display:block;font-size:11px;color:var(--muted);line-height:1.35;margin-top:1px}
+.arr-row .sz{height:30px;padding:0 10px;border-radius:999px;border:1px solid var(--cline);display:grid;place-items:center;font-size:11px;font-weight:650;color:var(--muted)}
+.arr-row .sz.sm{background:var(--soft);border-color:var(--sage);color:var(--sage)}
+.arr-row .drag svg{width:20px;height:20px;color:var(--muted)}
+.scr .rm{position:absolute;z-index:1;left:-11px;top:-15px;width:22px;height:22px;border-radius:50%;background:light-dark(#fffdf8,#2d2e2e);box-shadow:0 0 0 1px var(--cline),0 1px 4px rgba(0,0,0,.14);display:grid;place-items:center;color:var(--ink)}
+.scr .rm svg,.scr .mv svg{width:12px;height:12px;stroke-width:2.4}
+.scr .mv{position:absolute;z-index:1;right:-11px;top:-15px;width:22px;height:22px;border-radius:50%;background:light-dark(#fffdf8,#2d2e2e);box-shadow:0 0 0 1px var(--cline),0 1px 4px rgba(0,0,0,.14);display:grid;place-items:center;color:var(--ink)}
+.eb{position:relative;margin:0 22px 20px;border:1.5px solid color-mix(in srgb,var(--sage) 45%,transparent);border-radius:20px;padding:5px}
+.eb .week{margin:0;width:100%;padding:6px 8px;min-height:36px}
+.eb .usual{margin:0;padding:0}
+.kpp{height:46px;border-radius:14px;background:var(--key);display:flex;align-items:center;gap:12px;padding:0 14px;font-size:15px;font-weight:700}
+.kpp svg{width:18px;height:18px;color:var(--sage)}
+.eb .tiles{padding:0;gap:6px}
+.eb .tiles>span{height:60px}
+.eb .tiles>span.slotd{border:1.5px dashed var(--cline);color:var(--muted)}
+.eb .extras{height:auto;padding:0}
+.slot{margin:0 22px 10px;min-height:44px;border:1.5px dashed var(--cline);border-radius:18px;display:flex;align-items:center;gap:10px;padding:6px 12px 6px 10px;color:var(--muted)}
+.slot.card{min-height:64px;border-radius:20px;padding:10px 14px;gap:12px;margin-bottom:16px}
+.slot.card .sg{width:36px;height:36px;border-radius:12px}
+.slot .sg{flex:none;width:22px;height:22px;border-radius:50%;background:var(--soft);color:var(--sage);display:grid;place-items:center}
+.slot .sg svg{width:14px;height:14px;stroke-width:2.4}
+.slot b{display:block;font-size:12px;font-weight:650}
+.slot small{display:block;font-size:11px;color:var(--ter);line-height:1.3}
+.cats{display:grid;grid-template-columns:minmax(0,1fr) 106px;gap:8px;align-items:start}
+.br.lg{min-height:0;padding:7px 0;font-size:11px}
+.br.lg b{font-size:11px}
+.cats svg text{font:800 15px system-ui,-apple-system,sans-serif;fill:var(--ink)}
+.faded{opacity:.42}
+.gm{display:grid;grid-template-columns:minmax(0,1fr) 74px 104px;align-items:center;min-height:44px;border-top:1px solid var(--line);font-size:13px;font-variant-numeric:tabular-nums}
+.gm>span:nth-child(n+2){display:flex;justify-content:flex-end;align-items:center;gap:4px}
+.gm>span:first-child{font-weight:600}
+.gm>span:nth-child(2){color:var(--muted)}
+.gm .own{color:var(--ink)!important;font-weight:700}
+.gm.past>span:nth-child(3){font-weight:700}
+.gm.now>span:nth-child(3){color:var(--muted);font-size:12px}
+.gm i{font-style:normal;color:var(--sage);font-weight:800}
+.gm svg{width:14px;height:14px;color:var(--ter)}
+.gm.gh{border-top:0;min-height:20px;font-size:11px}
+.gm.gh>span{color:var(--muted)!important;font-weight:500!important}
+.gm.gh>span:first-child{color:var(--ink)!important;font-weight:700!important;font-size:12px}
+.sheet .segc.seg2{margin:4px 0 0;grid-template-columns:1fr 1fr;font-size:12px}
+.hist .h.st{align-items:center;min-height:44px;padding:6px 0}
+.hist .h.st>span{display:flex;flex-direction:column;gap:2px}
+.hist .h.st>span b{color:var(--ink);font-weight:650}
+.hist .h.st>span small{font-size:11px;color:var(--muted)}
+.hist .h.st em{display:flex;justify-content:flex-end;align-items:center;gap:3px;width:84px}
+.hist .h.st em svg{width:14px;height:14px;color:var(--ter)}
+.lnk{display:flex;align-items:center;gap:2px;min-height:44px;margin-top:2px;font-size:13px;font-weight:650;color:var(--sage)}
+.lnk svg{width:16px;height:16px}
+.scr [hidden]{display:none!important}
+.ctitle{margin:6px 0;font-size:18px;font-weight:700}
+.pri.danger{background:var(--danger);color:light-dark(#fff,#201312)}
+.sec3{min-height:46px;margin-top:8px;display:grid;place-items:center;color:var(--muted);font-size:16px;font-weight:600}
+.cc.sm .big{font-size:20px;margin-top:8px}
+.cc.sm h5{font-size:12px}
+.empty{font-size:12px;color:var(--muted);margin-top:8px;line-height:1.45}
+.empty a{display:flex;align-items:center;gap:2px;min-height:44px;color:var(--sage);font-weight:650;text-decoration:none}
+.empty a svg{width:16px;height:16px}
+.later-ph .scr::before{content:"ПОТОМ, ЕСЛИ ПОПРОСИТЕ";position:absolute;z-index:10;left:50%;top:236px;transform:translateX(-50%) rotate(-8deg);padding:6px 14px;border:2px dashed var(--pending);border-radius:10px;color:var(--pending);font-size:15px;font-weight:800;letter-spacing:.08em;background:var(--paper)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <defs>
+  <symbol id="i-add" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/></symbol>
+  <symbol id="i-his" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-ana" viewBox="0 0 24 24"><path d="M4 19h16M7 16v-5M12 16V7M17 16v-7"/></symbol>
+  <symbol id="i-set" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></symbol>
+  <symbol id="i-lay" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M4 10h16M10 10v10"/></symbol>
+  <symbol id="i-dn" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
+  <symbol id="i-r" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></symbol>
+  <symbol id="i-l" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-bk" viewBox="0 0 24 24"><path d="M9 6h10a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 18H9l-5.5-6z"/><path d="M11.5 9.5l5 5M16.5 9.5l-5 5"/></symbol>
+  <symbol id="i-q" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
+  <symbol id="i-drag" viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M7 12h10"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 6.5v11M6.5 12h11"/></symbol>
+  <symbol id="i-sum" viewBox="0 0 24 24"><path d="M5 18V9M10 18V6M15 18v-5M20 18v-8"/><path d="M3 21h18"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4.5 16a7.5 7.5 0 1 1 15 0"/><path d="M12 16l3.5-4"/></symbol>
+  <symbol id="i-pie" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5V12l6 6"/></symbol>
+  <symbol id="i-split" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="5" rx="2"/><rect x="4" y="14" width="10" height="5" rx="2"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M4 18l5-5 3 3 7-8"/><path d="M15 8h4v4"/></symbol>
+  <symbol id="i-in" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/></symbol>
+  <symbol id="i-wal" viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H18v3"/><rect x="4" y="9" width="16" height="10" rx="2.5"/><circle cx="16" cy="14" r="1.2"/></symbol>
+  <symbol id="i-line" viewBox="0 0 24 24"><path d="M4 17l4.5-5 3.5 3 7.5-8"/><path d="M4 20h16"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M5 7h14M5 12h10M5 17h7"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="6" cy="6" r="1.8"/><circle cx="12" cy="6" r="1.8"/><circle cx="18" cy="6" r="1.8"/><circle cx="6" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18" cy="12" r="1.8"/><circle cx="6" cy="18" r="1.8"/><circle cx="12" cy="18" r="1.8"/><circle cx="18" cy="18" r="1.8"/></g></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></symbol>
+ </defs>
+</svg>
+
+<header class="top wrap">
+ <h1>Цели и кошельки в moapp</h1>
+ <p class="lead">Шесть тем — шесть разделов. В каждом: <b>что предлагаю</b>, <b>где это включается и настраивается</b> и <b>все экраны</b>, которые тема меняет. Экраны нарисованы в размер iPhone 16 Plus, по меркам настоящего moapp: по ним потом и делаем.</p>
+ <ol class="over">
+  <li><a href="#s1"><span class="n">1</span><span class="t">Доход</span><span class="p">«Расход · Доход» на экране ввода, чип «Доходы» в истории, карточка «Итог»</span><span class="s">готово на ветке — влить</span></a></li>
+  <li><a href="#s2"><span class="n">2</span><span class="t">Цель</span><span class="p">«Откладывать X в месяц», на любой месяц — своя сумма; в конце месяца видно, сколько отложили</span><span class="s">шаг 2</span></a></li>
+  <li><a href="#s3"><span class="n">3</span><span class="t">Траты под цель</span><span class="p">Строка над клавиатурой: «Дальше по 20 650 в неделю»</span><span class="s">шаг 3</span></a></li>
+  <li><a href="#s4"><span class="n">4</span><span class="t">Кошельки</span><span class="p">Карточка «Деньги»: где сколько лежит, обновляете руками</span><span class="s">шаг 4</span></a></li>
+  <li><a href="#s5"><span class="n">5</span><span class="t">Акции и крипта</span><span class="p">Крипта — валюта места и пересчитывается сама; акции — в штуках</span><span class="s">шаг 4, цена акций с биржи — потом</span></a></li>
+  <li class="new"><a href="#s6"><span class="n">6</span><span class="t">Аналитика</span><span class="p">Новые карточки под доходы, цель и деньги; каждый собирает экран сам</span><span class="s">шаг 5</span></a></li>
+ </ol>
+</header>
+
+<!-- ═════════ 1. ДОХОД ═════════ -->
+<section class="sec" id="s1" aria-labelledby="s1-h">
+ <div class="wrap">
+  <div class="sh"><span class="num">1</span><p class="topic">Доход</p><h2 id="s1-h">Доход записывается там же, где расход</h2><p class="said">Вы просили: записывать доход, чтобы видеть полные траты и полный доход.</p><span class="step done">готово на ветке · 2–4 дня влить</span></div>
+  <div class="info">
+   <div>
+    <h3>Главное</h3>
+    <ul>
+     <li>Над суммой переключатель «Расход · Доход». У доходов свои категории: Зарплата, Подработка, Кэшбэк и проценты, Подарки, Другое.</li>
+     <li>Доход всегда зелёный и со знаком «+»: на экране ввода, в «Истории» и в «Итоге».</li>
+     <li>Если доход повторяется, он сам появляется в «Как обычно»: второй раз записывается в одно касание.</li>
+     <li>Один раз внести доходы за прошлый год — минут пятнадцать, через дату над суммой. На них считаются проверка цели и «Осталось за год».</li>
+    </ul>
+   </div>
+   <div class="where">
+    <h3>Где включается и настраивается</h3>
+    <ol>
+     <li><b>Записать доход</b> — <span class="path"><span>Расход</span> → «Доход» над суммой</span></li>
+     <li><b>Смотреть доходы</b> — <span class="path"><span>История</span> → чип «Доходы»</span></li>
+     <li><b>Категории доходов</b> — <span class="path"><span>Настройки</span> → Категории → «Доходы»</span></li>
+     <li><b>Карточка «Итог»</b> — <span class="path"><span>Аналитика</span>, появляется сама, когда есть доходы</span></li>
+    </ol>
+   </div>
+  </div>
+  <div class="grid">
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="0"><div class="body entry" style="--kh:64px">
+     <div class="kind"><span>РАСХОД</span>·<span class="on in">ДОХОД</span></div>
+     <span class="datec">пт · 5 февраля 2027, 10:12<svg class="ic"><use href="#i-dn"/></svg></span>
+     <div class="amt"><b class="in">+210 000</b><span class="cur">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="sp"></div>
+     <div class="usual"><span class="in"><b>+210 000</b>Зарплата</span></div>
+     <div class="kp"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span class="d">,</span><span>0</span><span class="d"><svg class="ic"><use href="#i-bk"/></svg></span></div>
+     <div class="tiles" style="--n:4"><span class="on" style="--c:var(--c-sal)"><i></i><em>Зарплата</em></span><span style="--c:var(--c-side)"><i></i><em>Подработка</em></span><span style="--c:var(--c-cash)"><i></i><em>Кэшбэк и проценты</em></span><span class="more"><i></i><em>Ещё 2</em></span></div>
+     <div class="extras"><span>+ Заметка</span></div>
+     <div class="save"><span class="in">Сохранить 210 000 RSD</span></div>
+    </div></div></div>
+    <figcaption><span class="k">1.1</span><b>«Расход» в режиме «Доход».</b> Чип «Как обычно» — повторяющаяся зарплата в одно касание.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="1"><div class="body">
+     <div class="fchips"><span>Даты<svg class="ic"><use href="#i-dn"/></svg></span><span>Категория<svg class="ic"><use href="#i-dn"/></svg></span><span class="on">Доходы</span><span class="srch"><svg class="ic"><use href="#i-q"/></svg></span></div>
+     <div class="htot in">+2 765 000 RSD <small>· 14 записей</small></div>
+     <div class="hday"><span>пт · 5 февраля 2027</span><b>+210 000 RSD</b></div>
+     <div class="hrow" style="--c:var(--c-sal)"><i></i><span>Зарплата</span><b class="in">+210 000 RSD</b></div>
+     <div class="hday"><span>ср · 20 января 2027</span><b>+35 000 RSD</b></div>
+     <div class="hrow" style="--c:var(--c-side)"><i></i><span>Подработка<small>перевод за сайт</small></span><b class="in">+35 000 RSD</b></div>
+     <div class="hday"><span>вт · 5 января 2027</span><b>+210 000 RSD</b></div>
+     <div class="hrow" style="--c:var(--c-sal)"><i></i><span>Зарплата</span><b class="in">+210 000 RSD</b></div>
+     <div class="hday"><span>сб · 5 декабря 2026</span><b>+210 000 RSD</b></div>
+     <div class="hrow" style="--c:var(--c-sal)"><i></i><span>Зарплата</span><b class="in">+210 000 RSD</b></div>
+    </div></div></div>
+    <figcaption><span class="k">1.2</span><b>«История» → чип «Доходы».</b> Тот же список, свои фильтры; сумма — за всё время, с внесёнными за прошлый год. Чип выключили — снова расходы.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>224 000</h4><p>7 226 RSD в день · 58 трат<br>+35% к прошлому месяцу</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Январь 2027</b><small>1–31 января</small></span><svg class="ic"><use href="#i-r"/></svg></div>
+     <div class="cards"><div class="cc">
+      <h5>Итог</h5><p class="s">За январь</p>
+      <div class="rows">
+       <div class="br"><i class="in"></i><span>Пришло</span><b class="in">+245 000 RSD</b></div>
+       <div class="br src"><span>Зарплата</span><b>210 000</b></div>
+       <div class="br src"><span>Подработка</span><b>35 000</b></div>
+       <div class="br"><i></i><span>Ушло</span><b>−224 000 RSD</b></div>
+       <div class="br net"><span>Осталось</span><b>21 000 RSD<small>9% дохода</small></b></div>
+      </div>
+      <div class="ms" data-ms="jan"></div>
+     </div>
+      <div class="cc" data-cats="jan"></div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">1.3</span><b>«Аналитика» → «Итог».</b> Пришло, ушло, осталось и полгода столбиками. Так уже работает на ветке.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="3" data-hdr="plain"><div class="body">
+     <div class="sth">Пространство</div>
+     <div class="sgrp"><div class="row"><span>Название пространства</span><span>Дом<svg class="ic"><use href="#i-r"/></svg></span></div><div class="row"><span>Валюта</span><span>RSD<svg class="ic"><use href="#i-r"/></svg></span></div></div>
+     <div class="dim"></div>
+     <div class="sheet tall">
+      <div class="handle"></div>
+      <div class="stitle"><h6>Категории</h6><span class="x"><svg class="ic"><use href="#i-x"/></svg></span></div>
+      <div class="list">
+       <div class="li" style="--c:var(--c-util)"><i></i><span>Коммуналка</span><small></small><span></span></div>
+       <div class="li" style="--c:var(--c-phone)"><i></i><span>Связь</span><small></small><span></span></div>
+       <div class="li" style="--c:var(--c-fun)"><i></i><span>Развлечения</span><small></small><span></span></div>
+       <div class="li" style="--c:var(--c-subs)"><i></i><span>Подписки</span><small></small><span></span></div>
+       <div class="li" style="--c:var(--c-misc)"><i></i><span>Прочее</span><small></small><span></span></div>
+      </div>
+      <p class="sth" style="padding:16px 6px 4px">Доходы</p>
+      <div class="list">
+       <div class="li" style="--c:var(--c-sal)"><i></i><span>Зарплата</span><small></small><span></span></div>
+       <div class="li" style="--c:var(--c-side)"><i></i><span>Подработка</span><small></small><span></span></div>
+       <div class="li" style="--c:var(--c-cash)"><i></i><span>Кэшбэк и проценты</span><small></small><span></span></div>
+       <div class="li" style="--c:var(--c-fun)"><i></i><span>Подарки</span><small></small><span></span></div>
+       <div class="li" style="--c:var(--c-misc)"><i></i><span>Другое</span><small></small><span></span></div>
+      </div>
+      <div class="pri">Новая категория</div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">1.4</span><b>«Настройки» → «Категории»,</b> список прокручен вниз. Под расходами — раздел «Доходы»: так уже сделано на ветке.</figcaption>
+   </figure>
+  </div>
+ </div>
+</section>
+
+<!-- ═════════ 2. ЦЕЛЬ ═════════ -->
+<section class="sec" id="s2" aria-labelledby="s2-h">
+ <div class="wrap">
+  <div class="sh"><span class="num">2</span><p class="topic">Цель</p><h2 id="s2-h">Одна цель на двоих: сколько откладывать — на каждый месяц</h2><p class="said">Вы просили: ставить цель «отложить X в месяц», видеть, получается ли, и понимать, сможем ли откладывать в разные месяцы. А ещё — ставить на месяцы вперёд свою сумму, в январе одну, в феврале другую, и в конце месяца видеть, сколько отложили на самом деле.</p><span class="step">шаг 2 · 5–7 дней</span></div>
+  <div class="info">
+   <div>
+    <h3>Главное</h3>
+    <ul>
+     <li><b>Отложено = доход минус все траты месяца.</b> Где лежат деньги, неважно. Цель одна на пространство, править может любой из вас.</li>
+     <li><b>Одна сумма на все месяцы, а на этот или любой следующий месяц — своя:</b> в марте 60 000, в июне 20 000. Месяцы без своей суммы берут общую.</li>
+     <li>Поменяли общую сумму — меняются этот и будущие месяцы без своей; закончившиеся помнят свою цель. «Убрать цель» убирает и свои суммы.</li>
+     <li>Ставится в «Итоге» («Поставить») или в настройках. Обе дороги ведут в одну шторку.</li>
+     <li>«Сможем ли» видно сразу: пока вводите сумму, шторка проверяет её на последних шести месяцах — месяцы с отпуском и ремонтом тоже считаются.</li>
+     <li>В конце месяца видно, сколько отложили на самом деле против цели этого месяца: в «Итоге» (✓, если не меньше) и в шторке цели, в «По месяцам». Первая цель отмечает и прошлые месяцы; дальше каждый месяц помнит свою цель — поменяли общую сумму, прошлые ✓ не меняются.</li>
+     <li>Без красных крестов и уведомлений. Убрать цель — в той же шторке; отметки ✓ у прошлых месяцев останутся.</li>
+    </ul>
+    <p class="no"><b>Не делаем:</b> несколько целей сразу, цели «к дате», копилки.</p>
+   </div>
+   <div class="where">
+    <h3>Где включается и настраивается</h3>
+    <ol>
+     <li><b>Поставить</b> — <span class="path"><span>Аналитика</span> → «Итог» → «Поставить» (2.1)</span></li>
+     <li><b>Или</b> — <span class="path"><span>Настройки</span> → Пространство → «Цель месяца» (2.6)</span></li>
+     <li><b>Общая сумма, обязательные траты, убрать цель</b> — <span class="path">одна шторка «Цель месяца» (2.2)</span></li>
+     <li><b>Своя сумма на месяц</b> — <span class="path">та же шторка → «По месяцам» → касание по месяцу (2.3)</span></li>
+     <li><b>Сколько отложили</b> — <span class="path">«Итог»: строка «Цель» и ✓ под месяцами (2.4, 2.5); все месяцы списком — «По месяцам» (2.2)</span></li>
+    </ol>
+   </div>
+  </div>
+  <div class="grid">
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>224 000</h4><p>7 226 RSD в день · 58 трат<br>+35% к прошлому месяцу</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Январь 2027</b><small>1–31 января</small></span><svg class="ic"><use href="#i-r"/></svg></div>
+     <div class="cards"><div class="cc">
+      <h5>Итог</h5><p class="s">За январь</p>
+      <div class="rows">
+       <div class="br"><i class="in"></i><span>Пришло</span><b class="in">+245 000 RSD</b></div>
+       <div class="br src"><span>Зарплата</span><b>210 000</b></div>
+       <div class="br src"><span>Подработка</span><b>35 000</b></div>
+       <div class="br"><i></i><span>Ушло</span><b>−224 000 RSD</b></div>
+       <div class="br net"><span>Осталось</span><b>21 000 RSD<small>9% дохода</small></b></div>
+       <div class="br add"><i class="ring"></i><span>Цель <small>· сколько откладывать в месяц</small></span><b>Поставить<svg class="ic"><use href="#i-r"/></svg></b></div>
+      </div>
+      <div class="ms" data-ms="jan"></div>
+     </div>
+      <div class="cc" data-cats="jan"></div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">2.1</span><b>Цели ещё нет.</b> В «Итоге» строка «Цель · Поставить» — открывает шторку 2.2.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>224 000</h4><p>7 226 RSD в день · 58 трат<br>+35% к прошлому месяцу</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Январь 2027</b><small>1–31 января</small></span><svg class="ic"><use href="#i-r"/></svg></div>
+     <div class="cards"><div class="cc"><h5>Итог</h5><p class="s">За январь</p><div class="rows"><div class="br"><i class="in"></i><span>Пришло</span><b class="in">+245 000 RSD</b></div><div class="br"><i></i><span>Ушло</span><b>−224 000 RSD</b></div></div></div></div>
+     <div class="dim"></div>
+     <div class="sheet">
+      <div class="handle"></div>
+      <div class="stitle"><h6>Цель месяца</h6><span class="x"><svg class="ic"><use href="#i-x"/></svg></span></div>
+      <p class="copy" id="g-copy">Отложено — это то, что осталось: доход минус все траты. Цель общая: её видят и меняют все участники.</p>
+      <span class="lbl">Откладывать каждый месяц</span>
+      <div class="inp focus" id="g-inp"><b>40 000</b><small>RSD</small></div>
+      <div class="box" id="g-box">
+       <h6>Как было бы в прошлые месяцы</h6>
+       <div class="ms" data-ms="check" style="margin-top:8px"></div>
+       <p class="hint">Вышло бы в <b>4 из 6</b>. Не вышло в ноябре (−8 000) и январе (21 000).</p>
+      </div>
+      <div class="box" id="g-months" hidden>
+       <div class="gm gh"><span>По месяцам</span><span>цель</span><span>отложили</span></div>
+       <div class="gm past"><span>Декабрь</span><span>40 000</span><span>44 000 <i>✓</i></span></div>
+       <div class="gm past"><span>Январь</span><span>40 000</span><span>21 000</span></div>
+       <div class="gm now"><span>Февраль</span><span>40 000</span><span>пока 81 300<svg class="ic"><use href="#i-r"/></svg></span></div>
+       <div class="gm"><span>Март</span><span class="own">60 000</span><span><svg class="ic"><use href="#i-r"/></svg></span></div>
+       <div class="gm"><span>Апрель</span><span>40 000</span><span><svg class="ic"><use href="#i-r"/></svg></span></div>
+       <div class="gm"><span>Май</span><span>40 000</span><span><svg class="ic"><use href="#i-r"/></svg></span></div>
+       <div class="gm"><span>Июнь</span><span class="own">20 000</span><span><svg class="ic"><use href="#i-r"/></svg></span></div>
+       <p class="hint">Жирным — своя сумма на месяц, остальные — по 40 000. Список листается в обе стороны.</p>
+      </div>
+      <div class="box" id="g-none" hidden><h6>Проверить пока не на чем</h6><p class="hint">Доходы записаны только за февраль. Прошлые месяцы можно внести на «Расходе»: «Доход» и дата над суммой.</p></div>
+      <div class="grp"><div class="row"><span>Обязательные траты</span><span>Аренда, Коммуналка, Связь<svg class="ic"><use href="#i-r"/></svg></span></div></div>
+      <div class="pri">Сохранить</div>
+      <div class="dl" id="g-rm" hidden>Убрать цель</div>
+     </div>
+    </div></div></div>
+    <div class="ctrl" role="group" aria-label="Когда открыта шторка"><button type="button" data-g="new" aria-pressed="true">ставите впервые</button><button type="button" data-g="edit" aria-pressed="false">цель уже есть</button><button type="button" data-g="none" aria-pressed="false">прошлых доходов нет</button></div>
+    <figcaption id="g-cap"><span class="k">2.2</span></figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>128 700</h4><p>8 580 RSD в день · 33 траты<br>−4% к тем же дням прошлого месяца</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Текущий месяц</b><small>1–28 февраля</small></span><svg class="ic off"><use href="#i-r"/></svg></div>
+     <div class="dim"></div>
+     <div class="sheet">
+      <div class="handle"></div>
+      <div class="stitle"><h6>Цель на март</h6><span class="x"><svg class="ic"><use href="#i-x"/></svg></span></div>
+      <p class="copy">Только на март 2027. Строка недели в марте будет считать с этой суммой.</p>
+      <span class="lbl">Отложить в марте</span>
+      <div class="inp focus"><b>60 000</b><small>RSD</small></div>
+      <p class="hint">Для прикидки: за последние 12 месяцев оставалось в среднем <b>35 100</b>, больше всего — <b>55 000</b> в июне.</p>
+      <div class="pri">Сохранить</div>
+      <div class="sec3">Как в остальные месяцы — 40 000</div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">2.3</span><b>«По месяцам» → касание по марту.</b> Открывается поверх шторки цели. Своя сумма — только на этот месяц. «Как в остальные» возвращает общую. У прошедших месяцев цель не меняется: там уже факт.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>224 000</h4><p>7 226 RSD в день · 58 трат<br>+35% к прошлому месяцу</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Январь 2027</b><small>1–31 января</small></span><svg class="ic"><use href="#i-r"/></svg></div>
+     <div class="cards"><div class="cc">
+      <h5>Итог</h5><p class="s">За январь</p>
+      <div class="rows">
+       <div class="br"><i class="in"></i><span>Пришло</span><b class="in">+245 000 RSD</b></div>
+       <div class="br src"><span>Зарплата</span><b>210 000</b></div>
+       <div class="br src"><span>Подработка</span><b>35 000</b></div>
+       <div class="br"><i></i><span>Ушло</span><b>−224 000 RSD</b></div>
+       <div class="br net"><span>Осталось</span><b>21 000 RSD<small>до цели не хватило 19 000</small></b></div>
+       <div class="br goal"><i class="ring"></i><span>Цель января<small>вышла в 4 из 6 месяцев</small></span><b>40 000 RSD<svg class="ic"><use href="#i-r"/></svg></b></div>
+      </div>
+      <div class="ms" data-ms="jan" data-goal="40000"></div>
+     </div>
+      <div class="cc" data-cats="jan"></div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">2.4</span><b>Закончившийся месяц.</b> ✓ — где отложили не меньше цели этого месяца. Январь не вышел — так и написано, без красного. Касание по строке «Цель» открывает шторку 2.2.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>128 700</h4><p>8 580 RSD в день · 33 траты<br>−4% к тем же дням прошлого месяца</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Текущий месяц</b><small>1–28 февраля</small></span><svg class="ic off"><use href="#i-r"/></svg></div>
+     <div class="cards"><div class="cc">
+      <h5>Итог</h5><p class="s">За февраль, по 15-е</p>
+      <div class="rows">
+       <div class="br"><i class="in"></i><span>Пришло <small>· Зарплата</small></span><b class="in">+210 000 RSD</b></div>
+       <div class="br"><i></i><span>Ушло</span><b>−128 700 RSD</b></div>
+       <div class="br net"><span>Пока осталось</span><b>81 300 RSD<small>месяц ещё идёт</small></b></div>
+       <div class="br goal"><i class="ring"></i><span>Цель февраля<small>дальше по 20 650 в неделю</small></span><b>40 000 RSD<svg class="ic"><use href="#i-r"/></svg></b></div>
+      </div>
+      <div class="ms" data-ms="feb" data-goal="40000"></div>
+     </div>
+      <div class="cc" data-cats="feb"></div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">2.5</span><b>Месяц ещё идёт.</b> Вместо ✓ — по сколько тратить дальше: то же число, что на «Расходе» (раздел 3). Если цель уже не выйдет, строка пишет «в феврале не выйдет».</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="3" data-hdr="plain"><div class="body">
+     <div class="sth">Пространство</div>
+     <div class="sgrp">
+      <div class="row"><span>Название пространства</span><span>Дом<svg class="ic"><use href="#i-r"/></svg></span></div>
+      <div class="row"><span>Валюта</span><span>RSD<svg class="ic"><use href="#i-r"/></svg></span></div>
+      <div class="row"><span>Цель месяца</span><span>40 000 RSD<svg class="ic"><use href="#i-r"/></svg></span></div>
+      <div class="row"><span>Участники</span><span>2<svg class="ic"><use href="#i-r"/></svg></span></div>
+      <div class="row"><span>Категории</span><span>14<svg class="ic"><use href="#i-r"/></svg></span></div>
+      <div class="row"><span>Теги</span><span>нет<svg class="ic"><use href="#i-r"/></svg></span></div>
+      <div class="row"><span>Моды</span><span>2<svg class="ic"><use href="#i-r"/></svg></span></div>
+     </div>
+     <div class="sth" style="padding-top:18px">Профиль</div>
+     <div class="sgrp">
+      <div class="row"><span>Ваше имя</span><span>Саша<svg class="ic"><use href="#i-r"/></svg></span></div>
+      <div class="row"><span>Ссылка доступа</span><span>сохранена<svg class="ic"><use href="#i-r"/></svg></span></div>
+      <div class="row"><span>Другие устройства</span><span>1<svg class="ic"><use href="#i-r"/></svg></span></div>
+      <div class="row"><span>Внешний вид</span><span><i style="width:8px;height:8px;border-radius:50%;background:var(--sage)"></i>Как в системе<svg class="ic"><use href="#i-r"/></svg></span></div>
+      <div class="row"><span>Мои экраны</span><span>убрано 2<svg class="ic"><use href="#i-r"/></svg></span></div>
+     </div>
+     <div class="sth" style="padding-top:18px">Этот телефон</div>
+     <div class="sgrp"><div class="row"><span>Экспорт в CSV</span><span><svg class="ic"><use href="#i-r"/></svg></span></div><div class="row" style="justify-content:center;color:var(--danger)"><span>Выйти</span></div></div>
+    </div></div></div>
+    <figcaption><span class="k">2.6</span><b>«Настройки» → «Цель месяца».</b> Новая строка в «Пространстве», рядом с валютой: цель общая. Открывает ту же шторку 2.2.</figcaption>
+   </figure>
+  </div>
+ </div>
+</section>
+
+<!-- ═════════ 3. ТРАТЫ ПОД ЦЕЛЬ ═════════ -->
+<section class="sec" id="s3" aria-labelledby="s3-h">
+ <div class="wrap">
+  <div class="sh"><span class="num">3</span><p class="topic">Траты под цель</p><h2 id="s3-h">Над клавиатурой одна строка: по сколько тратить в неделю</h2><p class="said">Вы просили: отделить аренду и коммуналку от того, на что влияете, и в середине месяца видеть: тратили по 30 000 в неделю — дальше надо по 20 000.</p><span class="step">шаг 3 · 5–8 дней</span></div>
+  <div class="info">
+   <div>
+    <h3>Главное</h3>
+    <ul>
+     <li>Траты делятся на <b>обязательные</b> (аренда, коммуналка, связь) и <b>остальные</b> (продукты, подарки, всякое). Обязательные отмечаете один раз.</li>
+     <li>Строка стоит над клавиатурой, как «Сегодня»: по сколько можно тратить в неделю до конца месяца, чтобы цель вышла, и по сколько тратили. Клавиши чуть ужимаются, ничего не перекрыто.</li>
+     <li>Пересчитывается после каждой траты. Касание — шторка с расчётом и неделями месяца. Берёт цель этого месяца — общую или свою (2.3).</li>
+     <li>Если цель уже не выйдет, строка так и пишет и показывает, по сколько тратить, чтобы месяц не ушёл в минус. Зарплаты ещё нет — считает с той, что приходит 5-го.</li>
+     <li>Меньше недели до конца месяца — пишет, сколько можно до конца. Нет ни дохода, ни повторяющейся зарплаты — просит записать доход.</li>
+     <li>Строка появляется у обоих, как только цель поставлена; убрать — в настройке экрана (3.5). В режиме «Доход» её нет.</li>
+    </ul>
+    <p class="f"><b>Как считается:</b> (доход − обязательные − цель − уже потрачено на остальное) ÷ дней до конца месяца, включая сегодня, × 7, до 50. 15 февраля: 41 300 на 14 дней = <b>по 20 650 в неделю</b>. «Тратили» — потраченное на остальное ÷ прошедших дней × 7.</p>
+   </div>
+   <div class="where">
+    <h3>Где включается и настраивается</h3>
+    <ol>
+     <li><b>Строка</b> появляется сама, когда есть цель. Убрать или вернуть — <span class="path"><span>Расход</span> → значок «Настройка экрана» (3.5)</span></li>
+     <li><b>Обязательные траты</b> — <span class="path">шторка «Цель месяца» → «Обязательные траты» (3.3)</span></li>
+     <li><b>Расчёт</b> — <span class="path">касание по строке (3.2)</span></li>
+     <li><b>«Темп» в аналитике</b> — <span class="path">тоже не растягивает аренду (3.4)</span></li>
+    </ol>
+   </div>
+  </div>
+  <div class="grid">
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="0"><div class="body entry" id="w-body" style="--kh:59px">
+     <div class="kind"><span class="on">РАСХОД</span>·<span>ДОХОД</span></div>
+     <span class="datec" id="w-date">пн · 15 февраля 2027, 9:40<svg class="ic"><use href="#i-dn"/></svg></span>
+     <div class="amt"><b class="z">0</b><span class="cur">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="sp"></div>
+     <button type="button" class="week" id="w-line" aria-label="Неделя до цели"><span class="w1" id="w-text"></span><svg class="ic"><use href="#i-r"/></svg></button>
+     <div class="today" id="w-today" hidden><span>Сегодня</span><b>6 700 RSD</b><small>1 трата</small></div>
+     <div class="usual"><span><b>50 000</b>Аренда</span><span><b>12 000</b>Коммуналка</span><span><b>6 700</b>Связь</span></div>
+     <div class="kp"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span class="d">,</span><span>0</span><span class="d"><svg class="ic"><use href="#i-bk"/></svg></span></div>
+     <div class="tiles"><span style="--c:var(--c-prod)"><i></i><em>Продукты</em></span><span style="--c:var(--c-cafe)"><i></i><em>Кафе и рестораны</em></span><span class="more"><i></i><em>Ещё 7</em></span></div>
+     <div class="extras"><span>+ Заметка</span><span>+ Тег</span></div>
+     <div class="save"><span class="off">Введите сумму</span></div>
+    </div></div></div>
+    <div class="ctrl" role="group" aria-label="Ситуация в месяце"><button type="button" data-w="mid" aria-pressed="true">15 февраля</button><button type="button" data-w="less" aria-pressed="false">потратили мало</button><button type="button" data-w="big" aria-pressed="false">купили холодильник</button><button type="button" data-w="pre" aria-pressed="false">до зарплаты</button><button type="button" data-w="end" aria-pressed="false">конец месяца</button><button type="button" data-w="noinc" aria-pressed="false">дохода нет</button><button type="button" data-w="all" aria-pressed="false">включено всё</button></div>
+    <figcaption id="w-cap"><span class="k">3.1</span></figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="0"><div class="body entry" style="--kh:60px">
+     <div class="kind"><span class="on">РАСХОД</span>·<span>ДОХОД</span></div>
+     <span class="datec">пн · 15 февраля 2027, 9:40<svg class="ic"><use href="#i-dn"/></svg></span>
+     <div class="amt"><b class="z">0</b><span class="cur">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="dim"></div>
+     <div class="sheet">
+      <div class="handle"></div>
+      <div class="stitle"><h6>Неделя до цели</h6><span class="x"><svg class="ic"><use href="#i-x"/></svg></span></div>
+      <p class="big" style="margin-top:2px">по 20 650 <small>в неделю</small></p>
+      <p class="hint" style="margin-top:4px">до 28 февраля, чтобы отложить 40 000. Тратили по 30 000.</p>
+      <div class="rows" style="margin-top:12px">
+       <div class="br"><i class="in"></i><span>Доход февраля <small>· пришёл 5-го</small></span><b class="in">+210 000</b></div>
+       <div class="br"><i></i><span>Обязательные <small>· 3 категории</small></span><b>−68 700</b></div>
+       <div class="br"><i class="ring"></i><span>Цель февраля</span><b>−40 000</b></div>
+       <div class="br"><i></i><span>Остальные траты <small>· с 1 февраля</small></span><b>−60 000</b></div>
+       <div class="br net"><span>На 14 дней</span><b>41 300 RSD<small>÷ 14 × 7 = 20 650 в неделю</small></b></div>
+      </div>
+      <div class="box" style="padding-bottom:10px">
+       <h6>Остальные траты по неделям</h6>
+       <div id="wk-bars"></div>
+      </div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">3.2</span><b>Касание по строке.</b> Откуда число — по строчкам. Ниже — недели месяца: две прошли, в двух впереди можно по 20 650.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>128 700</h4><p>8 580 RSD в день · 33 траты<br>−4% к тем же дням прошлого месяца</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Текущий месяц</b><small>1–28 февраля</small></span><svg class="ic off"><use href="#i-r"/></svg></div>
+     <div class="dim"></div>
+     <div class="sheet tall">
+      <div class="handle"></div>
+      <div class="stitle"><h6>Обязательные траты</h6><span class="x"><svg class="ic"><use href="#i-x"/></svg></span></div>
+      <p class="copy">То, на что вы не влияете. В строке недели они вычитаются заранее, целиком, даже если ещё не оплачены. Справа — сколько примерно уходит в месяц.</p>
+      <div class="list" style="margin-top:6px">
+       <div class="li" style="--c:var(--c-rent)"><i></i><span>Аренда</span><small>≈ 50 000</small><span class="chk on"><svg class="ic"><use href="#i-ok"/></svg></span></div>
+       <div class="li" style="--c:var(--c-util)"><i></i><span>Коммуналка</span><small>≈ 12 000</small><span class="chk on"><svg class="ic"><use href="#i-ok"/></svg></span></div>
+       <div class="li" style="--c:var(--c-phone)"><i></i><span>Связь</span><small>≈ 6 700</small><span class="chk on"><svg class="ic"><use href="#i-ok"/></svg></span></div>
+       <div class="li" style="--c:var(--c-subs)"><i></i><span>Подписки</span><small>≈ 2 300</small><span class="chk"></span></div>
+       <div class="li" style="--c:var(--c-prod)"><i></i><span>Продукты</span><small>≈ 50 000</small><span class="chk"></span></div>
+       <div class="li" style="--c:var(--c-cafe)"><i></i><span>Кафе и рестораны</span><small>≈ 21 000</small><span class="chk"></span></div>
+       <div class="li" style="--c:var(--c-home)"><i></i><span>Для дома</span><small>≈ 9 000</small><span class="chk"></span></div>
+       <div class="li" style="--c:var(--c-fun)"><i></i><span>Развлечения</span><small>≈ 7 000</small><span class="chk"></span></div>
+       <div class="li" style="--c:var(--c-misc)"><i></i><span>Прочее</span><small>≈ 6 000</small><span class="chk"></span></div>
+      </div>
+      <p class="hint" style="margin-top:10px">Обязательные <b>≈ 68 700</b> в месяц. С доходом 210 000 и целью 40 000 на остальное остаётся <b>≈ 101 300</b>.</p>
+      <div class="pri">Готово</div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">3.3</span><b>Шторка цели → «Обязательные траты».</b> Галочка — касанием по всей строке. «Готово» сохраняет для всех и возвращает в шторку цели.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>128 700</h4><p>8 580 RSD в день · 33 траты<br>−4% к тем же дням прошлого месяца</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Текущий месяц</b><small>1–28 февраля</small></span><svg class="ic off"><use href="#i-r"/></svg></div>
+     <div class="cards">
+      <div class="cc">
+       <h5>Темп</h5><p class="s">Если тратить как сейчас, к концу месяца</p>
+       <p class="big">≈ 188 700 RSD</p>
+       <p class="m">обязательные 68 700 + остальные по 30 000 в неделю</p>
+       <div class="rows" style="margin-top:8px"><div class="br"><i class="ring"></i><span>Отложится <small>· цель 40 000</small></span><b>≈ 21 300 RSD</b></div></div>
+      </div>
+      <div class="cc"><h5>Динамика</h5><p class="s">По дням месяца</p><div id="dyn" style="height:150px;margin-top:8px"></div></div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">3.4</span><b>«Аналитика» → «Темп».</b> Как и строка, аренду не растягивает на весь месяц. Нынешний «Темп» растягивает и её, хотя её платят раз: 2 февраля он показал бы ≈ 740 000. Без отмеченных обязательных считает как сейчас.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="0" data-hdr="arr"><div class="body entry">
+     <div class="faded"><div class="kind"><span class="on">РАСХОД</span>·<span>ДОХОД</span></div><span class="datec">пн · 15 февраля 2027, 9:40<svg class="ic"><use href="#i-dn"/></svg></span><div class="amt"><b class="z">0</b><span class="cur">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div></div>
+     <div style="height:16px"></div>
+     <div class="eb"><span class="rm"><svg class="ic"><use href="#i-minus"/></svg></span><span class="mv"><svg class="ic"><use href="#i-drag"/></svg></span><div class="week"><span class="w1"><span>Дальше</span><b>по 20 650 в неделю</b><small>тратили по 30 000</small></span></div></div>
+     <div class="eb"><span class="rm"><svg class="ic"><use href="#i-minus"/></svg></span><span class="mv"><svg class="ic"><use href="#i-drag"/></svg></span><div class="usual"><span><b>50 000</b>Аренда</span><span><b>12 000</b>Коммуналка</span></div></div>
+     <div class="eb"><span class="mv"><svg class="ic"><use href="#i-drag"/></svg></span><div class="kpp"><svg class="ic"><use href="#i-dots"/></svg>Клавиатура</div></div>
+     <div class="eb"><span class="mv"><svg class="ic"><use href="#i-drag"/></svg></span><div class="tiles"><span style="--c:var(--c-prod)"><span class="rm"><svg class="ic"><use href="#i-minus"/></svg></span><i></i><em>Продукты</em></span><span style="--c:var(--c-cafe)"><span class="rm"><svg class="ic"><use href="#i-minus"/></svg></span><i></i><em>Кафе и рестораны</em></span><span class="slotd"><i style="width:22px;height:22px;border-radius:50%;background:var(--soft);display:grid;place-items:center;color:var(--sage)"><svg class="ic" style="width:12px;height:12px;stroke-width:2.4"><use href="#i-plus"/></svg></i><em>Ещё 7</em></span></div></div>
+     <div class="eb"><span class="rm"><svg class="ic"><use href="#i-minus"/></svg></span><span class="mv"><svg class="ic"><use href="#i-drag"/></svg></span><div class="extras"><span>+ Заметка</span></div></div>
+     <div class="eb"><span class="rm"><svg class="ic"><use href="#i-minus"/></svg></span><span class="mv"><svg class="ic"><use href="#i-drag"/></svg></span><div class="extras"><span>+ Тег</span></div></div>
+     <div class="slot"><span class="sg"><svg class="ic"><use href="#i-plus"/></svg></span><span><b>Сегодня</b><small>сколько потрачено за день</small></span></div>
+     <div class="save faded" style="padding:2px 16px 0"><span class="off">Введите сумму</span></div>
+    </div></div></div>
+    <figcaption><span class="k">3.5</span><b>«Расход» → значок «Настройка экрана».</b> «Неделя до цели» — такой же блок, как «Сегодня» и «Как обычно»: «−» убирает, «≡» двигает. Убранный ждёт пунктиром: «Неделя до цели — по сколько тратить до конца месяца». Это личное: второй человек решает сам.</figcaption>
+   </figure>
+  </div>
+ </div>
+</section>
+
+<!-- ═════════ 4. КОШЕЛЬКИ ═════════ -->
+<section class="sec" id="s4" aria-labelledby="s4-h">
+ <div class="wrap">
+  <div class="sh"><span class="num">4</span><p class="topic">Кошельки</p><h2 id="s4-h">Карточка «Деньги»: где сколько лежит</h2><p class="said">Вы просили: видеть в одном месте, где что лежит, — для быстрого чека, с ручным обновлением.</p><span class="step">шаг 4 · 8–11 дней</span></div>
+  <div class="info">
+   <div>
+    <h3>Главное</h3>
+    <ul>
+     <li><b>Место</b> — карта, наличные, крипто-кошелёк, брокер. У места одна сумма в одной валюте; у брокера она складывается из акций в штуках (раздел 5).</li>
+     <li>Обновляете руками, когда хотите: касание по строке → новая сумма. Видно, когда обновляли; если больше месяца назад — дата подсвечена. Крипты это не касается: монет столько же, меняется цена.</li>
+     <li>Сверху — всё вместе в динарах по курсу на сегодня и сколько прибавилось с 1-го числа.</li>
+     <li>Рост и падение — в шторке места, с прошлого раза; в списке — сумма и когда обновляли. Обновили дважды за день — остаётся последняя сумма.</li>
+     <li>Карточка появляется у обоих сама, как только добавлено первое место. Убрать её можно, места останутся.</li>
+     <li>Траты суммы не трогают, поэтому сверять ничего не нужно. Прошлые суммы не вносим: «Деньги по месяцам» начнутся с месяца, когда завели места.</li>
+    </ul>
+    <p class="no"><b>Не делаем:</b> остаток карты по записанным тратам, переводы между местами.</p>
+   </div>
+   <div class="where">
+    <h3>Где включается и настраивается</h3>
+    <ol>
+     <li><b>Включить карточку</b> — <span class="path"><span>Аналитика</span> → значок «Настройка экрана» → пунктирная «＋ Деньги» внизу (6.1)</span></li>
+     <li><b>Добавить место</b> — <span class="path">в карточке «＋ Добавить место» (4.3)</span></li>
+     <li><b>Обновить сумму, переименовать</b> — <span class="path">касание по строке места (4.2)</span></li>
+     <li><b>Удалить</b> — <span class="path">там же, с подтверждением (4.5)</span></li>
+     <li><b>Валюта места, крипта, акции в штуках</b> — <span class="path">раздел 5</span></li>
+    </ol>
+   </div>
+  </div>
+  <div class="grid">
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="cards" style="padding-top:12px">
+      <div class="cc" id="money-card">
+       <h5>Деньги</h5><p class="s">Всё в динарах по курсу на сегодня</p>
+       <p class="big">1 551 453 <small>RSD</small></p>
+       <p class="m"><span class="up">▲ 86 600</span> с 1 февраля</p>
+       <div class="pl">
+        <div class="p"><span>Карта в динарах</span><b>182 300</b><small>2 дня назад</small></div>
+        <div class="p"><span>Т‑Банк</span><b>59 192</b><small>44 960 ₽ · 9 дней назад</small></div>
+        <div class="p"><span>Наличные</span><b>94 096</b><small class="old">800 € · 41 день назад</small></div>
+        <div class="p"><span>Холодный кошелёк</span><b>620 359</b><small>0,12 BTC · 20 дней назад</small></div>
+        <div class="p"><span>Биржа</span><b>162 758</b><small>1 500 USDT · 20 дней назад</small></div>
+        <div class="p"><span>Брокер</span><b>432 748</b><small>328 700 ₽ · 3 дня назад</small></div>
+        <div class="add"><svg class="ic"><use href="#i-plus"/></svg>Добавить место</div>
+       </div>
+      </div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">4.1</span><b>«Аналитика» → «Деньги»</b> (прокручено ниже). Наличные обновляли 41 день назад — дата подсвечена. Всё вместе — на 86 600 больше, чем 1 февраля.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>128 700</h4><p>8 580 RSD в день · 33 траты<br>−4% к тем же дням прошлого месяца</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Текущий месяц</b><small>1–28 февраля</small></span><svg class="ic off"><use href="#i-r"/></svg></div>
+     <div class="dim"></div>
+     <div class="sheet">
+      <div class="handle"></div>
+      <div class="stitle"><h6>Т-Банк</h6><span class="x"><svg class="ic"><use href="#i-x"/></svg></span></div>
+      <span class="lbl" style="margin-top:4px">Сколько сейчас</span>
+      <div class="inp focus"><b>52 300</b><small>₽</small></div>
+      <p class="hint">≈ <b>68 855 RSD</b> по курсу на сегодня · <span class="up">▲ 7 340 ₽</span> с 6 февраля</p>
+      <div class="lnk">Вести по акциям в штуках<svg class="ic"><use href="#i-r"/></svg></div>
+      <div class="box">
+       <h6>Раньше</h6>
+       <div class="hist" style="margin-top:6px">
+        <div class="h"><span>6 февраля</span><b>44 960 ₽</b><em class="dn">▼ 6 040</em></div>
+        <div class="h"><span>25 января</span><b>51 000 ₽</b><em class="up">▲ 8 500</em></div>
+        <div class="h"><span>15 января</span><b>42 500 ₽</b><em></em></div>
+       </div>
+      </div>
+      <span class="lbl">Название</span>
+      <div class="inp"><span>Т-Банк</span></div>
+      <div class="pri">Сохранить</div>
+      <div class="dl">Удалить место</div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">4.2</span><b>Касание по строке.</b> Вписали новую сумму — сразу видно, на сколько выросло с прошлого раза. «Раньше» — как сумма росла и падала.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>128 700</h4><p>8 580 RSD в день · 33 траты<br>−4% к тем же дням прошлого месяца</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Текущий месяц</b><small>1–28 февраля</small></span><svg class="ic off"><use href="#i-r"/></svg></div>
+     <div class="dim"></div>
+     <div class="sheet">
+      <div class="handle"></div>
+      <div class="stitle"><h6>Новое место</h6><span class="x"><svg class="ic"><use href="#i-x"/></svg></span></div>
+      <p class="copy">Карта, наличные, кошелёк, брокер. Место видят все участники.</p>
+      <span class="lbl">Название</span>
+      <div class="inp focus"><span>Наличные</span></div>
+      <span class="lbl">Валюта</span>
+      <div class="inp sel"><span>EUR · евро</span><svg class="ic"><use href="#i-dn"/></svg></div>
+      <span class="lbl">Сколько сейчас</span>
+      <div class="inp"><b>800</b><small>€</small></div>
+      <p class="hint">≈ <b>94 096 RSD</b> по курсу на сегодня.</p>
+      <div class="lnk">Вести по акциям в штуках<svg class="ic"><use href="#i-r"/></svg></div>
+      <div class="pri">Добавить</div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">4.3</span><b>«＋ Добавить место».</b> Название, валюта, сумма. Валюта — та же шторка, что на «Расходе»; раздел «Крипта» в ней есть только для мест (5.1). Для брокера — «Вести по акциям в штуках»: вместо суммы появится список акций (5.4).</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>128 700</h4><p>8 580 RSD в день · 33 траты<br>−4% к тем же дням прошлого месяца</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Текущий месяц</b><small>1–28 февраля</small></span><svg class="ic off"><use href="#i-r"/></svg></div>
+     <div class="dim"></div>
+     <div class="sheet">
+      <div class="handle"></div>
+      <h6 class="ctitle">Удалить «Брокер»?</h6>
+      <p class="copy" style="font-size:13px;line-height:1.5;margin:0 0 16px">Место пропадёт у всех участников, его суммы — и из прошлых месяцев в «Деньгах по месяцам». Записанные траты это не тронет.</p>
+      <div class="pri danger">Удалить</div>
+      <div class="sec3">Отмена</div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">4.5</span><b>«Удалить место».</b> Как любое удаление в moapp — шторка с подтверждением.</figcaption>
+   </figure>
+  </div>
+  <div class="crop">
+   <div class="ph-crop"><div class="scr" style="width:auto;height:auto;border-radius:0;background:transparent;overflow:visible"><div class="cc" style="margin:0">
+    <h5>Деньги</h5><p class="s">Где сколько лежит: карты, наличные, крипта, брокер</p>
+    <p class="m" style="margin-top:10px;font-size:12px">Добавьте места и обновляйте суммы, когда захотите. Траты их не трогают.</p>
+    <div class="pl"><div class="add"><svg class="ic"><use href="#i-plus"/></svg>Добавить первое место</div></div>
+   </div></div></div>
+   <p class="fig" style="width:auto"><span style="font-size:15px;color:var(--muted)"><b style="color:var(--ink)">4.4 Пустая карточка</b> — так «Деньги» выглядят сразу после включения.</span></p>
+  </div>
+ </div>
+</section>
+
+<!-- ═════════ 5. АКЦИИ И КРИПТА ═════════ -->
+<section class="sec" id="s5" aria-labelledby="s5-h">
+ <div class="wrap">
+  <div class="sh"><span class="num">5</span><p class="topic">Акции и крипта</p><h2 id="s5-h">Крипта пересчитывается сама, акции — в штуках</h2><p class="said">Вы просили: видеть крипту и рост или падение акций; может быть, вести акции в штуках и подгружать цены онлайн. Решили: штуки — сразу, цену с официального источника — после всех шагов.</p><span class="step">шаг 4 · цена акций с биржи — потом</span></div>
+  <div class="info">
+   <div>
+    <h3>Главное</h3>
+    <ul>
+     <li><b>Крипта — это валюта места:</b> BTC, ETH, USDT, USDC, SOL. Вписали «0,12 BTC» один раз — сумма в динарах меняется с ценой каждый день.</li>
+     <li>В шторке места видно, сколько стоило месяц назад и на сколько выросло или упало — от цены.</li>
+     <li><b>Акции — в штуках.</b> Место «Брокер» — это список: сколько штук и цена за штуку. Сумма места = штуки × цена + свободные рубли на счёте.</li>
+     <li>Цену за штуку пока вписываете сами, когда заглянули в приложение брокера. Докупили или продали — меняете штуки. У каждой акции видно, на сколько цена выросла или упала с прошлого раза. Докупили — сумма выросла, но это не «▲»: рост считается только от цены.</li>
+     <li><b>Потом, когда сделаем всё остальное:</b> цена будет приходить сама, раз в день, с Московской биржи. Штуки вписывать заново не придётся.</li>
+    </ul>
+    <p class="no"><b>Почему цена с биржи — потом:</b> каждую акцию нужно один раз связать с её кодом на бирже, коды иногда меняются, а часть фондов торгуется не на Мосбирже. Сначала проверим, что штуки удобны. TON, DOGE и BNB в курсах нет — их пока вписывать в долларах.</p>
+   </div>
+   <div class="where">
+    <h3>Где включается и настраивается</h3>
+    <ol>
+     <li><b>Крипто-место</b> — <span class="path">«Деньги» → «＋ Добавить место» → Валюта → раздел «Крипта» (5.1)</span></li>
+     <li><b>Сколько стоит и как менялось</b> — <span class="path">касание по строке места (5.3)</span></li>
+     <li><b>Акции</b> — <span class="path">в шторке места «Вести по акциям в штуках» — у нового (4.3) и у уже заведённого (4.2)</span></li>
+     <li><b>Список акций</b> — <span class="path">касание по «Брокеру» (5.4)</span></li>
+     <li><b>Штуки и цена</b> — <span class="path">касание по акции (5.5)</span></li>
+    </ol>
+   </div>
+  </div>
+  <div class="grid">
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>128 700</h4><p>8 580 RSD в день · 33 траты<br>−4% к тем же дням прошлого месяца</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Текущий месяц</b><small>1–28 февраля</small></span><svg class="ic off"><use href="#i-r"/></svg></div>
+     <div class="dim"></div>
+     <div class="sheet curl">
+      <div class="handle"></div>
+      <div class="stitle"><h6>Валюта</h6><span class="x"><svg class="ic"><use href="#i-x"/></svg></span></div>
+      <div class="cr"><b>RSD</b><span>сербский динар</span></div>
+      <div class="cr"><b>EUR</b><span>евро</span></div>
+      <div class="cr"><b>RUB</b><span>российский рубль</span></div>
+      <div class="cr"><b>USD</b><span>доллар США</span></div>
+      <p class="gh">Крипта</p>
+      <div class="cr on"><b>BTC</b><span>биткоин</span><svg class="ic"><use href="#i-ok"/></svg></div>
+      <div class="cr"><b>ETH</b><span>эфир</span></div>
+      <div class="cr"><b>USDT</b><span>цифровой доллар (Tether)</span></div>
+      <div class="cr"><b>USDC</b><span>цифровой доллар (USD Coin)</span></div>
+      <div class="cr"><b>SOL</b><span>солана</span></div>
+      <div class="sec2">Другая валюта…</div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">5.1</span><b>Выбор валюты места.</b> Та же шторка «Валюта», под ней раздел «Крипта» — пять монет, у которых есть курс. На «Расходе» этого раздела нет.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>128 700</h4><p>8 580 RSD в день · 33 траты<br>−4% к тем же дням прошлого месяца</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Текущий месяц</b><small>1–28 февраля</small></span><svg class="ic off"><use href="#i-r"/></svg></div>
+     <div class="dim"></div>
+     <div class="sheet">
+      <div class="handle"></div>
+      <div class="stitle"><h6>Новое место</h6><span class="x"><svg class="ic"><use href="#i-x"/></svg></span></div>
+      <p class="copy">Карта, наличные, кошелёк, брокер. Место видят все участники.</p>
+      <span class="lbl">Название</span>
+      <div class="inp"><span>Холодный кошелёк</span></div>
+      <span class="lbl">Валюта</span>
+      <div class="inp sel"><span>BTC · биткоин</span><svg class="ic"><use href="#i-dn"/></svg></div>
+      <span class="lbl">Сколько сейчас</span>
+      <div class="inp focus"><b>0,12</b><small>BTC</small></div>
+      <p class="hint">≈ <b>620 359 RSD</b> по курсу на сегодня. Дальше сумма в динарах пересчитывается каждый день сама.</p>
+      <div class="pri">Добавить</div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">5.2</span><b>Место в биткоинах.</b> Монеты вписываете один раз; обновлять нужно, только если докупили или продали.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>128 700</h4><p>8 580 RSD в день · 33 траты<br>−4% к тем же дням прошлого месяца</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Текущий месяц</b><small>1–28 февраля</small></span><svg class="ic off"><use href="#i-r"/></svg></div>
+     <div class="dim"></div>
+     <div class="sheet">
+      <div class="handle"></div>
+      <div class="stitle"><h6>Холодный кошелёк</h6><span class="x"><svg class="ic"><use href="#i-x"/></svg></span></div>
+      <span class="lbl" style="margin-top:4px">Сколько сейчас</span>
+      <div class="inp"><b>0,12</b><small>BTC</small></div>
+      <p class="hint">≈ <b>620 359 RSD</b> по курсу на сегодня · <span class="up">▲ 30 200 с 26 января</span> — выросла цена BTC</p>
+      <div class="box"><h6>В динарах, с 26 января</h6><div id="btc" style="height:80px;margin-top:8px"></div></div>
+      <div class="box"><h6>Раньше</h6><div class="hist" style="margin-top:6px"><div class="h"><span>26 января · место добавлено</span><b>0,12 BTC</b><em></em></div></div></div>
+      <span class="lbl">Название</span>
+      <div class="inp"><span>Холодный кошелёк</span></div>
+      <div class="pri">Сохранить</div>
+      <div class="dl">Удалить место</div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">5.3</span><b>Касание по крипто-месту.</b> Та же шторка, что у любого места (4.2). Монет столько же, а в динарах — по цене, поэтому у крипты есть линия.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>128 700</h4><p>8 580 RSD в день · 33 траты<br>−4% к тем же дням прошлого месяца</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Текущий месяц</b><small>1–28 февраля</small></span><svg class="ic off"><use href="#i-r"/></svg></div>
+     <div class="dim"></div>
+     <div class="sheet">
+      <div class="handle"></div>
+      <div class="stitle"><h6>Брокер</h6><span class="x"><svg class="ic"><use href="#i-x"/></svg></span></div>
+      <p class="copy">Сумма складывается из акций: штуки × цена за штуку. Цену пока вписываете сами.</p>
+      <div class="box">
+       <div class="hist">
+        <div class="h st" style="border-top:0"><span><b>Акция A</b><small>100 шт. × 1 840 ₽</small></span><b>184 000 ₽</b><em class="up">▲ 2,1%<svg class="ic"><use href="#i-r"/></svg></em></div>
+        <div class="h st"><span><b>Акция B</b><small>40 шт. × 2 410 ₽</small></span><b>96 400 ₽</b><em class="dn">▼ 0,8%<svg class="ic"><use href="#i-r"/></svg></em></div>
+        <div class="h st"><span><b>Фонд C</b><small>1 900 шт. × 27,10 ₽</small></span><b>51 490 ₽</b><em class="up">▲ 0,4%<svg class="ic"><use href="#i-r"/></svg></em></div>
+       </div>
+      </div>
+      <div class="sec2">＋ Акция или фонд</div>
+      <span class="lbl">Свободные рубли на счёте</span>
+      <div class="inp"><b>0</b><small>₽</small></div>
+      <p class="hint">Всего <b>331 890 ₽</b> ≈ 436 948 RSD · <span class="up">▲ 3 190 ₽</span> с 12 февраля</p>
+      <div class="pri">Сохранить</div>
+      <div class="dl">Удалить место</div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">5.4</span><b>Касание по «Брокеру».</b> Список акций и фондов, сумма места считается сама. У каждой акции — рост или падение цены с прошлого раза; внизу — всё вместе, как у любого места.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>128 700</h4><p>8 580 RSD в день · 33 траты<br>−4% к тем же дням прошлого месяца</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Текущий месяц</b><small>1–28 февраля</small></span><svg class="ic off"><use href="#i-r"/></svg></div>
+     <div class="dim"></div>
+     <div class="sheet">
+      <div class="handle"></div>
+      <div class="stitle"><h6>Акция A</h6><span class="x"><svg class="ic"><use href="#i-x"/></svg></span></div>
+      <span class="lbl" style="margin-top:4px">Название</span>
+      <div class="inp"><span>Акция A</span></div>
+      <span class="lbl">Сколько штук</span>
+      <div class="inp"><b>100</b><small>шт.</small></div>
+      <span class="lbl">Цена за штуку</span>
+      <div class="inp focus"><b>1 840</b><small>₽</small></div>
+      <p class="hint">= <b>184 000 ₽</b> · 12 февраля было 1 802 ₽ · <span class="up">▲ 2,1%</span></p>
+      <div class="pri">Сохранить</div>
+      <div class="dl">Убрать акцию</div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">5.5</span><b>Касание по акции.</b> Докупили — меняете штуки, заглянули в брокер — цену. «＋ Акция или фонд» открывает ту же шторку пустой. Когда цена начнёт приходить с биржи, это поле будет заполняться само — после того как один раз выберете акцию из списка биржи.</figcaption>
+   </figure>
+  </div>
+ </div>
+</section>
+
+<!-- ═════════ 6. АНАЛИТИКА ═════════ -->
+<section class="sec" id="s6" aria-labelledby="s6-h">
+ <div class="wrap">
+  <div class="sh"><span class="num">6</span><p class="topic">Аналитика</p><h2 id="s6-h">Новые карточки под доходы, цель и деньги — каждый собирает экран сам</h2><p class="said">Вы предложили: расширить аналитику под доходы, цели и кошельки, чтобы она была развёрнутой и полезной, и чтобы каждый сам добавлял или убирал, что ему нужно.</p><span class="step">шаг 5 · 7–9 дней</span></div>
+  <div class="info">
+   <div>
+    <h3>Главное</h3>
+    <ul>
+     <li><b>Пять новых карточек:</b> «Обязательные и остальные», «Осталось за год», «Деньги», «Доходы», «Деньги по месяцам». «Итог» получает строку цели, «Темп» — новую формулу.</li>
+     <li>Каждый сам решает, что видит: добавить, убрать, переставить, сделать маленькой. Это личное — «Видно только вам»; у второго человека свой набор (6.5).</li>
+     <li>Само встаёт на экран только то, где уже есть что показать: «Итог» — когда есть доходы, «Деньги» — когда добавлено первое место. Остальное ждёт пунктиром внизу настройки экрана — экран не разрастается сам.</li>
+     <li>У каждой карточки есть маленький вид — одно главное число.</li>
+     <li>Карточки цели и доходов — всегда про месяц: на «Неделе» и в «Датах» — месяц, в котором кончается период; у прошедших месяцев — итог, без «дальше». «Деньги» — на сегодня, «Осталось за год» — последние 12 месяцев.</li>
+     <li>«Осталось за год» считается по записям, «Деньги» — по суммам мест. До динара они не сойдутся: места вы обновляете, когда хотите, и курсы меняются.</li>
+    </ul>
+   </div>
+   <div class="where">
+    <h3>Где включается и настраивается</h3>
+    <ol>
+     <li><b>Настроить экран</b> — <span class="path">значок в шапке справа или удержать любую карточку</span></li>
+     <li><b>Добавить карточку</b> — <span class="path">пунктирные карточки с «＋» внизу списка (6.1)</span></li>
+     <li><b>Порядок, размер, убрать</b> — <span class="path">«≡», «Большая · Маленькая», «−» (6.2)</span></li>
+     <li><b>То же для «Расхода» и «Истории»</b> — <span class="path"><span>Настройки</span> → Мои экраны</span></li>
+    </ol>
+   </div>
+  </div>
+  <div class="grid">
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2" data-hdr="arr"><div class="body">
+     <div style="height:22px"></div>
+     <div class="arr-row"><span class="rm"><svg class="ic"><use href="#i-minus"/></svg></span><span class="bi"><svg class="ic"><use href="#i-list"/></svg></span><span><b>Теги</b><small>круг и список тегов</small></span><span class="sz">Большая</span><span class="drag"><svg class="ic"><use href="#i-drag"/></svg></span></div>
+     <div class="arr-row"><span class="rm"><svg class="ic"><use href="#i-minus"/></svg></span><span class="bi"><svg class="ic"><use href="#i-sum"/></svg></span><span><b>По дням недели</b><small>в какие дни тратите больше</small></span><span class="sz">Большая</span><span class="drag"><svg class="ic"><use href="#i-drag"/></svg></span></div>
+     <div class="arr-row"><span class="rm"><svg class="ic"><use href="#i-minus"/></svg></span><span class="bi"><svg class="ic"><use href="#i-cal"/></svg></span><span><b>Календарь</b><small>дни, окрашенные по сумме трат</small></span><span class="sz">Большая</span><span class="drag"><svg class="ic"><use href="#i-drag"/></svg></span></div>
+     <div class="slot card"><span class="sg"><svg class="ic"><use href="#i-plus"/></svg></span><span><b>Обязательные и остальные</b><small>сколько ушло на остальное и сколько можно дальше</small></span></div>
+     <div class="slot card"><span class="sg"><svg class="ic"><use href="#i-plus"/></svg></span><span><b>Осталось за год</b><small>сколько оставалось каждый месяц и цель</small></span></div>
+     <div class="slot card"><span class="sg"><svg class="ic"><use href="#i-plus"/></svg></span><span><b>Деньги</b><small>где сколько лежит</small></span></div>
+     <div class="slot card"><span class="sg"><svg class="ic"><use href="#i-plus"/></svg></span><span><b>Доходы</b><small>откуда пришло, полгода по источникам</small></span></div>
+     <div class="slot card"><span class="sg"><svg class="ic"><use href="#i-plus"/></svg></span><span><b>Деньги по месяцам</b><small>как растёт всё вместе</small></span></div>
+    </div></div></div>
+    <figcaption><span class="k">6.1</span><b>«Настройка экрана» сразу после обновления</b> (низ списка). Новые карточки ждут пунктиром; касание по «＋» ставит карточку в конец списка. «Деньги» встанут сами, когда появится первое место.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2" data-hdr="arr"><div class="body">
+     <div class="faded" style="margin-bottom:24px"><div class="segc" style="margin-top:12px"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div><div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Текущий месяц</b><small>1–28 февраля</small></span><svg class="ic off"><use href="#i-r"/></svg></div></div>
+     <div class="arr-row"><span class="rm"><svg class="ic"><use href="#i-minus"/></svg></span><span class="bi"><svg class="ic"><use href="#i-sum"/></svg></span><span><b>Итог</b><small>пришло, ушло, осталось и цель</small></span><span class="sz">Большая</span><span class="drag"><svg class="ic"><use href="#i-drag"/></svg></span></div>
+     <div class="arr-row"><span class="rm"><svg class="ic"><use href="#i-minus"/></svg></span><span class="bi"><svg class="ic"><use href="#i-split"/></svg></span><span><b>Обязательные и остальные</b><small>сколько можно дальше</small></span><span class="sz">Большая</span><span class="drag"><svg class="ic"><use href="#i-drag"/></svg></span></div>
+     <div class="arr-row"><span class="rm"><svg class="ic"><use href="#i-minus"/></svg></span><span class="bi"><svg class="ic"><use href="#i-save"/></svg></span><span><b>Осталось за год</b><small>12 месяцев и цель</small></span><span class="sz">Большая</span><span class="drag"><svg class="ic"><use href="#i-drag"/></svg></span></div>
+     <div class="arr-row"><span class="rm"><svg class="ic"><use href="#i-minus"/></svg></span><span class="bi"><svg class="ic"><use href="#i-wal"/></svg></span><span><b>Деньги</b><small>где сколько лежит</small></span><span class="sz sm">Маленькая</span><span class="drag"><svg class="ic"><use href="#i-drag"/></svg></span></div>
+     <div class="arr-row"><span class="rm"><svg class="ic"><use href="#i-minus"/></svg></span><span class="bi"><svg class="ic"><use href="#i-gauge"/></svg></span><span><b>Темп</b><small>сколько выйдет к концу месяца</small></span><span class="sz sm">Маленькая</span><span class="drag"><svg class="ic"><use href="#i-drag"/></svg></span></div>
+     <div class="arr-row"><span class="rm"><svg class="ic"><use href="#i-minus"/></svg></span><span class="bi"><svg class="ic"><use href="#i-in"/></svg></span><span><b>Доходы</b><small>откуда пришло</small></span><span class="sz">Большая</span><span class="drag"><svg class="ic"><use href="#i-drag"/></svg></span></div>
+     <div class="arr-row"><span class="rm"><svg class="ic"><use href="#i-minus"/></svg></span><span class="bi"><svg class="ic"><use href="#i-line"/></svg></span><span><b>Деньги по месяцам</b><small>как растёт всё вместе</small></span><span class="sz">Большая</span><span class="drag"><svg class="ic"><use href="#i-drag"/></svg></span></div>
+    </div></div></div>
+    <figcaption><span class="k">6.2</span><b>Собрали под себя</b> (верх списка). «≡» — порядок, «Большая · Маленькая» — размер, «−» — убрать обратно в пунктир. Видно только вам.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="cards" style="padding-top:12px">
+      <div class="cc">
+       <h5>Обязательные и остальные</h5><p class="s">За февраль, по 15-е</p>
+       <div class="rows">
+        <div class="br"><i style="background:var(--c-rent)"></i><span>Обязательные <small>· оплачено всё</small></span><b>68 700</b></div>
+        <div class="br"><i style="background:var(--c-prod)"></i><span>Остальные <small>· можно 101 300 за месяц</small></span><b>60 000</b></div>
+       </div>
+       <p class="m" style="margin-top:8px;font-size:12px">К 15-му потратили на 9 350 больше, чем можно было. Поэтому дальше — по 20 650 в неделю.</p>
+       <div id="wk-bars2" style="margin-top:4px"></div>
+      </div>
+      <div class="cc">
+       <h5>Осталось за год</h5><p class="s">Доход минус все траты · 12 месяцев</p>
+       <p class="big">421 000 <small>RSD</small></p>
+       <p class="m">в среднем 35 100 в месяц · цель вышла в <b>7 из 12</b></p>
+       <div id="save-bars" style="margin-top:10px"></div>
+      </div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">6.3</span><b>Что получилось</b> (прокручено ниже «Итога»). «Обязательные и остальные» — та же неделя, что на «Расходе», развёрнуто. «Осталось за год» — в какие месяцы цель выходила.</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="cards" style="padding-top:12px">
+      <div class="cc sm"><h5>Деньги</h5><p class="s">на сегодня</p><p class="big">1,55 млн</p><p class="m"><span class="up">▲ 87 тыс.</span> с 1-го</p></div>
+      <div class="cc sm"><h5>Темп</h5><p class="s">к концу месяца</p><p class="big">≈ 188,7 тыс.</p><p class="m">отложится ≈ 21 тыс.</p></div>
+      <div class="cc">
+       <h5>Доходы</h5><p class="s">За февраль и полгода по источникам</p>
+       <div class="rows">
+        <div class="br"><i style="background:var(--c-sal)"></i><span>Зарплата <small>· 5-го</small></span><b class="in">+210 000</b></div>
+        <div class="br"><i style="background:var(--c-side)"></i><span>Подработка <small>· в феврале не было</small></span><b style="color:var(--ter)">0</b></div>
+       </div>
+       <div class="ms" data-ms="inc"></div>
+       <p class="m" style="margin-top:8px">В среднем <b>215 800</b> в месяц за полгода</p>
+      </div>
+      <div class="cc">
+       <h5>Деньги по месяцам</h5><p class="s">Все места вместе, на конец месяца и сейчас</p>
+       <p class="big" style="font-size:22px"><span class="up">▲ 451 453</span> <small>за год</small></p>
+       <div id="nw" style="height:120px;margin-top:6px"></div>
+      </div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">6.4</span><b>Дальше по экрану.</b> «Деньги» и «Темп» — маленькие, рядом. «Доходы» — откуда пришло. «Деньги по месяцам» — так она выглядит, когда места ведут год; в первые два месяца в ней надпись (6.6).</figcaption>
+   </figure>
+   <figure class="fig">
+    <div class="ph"><div class="scr navd" data-nav="2"><div class="body">
+     <div class="atop"><p class="eye">Все расходы</p><h4>128 700</h4><p>8 580 RSD в день · 33 траты<br>−4% к тем же дням прошлого месяца</p><span class="curo">RSD<svg class="ic"><use href="#i-dn"/></svg></span></div>
+     <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+     <div class="per"><svg class="ic"><use href="#i-l"/></svg><span><b>Текущий месяц</b><small>1–28 февраля</small></span><svg class="ic off"><use href="#i-r"/></svg></div>
+     <div class="cards">
+      <div class="cc sm"><h5>Итог</h5><p class="s">пока осталось</p><p class="big">81 300</p><p class="m">дальше по 20 650 в неделю</p></div>
+      <div class="cc sm"><h5>Обязательные и остальные</h5><p class="s">остальные</p><p class="big">60 000</p><p class="m">можно 101 300 за месяц</p></div>
+      <div class="cc sm"><h5>Осталось за год</h5><p class="s">12 месяцев</p><p class="big">421 000</p><p class="m">цель вышла в 7 из 12</p></div>
+      <div class="cc sm"><h5>Деньги</h5><p class="s">на сегодня</p><p class="big">1,55 млн</p><p class="m"><span class="up">▲ 87 тыс.</span> с 1-го</p></div>
+      <div class="cc sm"><h5>Доходы</h5><p class="s">за февраль</p><p class="big" style="color:var(--income)">+210 000</p><p class="m">Зарплата</p></div>
+      <div class="cc sm"><h5>Деньги по месяцам</h5><p class="s">за год</p><p class="big"><span class="up">▲ 451 тыс.</span></p><div id="nw2" style="height:28px;margin-top:4px"></div></div>
+     </div>
+    </div></div></div>
+    <figcaption><span class="k">6.5</span><b>Тот же экран у второго человека.</b> Всё маленькое, по одному числу на карточку — так он решил сам. Набор и порядок у каждого свои.</figcaption>
+   </figure>
+  </div>
+  <div class="crop">
+   <div class="ph-crop"><div class="scr" style="width:auto;height:auto;border-radius:0;background:transparent;overflow:visible;display:grid;gap:10px">
+    <div class="cc" style="margin:0"><h5>Обязательные и остальные</h5><p class="s">Цели ещё нет</p><p class="empty">Поставьте цель — покажем, сколько можно тратить на остальное.<a>Поставить цель<svg class="ic"><use href="#i-r"/></svg></a></p></div>
+    <div class="cc" style="margin:0"><h5>Осталось за год</h5><p class="s">Доходы — только за этот месяц</p><p class="empty">Покажем, когда закончится первый месяц с доходом. Прошлые доходы можно внести на «Расходе».</p></div>
+    <div class="cc" style="margin:0"><h5>Деньги по месяцам</h5><p class="s">Места завели в феврале</p><p class="empty">Линия появится, когда наберётся два месяца.</p></div>
+    <div class="cc" style="margin:0"><h5>Доходы</h5><p class="s">Доходов ещё нет</p><p class="empty">Запишите доход на «Расходе» → «Доход» — покажем, откуда приходит.</p></div>
+   </div></div>
+   <p class="fig" style="width:auto"><span style="font-size:15px;color:var(--muted)"><b style="color:var(--ink)">6.6 Пустые карточки</b> — пока показывать нечего: одна фраза и, где можно, кнопка.</span></p>
+  </div>
+ </div>
+</section>
+
+<section class="sec" id="plan" aria-labelledby="plan-h">
+ <div class="wrap">
+  <h2 id="plan-h">План: от главного к остальному</h2>
+  <ol class="plan">
+   <li><i>1</i><b>Доход</b><span>перенести ветку, по макету · 6–8 дней</span></li>
+   <li><i>2</i><b>Цель</b><span>общая и по месяцам · 5–7 дней</span></li>
+   <li><i>3</i><b>Траты под цель</b><span>5–8 дней</span></li>
+   <li><i>4</i><b>Деньги, крипта, акции</b><span>акции в штуках · 8–11 дней</span></li>
+   <li><i>5</i><b>Аналитика</b><span>новые карточки · 7–9 дней</span></li>
+   <li class="later"><i>·</i><b>Потом</b><span>цена акций с Мосбиржи сама</span></li>
+  </ol>
+  <p class="tot"><b>Всего 32–44 дня работы</b>, вместе со стендом для проверки на телефоне. Каждый шаг выходит отдельно; кто его не включил, видит moapp как сейчас. Цель выходит в прод рано — с ней можно пожить, пока делаются шаги 3–5.</p>
+  <h2 style="margin-top:44px;font-size:clamp(22px,2.6vw,26px)">Как пойдёт работа</h2>
+  <ol class="flow">
+   <li><b>Делает</b>Claude Opus, в отдельной ветке</li>
+   <li><b>Проверяет</b>Codex — независимо, по ТЗ и макетам</li>
+   <li><b>Стенд</b>этап открывается у вас на iPhone по Wi‑Fi</li>
+   <li><b>Вы смотрите</b>и пишете «ок» или что поправить</li>
+   <li><b>Прод</b>после «ок» — сразу у обоих</li>
+  </ol>
+  <div class="lanes">
+   <div class="lane"><span>Поток А</span><em><i>01</i>Доходы из ветки</em><em><i>02</i>Доходы по макету</em><em><i>03</i>Цель</em><em><i>04</i>Цель по месяцам</em><em><i>05</i>Обязательные</em><em><i>06</i>Строка недели</em><em><i>07</i>Темп</em></div>
+   <div class="lane"><span>Поток Б</span><em><i>08</i>Места и «Деньги»</em><em><i>09</i>Крипта</em><em><i>10</i>Акции в штуках</em></div>
+   <div class="lane"><span>Карточки</span><em><i>11</i>Доходы</em><em><i>14</i>Деньги по месяцам</em><em><i>12</i>Осталось за год</em><em><i>13</i>Обязательные и остальные</em></div>
+   <div class="lane later"><span>Потом</span><em><i>15</i>Цена акций с Мосбиржи</em></div>
+  </div>
+  <p class="tot">16 этапов по 1–4 дня, одновременно идут два. Вас ждут не больше двух: пока не посмотрите, новые не начинаются. Карточки берёт тот поток, что освободился. ТЗ каждого этапа — в репозитории, <code>docs/goals-wallets/</code>.</p>
+  <h2 style="margin-top:44px;font-size:clamp(22px,2.6vw,26px)">Что нужно от вас</h2>
+  <ol class="asks">
+   <li>Аренду и коммуналку вы записываете в свои категории?<small>В стартовом наборе они есть. Отметить их обязательными — в шторке «Обязательные траты».</small></li>
+   <li>Внесёте один раз доходы за прошлый год?<small>Минут пятнадцать. Без них проверка цели и «Осталось за год» заработают только через несколько месяцев.</small></li>
+   <li>Какие места, монеты и акции у вас есть?<small>Монеты из списка BTC, ETH, USDT, USDC, SOL пересчитываются сами. Цену каждой акции пока вписывать руками — скажите, сколько их разных.</small></li>
+   <li>Какие карточки аналитики нужны первыми?<small>Сейчас по порядку: «Доходы», «Деньги по месяцам», «Осталось за год», «Обязательные и остальные». Скажите, если иначе.</small></li>
+  </ol>
+  <details>
+   <summary>Как это готовили</summary>
+   <p>Концепции придумали четыре агента: два на Codex GPT‑6.2‑Astra и два Claude. Их независимо проверили трое: инженер по коду, скептик-упроститель и «живой месяц». Сроки пересчитаны по коду.</p>
+   <p>Экраны этой версии сняты по меркам настоящего moapp: размеры клавиш, плиток, шторок, карточек и капсулы вкладок взяты со стенда (main и ветка с доходами) на ширине iPhone 16 Plus. Готовые макеты проверили независимые агенты: на сходство с приложением, на простоту и на сходимость чисел.</p>
+   <p>По макетам написано ТЗ на 16 этапов; его независимо проверил Codex GPT‑6.2‑Sol.</p>
+  </details>
+ </div>
+</section>
+
+<footer class="wrap"><p>Цифры условные: зарплата 210 000 RSD, обязательные 68 700, цель 40 000; «сейчас» — понедельник, 15 февраля 2027. Курсы для примера — на 11 декабря 2026. Прошлые версии страницы — в истории версий.</p></footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const nf=new Intl.NumberFormat('ru-RU');const f=n=>nf.format(Math.round(n)).replace(/ /g,' ').replace('-','−');
+const SV='http://www.w3.org/2000/svg';
+/* хром телефона: статус-бар, шапка, капсула вкладок, полоска «домой» */
+const NAV=[['i-add','Расход'],['i-his','История'],['i-ana','Аналитика'],['i-set','Настройки']];
+const SB='<div class="sb" aria-hidden="true"><span>9:41</span><span class="di"></span><span class="r"><svg viewBox="0 0 18 12" width="18"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg viewBox="0 0 16 12" width="16"><path d="M8 11.5l2.4-2.9a3.6 3.6 0 0 0-4.8 0zM3.6 6.3a6.6 6.6 0 0 1 8.8 0l1.3-1.6a8.7 8.7 0 0 0-11.4 0zM.6 2.7a11 11 0 0 1 14.8 0L16.7 1A13 13 0 0 0-.7 1z"/></svg><svg viewBox="0 0 27 13" width="27"><rect x=".5" y=".5" width="23" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="18" height="9" rx="2"/><path d="M25 4.5v4a2 2 0 0 0 0-4z" opacity=".4"/></svg></span></div>';
+const HDR='<div class="hdr" aria-hidden="true"><span class="ws">Дом<svg class="ic"><use href="#i-dn"/></svg></span><span class="edit"><svg class="ic"><use href="#i-lay"/></svg></span></div>';
+const HDRA='<div class="hdr arr" aria-hidden="true"><span class="t"><b>Настройка экрана</b><small>Видно только вам</small></span><span class="done">Готово</span></div>';
+for(const s of document.querySelectorAll('.scr[data-nav]')){
+ for(const d of [...s.querySelectorAll('.body > .dim, .body > .sheet')]) s.appendChild(d);
+ s.insertAdjacentHTML('afterbegin',SB+(s.dataset.hdr==='arr'?HDRA:s.dataset.hdr==='plain'?HDR.replace(/<span class="edit">.*?<\/span><\/div>$/,'</div>'):HDR));
+ const on=+s.dataset.nav;
+ s.insertAdjacentHTML('beforeend','<div class="nav" aria-hidden="true">'+NAV.map(([i,t],k)=>`<span class="${k===on?'on':''}"><svg class="ic"><use href="#${i}"/></svg>${t}</span>`).join('')+'</div><div class="home"></div>');
+}
+/* полоса месяцев «Итога»: пришло/ушло и ✓ под месяцем, где отложили не меньше цели */
+const M={aug:['авг',210,167,43000],sep:['сен',210,164,46000],oct:['окт',210,158,52000],nov:['ноя',210,218,-8000],dec:['дек',210,166,44000],jan:['янв',245,224,21000],feb:['фев',210,128.7,null]};
+const SETS={jan:['aug','sep','oct','nov','dec','jan'],feb:['sep','oct','nov','dec','jan','feb']};
+const MAX=245;
+for(const el of document.querySelectorAll('[data-ms]')){
+ const k=el.dataset.ms,g=el.dataset.goal?+el.dataset.goal:null;
+ if(k==='check'){ // мини-проверка в шторке цели: остаток по месяцам, пунктир цели
+  const keys=SETS.jan,mx=60000;
+  el.innerHTML=keys.map(m=>{const[l,, ,left]=M[m],h=Math.max(3,Math.abs(left)/mx*44);return `<div><span class="bb" style="height:48px;position:relative"><i class="${left>=40000?'in':''}" style="width:20px;height:${left<0?3:h}px;${left<0?'background:var(--ter);opacity:.55':''}"></i><i style="position:absolute;left:0;right:0;bottom:${40000/mx*44}px;height:0;width:auto;border-top:1.5px dashed var(--ink);background:none;opacity:.5;border-radius:0"></i></span><small>${l}</small><em>${left>=40000?'✓':''}</em></div>`}).join('');
+  continue}
+ if(k==='inc'){ // доходы по источникам: зарплата + подработка
+  const D=[['сен',210,0],['окт',210,0],['ноя',210,0],['дек',210,0],['янв',210,35],['фев',210,0]];
+  el.innerHTML=D.map(([l,a,b],i)=>`<div class="${i===5?'cur2':''}"><span class="bb" style="flex-direction:column;justify-content:flex-end;gap:2px"><i style="width:14px;height:${b/MAX*56}px;background:var(--c-side);opacity:1;${b?'':'display:none'}"></i><i class="in" style="width:14px;height:${a/MAX*56}px;background:var(--c-sal)"></i></span><small>${l}</small></div>`).join('');
+  continue}
+ el.innerHTML=SETS[k].map((m,i)=>{const[l,a,o,left]=M[m];const mark=g!=null&&left!=null&&left>=g?'✓':'';return `<div class="${i===5?'cur2':''}"><span class="bb"><i class="in" style="height:${a/MAX*100}%"></i><i style="height:${o/MAX*100}%"></i></span><small>${l}</small>${g!=null?`<em>${mark}</em>`:''}</div>`}).join('');
+}
+/* недели месяца: столбики остальных трат и план */
+const weeks=(el,cur)=>{const W=[['1–7',30400,0],['8–14',29600,0],['15–21',0,20650],['22–28',0,20650]],mx=32000,H=64;
+ el.innerHTML=`<div style="position:relative;display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px">`+
+  W.map(([l,s,p],i)=>`<div style="display:grid;grid-template-rows:16px ${H}px 18px;justify-items:center"><span style="align-self:end;font-size:10px;font-weight:700;line-height:12px;color:${s?'var(--ink)':'var(--ter)'}">${s?f(s):'можно '+f(p)}</span><i style="display:block;align-self:end;width:100%;max-width:46px;height:${(s||p)/mx*H}px;border-radius:5px 5px 2px 2px;${s?'background:var(--c-prod)':'background:repeating-linear-gradient(45deg,color-mix(in srgb,var(--c-prod) 55%,transparent) 0 3px,transparent 3px 6px);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c-prod) 70%,transparent)'}"></i><small style="align-self:end;font-size:10px;line-height:12px;color:${i===2&&cur?'var(--ink)':'var(--ter)'};font-weight:${i===2&&cur?800:600}">${l}${i===2&&cur?' · эта':''}</small></div>`).join('')+
+ `</div>`};
+weeks($('wk-bars'),true);weeks($('wk-bars2'),true);
+/* «Откладываем»: 12 месяцев, ✓ где ≥ цели */
+{const S=[['фев',38],['мар',41],['апр',47],['май',30],['июн',55],['июл',12],['авг',43],['сен',46],['окт',52],['ноя',-8],['дек',44],['янв',21]],mx=60,H=78,Z=14;
+ $('save-bars').innerHTML=`<div style="position:relative;display:grid;grid-template-columns:repeat(12,1fr);gap:4px;height:${H+Z}px;align-items:end;border-bottom:0">`+
+ `<i style="position:absolute;left:0;right:0;bottom:${Z+40/mx*H}px;border-top:1.5px dashed var(--ink);opacity:.45"></i>`+
+ `<i style="position:absolute;left:0;right:0;bottom:${Z}px;border-top:1px solid var(--line)"></i>`+
+ S.map(([l,v])=>`<div style="height:${H+Z}px;position:relative"><i style="position:absolute;left:15%;right:15%;${v>=0?`bottom:${Z}px;height:${v/mx*H}px;border-radius:4px 4px 1px 1px;background:${v>=40?'var(--income)':'color-mix(in srgb,var(--income) 40%,transparent)'}`:`top:${H}px;height:${Math.min(Z-2,-v/mx*H)}px;border-radius:1px 1px 4px 4px;background:var(--ter);opacity:.55`}"></i></div>`).join('')+`</div>`+
+ `<div style="display:grid;grid-template-columns:repeat(12,1fr);gap:4px;margin-top:4px;text-align:center">`+S.map(([l,v])=>`<span style="font-size:10px;color:var(--ter);font-weight:600;line-height:1.2">${l}<br><b style="color:var(--income);font-size:11px">${v>=40?'✓':'&nbsp;'}</b></span>`).join('')+`</div><p style="font-size:11px;color:var(--muted);margin-top:6px">Пунктир — цель месяца. ✓ — отложили не меньше.</p>`}
+/* линии: динамика, BTC, деньги по месяцам */
+const line=(el,vals,{labels=[],fill=true,dots=false,yfmt=null,ymin=null,ymax=null}={})=>{if(!el)return;const W=el.clientWidth||366,H=el.clientHeight||120,L=yfmt?38:4,B=labels.length?16:4,T=yfmt?16:6;
+ const lo=ymin??Math.min(...vals),hi=ymax??Math.max(...vals),x=i=>L+(W-L-4)*i/(vals.length-1),y=v=>T+(H-T-B)*(1-(v-lo)/(hi-lo||1));
+ const d=vals.map((v,i)=>`${i?'L':'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+ let g='';if(yfmt){for(const v of [lo,(lo+hi)/2,hi]){g+=`<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="0" y="${y(v)-3}" font-size="10" fill="var(--ter)">${yfmt(v)}</text>`}}
+ const lab=labels.map((t,i)=>t?`<text x="${x(i)}" y="${H-3}" font-size="10" fill="var(--ter)" text-anchor="${i===labels.length-1?'end':i===0&&!yfmt?'start':'middle'}">${t}</text>`:'').join('');
+ el.innerHTML=`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${g}${fill?`<path d="${d}L${x(vals.length-1)},${H-B}L${x(0)},${H-B}Z" fill="color-mix(in srgb,var(--sage) 14%,transparent)"/>`:''}<path d="${d}" fill="none" stroke="var(--sage)" stroke-width="2" stroke-linejoin="round"/>${lab}${dots?vals.map((v,i)=>`<circle cx="${x(i)}" cy="${y(v)}" r="2.6" fill="var(--sage)"/>`).join(''):''}</svg>`};
+line($('btc'),[590,594,589,583,587,596,601,598,605,609,604,611,615,609,606,612,617,614,618,620],{fill:true});
+line($('nw'),[1100,1138,1185,1214,1268,1279,1322,1370,1421,1410,1455,1465,1551],{labels:['фев','','апр','','июн','','авг','','окт','','дек','','сейчас'],yfmt:v=>(v/1000).toFixed(1).replace('.',',')+' млн',ymin:1000,ymax:1600,dots:true});
+line($('nw2'),[1100,1138,1185,1214,1268,1279,1322,1370,1421,1410,1455,1465,1551],{fill:true});
+line($('dyn'),[53.0,3.9,5.8,2.4,6.9,4.2,4.2,3.2,4.6,16.1,5.1,4.3,3.9,4.4,6.7],{labels:['1','','','','5','','','','','10','','','','','15'],yfmt:v=>v?Math.round(v)+' тыс.':'0',ymin:0,ymax:60,fill:true,dots:true});
+
+/* «Категории» под «Итогом» — как на настоящем экране */
+const CATS={jan:['За январь','224 тыс.',[['Аренда',50000,'rent'],['Продукты',49000,'prod'],['Для дома',38000,'home'],['Кафе и рестораны',22000,'cafe'],['Ещё 5 категорий',65000,'misc']]],
+ feb:['За февраль, по 15-е','129 тыс.',[['Аренда',50000,'rent'],['Продукты',27400,'prod'],['Кафе и рестораны',12300,'cafe'],['Коммуналка',12000,'util'],['Ещё 5 категорий',27000,'misc']]]};
+for(const el of document.querySelectorAll('[data-cats]')){const[t,c,rows]=CATS[el.dataset.cats],tot=rows.reduce((a,r)=>a+r[1],0),C=2*Math.PI*45;let off=0;
+ const arcs=rows.map(([,v,k])=>{const len=v/tot*C;const a=`<circle cx="53" cy="53" r="45" fill="none" stroke="var(--c-${k})" stroke-width="16" stroke-dasharray="${Math.max(0,len-2.5)} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 53 53)"/>`;off+=len;return a}).join('');
+ el.innerHTML=`<div class="cats"><div><h5>Категории</h5><p class="s">${t}</p></div><svg width="106" height="106" viewBox="0 0 106 106" aria-hidden="true">${arcs}<text x="53" y="58" text-anchor="middle">${c}</text></svg></div><div class="rows">`+rows.map(([n,v,k])=>`<div class="br lg"><i style="background:var(--c-${k})"></i><span>${n}</span><b>${f(v)}</b></div>`).join('')+`</div>`}
+
+/* 3.1: строка недели в разных ситуациях */
+const W3={
+ mid:['пн · 15 февраля 2027, 9:40','Дальше','по 20 650 в неделю','тратили по 30 000',false,'<b>15 февраля, утро.</b> Две недели тратили по 30 000; чтобы отложить 40 000, дальше — по 20 650. Строка стоит над «Как обычно», клавиши ужались до 59 pt. Касание — шторка 3.2.'],
+ less:['чт · 18 февраля 2027, 9:10','Дальше','по 21 950 в неделю','тратили по 27 500',false,'<b>18 февраля.</b> За три дня ушло 6 800 — меньше, чем можно было, поэтому дальше можно чуть больше.'],
+ big:['чт · 18 февраля 2027, 19:30','','Цель февраля не выйдет','чтобы не уйти в минус — по 18 750 в неделю',true,'<b>Купили холодильник за 45 000.</b> Строка честно говорит, что цель не выйдет, и по сколько тратить, чтобы месяц не ушёл в минус.'],
+ pre:['вт · 2 февраля 2027, 8:50','Дальше','по 25 500 в неделю','если зарплата придёт 5-го · тратили по 35 000',false,'<b>2 февраля, зарплаты ещё нет.</b> Строка считает с зарплатой, которая приходит 5-го; «тратили» — за последние четыре недели.'],
+ end:['пт · 26 февраля 2027, 9:15','','До конца февраля можно 8 850','3 дня, включая сегодня',false,'<b>26 февраля.</b> До конца месяца меньше недели — строка пишет не «в неделю», а сколько можно до конца.'],
+ noinc:['пн · 1 февраля 2027, 9:00','','Запишите доход февраля','— тогда посчитаю неделю',false,'<b>Первый месяц: дохода ещё нет, повторяющейся зарплаты тоже.</b> Касание открывает «Расход» в режиме «Доход».'],
+ all:['пн · 15 февраля 2027, 9:40','Дальше','по 20 650 в неделю','тратили по 30 000',false,'<b>Включено всё:</b> строка недели, «Сегодня» и «Как обычно». Клавиши ужимаются до 52 pt — больше пальца, ничего не перекрыто.']};
+const w3=k=>{const[d,a,b,c,warn,cap]=W3[k];$('w-date').firstChild.textContent=d;$('w-text').innerHTML=`${a?`<span>${a}</span>`:''}<b class="${warn?'warn':''}">${b}</b><small>${c}</small>`;$('w-cap').innerHTML='<span class="k">3.1</span>'+cap;$('w-today').hidden=k!=='all';$('w-body').style.setProperty('--kh',k==='all'?'52px':'59px')};
+document.querySelector('#s3 .ctrl').addEventListener('click',e=>{const b=e.target.closest('button[data-w]');if(!b)return;for(const o of b.parentNode.children)o.setAttribute('aria-pressed',String(o===b));w3(b.dataset.w)});
+w3('mid');
+
+/* 2.2: шторка цели — впервые, цель уже есть, прошлых доходов нет */
+const G={new:'<b>Шторка «Цель месяца».</b> Пока вписываете сумму, проверка под ней пересчитывается на последних шести месяцах. «Обязательные траты» нужны строке недели (3.3). Свои суммы на месяцы — после сохранения, в «По месяцам».',
+ edit:'<b>Цель уже есть.</b> Вместо проверки — «По месяцам»: у прошедших месяцев цель и сколько отложили на самом деле, у этого и будущих — цель. Касание по месяцу — своя сумма (2.3). Начнёте менять общую сумму — вместо списка снова появится проверка на прошлых месяцах. Внизу — «Убрать цель».',
+ none:'<b>Прошлых доходов нет.</b> Цель поставить можно; проверка появится, когда в прошлых месяцах будут доходы.'};
+const g2=k=>{$('g-box').hidden=k!=='new';$('g-months').hidden=k!=='edit';$('g-copy').hidden=k==='edit';$('g-none').hidden=k!=='none';$('g-rm').hidden=k!=='edit';$('g-inp').classList.toggle('focus',k!=='edit');$('g-cap').innerHTML='<span class="k">2.2</span>'+G[k]};
+document.querySelector('[data-g]').parentNode.addEventListener('click',e=>{const b=e.target.closest('button[data-g]');if(!b)return;for(const o of b.parentNode.children)o.setAttribute('aria-pressed',String(o===b));g2(b.dataset.g)});
+g2('new');
+
+/* телефоны уменьшаются, если не помещаются по ширине */
+const grids=[...document.querySelectorAll('.grid')];
+const fit=()=>{const w=grids[0].clientWidth;document.documentElement.style.setProperty('--z',String(Math.min(1,w/450)))};
+new ResizeObserver(fit).observe(grids[0]);fit();
+}
+</script>
+</body>
+</html>
