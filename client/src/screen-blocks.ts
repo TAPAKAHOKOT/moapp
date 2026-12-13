@@ -78,6 +78,8 @@ export const SCREENS: Readonly<Record<BlockScreen, ScreenInfo>> = {
   analytics: {
     title: 'Аналитика', setting: 'analyticsBlocks',
     blocks: [
+      { id: 'balance', name: 'Итог', hint: 'пришло, ушло, осталось — если есть доходы', optional: true, resizable: true,
+        waitsFor: (data) => (data.incomes ?? []).some((income) => !income.deletedAt) },
       { id: 'trend', name: 'Динамика', hint: 'график трат по дням', resizable: true },
       { id: 'pace', name: 'Темп', hint: 'сколько выйдет к концу недели или месяца', optional: true, resizable: true },
       { id: 'categories', name: 'Категории', hint: 'круг и список категорий', resizable: true },

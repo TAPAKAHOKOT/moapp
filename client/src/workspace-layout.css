@@ -2933,6 +2933,184 @@ button.settings-row:disabled .settings-row-value {
   font-size: 22px;
 }
 
+/* «Итог»: пришло, ушло и что осталось — строками, как в выписке, и полгода парами столбиков. Цвет дохода смысловой, не
+   цвет темы; траты — нейтральные. Месяц в минус — без красного: подпись «в минус» цветом предупреждения. Высоты
+   столбиков без переходов: смена периода — не анимация. */
+.balance-rows {
+  display: flex;
+  flex-direction: column;
+  margin-top: 10px;
+}
+
+.balance-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  border-top: 1px solid var(--line);
+  font-size: calc(13px * var(--text-scale));
+}
+
+.balance-row > span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.balance-row > span small {
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+
+.balance-row b {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  text-align: right;
+}
+
+.balance-row b.income {
+  color: var(--income);
+}
+
+.balance-row b.quiet {
+  color: var(--text-tertiary);
+  font-weight: 600;
+}
+
+.balance-row > i {
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+}
+
+.balance-card i.in {
+  background: var(--income);
+}
+
+.balance-card i.out {
+  background: color-mix(in srgb, var(--ink) 30%, transparent);
+}
+
+.balance-row.net {
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 48px;
+  padding-top: 4px;
+  font-size: calc(15px * var(--text-scale));
+  font-weight: 700;
+}
+
+.balance-row.net b {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: calc(18px * var(--text-scale));
+  font-weight: 800;
+  letter-spacing: -.01em;
+}
+
+.balance-row.net b small {
+  color: var(--muted);
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.balance-row.net b small.balance-minus,
+.chart-card .mini-empty.balance-minus {
+  color: var(--pending);
+}
+
+.balance-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: -3px;
+  padding: 0 0 9px 16px;
+}
+
+.balance-sources > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+
+.balance-sources span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.balance-sources b {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.balance-sources small {
+  color: var(--text-tertiary);
+  font-size: calc(11px * var(--text-scale));
+}
+
+.balance-empty {
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+}
+
+.balance-months {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.balance-months > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.balance-bars {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  height: 56px;
+}
+
+.balance-bars i {
+  width: 8px;
+  border-radius: 3px 3px 1px 1px;
+}
+
+.balance-months small {
+  color: var(--text-tertiary);
+  font-size: calc(10px * var(--text-scale));
+  font-weight: 600;
+}
+
+.balance-months .current small {
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.chart-card p.balance-note {
+  margin-top: 10px;
+  color: var(--text-tertiary);
+}
+
+.chart-card .pace-value.income {
+  color: var(--income);
+}
+
 /* «Крупные траты»: пять строк — категория, дата с пометками, сумма. */
 .top-list {
   display: flex;

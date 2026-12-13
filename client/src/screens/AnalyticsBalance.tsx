@@ -1,0 +1,98 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { getBalance } from '../workspace-api'
+import type { BalanceData, Currency, IncomeCategory } from '../types'
+import { BALANCE_MONTHS, fallbackBalance, monthName, shortMonth } from '../balance'
+import type { BalancePeriod, BalanceSource } from '../balance'
+import { formatAnalyticsAmount, formatCompactNumber } from '../format'
+
+/*
+ * Карточка «Итог»: пришло, ушло, осталось — и шесть месяцев до этого парами столбиков. Пока сервер считает, показан
+ * тот же расчёт по записям на телефоне; ответ сервера запоминается по ключу периода, как у остальной аналитики.
+ */
+export function useBalance({ workspaceId, online, shown, source, target, period, revision, timeZone }: {
+  workspaceId: string; online: boolean; shown: boolean; source: BalanceSource; target: string
+  period: Pick<BalancePeriod, 'from' | 'to' | 'seriesFrom'>; revision: string; timeZone: string
+}): { data: BalanceData; local: boolean } | null {
+  const { from, to, seriesFrom } = period
+  const fallback = useMemo(() => shown ? fallbackBalance(source, target, { from, to, seriesFrom }) : null, [shown, source, target, from, to, seriesFrom])
+  // Запись, которая ещё едет на сервер, там пока не посчитана: до её отправки итог — с телефона.
+  const settled = useMemo(() => !source.incomes.some((item) => item.pending) && !source.expenses.some((item) => item.pending), [source.incomes, source.expenses])
+  const key = `${revision}:${from}:${to}:${seriesFrom}:${target}:${timeZone}`
+  const cache = useRef(new Map<string, BalanceData>())
+  const [remote, setRemote] = useState<{ key: string; data: BalanceData } | null>(null)
+  useEffect(() => {
+    if (!shown || !online || !settled) return
+    const cached = cache.current.get(key)
+    if (cached) { setRemote({ key, data: cached }); return }
+    const controller = new AbortController()
+    getBalance(workspaceId, { from, to, seriesFrom }, target, controller.signal).then((data) => {
+      cache.current.set(key, data)
+      if (cache.current.size > 24) cache.current.delete(cache.current.keys().next().value!)
+      setRemote({ key, data })
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [workspaceId, shown, online, settled, key, from, to, seriesFrom, target])
+  if (settled && remote?.key === key) return { data: remote.data, local: false }
+  return fallback && { data: fallback, local: true }
+}
+
+/**
+ * «Итог» на экране. `local` — посчитан на телефоне; траты старше `onPhoneFrom` лежат только на сервере.
+ * Месяц в минус — без красного: «Осталось −8 000 RSD» и подпись «в минус» цветом предупреждения. Без доходов за период
+ * карточка, которую человек поставил сам, показывает, что ушло, а в строке «Пришло» — «пока ничего».
+ */
+export function BalanceCard({ data, local, onPhoneFrom, online, small, caption, currencies, categories, emptyText }: {
+  data: BalanceData; local: boolean; onPhoneFrom: string | null; online: boolean; small: boolean; caption: string
+  currencies: Currency[]; categories: IncomeCategory[]; emptyText: string
+}) {
+  const divisor = 10 ** (currencies.find((currency) => currency.code === data.currency)?.decimals ?? 2)
+  const target = data.currency
+  const income = data.incomeMinor / divisor
+  const expense = data.expenseMinor / divisor
+  const net = income - expense
+  const hasIncome = data.incomeCount > 0
+  const minus = hasIncome && net < 0
+  const lower = caption.charAt(0).toLowerCase() + caption.slice(1)
+  // Доходы телефон хранит все, а траты — за последний год. Итог периода старше года без сервера был бы «всё пришло,
+  // ничего не ушло»: такой не показываем, а пока сервер считает, говорим об этом.
+  const notOnPhone = local && Boolean(onPhoneFrom) && data.from < onPhoneFrom!
+  const waitText = online ? 'Считаем…' : 'Записи этого периода ещё не загружены на телефон — их можно подгрузить в конце «Истории»'
+  if (small) return <div className="chart-card small balance-card">
+    <h2>Итог</h2>
+    {notOnPhone ? <p className="mini-empty">{online ? 'Считаем…' : 'Не загружено'}</p> : hasIncome
+      ? <><p className={`pace-value small${net > 0 ? ' income' : ''}`}>{net > 0 ? '+' : net < 0 ? '−' : ''}{formatCompactNumber(Math.abs(net))}</p><p className={`mini-empty${minus ? ' balance-minus' : ''}`}>{minus ? 'в минус' : 'осталось'} {lower}</p></>
+      : <p className="mini-empty">{data.expenseCount ? `Доходов ${lower} нет` : 'Пока пусто'}</p>}
+  </div>
+  const sources = data.incomeCategories.filter((item) => item.amountMinor > 0)
+  const months = data.months.filter((month) => !local || !onPhoneFrom || month.month >= onPhoneFrom.slice(0, 7)).slice(-BALANCE_MONTHS)
+  const top = Math.max(0, ...months.flatMap((month) => [month.incomeMinor, month.expenseMinor]))
+  const filled = months.filter((month) => month.incomeMinor || month.expenseMinor).length
+  const current = data.to.slice(0, 7)
+  const share = hasIncome && net > 0 ? Math.round(net / income * 100) : 0
+  const bar = (value: number) => ({ height: `${value ? Math.max(4, value / top * 100) : 0}%` })
+  // Имя и значок — из нынешнего списка категорий: переименованная категория не ждёт нового ответа сервера.
+  const sourceName = (item: BalanceData['incomeCategories'][number]) => {
+    const category = categories.find((candidate) => candidate.id === item.categoryId)
+    const emoji = category ? category.emoji : item.emoji
+    return `${emoji ? `${emoji} ` : ''}${category?.name || item.name || 'Скрытая категория'}`
+  }
+  const monthsLabel = `По месяцам: ${months.map((month) => `${monthName(month.month)} — пришло ${formatAnalyticsAmount(month.incomeMinor / divisor, target)}, ушло ${formatAnalyticsAmount(month.expenseMinor / divisor, target)}`).join('; ')}`
+  return <div className="chart-card balance-card">
+    <div><h2>Итог</h2><p>{caption}</p></div>
+    {notOnPhone ? <div className="balance-empty">{waitText}</div> : hasIncome || data.expenseCount
+      ? <div className="balance-rows">
+        <div className="balance-row"><i className="in" /><span>Пришло{sources.length === 1 && <small> · {sourceName(sources[0]!)}</small>}</span><b className={hasIncome ? 'income' : 'quiet'}>{hasIncome ? `+${formatAnalyticsAmount(income, target)}` : 'пока ничего'}</b></div>
+        {sources.length > 1 && <div className="balance-sources">{sources.slice(0, 5).map((item) => <div key={item.categoryId}><span>{sourceName(item)}</span><b>{formatAnalyticsAmount(item.amountMinor / divisor, target)}</b></div>)}{sources.length > 5 && <small>и ещё {sources.length - 5}</small>}</div>}
+        <div className="balance-row"><i className="out" /><span>Ушло</span><b>{expense ? `−${formatAnalyticsAmount(expense, target)}` : formatAnalyticsAmount(0, target)}</b></div>
+        {hasIncome && <div className="balance-row net"><span>Осталось</span><b>{minus ? `−${formatAnalyticsAmount(Math.abs(net), target)}` : formatAnalyticsAmount(net, target)}{minus ? <small className="balance-minus">в минус</small> : share > 0 && <small>{share}% дохода</small>}</b></div>}
+      </div>
+      : <div className="balance-empty">{emptyText}</div>}
+    {filled > 1 && <div className="balance-months" role="img" aria-label={monthsLabel}>
+      {months.map((month) => <div key={month.month} className={month.month === current ? 'current' : undefined}>
+        <span className="balance-bars" aria-hidden="true"><i className="in" style={bar(month.incomeMinor)} /><i className="out" style={bar(month.expenseMinor)} /></span>
+        <small aria-hidden="true">{shortMonth(month.month)}</small>
+      </div>)}
+    </div>}
+    {data.missingCurrencies.length > 0 && <p className="balance-note">Нет курса: {data.missingCurrencies.join(', ')} — эти записи не посчитаны</p>}
+  </div>
+}
