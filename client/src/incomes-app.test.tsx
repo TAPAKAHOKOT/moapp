@@ -1,0 +1,412 @@
+// @vitest-environment jsdom
+import 'fake-indexeddb/auto'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import App, { AnalyticsView } from './App'
+import * as workspaceApi from './workspace-api'
+import { queueMutation, readCachedBootstrap, readOutbox, removeMutation } from './workspace-offline'
+import type { Income, IncomeCategory, WorkspaceBootstrap } from './types'
+import { localDateKey, shiftDateKey } from './utils'
+
+// Графики проверяет AnalyticsCharts.test.tsx: chart.js в jsdom не рисует.
+vi.mock('./AnalyticsCharts', () => ({ default: () => null }))
+
+/*
+ * Доходы в целом приложении: React, IndexedDB и настоящий сервер в памяти — Fastify и SQLite из его тестовой обвязки.
+ * Записи ходят так же, как расходы в `main`: через общую очередь, а снимок пространства берётся при загрузке. Женя —
+ * второй участник того же пространства, она пишет прямо в сервер. Перезапуск — приложение снимается и рисуется заново:
+ * с прошлого запуска остаётся только то, что лежит в IndexedDB, в localStorage и на сервере. Путь к серверу собирается
+ * на ходу: проверка типов клиента не должна уходить в код сервера.
+ */
+type Reply = { statusCode: number; body: string; headers: Record<string, unknown>; json: () => any } // eslint-disable-line @typescript-eslint/no-explicit-any
+type ServerApp = { inject: (options: { method: string; url: string; headers: Record<string, string>; payload?: string | object }) => Promise<Reply>; db: any; signCookie: (value: string) => string; close: () => Promise<void> } // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const serverRoot = `${process.cwd().replace(/\/client\/?$/, '')}/server/`
+const server = (path: string) => import(/* @vite-ignore */ `${serverRoot}${path}`)
+const today = localDateKey(new Date())
+const WAIT = { timeout: 4000 }
+
+let app: ServerApp
+let config: { appOrigin: string }
+let tools: Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
+
+beforeAll(async () => {
+  const [testApp, auth, db, users, tenant, access, cardQueue, mods, settings] = await Promise.all([
+    server('test/test-app.ts'), server('src/auth.ts'), server('src/db.ts'), server('src/users.ts'), server('src/tenant-domain.ts'),
+    server('src/access/index.ts'), server('src/card-queue.ts'), server('src/mods.ts'), server('src/settings.ts'),
+  ])
+  tools = { ...auth, ...db, ...users }
+  config = testApp.testConfig()
+  app = await testApp.buildTestApp({ config, plugins: [tenant.registerTenantDomainRoutes, access.registerAccessRoutes, cardQueue.registerCardQueueRoutes, mods.registerModRoutes, settings.registerSettingsRoutes] })
+  // Курсы на год с запасом, 1 EUR = 117 RSD: ни снимок, ни итог за ними в сеть не пойдут.
+  const first = shiftDateKey(today, -400)
+  const now = new Date().toISOString()
+  const insert = app.db.prepare(`INSERT INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at) VALUES (?,'EUR',?,?,?)`)
+  app.db.transaction(() => {
+    for (let date = first; date <= today; date = shiftDateKey(date, 1)) for (const [quote, rate] of [['EUR', 1], ['RSD', 117], ['USD', 1.2]] as const) insert.run(date, quote, rate, now)
+    app.db.prepare('INSERT INTO exchange_rate_coverage(from_date,to_date) VALUES (?,?)').run(first, today)
+  })()
+})
+afterAll(async () => { await app?.close() })
+
+/*
+ * Сеть телефона: fetch идёт в сервер с кукой Саши, без сети падает, как в браузере. `hooks` перехватывают запросы:
+ * задерживают их по дороге к серверу или его ответ.
+ */
+type Call = { method: string; path: string; body?: string; signal?: AbortSignal | null; reply: () => Promise<Response> }
+const net = { offline: false, cookie: '', hooks: [] as Array<(call: Call) => Promise<Response | undefined> | Response | undefined>, calls: [] as Array<{ method: string; path: string; status: number; body: string }> }
+const aborted = () => new DOMException('The operation was aborted.', 'AbortError')
+
+async function phoneFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+  if (net.offline || !url.startsWith('/')) throw new TypeError('Failed to fetch')
+  if (init.signal?.aborted) throw aborted()
+  const method = (init.method ?? 'GET').toUpperCase()
+  const body = typeof init.body === 'string' ? init.body : undefined
+  const headers = { ...Object.fromEntries(new Headers(init.headers).entries()), cookie: net.cookie, origin: config.appOrigin }
+  const reply = async () => {
+    const answer = await app.inject({ method, url, headers, ...(body === undefined ? {} : { payload: body }) })
+    net.calls.push({ method, path: url, status: answer.statusCode, body: answer.body })
+    return new Response(answer.statusCode === 204 ? null : answer.body, { status: answer.statusCode, headers: { 'content-type': 'application/json' } })
+  }
+  let answer: Response | undefined
+  for (const hook of net.hooks) {
+    answer = await hook({ method, path: url, body, signal: init.signal, reply })
+    if (answer) break
+  }
+  answer ??= await reply()
+  if (init.signal?.aborted) throw aborted()
+  return answer
+}
+
+// Первый подходящий запрос стоит на `gate`; обрыв на телефоне снимает его с ошибкой AbortError.
+function holdOnce(match: (call: Call) => boolean, beforeServer: boolean) {
+  let release = () => {}
+  let seen = () => {}
+  const arrived = new Promise<void>((resolve) => { seen = resolve })
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  let done = false
+  net.hooks.push(async (call) => {
+    if (done || !match(call)) return undefined
+    done = true
+    const ready = beforeServer ? null : await call.reply()
+    seen()
+    await new Promise<void>((resolve, reject) => {
+      void gate.then(resolve)
+      call.signal?.addEventListener('abort', () => reject(aborted()))
+    })
+    return ready ?? call.reply()
+  })
+  return { arrived, release: () => release() }
+}
+// Запрос задерживается по дороге: пока тест не скажет, сервер о нём не знает, а оборванный не узнает никогда.
+const holdOnTheWay = (match: (call: Call) => boolean) => holdOnce(match, true)
+// Сервер запрос выполнил, а ответ телефону отдаётся, когда скажет тест.
+const holdAnswer = (match: (call: Call) => boolean) => holdOnce(match, false)
+
+const isSync = (call: Call) => call.method === 'POST' && call.path.endsWith('/sync')
+const isOrder = (call: Call) => call.method === 'PUT' && call.path.endsWith('/income-categories/order')
+
+// Пространство «Дом»: Саша — владелец, Женя — участница. У Саши может быть ещё своя «Дача». Ссылки доступа обоим уже
+// сохранены: приложение их не просит. Открывается «Дом».
+async function household({ currency = 'RSD', dacha = false } = {}) {
+  const now = new Date().toISOString()
+  const [sasha, zhenya] = ['Саша', 'Женя'].map((name) => tools.createUser(app.db, name, now))
+  const workspaceId = crypto.randomUUID()
+  const dachaId = crypto.randomUUID()
+  app.db.transaction(() => {
+    for (const user of [sasha, zhenya]) app.db.prepare('UPDATE users SET recovery_token_hash=?, recovery_generation=1 WHERE id=?').run(`recovery-${user.id}`, user.id)
+    for (const [id, name] of dacha ? [[workspaceId, 'Дом'], [dachaId, 'Дача']] : [[workspaceId, 'Дом']]) {
+      app.db.prepare('INSERT INTO workspaces(id,name,owner_user_id,version,created_at,updated_at,currency) VALUES (?,?,?,1,?,?,?)').run(id, name, sasha.id, now, now, currency)
+      tools.seedWorkspaceCategories(app.db, id)
+      tools.seedWorkspaceIncomeCategories(app.db, id, now)
+    }
+    for (const user of [sasha, zhenya]) app.db.prepare('INSERT INTO memberships(workspace_id,user_id,joined_at,added_by_user_id) VALUES (?,?,?,?)').run(workspaceId, user.id, now, user === sasha ? null : sasha.id)
+    if (dacha) app.db.prepare('INSERT INTO memberships(workspace_id,user_id,joined_at,added_by_user_id) VALUES (?,?,?,NULL)').run(dachaId, sasha.id, now)
+  })()
+  const [phone, other] = [sasha, zhenya].map((user) => {
+    const session = tools.createSession(app.db, config, { userId: user.id })
+    const cookie = `${tools.sessionCookieName(config)}=${app.signCookie(session.token)}`
+    const call = async (method: string, path: string, payload?: unknown) => {
+      const answer = await app.inject({ method, url: `/api/workspaces/${workspaceId}${path}`, headers: { cookie, origin: config.appOrigin, 'x-moapp-expected-user-id': user.id, 'x-moapp-expected-session-id': session.id }, ...(payload === undefined ? {} : { payload: payload as object }) })
+      if (answer.statusCode >= 300) throw new Error(`${method} ${path}: ${answer.statusCode} ${answer.body}`)
+      return answer.statusCode === 204 ? null : answer.json()
+    }
+    return { userId: user.id as string, cookie, call }
+  })
+  net.cookie = phone!.cookie
+  localStorage.setItem(`moapp:v2:active-workspace:${phone!.userId}`, workspaceId)
+  // Доход Жени — столько-то минут назад: у записей разное время, и «История» ставит их по порядку.
+  const income = (amountMinor: number, categoryId = 'salary', minutesAgo = 1) => other!.call('POST', '/incomes', { id: crypto.randomUUID(), amountMinor, currency, categoryId, note: null, occurredAt: new Date(Date.now() - minutesAgo * 60_000).toISOString() }) as Promise<Income>
+  // Порядок категорий доходов на сервере, каким его видит Женя.
+  const serverOrder = async () => ((await other!.call('GET', '/income-categories') as { categories: IncomeCategory[] }).categories).filter((item) => !item.archivedAt).sort((a, b) => a.sortOrder - b.sortOrder).map((item) => item.name)
+  return { workspaceId, dachaId, sasha: phone!, zhenya: { ...other!, income, serverOrder } }
+}
+
+const nav = (tab: string) => fireEvent.click(within(screen.getByRole('navigation', { name: 'Основная навигация' })).getByRole('button', { name: tab }))
+const plain = (text: string | null | undefined) => (text ?? '').replace(/[  ]/g, ' ')
+const shownSlot = () => document.querySelector<HTMLElement>('.page-slot:not([aria-hidden="true"])')!
+// «Сохранить 1 005 RSD»: разряды разделены неразрывным пробелом.
+const save = (label: string) => fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${label.replace(/ /g, '\\s')}$`) }))
+
+async function openPhone() {
+  const shown = render(<App/>)
+  await screen.findByRole('radiogroup', { name: 'Что записываем' }, WAIT)
+  return shown
+}
+
+// Перезапуск: приложение снято, сеть такая, как скажет тест, и оно открывается заново.
+async function restart(shown: ReturnType<typeof render>, { offline = false } = {}) {
+  shown.unmount()
+  goOnline(!offline)
+  return openPhone()
+}
+
+function goOnline(online: boolean) {
+  net.offline = !online
+  Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: online })
+  act(() => { window.dispatchEvent(new Event(online ? 'online' : 'offline')) })
+}
+
+// Доходы в «Истории»: строка — категория, заметка и сумма.
+async function historyIncomes() {
+  nav('История')
+  const chip = await screen.findByRole('button', { name: 'Показывать доходы' }, WAIT)
+  if (chip.getAttribute('aria-pressed') !== 'true') fireEvent.click(chip)
+  return [...shownSlot().querySelectorAll('.history-row')].map((row) => plain(row.textContent))
+}
+
+async function openIncome(text: RegExp) {
+  await historyIncomes()
+  const row = [...shownSlot().querySelectorAll<HTMLButtonElement>('.history-row')].find((item) => text.test(plain(item.textContent)))
+  if (!row) throw new Error(`no row ${text}`)
+  fireEvent.click(row)
+  await waitFor(() => expect(shownSlot().querySelector('.entry-view')).not.toBeNull(), WAIT)
+}
+
+async function writeIncome(digits: string, category: RegExp) {
+  nav('Расход')
+  const kinds = await screen.findByRole('radiogroup', { name: 'Что записываем' }, WAIT)
+  fireEvent.click(within(kinds).getByRole('radio', { name: 'Доход' }))
+  for (const digit of digits) fireEvent.click(screen.getByRole('button', { name: digit }))
+  fireEvent.click(screen.getByRole('button', { name: category }))
+  fireEvent.click(screen.getByRole('button', { name: /^Сохранить / }))
+}
+
+async function balanceRows() {
+  nav('Аналитика')
+  const card = await waitFor(() => { const found = shownSlot().querySelector('.balance-card:not(.small)'); if (!found) throw new Error('no «Итог»'); return found }, WAIT)
+  return { card, rows: () => [...card.querySelectorAll('.balance-row')].map((row) => plain(row.textContent)) }
+}
+
+// Ответы сервера на «Итог», по порядку: сколько пришло.
+const balanceAnswers = () => net.calls.filter((call) => call.path.includes('/analytics/balance') && call.status === 200).map((call) => (JSON.parse(call.body) as { incomeMinor: number }).incomeMinor)
+
+// Категории доходов: в «Категориях» у каждой открытой — ручка, по порядку строк.
+async function openCategories() {
+  nav('Настройки')
+  fireEvent.click(await screen.findByRole('button', { name: /^Категории/ }, WAIT))
+  const sheet = screen.getByRole('dialog', { name: 'Категории' })
+  const up = (index: number) => fireEvent.keyDown(within(sheet).getAllByRole('button', { name: 'Перетащить, чтобы изменить порядок' })[index]!, { key: 'ArrowUp' })
+  const names = () => [...[...sheet.querySelectorAll('.drag-list')].at(-1)!.querySelectorAll('.drag-row .category-name')].map((node) => node.textContent)
+  return { sheet, up, names, close: () => fireEvent.click(within(sheet).getByRole('button', { name: 'Закрыть' })) }
+}
+
+async function switchWorkspace(name: string) {
+  fireEvent.click(document.querySelector<HTMLButtonElement>('.workspace-name-button')!)
+  const sheet = await screen.findByRole('dialog', { name: 'Пространства' }, WAIT)
+  fireEvent.click(within(sheet).getByRole('button', { name: new RegExp(`^${name}`) }))
+}
+
+const cached = async (userId: string, workspaceId: string) => (await readCachedBootstrap(userId, workspaceId))?.incomes?.filter((item) => !item.deletedAt).map((item) => [item.amountMinor, item.note, item.pending ?? false])
+const cachedOrder = async (userId: string, workspaceId: string) => ((await readCachedBootstrap(userId, workspaceId))?.incomeCategories ?? []).filter((item) => !item.archivedAt).sort((a, b) => a.sortOrder - b.sortOrder).map((item) => item.name)
+const queue = async (userId: string, workspaceId: string) => (await readOutbox(userId, workspaceId)).map((item) => [item.type, item.status ?? 'queued', (item.payload as { amountMinor?: number }).amountMinor])
+
+beforeEach(async () => {
+  vi.stubGlobal('fetch', phoneFetch)
+  // Без движения: карточки и лента встают сразу.
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion'), media: query, addEventListener() {}, removeEventListener() {} }))
+  goOnline(true)
+  await workspaceApi.probeServer()
+})
+
+afterEach(() => {
+  cleanup()
+  net.hooks = []
+  net.calls = []
+  workspaceApi.setSessionContext(null)
+  workspaceApi.allowWorkspaceMutations()
+  localStorage.clear()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('«Итог» and the queue of the phone', () => {
+  it('waits for the queue itself, not for marks on records, and asks the server once nothing waits there unconfirmed', async () => {
+    const userId = crypto.randomUUID()
+    const workspaceId = crypto.randomUUID()
+    const now = new Date().toISOString()
+    const at = '2026-08-01T00:00:00.000Z'
+    const salary: IncomeCategory = { id: 'salary', name: 'Зарплата', color: '#3b7a4c', emoji: '💼', sortOrder: 0, createdAt: at, updatedAt: at, archivedAt: null, version: 1 }
+    const pay: Income = { id: 'pay', amountMinor: 100_000_00, currency: 'RSD', categoryId: 'salary', note: null, occurredAt: now, createdAt: now, updatedAt: now, version: 1, deletedAt: null, pending: true }
+    const workspace = { id: workspaceId, name: 'Дом', role: 'owner' as const, version: 1, joinedAt: at }
+    // Месяц старше трат на телефоне: своего расчёта у телефона нет, итог считает только сервер. Запись ещё с пометкой
+    // «ждёт отправки».
+    const bootstrap: WorkspaceBootstrap = {
+      workspaceId, workspace, categories: [], tags: [], expenses: [], incomeCategories: [salary], incomes: [pay],
+      currencies: [{ code: 'RSD', name: 'Сербский динар', symbol: 'дин.', decimals: 2 }], rates: { base: 'RSD', date: today, ratesToRsd: { RSD: 1 } },
+      defaultAnalyticsCurrency: 'RSD', serverTime: now, olderExpenses: 3, expensesSince: shiftDateKey(today, 1),
+    }
+    vi.spyOn(workspaceApi, 'getAnalytics').mockResolvedValue({ currency: 'RSD', from: today, to: today, totalMinor: 0, expenseCount: 0, convertedCount: 0, rateDate: null, missingCurrencies: [], daily: [], categories: [], tags: [], weekdays: [], calendar: [] })
+    const balance = vi.spyOn(workspaceApi, 'getBalance').mockImplementation(async (_workspaceId, period, currency) => ({ currency, timeZone: 'Europe/Belgrade', ...period, incomeMinor: 100_000_00, incomeCount: 1, expenseMinor: 0, expenseCount: 0, missingCurrencies: [], months: [], incomeCategories: [] }))
+    // В очереди телефона — доход, которого сервер ещё не видел.
+    const operation = workspaceApi.buildExpenseOperation(userId, workspaceId, 'createIncome', pay, crypto.randomUUID(), now)
+    await queueMutation(userId, workspaceId, operation)
+    const { container } = render(<AnalyticsView userId={userId} workspaceId={workspaceId} bootstrap={bootstrap} theme="light" online/>)
+    const card = () => container.querySelector('.balance-card')!
+    await waitFor(() => expect(card().querySelector('.balance-empty')?.textContent).toBe('Посчитаем, когда записи уйдут на сервер'))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(balance).not.toHaveBeenCalled()
+
+    // Сервер отказал этому изменению — оно ждёт решения в «Не отправлено», а не отправки: итог спрашивается, пометка на
+    // записи ему не мешает.
+    await queueMutation(userId, workspaceId, { ...operation, status: 'failed', errorCode: 'CATEGORY_INVALID', error: 'Категория недоступна' })
+    await waitFor(() => expect(plain(card().querySelector('.balance-row')?.textContent)).toBe('Пришло+100 000 RSD'))
+    expect(balance).toHaveBeenCalledTimes(1)
+    await removeMutation(userId, workspaceId, operation.operationId)
+  })
+
+  it('keeps its own count while a new income takes longer than the wait for sends to reach the server, and takes the server total after it', async () => {
+    const home = await household()
+    await home.zhenya.income(100_00)
+    const phone = await openPhone()
+    const before = await balanceRows()
+    await waitFor(() => expect(balanceAnswers().at(-1)).toBe(100_00), WAIT)
+    expect(before.rows()[0]).toBe('Пришло · Зарплата+100 RSD')
+
+    // Связь медленная: доход уходит сразу, но до сервера доберётся нескоро.
+    const slow = holdOnTheWay(isSync)
+    await writeIncome('5', /Зарплата/)
+    await slow.arrived
+    expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([['createIncome', 'queued', 5_00]])
+    const asked = balanceAnswers().length
+    const waiting = await balanceRows()
+    expect(waiting.rows()[0]).toBe('Пришло · Зарплата+105 RSD')
+    // Дольше, чем запросы ждут отправки: сервер дохода ещё не видел, и его итог карточка не берёт.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, workspaceApi.SEND_WAIT_MS + 500)) })
+    expect(waiting.rows()[0]).toBe('Пришло · Зарплата+105 RSD')
+    expect(balanceAnswers()).toHaveLength(asked)
+
+    // Доход дошёл, очередь опустела — итог снова с сервера, уже с ним.
+    slow.release()
+    await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([]), WAIT)
+    await waitFor(() => expect(balanceAnswers().at(-1)).toBe(105_00), WAIT)
+    expect(waiting.rows()[0]).toBe('Пришло · Зарплата+105 RSD')
+    phone.unmount()
+  }, 20_000)
+})
+
+describe('an income written on the phone goes through the queue like an expense in main', () => {
+  it('reaches the server and the other phone after connecting, and the author’s list with the next load', async () => {
+    const home = await household()
+    let phone = await openPhone()
+    goOnline(false)
+    await writeIncome('5', /Зарплата/)
+    await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([['createIncome', 'queued', 5_00]]), WAIT)
+    expect(await historyIncomes()).toEqual(['Зарплата+5,00 RSD'])
+
+    // С сетью очередь уходит: доход у сервера и у Жени.
+    phone = await restart(phone)
+    await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([]), WAIT)
+    await waitFor(async () => expect((await home.zhenya.call('GET', '/incomes') as { incomes: Income[] }).incomes.map((item) => item.amountMinor)).toEqual([5_00]), WAIT)
+    // У самого Саши — со следующей загрузкой, как расход в `main`. Пока снимок не пришёл, «История» пуста и стоит с
+    // одним чипом «Доходы»; с записью встаёт вся строка фильтров.
+    phone = await restart(phone)
+    await waitFor(async () => expect(await cached(home.sasha.userId, home.workspaceId)).toEqual([[5_00, null, false]]), WAIT)
+    nav('История')
+    await screen.findByRole('button', { name: 'Период истории' }, WAIT)
+    expect(await historyIncomes()).toEqual(['Зарплата+5,00 RSD'])
+    phone.unmount()
+  })
+
+  it('shows the version of Женя after the queue met her edit and puts the next edit on top of it, keeping her note', async () => {
+    const home = await household()
+    const pay = await home.zhenya.income(100_00)
+    let phone = await openPhone()
+    expect(await historyIncomes()).toEqual(['Зарплата+100,00 RSD'])
+
+    // Саша без сети поднимает сумму до 1 005, а Женя тем временем — до 200, с заметкой.
+    goOnline(false)
+    await openIncome(/Зарплата/)
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    save('Сохранить 1 005 RSD')
+    await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([['updateIncome', 'queued', 1_005_00]]), WAIT)
+    await home.zhenya.call('PATCH', `/incomes/${pay.id}`, { amountMinor: 200_00, note: 'от Жени', version: 1 })
+
+    // С сетью снимок приносит версию Жени, а правка Саши уходит в «Не отправлено».
+    phone = await restart(phone)
+    await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([['updateIncome', 'conflict', 1_005_00]]), WAIT)
+    await waitFor(async () => expect(await historyIncomes()).toEqual(['Зарплатаот Жени+200,00 RSD']), WAIT)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Не отправлено: 1. Открыть список' })).not.toBeNull(), WAIT)
+
+    // Следующая правка — поверх версии Жени: Саша дописывает 7, сервер принимает 2 007, заметка на месте.
+    await openIncome(/Зарплата/)
+    fireEvent.click(screen.getByRole('button', { name: '7' }))
+    save('Сохранить 2 007 RSD')
+    await waitFor(async () => expect(await home.zhenya.call('GET', `/incomes/${pay.id}`)).toMatchObject({ amountMinor: 2_007_00, note: 'от Жени', version: 3 }), WAIT)
+    await waitFor(async () => expect(await cached(home.sasha.userId, home.workspaceId)).toEqual([[2_007_00, 'от Жени', false]]), WAIT)
+    expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([['updateIncome', 'conflict', 1_005_00]])
+    phone.unmount()
+  })
+})
+
+describe('reordering income categories in the app', () => {
+  const first = ['Подработка', 'Зарплата', 'Кэшбэк и проценты', 'Подарки', 'Другое']
+  const second = ['Подработка', 'Кэшбэк и проценты', 'Зарплата', 'Подарки', 'Другое']
+
+  it('goes on when the person leaves «Категории» for «История»: it is their own change in their workspace', async () => {
+    const home = await household()
+    const phone = await openPhone()
+    const categories = await openCategories()
+    const answer = holdAnswer(isOrder)
+    categories.up(1)
+    categories.up(2)
+    expect(categories.names()).toEqual(second)
+    await answer.arrived
+    categories.close()
+    nav('История')
+    answer.release()
+    await waitFor(async () => expect(await home.zhenya.serverOrder()).toEqual(second), WAIT)
+    await waitFor(async () => expect(await cachedOrder(home.sasha.userId, home.workspaceId)).toEqual(second), WAIT)
+    phone.unmount()
+  })
+
+  it('stops what still waits when the person switches the workspace and leaves the confirmed order on the screen and in the cache', async () => {
+    const home = await household({ dacha: true })
+    const phone = await openPhone()
+    const categories = await openCategories()
+    // Первую перестановку сервер принял, и ответ пришёл; вторая застряла по дороге.
+    categories.up(1)
+    await waitFor(async () => expect(await cachedOrder(home.sasha.userId, home.workspaceId)).toEqual(first), WAIT)
+    await waitFor(() => expect(net.calls.filter((call) => call.method === 'PUT' && call.status === 200)).toHaveLength(1), WAIT)
+    const stuck = holdOnTheWay(isOrder)
+    categories.up(2)
+    expect(categories.names()).toEqual(second)
+    await stuck.arrived
+    categories.close()
+    await switchWorkspace('Дача')
+    await waitFor(() => expect(document.querySelector('.workspace-name-button')?.textContent).toBe('Дача'), WAIT)
+
+    // Вторая до сервера не дошла и не дойдёт: на сервере и в кэше «Дома» — первая.
+    stuck.release()
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(await home.zhenya.serverOrder()).toEqual(first)
+    await waitFor(async () => expect(await cachedOrder(home.sasha.userId, home.workspaceId)).toEqual(first), WAIT)
+    // Без сети «Дом» открывается из того, что осталось на телефоне.
+    goOnline(false)
+    await switchWorkspace('Дом')
+    await waitFor(() => expect(document.querySelector('.workspace-name-button')?.textContent).toBe('Дом'), WAIT)
+    expect((await openCategories()).names()).toEqual(first)
+    phone.unmount()
+  })
+})
