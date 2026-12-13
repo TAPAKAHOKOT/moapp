@@ -193,6 +193,22 @@ type WorkspaceBootstrap = {
 
 `ratesToRsd` is the number of RSD per major unit of the source currency and always contains `RSD: 1`. `defaultAnalyticsCurrency` equals `workspace.currency`; the field keeps its historical name so cached bootstraps stay readable. The day rates (`rates.daily`, by the calendar of `timeZone`) are given for the days that have an income or an expense of the loaded window; days of older expenses fetched later are not in it. They come from the rates already stored: bootstrap never downloads rates. Each day carries RSD, EUR and USD, the workspace currency, the analytics currency of the member asking (`settings.analyticsCurrency`) and the record currencies of the loaded window, so the offline totals match the server's in that analytics currency, including one nobody records in. Other currencies are not in `daily`, to keep bootstrap small: a currency picked as the analytics currency offline has no day rates until the next bootstrap, and the client has to treat its totals as incomplete or take the server's. A day is listed only when an RSD rate is stored (on that day, before it or, before the first one, after it), and inside a day a currency appears only when its own rate is stored (EUR, the base, always does); with an empty rate cache `daily` is `{}`. A client that does not know incomes ignores `incomeCategories` and `incomes`.
 
+The bootstrap also carries the places of «Деньги» (see [Places](#places)): `places` lists the live places of the workspace
+(archived ones are left out) in `sortOrder`, and `placeAmounts` holds their day amounts from the first day of the month
+12 months back (the same 13-month window as expenses, in the `?tz=` calendar) plus, for every place, its last amount
+before that window, so a place nobody updated for years still has a sum on every day on screen. When the workspace has
+places, `rates.daily` also contains today and the 1st of the current month (both in the `?tz=` calendar) with the place
+currencies and the workspace currency, each the last known rate on or before that day:
+
+```ts
+type WorkspaceBootstrap = {
+  // …
+  places: Place[]
+  placeAmounts: PlaceAmount[]
+  rates: { base: 'RSD'; date: string | null; ratesToRsd: Record<string, number>; daily: Record<string, Record<string, number>> }
+}
+```
+
 ## Expenses
 
 ```ts
@@ -338,6 +354,54 @@ type Tag = {
 - `DELETE /api/workspaces/:workspaceId/tags/:id` requires JSON `{version}` and returns `204`. Deletion is hard: the tag is detached from every expense, the expenses themselves stay.
 
 A stale tag version returns `409 VERSION_CONFLICT` with `error.details.current`.
+
+## Places
+
+Places are where the money of «Деньги» lies: a card, cash, a wallet, a broker. A place has a name, one currency and one
+amount per day that people update by hand; expenses never touch it. Places belong to the workspace: any member adds,
+renames, updates and deletes them. They change only online, like categories (there are no offline operations).
+
+```ts
+type Place = {
+  id: string
+  name: string
+  currency: string // ISO 4217 fiat for now
+  kind: 'sum'
+  sortOrder: number
+  version: number
+  createdAt: string
+  createdByUserId: string | null // null once that user is gone
+  archivedAt: string | null
+}
+
+type PlaceAmount = {
+  placeId: string
+  day: string // YYYY-MM-DD, the calendar day of the phone
+  amountMinor: number // >= 0
+  scale: number // minor digits of amountMinor: for fiat the same as expenses in that currency
+}
+```
+
+The amount of a place on day `d` is its last `PlaceAmount` with `day <= d`; there is no amount before the first one.
+A `day` is a calendar date that is not later than the date in UTC+14 (where a day starts first); past days are
+accepted, so a demo or an import can write history. Names are NFKC-normalized, trimmed, 1-80 characters, without
+invisible characters; two places may share a name.
+
+- `POST /api/workspaces/:workspaceId/places` accepts `{id?,name,currency,amountMinor,day?,tz?}` and creates the place
+  together with its first amount in one transaction, returning `201 {place,amount}`. Without `day` the amount lands on
+  today in `tz` (or the default time zone). New places go to the end (`sortOrder`). A retry with the same UUID, name,
+  currency and the same amount on that day returns `200 {place,amount}`; anything else, a deleted place included,
+  returns `409 IDEMPOTENCY_CONFLICT` with `details.current = {place,amount}`.
+- `PATCH /api/workspaces/:workspaceId/places/:placeId` accepts `{version,name?,sortOrder?}` and returns the updated
+  `Place`. A stale `version` returns `409 VERSION_CONFLICT` with the current place in `details.current`. The currency
+  and kind of a place cannot change (`400 VALIDATION`).
+- `DELETE /api/workspaces/:workspaceId/places/:placeId` with a JSON body (`{}`) archives the place and returns the
+  `Place` with `200`. Repeating it is harmless: an already deleted place answers `200` with the same archived place.
+  Its amounts stay in the database.
+- `PUT /api/workspaces/:workspaceId/places/:placeId/amounts/:day` with `{amountMinor}` writes the amount of that day and
+  returns the `PlaceAmount`. The last one who saved wins; a second save on the same day replaces the first.
+
+An unknown or deleted place returns `404 NOT_FOUND` from `PATCH` and `PUT`, an unknown one from `DELETE`.
 
 ## Offline synchronization
 

@@ -80,7 +80,7 @@ const incomeSeeds = [
   ["other", "Другое", 4, "#A8A8A8"]
 ] as const;
 
-const LATEST_SCHEMA_VERSION = 18;
+const LATEST_SCHEMA_VERSION = 19;
 
 type TableCount = {
   categories: number;
@@ -783,6 +783,36 @@ export function openDatabase(path: string): Database.Database {
             seedWorkspaceIncomeCategories(db, workspaceId, appliedAt);
           }
         }
+        /*
+         * Места «Денег»: карты, наличные, кошельки, брокер. У места одна валюта и одна сумма на день — повторное
+         * обновление за день заменяет строку. Удаление места — архив (archived_at), суммы остаются для истории.
+         * kind переключает этап акций ('shares'); scale — число знаков после запятой у amount_minor (у фиата — как у
+         * расходов этой валюты). Автор места при удалении осиротевшего пользователя обнуляется, место остаётся.
+         */
+        else if (version === 19) db.exec(`
+          CREATE TABLE places (
+            workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+            id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            currency TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'sum',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            version INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+            archived_at TEXT,
+            PRIMARY KEY(workspace_id, id)
+          );
+          CREATE TABLE place_amounts (
+            workspace_id TEXT NOT NULL,
+            place_id TEXT NOT NULL,
+            day TEXT NOT NULL,
+            amount_minor INTEGER NOT NULL CHECK(amount_minor >= 0),
+            scale INTEGER NOT NULL CHECK(scale >= 0),
+            PRIMARY KEY(workspace_id, place_id, day),
+            FOREIGN KEY(workspace_id, place_id) REFERENCES places(workspace_id, id) ON DELETE CASCADE
+          );
+        `);
         db.prepare("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)").run(version, appliedAt);
       }
     });

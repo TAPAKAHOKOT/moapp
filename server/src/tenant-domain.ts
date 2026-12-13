@@ -10,6 +10,7 @@ import { noStore, workspaceContext } from "./tenant-domain-guard.js";
 import { jsonError } from "./validation.js";
 import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
 import { getWorkspaceSummary } from "./workspaces.js";
+import { bootstrapPlaces, registerPlaceRoutes } from "./places.js";
 import { readMemberSettings } from "./settings.js";
 
 function availableCurrencies() {
@@ -37,12 +38,15 @@ function currencyList() {
  * currency of the member asking and the record currencies. Every other currency stays out to keep the answer small:
  * one picked offline has no day rates until the next bootstrap. A currency without any stored rate is left out too.
  * Days are the client's calendar days (?tz=…), the same ones the analytics endpoint groups by.
+ *
+ * Places («Деньги») add their currencies and two more days: today (the total) and the 1st of the month («▲ с 1-го»).
  */
-function dailyRates(app: FastifyInstance, records: Array<{ occurred_at: string; currency: string }>, timeZone: string, targets: string[]) {
-  const codes = new Set(["RSD", "EUR", "USD", ...targets, ...records.map((row) => row.currency)]);
+function dailyRates(app: FastifyInstance, records: Array<{ occurred_at: string; currency: string }>, timeZone: string, targets: string[],
+  placeCurrencies: string[] = [], placeDays: string[] = []) {
+  const codes = new Set(["RSD", "EUR", "USD", ...targets, ...records.map((row) => row.currency), ...placeCurrencies]);
   const lookup = buildRateLookup(app, codes);
   const daily: Record<string, Record<string, number>> = {};
-  for (const date of new Set(records.map((row) => localDateKey(row.occurred_at, timeZone)))) {
+  for (const date of new Set([...records.map((row) => localDateKey(row.occurred_at, timeZone)), ...placeDays])) {
     const rsd = lookup("RSD", date);
     if (!rsd) continue;
     const table: Record<string, number> = { RSD: 1 };
@@ -88,7 +92,8 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     // подгружаются с экрана истории по запросу (GET /expenses?to=…), чтобы стартовый ответ не рос вместе с историей.
     const allExpenses = app.db.prepare(`${EXPENSE_SELECT}
       WHERE e.workspace_id=? AND e.deleted_at IS NULL ORDER BY e.occurred_at DESC,e.id DESC`).all(workspaceId) as ExpenseRow[];
-    const expensesSince = bootstrapWindowStart(localDateKey(new Date(), timeZone));
+    const today = localDateKey(new Date(), timeZone);
+    const expensesSince = bootstrapWindowStart(today);
     const expenses = allExpenses.filter((row) => localDateKey(row.occurred_at, timeZone) >= expensesSince);
     const tags = app.db.prepare(TAGS_ORDERED).all(workspaceId) as TagRow[];
     // Доходов в месяц единицы, поэтому они приходят все, без окна в двенадцать месяцев: история и «Итог» их не догружают.
@@ -98,6 +103,9 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     // Свои настройки человека в этом пространстве; чужие сюда не попадают. Валюта аналитики — тоже своя у каждого.
     const settings = readMemberSettings(app.db, workspaceId, userId);
     const analyticsCurrency = typeof settings.analyticsCurrency === "string" && settings.analyticsCurrency ? settings.analyticsCurrency : workspace.currency;
+    const { places, placeAmounts } = bootstrapPlaces(app, workspaceId, today);
+    const placeCurrencies = [...new Set(places.map((place) => place.currency))];
+    const placeDays = places.length ? [today, `${today.slice(0, 8)}01`] : [];
     return {
       workspaceId,
       workspace,
@@ -108,8 +116,10 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
       olderExpenses: allExpenses.length - expenses.length,
       incomeCategories: incomeCategories.map(incomeCategoryJson),
       incomes: incomes.map(incomeJson),
+      places,
+      placeAmounts,
       currencies: currencyList(),
-      rates: { ...bootstrapRates(app.db), daily: dailyRates(app, [...expenses, ...incomes], timeZone, [analyticsCurrency, workspace.currency]) },
+      rates: { ...bootstrapRates(app.db), daily: dailyRates(app, [...expenses, ...incomes], timeZone, [analyticsCurrency, workspace.currency], placeCurrencies, placeDays) },
       timeZone,
       // Итоги по умолчанию показываются в валюте пространства; поле оставлено под именем, которое знают старые кэши.
       defaultAnalyticsCurrency: workspace.currency,
@@ -144,6 +154,7 @@ export async function registerTenantDomainRoutes(app: FastifyInstance): Promise<
   await registerBootstrapRoute(app);
   await registerCategoryRoutes(app);
   await registerTagRoutes(app);
+  await registerPlaceRoutes(app);
   await registerExpenseRoutes(app);
   await registerIncomeRoutes(app);
   await registerAnalyticsRoutes(app);

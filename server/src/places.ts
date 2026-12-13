@@ -1,0 +1,225 @@
+import { randomUUID } from "node:crypto";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
+import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
+import { hasHiddenCharacters, isCalendarDate, isUuid, jsonError, minorDigits, normalizeCurrencyCode } from "./validation.js";
+
+/*
+ * Места «Денег»: карта, наличные, кошелёк, брокер. У места имя, валюта и одна сумма на день — её обновляют руками,
+ * траты её не трогают. Место общее для пространства: добавляет, меняет и удаляет любой участник. Меняется только
+ * при сети, как категории: offline-операций у мест нет.
+ */
+export type PlaceRow = {
+  workspace_id: string;
+  id: string;
+  name: string;
+  currency: string;
+  kind: string;
+  sort_order: number;
+  version: number;
+  created_at: string;
+  created_by_user_id: string | null;
+  archived_at: string | null;
+};
+
+export type PlaceAmountRow = {
+  place_id: string;
+  day: string;
+  amount_minor: number;
+  scale: number;
+};
+
+export function placeJson(row: PlaceRow) {
+  return {
+    id: row.id,
+    name: row.name,
+    currency: row.currency,
+    kind: row.kind,
+    sortOrder: row.sort_order,
+    version: row.version,
+    createdAt: row.created_at,
+    createdByUserId: row.created_by_user_id,
+    archivedAt: row.archived_at
+  };
+}
+
+export function placeAmountJson(row: PlaceAmountRow) {
+  return { placeId: row.place_id, day: row.day, amountMinor: row.amount_minor, scale: row.scale };
+}
+
+function normalizePlaceName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const normalized = value.normalize("NFKC").trim();
+  const length = Array.from(normalized).length;
+  return length >= 1 && length <= 80 && !hasHiddenCharacters(normalized) ? normalized : undefined;
+}
+
+// Сумма места — сколько там лежит сейчас: ноль бывает (карту опустошили), минуса нет.
+function isPlaceAmount(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+/*
+ * День суммы — календарный день телефона. Будущее не принимаем, но «сегодня» у человека может уже наступить, пока у
+ * сервера ещё вчера: граница — день там, где он наступает раньше всего (UTC+14). Прошлые дни принимаются: так демо
+ * и импорт пишут историю; в интерфейсе прошлые суммы не вносят.
+ */
+export function isPlaceDay(value: unknown, now = new Date()): value is string {
+  return isCalendarDate(value) && value <= new Date(now.getTime() + 14 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/*
+ * Места для первичной загрузки: живые места пространства, их суммы за окно истории (13 месяцев по календарю
+ * клиента) и для каждого места последняя сумма до окна — без неё место, которое давно не обновляли, выпало бы
+ * из «всего» и из сравнения с 1-м числом.
+ */
+export function bootstrapPlaces(app: FastifyInstance, workspaceId: string, today: string) {
+  const places = app.db.prepare(`SELECT * FROM places WHERE workspace_id=? AND archived_at IS NULL
+    ORDER BY sort_order,created_at,id`).all(workspaceId) as PlaceRow[];
+  if (!places.length) return { places: [], placeAmounts: [] };
+  const since = bootstrapWindowStart(today);
+  const amounts = app.db.prepare(`SELECT amount.place_id,amount.day,amount.amount_minor,amount.scale
+    FROM place_amounts amount
+    JOIN places place ON place.workspace_id=amount.workspace_id AND place.id=amount.place_id
+    WHERE amount.workspace_id=? AND place.archived_at IS NULL AND (amount.day>=? OR amount.day=(
+      SELECT MAX(earlier.day) FROM place_amounts earlier
+      WHERE earlier.workspace_id=amount.workspace_id AND earlier.place_id=amount.place_id AND earlier.day<?))
+    ORDER BY amount.place_id,amount.day`).all(workspaceId, since, since) as PlaceAmountRow[];
+  return { places: places.map(placeJson), placeAmounts: amounts.map(placeAmountJson) };
+}
+
+export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
+  const prefix = "/api/workspaces/:workspaceId/places";
+  const requireMutation = (request: FastifyRequest, reply: FastifyReply) => requireMutationOrigin(app, request, reply);
+  const byId = (workspaceId: string, id: string) => app.db.prepare("SELECT * FROM places WHERE workspace_id=? AND id=?")
+    .get(workspaceId, id) as PlaceRow | undefined;
+  const amountOf = (workspaceId: string, placeId: string, day: string) => app.db.prepare(`SELECT place_id,day,amount_minor,scale
+    FROM place_amounts WHERE workspace_id=? AND place_id=? AND day=?`).get(workspaceId, placeId, day) as PlaceAmountRow | undefined;
+  const writeAmount = (workspaceId: string, placeId: string, day: string, amountMinor: number, scale: number) => app.db.prepare(`INSERT INTO
+    place_amounts(workspace_id,place_id,day,amount_minor,scale) VALUES (?,?,?,?,?)
+    ON CONFLICT(workspace_id,place_id,day) DO UPDATE SET amount_minor=excluded.amount_minor,scale=excluded.scale`)
+    .run(workspaceId, placeId, day, amountMinor, scale);
+  const notFound = (reply: FastifyReply) => reply.code(404).send(jsonError("NOT_FOUND", "Place not found"));
+
+  // Место создаётся сразу с первой суммой одной транзакцией: места без суммы не бывает.
+  app.post(prefix, { preHandler: [app.requireWorkspaceMember, requireMutation], onSend: noStore }, async (request, reply) => {
+    if (rejectsWorkspaceId(request.body)) return reply.code(400).send(jsonError("VALIDATION", "workspaceId is defined by the route"));
+    const { workspaceId, userId } = workspaceContext(request);
+    const body = request.body as Record<string, unknown>;
+    const id = body.id === undefined ? randomUUID() : body.id;
+    if (!isUuid(id)) return reply.code(400).send(jsonError("VALIDATION", "id must be a UUID"));
+    const name = normalizePlaceName(body.name);
+    if (!name) return reply.code(400).send(jsonError("VALIDATION", "name must contain 1-80 characters"));
+    const currency = normalizeCurrencyCode(body.currency);
+    if (!currency) return reply.code(400).send(jsonError("VALIDATION", "currency must be an ISO 4217 code"));
+    if (!isPlaceAmount(body.amountMinor)) return reply.code(400).send(jsonError("VALIDATION", "amountMinor must be a non-negative safe integer"));
+    const amountMinor = body.amountMinor;
+    const now = new Date();
+    // Первая сумма ложится на сегодняшний день телефона; без day — на сегодня по поясу tz (или поясу по умолчанию).
+    const day = body.day === undefined ? localDateKey(now, requestTimeZone(body.tz)) : body.day;
+    if (!isPlaceDay(day, now)) return reply.code(400).send(jsonError("VALIDATION", "day must be a calendar date that is not in the future"));
+    const scale = minorDigits(currency);
+    const outcome = app.db.transaction(() => {
+      if (!hasWorkspaceMembership(app, workspaceId, userId)) return { member: false as const };
+      const existing = byId(workspaceId, id);
+      if (existing) {
+        const amount = amountOf(workspaceId, id, day);
+        const compatible = !existing.archived_at && existing.name === name && existing.currency === currency
+          && amount?.amount_minor === amountMinor;
+        return { member: true as const, existing, amount, compatible };
+      }
+      const { next } = app.db.prepare("SELECT COALESCE(MAX(sort_order)+1,0) next FROM places WHERE workspace_id=?")
+        .get(workspaceId) as { next: number };
+      app.db.prepare(`INSERT INTO places(workspace_id,id,name,currency,kind,sort_order,version,created_at,created_by_user_id)
+        VALUES (?,?,?,?,'sum',?,1,?,?)`).run(workspaceId, id, name, currency, next, now.toISOString(), userId);
+      writeAmount(workspaceId, id, day, amountMinor, scale);
+      return { member: true as const, place: byId(workspaceId, id)!, amount: amountOf(workspaceId, id, day)! };
+    })();
+    if (!outcome.member) return sendWorkspaceNotFound(reply);
+    if ("existing" in outcome) {
+      const current = { place: placeJson(outcome.existing), amount: outcome.amount ? placeAmountJson(outcome.amount) : null };
+      return outcome.compatible
+        ? reply.code(200).send(current)
+        : reply.code(409).send(jsonError("IDEMPOTENCY_CONFLICT", "Place id already exists with different fields", { current }));
+    }
+    return reply.code(201).send({ place: placeJson(outcome.place), amount: placeAmountJson(outcome.amount) });
+  });
+
+  // Имя и порядок — по version, как у категорий. Валюту место не меняет: его суммы записаны в ней.
+  app.patch(`${prefix}/:placeId`, { preHandler: [app.requireWorkspaceMember, requireMutation], onSend: noStore }, async (request, reply) => {
+    if (rejectsWorkspaceId(request.body)) return reply.code(400).send(jsonError("VALIDATION", "workspaceId is defined by the route"));
+    const { workspaceId, userId } = workspaceContext(request);
+    const { placeId } = request.params as { placeId: string };
+    const body = request.body as Record<string, unknown>;
+    if (typeof body.version !== "number" || !Number.isInteger(body.version)) {
+      return reply.code(400).send(jsonError("VALIDATION", "version is required"));
+    }
+    if (body.currency !== undefined || body.kind !== undefined) {
+      return reply.code(400).send(jsonError("VALIDATION", "currency and kind of a place cannot be changed"));
+    }
+    const name = body.name === undefined ? undefined : normalizePlaceName(body.name);
+    if (body.name !== undefined && !name) return reply.code(400).send(jsonError("VALIDATION", "name must contain 1-80 characters"));
+    const sortOrder = body.sortOrder === undefined ? undefined : body.sortOrder;
+    if (sortOrder !== undefined && (!Number.isInteger(sortOrder) || (sortOrder as number) < 0)) {
+      return reply.code(400).send(jsonError("VALIDATION", "sortOrder must be a non-negative integer"));
+    }
+    const outcome = app.db.transaction(() => {
+      if (!hasWorkspaceMembership(app, workspaceId, userId)) return { member: false as const };
+      const current = byId(workspaceId, placeId);
+      if (!current || current.archived_at) return { member: true as const, missing: true as const };
+      if (current.version !== body.version) return { member: true as const, conflict: current };
+      app.db.prepare(`UPDATE places SET name=?,sort_order=?,version=version+1
+        WHERE workspace_id=? AND id=? AND version=?`)
+        .run(name ?? current.name, sortOrder ?? current.sort_order, workspaceId, placeId, body.version);
+      return { member: true as const, row: byId(workspaceId, placeId)! };
+    })();
+    if (!outcome.member) return sendWorkspaceNotFound(reply);
+    if ("missing" in outcome) return notFound(reply);
+    if ("conflict" in outcome) return reply.code(409).send(jsonError("VERSION_CONFLICT", "Place was changed", { current: placeJson(outcome.conflict) }));
+    return placeJson(outcome.row);
+  });
+
+  /*
+   * Удаление — архив: место пропадает у всех, суммы остаются в базе. Повтор безвреден: уже удалённое место отвечает
+   * 200 тем же архивным местом, поэтому version здесь не нужна — второй участник, удаляющий то же место, не получит
+   * конфликт.
+   */
+  app.delete(`${prefix}/:placeId`, { preHandler: [app.requireWorkspaceMember, requireMutation], onSend: noStore }, async (request, reply) => {
+    if (rejectsWorkspaceId(request.body)) return reply.code(400).send(jsonError("VALIDATION", "workspaceId is defined by the route"));
+    const { workspaceId, userId } = workspaceContext(request);
+    const { placeId } = request.params as { placeId: string };
+    const outcome = app.db.transaction(() => {
+      if (!hasWorkspaceMembership(app, workspaceId, userId)) return { member: false as const };
+      const row = byId(workspaceId, placeId);
+      if (!row) return { member: true as const, missing: true as const };
+      if (!row.archived_at) {
+        app.db.prepare("UPDATE places SET archived_at=?,version=version+1 WHERE workspace_id=? AND id=? AND archived_at IS NULL")
+          .run(new Date().toISOString(), workspaceId, placeId);
+      }
+      return { member: true as const, row: byId(workspaceId, placeId)! };
+    })();
+    if (!outcome.member) return sendWorkspaceNotFound(reply);
+    if ("missing" in outcome) return notFound(reply);
+    return placeJson(outcome.row);
+  });
+
+  // Сумма дня: последний сохранивший побеждает, повторное обновление за день заменяет строку.
+  app.put(`${prefix}/:placeId/amounts/:day`, { preHandler: [app.requireWorkspaceMember, requireMutation], onSend: noStore }, async (request, reply) => {
+    if (rejectsWorkspaceId(request.body)) return reply.code(400).send(jsonError("VALIDATION", "workspaceId is defined by the route"));
+    const { workspaceId, userId } = workspaceContext(request);
+    const { placeId, day } = request.params as { placeId: string; day: string };
+    if (!isPlaceDay(day)) return reply.code(400).send(jsonError("VALIDATION", "day must be a calendar date that is not in the future"));
+    const { amountMinor } = request.body as { amountMinor?: unknown };
+    if (!isPlaceAmount(amountMinor)) return reply.code(400).send(jsonError("VALIDATION", "amountMinor must be a non-negative safe integer"));
+    const outcome = app.db.transaction(() => {
+      if (!hasWorkspaceMembership(app, workspaceId, userId)) return { member: false as const };
+      const place = byId(workspaceId, placeId);
+      if (!place || place.archived_at) return { member: true as const, missing: true as const };
+      writeAmount(workspaceId, placeId, day, amountMinor, minorDigits(place.currency));
+      return { member: true as const, amount: amountOf(workspaceId, placeId, day)! };
+    })();
+    if (!outcome.member) return sendWorkspaceNotFound(reply);
+    if ("missing" in outcome) return notFound(reply);
+    return placeAmountJson(outcome.amount);
+  });
+}
