@@ -1,6 +1,6 @@
 // Общее для стенда замеров: пути, профиль телефона, инструменты страницы и запуск браузера.
 import { chromium, webkit } from 'playwright'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 
@@ -25,6 +25,40 @@ export const storagePath = (kind) => resolve(WORK, `storage-${kind}.json`)
 export const profilePath = resolve(WORK, 'profile.json')
 export const readProfile = () => JSON.parse(readFileSync(profilePath, 'utf8'))
 
+// Стенд «Целей и кошельков» (seed --gw, up --gw): своя база, свой профиль API и свой вход у каждого участника в каждом
+// движке. База и входы замеров рядом остаются как были.
+export const gwSeedDb = resolve(WORK, 'seed-gw.sqlite')
+export const gwProfilePath = resolve(WORK, 'gw-profile.json')
+export const gwStoragePath = (member, kind) => resolve(WORK, `storage-gw-${member}-${kind}.json`)
+export function readGwProfile() {
+  if (!existsSync(gwProfilePath)) throw new Error('нет посева «Целей и кошельков»: сначала `node client/e2e/perf/stand.mjs seed --gw`')
+  return JSON.parse(readFileSync(gwProfilePath, 'utf8'))
+}
+/** Участник «Дома» по имени или ключу (`--as=Женя`, `--as=zhenya`); без имени — первый, Саша. */
+export function readGwMember(as) {
+  const { members } = readGwProfile()
+  if (as === undefined || as === true) return members[0]
+  const found = members.find((member) => [member.key, member.name.toLowerCase()].includes(String(as).toLowerCase()))
+  if (!found) throw new Error(`в «Доме» нет участника «${as}»: ${members.map((member) => member.name).join(' или ')}`)
+  return found
+}
+
+// Что поднято на порту: `up` пишет рядом с server-<порт>.pid, чья это база (perf — замеры, gw — «Цели и кошельки») и
+// каков адрес стенда, чтобы link, demo и сценарии брали нужный профиль и Origin без повторения флагов. Файл с чужим pid
+// (стенд перезапустили версией скрипта без этого файла) не в счёт.
+const standPath = (port) => resolve(WORK, `stand-${port}.json`)
+export function readStand(port) {
+  try {
+    const stand = JSON.parse(readFileSync(standPath(port), 'utf8'))
+    return stand.pid === Number(readFileSync(resolve(WORK, `server-${port}.pid`), 'utf8')) ? stand : null
+  } catch { return null }
+}
+export const writeStand = (port, stand) => writeFileSync(standPath(port), JSON.stringify(stand, null, 2))
+export const removeStand = (port) => rmSync(standPath(port), { force: true })
+// Сервер принимает изменения только со своего адреса (APP_ORIGIN): у стенда для телефона это адрес Mac в сети. Он
+// записан у стенда; у стенда без записи — как раньше: --lan текущей команды или localhost.
+export const standOrigin = (port) => readStand(port)?.origin ?? process.env.APP_ORIGIN ?? `http://localhost:${port}`
+
 export function parseArgs(argv) {
   const positional = []
   const flags = {}
@@ -36,14 +70,26 @@ export function parseArgs(argv) {
   return { positional, flags }
 }
 
-export async function api(port, method, path, body, profile = readProfile()) {
-  // Сервер принимает изменения только со своего адреса (APP_ORIGIN): у стенда для телефона это адрес Mac в сети.
-  const headers = { origin: process.env.APP_ORIGIN ?? `http://localhost:${port}`, cookie: profile.cookie, 'x-moapp-expected-user-id': profile.userId, 'x-moapp-expected-session-id': profile.sessionId }
+// Запрос к стенду так, как его шлёт приложение: Origin стенда, кука профиля и ожидаемые участник и сессия. Ошибки не
+// бросаются: в ответе статус, разобранное тело и выданная кука.
+export async function request(port, method, path, { body, profile, origin = standOrigin(port) } = {}) {
+  const headers = { origin }
+  if (profile) Object.assign(headers, { cookie: profile.cookie, 'x-moapp-expected-user-id': profile.userId, 'x-moapp-expected-session-id': profile.sessionId })
   if (body !== undefined) headers['content-type'] = 'application/json'
   const response = await fetch(`http://localhost:${port}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
   const text = await response.text()
-  if (!response.ok) throw new Error(`${method} ${path} → ${response.status} ${text}`)
-  return text ? JSON.parse(text) : null
+  let json = null
+  try { json = text ? JSON.parse(text) : null } catch { json = null }
+  return { status: response.status, ok: response.ok, json, text, cookie: response.headers.get('set-cookie') }
+}
+
+// Профиль по умолчанию — по базе стенда: на «Целях и кошельках» Саша (так sw-install.mjs идёт и там), иначе — замеры.
+const defaultProfile = (port) => readStand(port)?.kind === 'gw' ? readGwMember() : readProfile()
+
+export async function api(port, method, path, body, profile = defaultProfile(port), origin = standOrigin(port)) {
+  const response = await request(port, method, path, { body, profile, origin })
+  if (!response.ok) throw new Error(`${method} ${path} → ${response.status} ${response.text}`)
+  return response.json
 }
 
 // Ставится до React: хук в духе React DevTools считает, какие компоненты действительно отрисовались в каждом коммите

@@ -10,6 +10,9 @@ process.env.INTEGRATION_ENCRYPTION_KEY ??= 'moapp-perf-stand-integration-key-000
 process.env.APP_ORIGIN ??= `http://localhost:${port}`
 process.env.DEVICE_LINK_TTL_MINUTES ??= '10080'
 process.env.DEVICE_LINK_RATE_LIMIT_PER_HOUR ??= '1000'
+// Сценарии на стенде с --lan входят каждый раз по свежей ссылке (кука localhost на адрес Mac в сети не идёт), а
+// просмотр и приём ссылок у сервера — до 20 в минуту с одного адреса.
+process.env.ACCESS_PREVIEW_RATE_LIMIT_PER_MINUTE ??= '1000'
 // Курсы — только синтетические, ниже. Иначе первый запрос «Аналитики», у которого конец периода позже последнего
 // курса в базе (а курсы записаны по дню UTC, и ночью «сегодня» телефона их обгоняет), тянет настоящие курсы из
 // Frankfurter и перезаписывает ими синтетические: итоги «Истории» и графики у свежего стенда меняются посреди прогона,

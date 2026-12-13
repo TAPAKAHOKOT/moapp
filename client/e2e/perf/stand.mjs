@@ -7,13 +7,23 @@
 //   … up/link --lan[=IP]                                — стенд для телефона в той же сети: слушает все адреса,
 //     ссылка входа ведёт на адрес Mac в сети
 // Все стенды получают копию одной базы, поэтому снимки и замеры разных ревизий сравнимы попиксельно.
+// «Цели и кошельки» (docs/goals-wallets) — свой набор от сегодняшней даты, своя база и свои входы (gw.mjs):
+//   node client/e2e/perf/stand.mjs seed --gw            — «Дом» на двоих (Саша и Женя), траты за 13 месяцев
+//   node client/e2e/perf/stand.mjs up <rev|.> --gw --port=46NN [--lan] — ревизия на этой базе; порт этапа — 4600 + NN
+//   node client/e2e/perf/stand.mjs demo --port=46NN     — дописать данные этапов (части из demo/) через API ревизии
+//   node client/e2e/perf/stand.mjs link --port=46NN [--as=Женя] — ссылка входа Саши или Жени
+// up запоминает базу и адрес стенда (stand-<порт>.json), поэтому link и demo флаги --gw и --lan не повторяют.
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { basename, resolve } from 'node:path'
 import { chromium, webkit } from 'playwright'
-import { DEFAULT_PORT, HERE, PHONE, REPO, WORK, api, parseArgs, profilePath, sleep, storagePath } from './common.mjs'
+import {
+  DEFAULT_PORT, HERE, PHONE, REPO, WORK, api, gwProfilePath, gwSeedDb, gwStoragePath, parseArgs, profilePath, readGwMember,
+  readProfile, readStand, removeStand, sleep, storagePath, writeStand,
+} from './common.mjs'
+import { GW_MEMBERS, checkGw, plural, runDemo, seedGw } from './gw.mjs'
 
 const { positional: [command, revArg], flags } = parseArgs(process.argv.slice(2))
 const port = Number(flags.port ?? DEFAULT_PORT)
@@ -28,6 +38,8 @@ if (flags.lan) {
   process.env.APP_ORIGIN = `http://${lanIp}:${port}`
 }
 const seedDb = resolve(WORK, 'seed.sqlite')
+// Временный сервер посева «Целей и кошельков» — не на 4499, где сеют замеры: два посева не мешают друг другу.
+const GW_SEED_PORT = 4599
 
 function startServer({ src, dist, db, port: serverPort }) {
   const log = openSync(resolve(WORK, `server-${serverPort}.log`), 'w')
@@ -50,6 +62,7 @@ async function waitHealthy(serverPort) {
 
 function stopServer(serverPort) {
   const pidFile = resolve(WORK, `server-${serverPort}.pid`)
+  removeStand(serverPort)
   if (!existsSync(pidFile)) return false
   const pid = Number(readFileSync(pidFile, 'utf8'))
   try { process.kill(-pid, 'SIGTERM') } catch { try { process.kill(pid, 'SIGTERM') } catch { /* уже остановлен */ } }
@@ -108,8 +121,10 @@ async function seedData(serverPort, count = 1500) {
   return { profile, workspaceId, count, older }
 }
 
-async function login(kind, serverPort) {
-  const { url } = await api(serverPort, 'POST', '/api/me/device-links', {})
+// Вход браузера по одноразовой ссылке, как на новом телефоне; кука сохраняется в storageState. Без профиля — вход
+// замеров (profile.json → storage-<движок>.json).
+async function login(kind, serverPort, { profile = readProfile(), path = storagePath(kind) } = {}) {
+  const { url } = await api(serverPort, 'POST', '/api/me/device-links', {}, profile)
   const browser = kind === 'webkit' ? await webkit.launch() : await chromium.launch()
   const context = await browser.newContext({ ...PHONE, serviceWorkers: 'block' })
   const page = await context.newPage()
@@ -119,7 +134,7 @@ async function login(kind, serverPort) {
   await page.waitForFunction(() => { const found = [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Подключить'); return found && !found.disabled }, null, { timeout: 30_000 })
   await button.click()
   await page.waitForSelector('.app-shell', { timeout: 30_000 })
-  await context.storageState({ path: storagePath(kind) })
+  await context.storageState({ path })
   await browser.close()
 }
 
@@ -144,7 +159,30 @@ function build({ label, clientRoot }) {
   return out
 }
 
-if (command === 'seed') {
+if (command === 'seed' && flags.gw) {
+  // «Цели и кошельки»: база, профиль и входы — свои; база и входы замеров не трогаются. Сеять — из копии, чья схема не
+  // новее, чем у любого поднятого стенда: иначе стенд другого потока примет чужую миграцию за свою.
+  const today = new Date()
+  stopServer(GW_SEED_PORT)
+  // Прежние входы к новой базе не подходят: посев, упавший на полпути, не должен оставлять их рядом с ней.
+  const logins = GW_MEMBERS.flatMap((member) => ['webkit', 'chromium'].map((kind) => gwStoragePath(member.key, kind)))
+  for (const file of [...dbFiles(gwSeedDb), gwProfilePath, ...logins]) rmSync(file, { force: true })
+  startServer({ src: REPO, dist: build(snapshot('.')), db: gwSeedDb, port: GW_SEED_PORT })
+  try {
+    await waitHealthy(GW_SEED_PORT)
+    const { expenses, ...profile } = await seedGw(GW_SEED_PORT, today)
+    writeFileSync(gwProfilePath, JSON.stringify(profile, null, 2))
+    const months = await checkGw(GW_SEED_PORT, profile, today)
+    for (const member of profile.members) {
+      for (const kind of ['webkit', 'chromium']) await login(kind, GW_SEED_PORT, { profile: member, path: gwStoragePath(member.key, kind) })
+    }
+    console.log(`«${profile.workspace}» готов: ${profile.members.map((member) => member.name).join(' и ')}, ${plural(expenses, ['трата', 'траты', 'трат'])} за 13 месяцев, входы WebKit и Chromium сохранены`)
+    console.log(`траты по месяцам — как в «Аналитике»; осталось — после доходов этапа 01:\n  ${months.join('\n  ')}`)
+  } finally {
+    stopServer(GW_SEED_PORT)
+    await sleep(500)
+  }
+} else if (command === 'seed') {
   const seedPort = 4499
   stopServer(seedPort)
   for (const file of dbFiles(seedDb)) rmSync(file, { force: true })
@@ -162,7 +200,9 @@ if (command === 'seed') {
     await sleep(500)
   }
 } else if (command === 'up') {
-  if (!existsSync(seedDb)) throw new Error('сначала `node client/e2e/perf/stand.mjs seed`')
+  const gw = Boolean(flags.gw)
+  const from = gw ? gwSeedDb : seedDb
+  if (!existsSync(from)) throw new Error(`сначала \`node client/e2e/perf/stand.mjs seed${gw ? ' --gw' : ''}\``)
   if (!revArg) throw new Error('укажите ревизию: up <rev|.>')
   stopServer(port)
   const source = snapshot(revArg)
@@ -171,14 +211,26 @@ if (command === 'seed') {
   const built = resolve(WORK, `dist-${source.label}`)
   const dist = flags.reuse && source.src !== REPO && existsSync(resolve(built, 'index.html')) ? built : build(source)
   const db = resolve(WORK, `db-${port}.sqlite`)
-  dbFiles(seedDb).forEach((file, index) => { if (existsSync(file)) copyFileSync(file, dbFiles(db)[index]); else rmSync(dbFiles(db)[index], { force: true }) })
-  startServer({ src: source.src, dist, db, port })
+  dbFiles(from).forEach((file, index) => { if (existsSync(file)) copyFileSync(file, dbFiles(db)[index]); else rmSync(dbFiles(db)[index], { force: true }) })
+  const origin = process.env.APP_ORIGIN ?? `http://localhost:${port}`
+  const pid = startServer({ src: source.src, dist, db, port })
+  writeStand(port, { kind: gw ? 'gw' : 'perf', origin, pid, rev: source.label, startedAt: new Date().toISOString() })
   await waitHealthy(port)
-  console.log(`${source.label} на ${process.env.APP_ORIGIN ?? `http://localhost:${port}`}`)
+  console.log(`${source.label} на ${origin}${gw ? ' — «Цели и кошельки»: дальше demo и link [--as=Женя]' : ''}`)
 } else if (command === 'down') {
   console.log(stopServer(port) ? `стенд на ${port} остановлен` : `на ${port} стенда нет`)
 } else if (command === 'link') {
-  console.log((await api(port, 'POST', '/api/me/device-links', {})).url)
+  // Профиль — по базе стенда: на «Целях и кошельках» Саша или Женя (--as), на замерах — единственный участник. Стенд,
+  // поднятый без записи о базе, считается стендом замеров, если не сказано --gw или --as.
+  const stand = readStand(port)
+  const gw = stand ? stand.kind === 'gw' : Boolean(flags.gw || flags.as)
+  if (!gw && flags.as) throw new Error(`на ${port} стенд замеров, у него один участник: --as — для стенда up --gw`)
+  if (flags.lan && stand && new URL(stand.origin).hostname === 'localhost') console.error(`стенд на ${port} поднят без --lan: ссылка откроется только на этом Mac`)
+  console.log((await api(port, 'POST', '/api/me/device-links', {}, gw ? readGwMember(flags.as) : readProfile())).url)
+} else if (command === 'demo') {
+  const stand = readStand(port)
+  if (stand && stand.kind !== 'gw') throw new Error(`на ${port} стенд замеров: demo дописывает только стенд «Целей и кошельков» (up <rev> --gw)`)
+  if (!await runDemo(port)) process.exitCode = 1
 } else {
-  console.log('команды: seed | up <rev|.> [--port=N] [--reuse] [--lan] | down [--port=N] | link [--port=N] [--lan]')
+  console.log('команды: seed [--gw] | up <rev|.> [--gw] [--port=N] [--reuse] [--lan] | down [--port=N] | link [--port=N] [--lan] [--as=Женя] | demo [--port=N]')
 }
