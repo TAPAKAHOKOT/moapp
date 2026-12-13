@@ -104,6 +104,14 @@ const holdOnTheWay = (match: (call: Call) => boolean) => holdOnce(match, true)
 // Сервер запрос выполнил, а ответ телефону отдаётся, когда скажет тест.
 const holdAnswer = (match: (call: Call) => boolean) => holdOnce(match, false)
 
+// Каждый следующий подходящий запрос сервер выполняет сразу, а ответ приходит на телефон на `ms` позже.
+const answerLate = (match: (call: Call) => boolean, ms: number) => net.hooks.push(async (call) => {
+  if (!match(call)) return undefined
+  const answer = await call.reply()
+  await new Promise((resolve) => setTimeout(resolve, ms))
+  return answer
+})
+
 const isSync = (call: Call) => call.method === 'POST' && call.path.endsWith('/sync')
 const isOrder = (call: Call) => call.method === 'PUT' && call.path.endsWith('/income-categories/order')
 const isBootstrap = (call: Call) => call.method === 'GET' && call.path.includes('/bootstrap')
@@ -149,6 +157,16 @@ const plain = (text: string | null | undefined) => (text ?? '').replace(/[  ]
 const shownSlot = () => document.querySelector<HTMLElement>('.page-slot:not([aria-hidden="true"])')!
 // «Сохранить 1 005 RSD»: разряды разделены неразрывным пробелом.
 const save = (label: string) => fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${label.replace(/ /g, '\\s')}$`) }))
+
+// В jsdom у ленты страниц нет ширины, и переезд на другую вкладку никогда не кончается: ответ на правку, открытую из
+// «Истории», ждёт его конца. Лента шириной 430 px и запоминает прокрутку, как в браузере.
+function widePager() {
+  const pager = document.querySelector<HTMLElement>('main.pager')!
+  let left = 0
+  Object.defineProperty(pager, 'clientWidth', { configurable: true, get: () => 430 })
+  Object.defineProperty(pager, 'scrollLeft', { configurable: true, get: () => left, set: (value: number) => { left = value } })
+  return pager
+}
 
 async function openPhone() {
   const shown = render(<App/>)
@@ -372,6 +390,7 @@ describe('an income written on the phone goes through the queue like an expense 
     const home = await household()
     const pay = await home.zhenya.income(100_00)
     let phone = await openPhone()
+    widePager()
     expect(await historyIncomes()).toEqual(['Зарплата+100,00 RSD'])
 
     // Саша без сети поднимает сумму до 1 005, а Женя тем временем — до 200, с заметкой.
@@ -384,17 +403,25 @@ describe('an income written on the phone goes through the queue like an expense 
 
     // С сетью снимок приносит версию Жени, а правка Саши уходит в «Не отправлено».
     phone = await restart(phone)
+    const pager = widePager()
     await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([['updateIncome', 'conflict', 1_005_00]]), WAIT)
     await waitFor(async () => expect(await historyIncomes()).toEqual(['Зарплатаот Жени+200,00 RSD']), WAIT)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Не отправлено: 1. Открыть список' })).not.toBeNull(), WAIT)
 
-    // Следующая правка — поверх версии Жени: Саша дописывает 7, сервер принимает 2 007, заметка на месте.
+    // Следующая правка — поверх версии Жени: Саша дописывает 7, сервер принимает 2 007, заметка на месте. Ответ сервера
+    // приходит на телефон с опозданием.
+    answerLate(isSync, 150)
     await openIncome(/Зарплата/)
     fireEvent.click(screen.getByRole('button', { name: '7' }))
     save('Сохранить 2 007 RSD')
+    // Лента вернулась в «Историю» и встала — ответ на правку ложится в список.
+    fireEvent.scroll(pager)
     await waitFor(async () => expect(await home.zhenya.call('GET', `/incomes/${pay.id}`)).toMatchObject({ amountMinor: 2_007_00, note: 'от Жени', version: 3 }), WAIT)
-    await waitFor(async () => expect(await cached(home.sasha.userId, home.workspaceId)).toEqual([[2_007_00, 'от Жени', false]]), WAIT)
-    expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([['updateIncome', 'conflict', 1_005_00]])
+    // На телефоне — сама запись сервера, с автором и временем правки и без пометки, а не своя с той же версией.
+    const stored = await home.zhenya.call('GET', `/incomes/${pay.id}`) as Income
+    expect(stored.createdByUserId).toBe(home.zhenya.userId)
+    await waitFor(async () => expect((await readCachedBootstrap(home.sasha.userId, home.workspaceId))?.incomes?.find((item) => item.id === pay.id)).toEqual(stored), WAIT)
+    await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([['updateIncome', 'conflict', 1_005_00]]), WAIT)
     phone.unmount()
   })
 })
