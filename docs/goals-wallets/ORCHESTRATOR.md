@@ -23,11 +23,12 @@
    mkdir -p "$GW/wt" "$GW/reports"
    export PERF_WORK="$REPO/.perf-work"     # база и сборки стендов (уже в .gitignore)
    ```
-4. Codex — только тот, что лежит в ChatGPT.app (Homebrew-версия 0.146 не знает
-   новых моделей):
+4. Codex — `codex` из PATH (npm, `~/.nvm/.../bin/codex`), версия не ниже 0.177.4:
+   более старые клиенты не получают `gpt-6.3-astra` даже на подходящем аккаунте.
+   Не брать `/opt/homebrew/bin/codex` (0.146) и встроенный в ChatGPT.app (0.177.0).
    ```bash
-   CODEX=/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex
-   $CODEX --version
+   CODEX=$(command -v codex)
+   $CODEX --version          # codex-cli 0.177.4 или новее; иначе npm i -g @openai/codex@latest
    $CODEX login status
    ```
 5. Выбрать модель проверяющего и записать в STATUS.md:
@@ -36,9 +37,10 @@
      -c approval_policy=never -s read-only --ephemeral --skip-git-repo-check -o "$GW/reports/ping.txt" -
    ```
    Ответ «OK» — проверяет `gpt-6.3-astra`. Ошибка «model is not supported when
-   using Codex with a ChatGPT account» — Codex вошёл не в рабочий Pro; сказать
-   владельцу и проверять на `gpt-6.2-sol`. Каждые несколько этапов пробовать 6.3
-   снова.
+   using Codex with a ChatGPT account» — старый клиент или Codex вошёл не в
+   рабочий аккаунт; сказать владельцу и проверять на `gpt-6.2-sol`. Каждые
+   несколько этапов пробовать 6.3 снова. `gpt-6.3-sol` рабочему аккаунту
+   недоступна — не нужна.
 6. `npm ci` в основной копии, `node -v` ≥ 22, `node client/e2e/perf/stand.mjs
    seed --gw` (после этапа 00).
 
