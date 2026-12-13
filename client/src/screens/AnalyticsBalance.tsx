@@ -22,11 +22,15 @@ const ratesNumber = (rates: RateSnapshot) => {
  * тот же расчёт по записям на телефоне; ответ сервера запоминается по ключу периода, как у остальной аналитики. В ключе
  * и снимок пространства (`snapshot` — время его ответа), и курсы: свежий снимок мог принести другие курсы и правки
  * записей старше года, которых на телефоне нет, — ответ, полученный до него, тогда спрашивается заново.
+ * `waits` — расчёт телефона неполный: в снимке нет курса дня какой-то валюты (например, валюту аналитики только что
+ * сменили, а её курсы придут со следующим снимком). С сетью такой итог не показывается, его считает сервер — как итог
+ * периода старше телефона, с тем же «Повторить»; без сети показан расчёт телефона с пометкой, что он неполный. Пока
+ * запись едет на сервер, итог — с телефона, как и всегда.
  */
 export function useBalance({ workspaceId, online, shown, source, target, period, revision, snapshot, timeZone }: {
   workspaceId: string; online: boolean; shown: boolean; source: BalanceSource; target: string
   period: Pick<BalancePeriod, 'from' | 'to' | 'seriesFrom'>; revision: string; snapshot: string; timeZone: string
-}): { data: BalanceData; local: boolean; failed: boolean; retry: () => void } | null {
+}): { data: BalanceData; local: boolean; failed: boolean; waits: boolean; retry: () => void } | null {
   const { from, to, seriesFrom } = period
   const fallback = useMemo(() => shown ? fallbackBalance(source, target, { from, to, seriesFrom }, timeZone) : null, [shown, source, target, from, to, seriesFrom, timeZone])
   // Запись, которая ещё едет на сервер, там пока не посчитана: до её отправки итог — с телефона.
@@ -51,17 +55,18 @@ export function useBalance({ workspaceId, online, shown, source, target, period,
     return () => { clearTimeout(timer); controller.abort() }
   }, [workspaceId, shown, online, settled, key, from, to, seriesFrom, target, attempt])
   const retry = useCallback(() => { setFailure(null); setAttempt((value) => value + 1) }, [])
-  if (settled && remote?.key === key) return { data: remote.data, local: false, failed: false, retry }
-  return fallback && { data: fallback, local: true, failed: online && settled && failure === key, retry }
+  if (settled && remote?.key === key) return { data: remote.data, local: false, failed: false, waits: false, retry }
+  return fallback && { data: fallback, local: true, failed: online && settled && failure === key, waits: online && settled && fallback.missingCurrencies.length > 0, retry }
 }
 
 /**
- * «Итог» на экране. `local` — посчитан на телефоне; траты старше `onPhoneFrom` лежат только на сервере.
+ * «Итог» на экране. `local` — посчитан на телефоне; траты старше `onPhoneFrom` лежат только на сервере, а `waits` —
+ * расчёт телефона неполный и ждёт сервера (useBalance).
  * Месяц в минус — без красного: «Осталось −8 000 RSD» и подпись «в минус» цветом предупреждения. Без доходов за период
  * карточка, которую человек поставил сам, показывает, что ушло, а в строке «Пришло» — «пока ничего».
  */
-export function BalanceCard({ data, local, failed = false, onRetry = () => {}, onPhoneFrom, online, small, caption, currencies, categories, emptyText }: {
-  data: BalanceData; local: boolean; failed?: boolean; onRetry?: () => void; onPhoneFrom: string | null; online: boolean; small: boolean; caption: string
+export function BalanceCard({ data, local, failed = false, waits = false, onRetry = () => {}, onPhoneFrom, online, small, caption, currencies, categories, emptyText }: {
+  data: BalanceData; local: boolean; failed?: boolean; waits?: boolean; onRetry?: () => void; onPhoneFrom: string | null; online: boolean; small: boolean; caption: string
   currencies: Currency[]; categories: IncomeCategory[]; emptyText: string
 }) {
   const divisor = 10 ** (currencies.find((currency) => currency.code === data.currency)?.decimals ?? 2)
@@ -73,8 +78,10 @@ export function BalanceCard({ data, local, failed = false, onRetry = () => {}, o
   const minus = hasIncome && net < 0
   const lower = caption.charAt(0).toLowerCase() + caption.slice(1)
   // Доходы телефон хранит все, а траты — за последний год. Итог периода старше года без сервера был бы «всё пришло,
-  // ничего не ушло»: такой не показываем, а пока сервер считает, говорим об этом.
-  const notOnPhone = local && Boolean(onPhoneFrom) && data.from < onPhoneFrom!
+  // ничего не ушло»: такой не показываем, а пока сервер считает, говорим об этом. Так же — неполный итог телефона,
+  // пока есть сеть: его столбики и пометка о курсах тоже ждут сервера.
+  const incompleteHere = local && waits
+  const notOnPhone = incompleteHere || (local && Boolean(onPhoneFrom) && data.from < onPhoneFrom!)
   // Сервер не ответил — вместо вечного «Считаем…» сказано, что итог не посчитан, и его можно спросить ещё раз.
   const retry = <button type="button" className="text-button balance-retry" onClick={onRetry}>Повторить</button>
   const waitText = !online ? 'Записи этого периода ещё не загружены на телефон — их можно подгрузить в конце «Истории»' : failed ? <>Не удалось посчитать итог за этот период. {retry}</> : 'Считаем…'
@@ -110,12 +117,12 @@ export function BalanceCard({ data, local, failed = false, onRetry = () => {}, o
         {hasIncome && <div className="balance-row net"><span>Осталось</span><b>{minus ? `−${formatAnalyticsAmount(Math.abs(net), target)}` : formatAnalyticsAmount(net, target)}{minus ? <small className="balance-minus">в минус</small> : share > 0 && <small>{share}% дохода</small>}</b></div>}
       </div>
       : <div className="balance-empty">{emptyText}</div>}
-    {filled > 1 && <div className="balance-months" role="img" aria-label={monthsLabel}>
+    {!incompleteHere && filled > 1 && <div className="balance-months" role="img" aria-label={monthsLabel}>
       {months.map((month) => <div key={month.month} className={month.month === current ? 'current' : undefined}>
         <span className="balance-bars" aria-hidden="true"><i className="in" style={bar(month.incomeMinor)} /><i className="out" style={bar(month.expenseMinor)} /></span>
         <small aria-hidden="true">{shortMonth(month.month)}</small>
       </div>)}
     </div>}
-    {data.missingCurrencies.length > 0 && <p className="balance-note">Нет курса: {data.missingCurrencies.join(', ')} — эти записи не посчитаны</p>}
+    {!notOnPhone && data.missingCurrencies.length > 0 && <p className="balance-note">Нет курса: {data.missingCurrencies.join(', ')} — эти записи не посчитаны</p>}
   </div>
 }

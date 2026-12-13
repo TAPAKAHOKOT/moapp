@@ -661,6 +661,44 @@ describe('«Итог» in the analytics', () => {
     expect(card.querySelector('.mini-empty.balance-minus')?.textContent).toBe('нет курса: XXX')
   })
 
+  it('takes the server total while online when the snapshot has no day rate of the analytics currency, and an incomplete one offline', async () => {
+    const now = new Date()
+    const today = localDateKey(now)
+    // Валютой аналитики только что выбрали фунт: его курсов дня в снимке нет, а последний курс снимка — позже дня
+    // записи, так что телефону её не перевести.
+    const bootstrap = bootstrapWith({
+      currencies: [...bootstrapWith().currencies, { code: 'GBP', name: 'Фунт', symbol: '£', decimals: 2 }],
+      incomes: [earned('pay', 11_700_00, now.toISOString())],
+      rates: { base: 'RSD', date: shiftDateKey(today, 1), ratesToRsd: { RSD: 1, EUR: 117, GBP: 117 / 0.9 }, daily: { [today]: { RSD: 1, EUR: 117 } } },
+      settings: { analyticsCurrency: 'GBP' },
+    })
+    vi.spyOn(workspaceApi, 'getAnalytics').mockResolvedValue(noSpending(today))
+    let answerNow = () => {}
+    const balance = vi.spyOn(workspaceApi, 'getBalance')
+      .mockRejectedValueOnce(new workspaceApi.WorkspaceApiError(503, 'SERVICE_UNAVAILABLE', 'Сервер временно недоступен. Повторите позже.'))
+      .mockImplementation((_workspaceId, period, currency) => new Promise((resolve) => { answerNow = () => resolve(answer(period, currency, 80_00)) }))
+    const { container, unmount } = render(<AnalyticsView {...online} bootstrap={bootstrap}/>)
+    const card = () => container.querySelector('.balance-card')!
+    // С сетью неполный итог телефона не показан: сервер не ответил — то же, что у периода старше телефона.
+    await waitFor(() => expect(card().querySelector('.balance-empty')?.textContent).toBe('Не удалось посчитать итог за этот период. Повторить'))
+    expect(card().querySelector('.balance-row')).toBeNull()
+    expect(card().textContent).not.toContain('Нет курса')
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+    await waitFor(() => expect(balance).toHaveBeenCalledTimes(2))
+    expect(card().querySelector('.balance-empty')?.textContent).toBe('Считаем…')
+    await act(async () => { answerNow() })
+    expect(balance.mock.calls[1]?.[2]).toBe('GBP')
+    expect(plain(card().querySelector('.balance-row')?.textContent)).toBe('Пришло+80 GBP')
+    unmount()
+
+    // Без сети итог считает телефон и говорит, что он неполный.
+    const offline = view(bootstrap)
+    const local = offline.container.querySelector('.balance-card')!
+    expect(plain(local.querySelector('.balance-row')?.textContent)).toBe('Пришло+0 GBP')
+    expect(local.querySelector('.balance-note')?.textContent).toBe('Нет курса: RSD — эти записи не посчитаны')
+    expect(local.textContent).not.toContain('Считаем')
+  })
+
   it('asks the server when online and shows its answer', async () => {
     const now = new Date()
     const today = localDateKey(now)
