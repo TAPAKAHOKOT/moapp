@@ -824,6 +824,9 @@ describe('a late answer', () => {
 
   // Ревью круга 5, ограничение 2: создание ещё не дошло до сервера, а загрузка без нового места уже легла. Ответ кладёт
   // место — иначе человек его не увидит и заведёт второй раз.
+  //
+  // Ревью круга 6, замечание 10: что загрузка легла, видно по экрану — по другому месту из неё же (Женя обновил «Карту»
+  // со 100 на 333). Трата из загрузки в копии телефона — не признак: копия пишется раньше, чем места ложатся на экран.
   it('to a new place puts it on the screen and the phone though a load without it landed after the place was sent', async () => {
     await startOnAnalytics()
     const sheet = await openNewPlace()
@@ -832,17 +835,19 @@ describe('a late answer', () => {
     const create = hold('POST', '/places', 'before')
     press(sheet, 'Добавить')
     await create.arrived
-    server.expenses = [otherExpense]
+    zhenya.write('card', TODAY, 333)
+    expect(placeAmount('Карта')).toBe('100')
     await foreground()
-    // Загрузка легла без «Сейфа»: трата из неё уже в копии телефона.
-    await waitFor(async () => expect((await phone())?.expenses.map((item) => item.id)).toEqual(['other']))
+    await waitFor(() => expect(placeAmount('Карта')).toBe('333'))
     expect(placeRow('Сейф')).toBeUndefined()
     create.release()
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await waitFor(() => expect(placeAmount('Сейф')).toBe('800'))
+    expect(placeAmount('Карта')).toBe('333')
     await waitFor(async () => expect((await phone())?.places?.map((item) => item.name)).toEqual(['Карта', 'Сейф']))
     expect(await amountsOf(idOf('Сейф'))).toEqual([minor(idOf('Сейф'), TODAY, 800)])
+    await waitFor(async () => expect(await amountsOf('card')).toEqual([amount(YESTERDAY, 100), amount(TODAY, 333)]))
   })
 })
 
