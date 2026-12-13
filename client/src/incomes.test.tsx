@@ -329,6 +329,22 @@ describe('incomes in the history', () => {
     expect(screen.queryByText('Доходов пока нет')).toBeNull()
   })
 
+  it('shows the «Доходы» chip alone in a workspace with no records at all, unless the person removed the filters', () => {
+    const { container, unmount } = render(<HistoryView {...historyProps} bootstrap={bootstrapWith()} setBootstrap={vi.fn()}/>)
+    const chip = screen.getByRole('button', { name: 'Показывать доходы' })
+    // Фильтровать и складывать нечего: над пустым списком один этот чип, без дат, категорий, поиска и «0 записей».
+    expect([...container.querySelectorAll('.history-toolbar button')]).toEqual([chip])
+    expect(container.querySelector('.history-total-line')).toBeNull()
+    expect(screen.getByText('История пока пуста')).not.toBeNull()
+    fireEvent.click(chip)
+    expect(chip.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText('Доходов пока нет')).not.toBeNull()
+    unmount()
+
+    render(<HistoryView {...historyProps} bootstrap={bootstrapWith()} setBootstrap={vi.fn()} blocks={{ shown: ['total', 'day-totals'], hidden: ['filters'] }}/>)
+    expect(screen.queryByRole('button', { name: 'Показывать доходы' })).toBeNull()
+  })
+
   it('has no «Доходы» chip where the workspace knows no income categories, like an old copy of the data', () => {
     render(<HistoryView {...historyProps} bootstrap={bootstrapWith({ expenses: [spent('a', 1_000_00, new Date().toISOString())], incomeCategories: undefined, incomes: undefined })} setBootstrap={vi.fn()}/>)
     expect(screen.queryByRole('button', { name: 'Показывать доходы' })).toBeNull()

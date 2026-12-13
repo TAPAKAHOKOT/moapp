@@ -947,6 +947,10 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     ? (filters.from && filters.to ? formatDateRange(filters.from, filters.to) : 'Даты')
     : HISTORY_PERIOD_LABELS[filters.period]
   const countLabel = expenses.length !== activeExpenses.length ? `${expenses.length} из ${activeExpenses.length} записей` : `${expenses.length} ${pluralRu(expenses.length, ['запись', 'записи', 'записей'])}`
+  const incomeChip = knowsIncomes && <button type="button" className={`filter-chip kind-chip${showingIncomes ? ' active' : ''}`} aria-pressed={showingIncomes} aria-label="Показывать доходы" onClick={toggleIncomes}><span>Доходы</span></button>
+  // Пока записей нет совсем, фильтровать и складывать нечего: над пустым списком стоит один чип «Доходы» — у доходов
+  // свой список, и это видно с первого дня. Фильтр, оставшийся с прошлого раза, панель показывает целиком, со «Сбросить».
+  const bare = !activeExpenses.length && !hasIncomes && !filtersActive
   // Строка чипов и поиск — блок «Фильтры и поиск», сумма и число записей — блок «Итог». В режиме «Настройка экрана»
   // они стоят на своих местах в рамке с «−», а убранные — пунктирными заготовками.
   const chips = <div className={`history-chips${chipsMore ? ' more' : ''}`}>
@@ -954,7 +958,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     <button type="button" className={`filter-chip${filters.period !== 'all' ? ' active' : ''}`} aria-label="Период истории" aria-haspopup="dialog" aria-expanded={periodOpen} onClick={() => setPeriodOpen(true)}><span>{periodLabel}</span><ChevronIcon/></button>
     <MultiSelect label="Категория истории" title="Категории" placeholder="Категория" allLabel="Все категории" values={filters.categoryIds} onChange={(values) => updateFilters({ categoryIds: values })} count={(n) => `${n} ${pluralRu(n, ['категория', 'категории', 'категорий'])}`} options={categoryOptions.map((category) => ({ value: category.id, label: category.emoji ? `${category.emoji} ${category.name}` : category.name, ...(category.archivedAt ? { hint: 'скрыта' } : {}) }))}/>
     {/* «Доходы» — сразу за категориями: валюта и теги за ним меняются вместе со списком, а сам чип стоит на месте. */}
-    {knowsIncomes && <button type="button" className={`filter-chip kind-chip${showingIncomes ? ' active' : ''}`} aria-pressed={showingIncomes} aria-label="Показывать доходы" onClick={toggleIncomes}><span>Доходы</span></button>}
+    {incomeChip}
     {(currencyOptions.length > 1 || filters.currencies.length > 0) && <MultiSelect label="Валюта истории" title="Валюты" placeholder="Валюта" allLabel="Все валюты" values={filters.currencies} onChange={(values) => updateFilters({ currencies: values })} count={(n) => `${n} ${pluralRu(n, ['валюта', 'валюты', 'валют'])}`} options={currencyOptions.map((currency) => ({ value: currency.code, label: currency.code, hint: currency.name }))}/>}
     {(tagOptions.length > 0 || filters.tagIds.length > 0) && <MultiSelect label="Тег истории" title="Теги" placeholder="Тег" allLabel="Все теги" values={filters.tagIds} onChange={(values) => updateFilters({ tagIds: values })} count={(n) => `${n} ${pluralRu(n, ['тег', 'тега', 'тегов'])}`} options={tagOptions.map((tag) => ({ value: tag.id, label: tag.name }))}/>}
     </div>
@@ -969,8 +973,8 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   </div>
   // Панель над списком: в настройке экрана — блоки в рамках, в выборе записей — полоса выбора, иначе — фильтры и итог, если
   // человек их оставил. Вход в выбор и выход из него панель проходит плавно, по высоте (GlideSlot).
-  // В режиме доходов панель стоит и без доходов: на ней чип, которым возвращаются к расходам.
-  const toolbarView = editing ? 'editing' : !activeExpenses.length && !showingIncomes && !hasIncomes ? null : selected.size > 0 ? 'select' : showFilters || showTotal ? 'rest' : null
+  // Без записей панель стоит ради чипа «Доходы», если человек не убрал фильтры: им переходят к доходам и обратно.
+  const toolbarView = editing ? 'editing' : !activeExpenses.length && !hasIncomes && !(showFilters && knowsIncomes) ? null : selected.size > 0 ? 'select' : showFilters || showTotal ? 'rest' : null
   return <section ref={sectionRef} className={`page history-page${editing ? ' arranging' : ''}`}>
     <GlideSlot view={toolbarView} glides={selectionGlides} className="history-toolbar-slot">{toolbarView !== null && (editing
       ? <div ref={toolbarDrag.listRef} className="history-toolbar">
@@ -982,8 +986,8 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
       : <div className="history-toolbar">
         {selected.size > 0 && <div className="history-selectbar" role="toolbar" aria-label={showingIncomes ? 'Выбранные доходы' : 'Выбранные расходы'}><span>Выбрано {selected.size}</span><button type="button" className="danger-link" onClick={removeSelected} aria-label={`Удалить выбранные ${showingIncomes ? 'доходы' : 'расходы'}: ${selected.size}`}>Удалить</button><button type="button" className="text-button" onClick={() => setSelected(new Set())}>Отмена</button></div>}
         {toolbarBlocks.map((block) => block.id === 'filters'
-          ? selected.size === 0 && <Fragment key="filters">{chips}{search}</Fragment>
-          : <Fragment key="total">{totalLine}{showParts && totalParts && <p className="history-total-parts">{totalParts}{totals.missing.length ? ` · нет курса: ${totals.missing.join(', ')}` : ''}</p>}</Fragment>)}
+          ? selected.size === 0 && <Fragment key="filters">{bare ? <div className="history-chips"><div className="history-chip-strip">{incomeChip}</div></div> : <>{chips}{search}</>}</Fragment>
+          : !bare && <Fragment key="total">{totalLine}{showParts && totalParts && <p className="history-total-parts">{totalParts}{totals.missing.length ? ` · нет курса: ${totals.missing.join(', ')}` : ''}</p>}</Fragment>)}
         {!showTotal && filtersActive && totalLine}
         {periodOpen && <PeriodSheet value={filters.period} onClose={() => setPeriodOpen(false)} onSelect={(period) => {
           setPeriodOpen(false)
