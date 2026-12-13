@@ -961,37 +961,6 @@ describe('order of changes sent to the server', () => {
       expect([...outbox.values()].map((item) => [item.operationId, item.status])).toEqual([['edit', 'conflict']])
     })
 
-    it('waits for a change the phone starts while the snapshot is on its way, so the snapshot does not take it off the screen', async () => {
-      const outbox = memoryOutbox()
-      const stored: Income = { ...income, id: 'income-late', amountMinor: 9_00, createdByUserId: 'user-a' }
-      const mine: Income = { ...stored, pending: true }
-      const cache = memoryCache({ workspaceId: 'workspace-a', expenses: [] as Expense[], incomes: [] as Income[] } as WorkspaceBootstrap)
-      vi.stubGlobal('navigator', { onLine: true })
-      vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => String(url).includes('/bootstrap')
-        ? response({ workspaceId: 'workspace-a', expenses: [], incomes: [] })
-        : response({ workspaceId: 'workspace-a', serverTime: '2026-01-03T13:00:00.000Z', results: sent(init).map((operation) => ({ operationId: operation.operationId, status: 'applied', income: stored })) })))
-      // Снимок прочитал очередь телефона до того, как экран сохранил доход, а отдал её уже после.
-      let releaseRead = () => {}
-      const live = vi.mocked(readOutbox).getMockImplementation()!
-      vi.mocked(readOutbox).mockImplementationOnce(async (...args) => {
-        const early = await live(...args)
-        await new Promise<void>((resolve) => { releaseRead = resolve })
-        return early
-      })
-
-      const snapshot = getBootstrap('workspace-a')
-      await settle()
-      // Экран: доход на экране и в кэше, его отправка началась.
-      await cacheBootstrap('user-a', 'workspace-a', { ...cache.data, incomes: [mine] })
-      const sending = submitExpenseOperation('user-a', 'workspace-a', 'createIncome', mine)
-      releaseRead()
-      const { data } = await snapshot
-      expect(await sending).toMatchObject({ status: 'applied' })
-      expect(shown(data.incomes)).toEqual([['income-late', 9_00, null, undefined]])
-      expect(shown(cache.data.incomes)).toEqual([['income-late', 9_00, null, undefined]])
-      expect(outbox.size).toBe(0)
-    })
-
     it('takes back a refused change: a new record goes away, an edited one is read from the server, a missing one goes away', async () => {
       const outbox = memoryOutbox()
       const fresh: Income = { ...income, id: 'income-new', pending: true }

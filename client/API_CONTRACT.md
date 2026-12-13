@@ -324,10 +324,7 @@ that lie the queued personal settings (`withMemberSettings`) and the records who
 with status `queued`. Such a record keeps the local version from the cached bootstrap: a record written offline stays in
 the list until the server has it, a queued edit keeps the edited fields and a queued deletion keeps its tombstone. The
 outbox is read again after every answer heard meanwhile, so an operation that has just ended in `conflict` or `failed`
-does not keep its local version on top; records of such operations take the server's version. A change the client starts
-to send while the request is on its way (a submission, «Вернуть» or a retry) may not be in the outbox or the cache yet,
-although the screen already shows it: the client waits for its send turn the same way, at most 5 s, and reads again, so
-the change lands confirmed or still queued instead of disappearing under the snapshot. An operation without an
+does not keep its local version on top; records of such operations take the server's version. An operation without an
 object `payload` or a string `payload.id` is skipped by this overlay; the server answers it like any other. Confirmed
 records heard while the snapshot is being written are merged into it too, so the snapshot cached last never erases them.
 An expense older than the bootstrap window that was confirmed in this session stays in the list until the next load; the
