@@ -1,0 +1,73 @@
+// Места «Денег» (этап 08): четыре места примера из 00-architecture.md без крипты (кошельки — этап 09) и их история.
+// Даты — от сегодняшнего дня стенда; будущих дней нет. Суммы на конец каждого из 12 прошлых месяцев растут вместе
+// примерно на 30 000 RSD в месяц; у Т-Банка ещё 15-го и 25-го прошлого месяца и 6-го этого — как в «Раньше» на 4.2.
+// История пишется через PUT /places/:id/amounts/:day на прошлые дни: в интерфейсе прошлые суммы не вносят.
+export const title = 'Места «Денег» (этап 08)'
+
+// Курсы стенда (perf/server.mjs) примерно такие: рубль ≈ 1,22 RSD, евро ≈ 117 RSD. Ими делится общий рост по местам.
+const APPROX_RSD = { RSD: 1, RUB: 1.22, EUR: 117.2 }
+const MONTHLY_GROWTH_RSD = 30_000
+
+const PLACES = [
+  { key: 'card', name: 'Карта в динарах', currency: 'RSD', amount: 182_300, round: 100, daysAgo: 2 },
+  { key: 'tbank', name: 'Т-Банк', currency: 'RUB', amount: 44_960, round: 10 },
+  { key: 'cash', name: 'Наличные', currency: 'EUR', amount: 800, round: 10, daysAgo: 41 },
+  { key: 'broker', name: 'Брокер', currency: 'RUB', amount: 328_700, round: 100, daysAgo: 3, by: 'zhenya' },
+]
+
+const shift = (day, days) => {
+  const date = new Date(`${day}T12:00:00Z`)
+  date.setUTCDate(date.getUTCDate() + days)
+  return date.toISOString().slice(0, 10)
+}
+const monthOf = (day, months) => {
+  const date = new Date(`${day.slice(0, 7)}-01T12:00:00Z`)
+  date.setUTCMonth(date.getUTCMonth() + months)
+  return date.toISOString().slice(0, 7)
+}
+const monthEnd = (month) => shift(`${monthOf(`${month}-01`, 1)}-01`, -1)
+const minor = (major) => Math.round(major * 100)
+
+export default async function places(ctx) {
+  const today = ctx.today
+  // «6-е этого месяца» бывает только с 8-го: раньше оно в будущем или почти сегодня — тогда вся история Т-Банка
+  // сдвигается на месяц назад.
+  const anchor = Number(today.slice(8)) >= 8 ? today.slice(0, 7) : monthOf(today, -1)
+  const tbankHistory = [
+    [`${monthOf(`${anchor}-01`, -1)}-15`, 42_500],
+    [`${monthOf(`${anchor}-01`, -1)}-25`, 51_000],
+    [`${anchor}-06`, 44_960],
+  ]
+  const total = PLACES.reduce((sum, place) => sum + place.amount * APPROX_RSD[place.currency], 0)
+  const ends = Array.from({ length: 12 }, (_, index) => monthEnd(monthOf(today, index - 12)))
+  let written = 0
+  for (const place of PLACES) {
+    const id = ctx.uuid(`place:${place.key}`)
+    const call = place.by === 'zhenya' ? ctx.zhenya : ctx.sasha
+    const last = place.key === 'tbank' ? tbankHistory[tbankHistory.length - 1][0] : shift(today, -place.daysAgo)
+    const firstOwn = place.key === 'tbank' ? tbankHistory[0][0] : last
+    // Своя доля общего роста в валюте места: место, где лежит больше, и растёт больше.
+    const step = MONTHLY_GROWTH_RSD * (place.amount * APPROX_RSD[place.currency] / total) / APPROX_RSD[place.currency]
+    const history = ends
+      .filter((day) => day < firstOwn)
+      .map((day) => {
+        const monthsBack = (Number(today.slice(0, 4)) - Number(day.slice(0, 4))) * 12 + Number(today.slice(5, 7)) - Number(day.slice(5, 7))
+        return [day, Math.max(0, Math.round((place.amount - step * monthsBack) / place.round) * place.round)]
+      })
+    if (place.key === 'tbank') history.push(...tbankHistory.slice(0, -1))
+    history.push([last, place.amount])
+    for (const [day] of history) if (day >= today) throw new Error(`${place.name}: день ${day} не в прошлом (сегодня ${today})`)
+    const [first, ...rest] = history
+    try {
+      await call('POST', '/places', { id, name: place.name, currency: place.currency, amountMinor: minor(first[1]), day: first[0] })
+    } catch (error) {
+      // Повторный demo на стенде, поднятом в другой день: место уже есть, его суммы перепишут PUT ниже.
+      if (error.status !== 409 || error.body?.error?.code !== 'IDEMPOTENCY_CONFLICT') throw error
+      ctx.log(`${place.name}: уже есть, обновляю суммы`)
+    }
+    for (const [day, amount] of rest) await call('PUT', `/places/${id}/amounts/${day}`, { amountMinor: minor(amount) })
+    written += history.length
+    ctx.log(`${place.name}: ${history.length} сумм с ${first[0]}, последняя ${last}`)
+  }
+  ctx.log(`мест ${PLACES.length}, сумм ${written}`)
+}
