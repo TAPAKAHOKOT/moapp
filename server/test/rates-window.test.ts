@@ -46,7 +46,8 @@ globalThis.fetch = (async (input: string | URL | Request) => {
     const body = answer && from && to ? answer(from, to) : [...source]
       .filter(([date]) => (from && to ? date >= from && date <= to : date === latest))
       .flatMap(([date, quotes]) => Object.entries(quotes).map(([quote, rate]) => ({ date, base: "EUR", quote, rate })));
-    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    // Строку `answer` источник отдаёт как есть: так приходит то, чего нет в JSON.stringify, например 1e999.
+    return new Response(typeof body === "string" ? body : JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   } finally { running -= 1; }
 }) as typeof fetch;
 after(() => { globalThis.fetch = realFetch; });
@@ -474,6 +475,66 @@ test("with a workday source a day of skipped rows is not taken for a holiday, an
     assert.deepEqual(coverage(), afterWeek);
     await ensureRates(app, "2026-11-30", "2026-11-30", later + 31 * MINUTE);
     assert.deepEqual(asked.slice(2), ["2026-11-28..2026-11-30"]);
+  } finally { await close(); }
+});
+
+test("a skipped row keeps the stored rate of its own day, not the rate of a day before or after it", async () => {
+  const { app, known, covered, call, income, expense, sasha, close } = await stand();
+  try {
+    // Динар лежит на каждый из трёх дней свой: 111, 117 и 122. 18-е ещё не скачано.
+    known(["2026-11-17"], { RSD: 111 });
+    known(["2026-11-18"], { RSD: 117 });
+    known(["2026-11-19"], { RSD: 122 });
+    covered("2026-11-11", "2026-11-17");
+    await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
+    await expense(sasha, "2026-11-18T11:00:00.000Z", 10_000);
+    answer = () => ({ date: "2026-11-18", base: "EUR", rates: { RSD: "N/A", USD: 1.05 } });
+    const balance = (await call(sasha, "GET", balanceOf("2026-11-18", "2026-11-18"))).json();
+    assert.deepEqual(asked, ["2026-11-18..2026-11-18"]);
+    assert.deepEqual([balance.incomeMinor, balance.expenseMinor], [1_170_000, 1_170_000], "the stored 117 of 18 November counts");
+    assert.deepEqual(app.db.prepare("SELECT quote_currency,rate FROM exchange_rates WHERE rate_date='2026-11-18' ORDER BY quote_currency").raw().all(),
+      [["EUR", 1], ["RSD", 117], ["USD", 1.05]]);
+  } finally { await close(); }
+});
+
+test("a broken answer is refused whole: a row that is not an object, a row without a base, a row with an impossible date", async () => {
+  const { app, known, covered, call, income, sasha, close } = await stand();
+  try {
+    known(["2026-11-17"], { RSD: 111 });
+    covered("2026-11-11", "2026-11-17");
+    await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
+    // В каждом ответе рядом с поломкой лежит годный курс 18 ноября: он не пишется, раз ответу отказано.
+    const good = { date: "2026-11-18", base: "EUR", quote: "RSD", rate: 117 };
+    const broken = [
+      [good, "not a row"],
+      [good, { date: "2026-11-18", quote: "USD", rate: 1.05 }],
+      [good, { date: "2026-11-31", base: "EUR", quote: "USD", rate: 1.05 }]
+    ];
+    const start = Date.now();
+    for (const [index, body] of broken.entries()) {
+      answer = () => body;
+      await ensureRates(app, "2026-11-18", "2026-11-18", start + index * 31 * MINUTE);
+      assert.equal(asked.length, index + 1, "nothing was covered, so the day is asked again after half an hour");
+      assert.equal(app.db.prepare("SELECT count(*) FROM exchange_rates WHERE rate_date='2026-11-18'").pluck().get(), 0, `answer ${index + 1} keeps nothing`);
+    }
+    assert.equal((await call(sasha, "GET", balanceOf("2026-11-18", "2026-11-18"))).json().incomeMinor, 1_110_000);
+  } finally { await close(); }
+});
+
+test("a row with an empty currency code or an infinite rate is skipped alone", async () => {
+  const { app, covered, close } = await stand();
+  try {
+    covered("2026-11-11", "2026-11-17");
+    answer = () => '[{"date":"2026-11-18","base":"EUR","quote":"RSD","rate":117},'
+      + '{"date":"2026-11-18","base":"EUR","quote":"","rate":1.05},{"date":"2026-11-18","base":"EUR","quote":"USD","rate":1e999}]';
+    const start = Date.now();
+    await ensureRates(app, "2026-11-18", "2026-11-18", start);
+    assert.deepEqual(app.db.prepare("SELECT quote_currency,rate FROM exchange_rates WHERE rate_date='2026-11-18' ORDER BY quote_currency").raw().all(),
+      [["EUR", 1], ["RSD", 117]], "the good row is kept, the other two are not");
+    assert.deepEqual(app.db.prepare("SELECT from_date,to_date FROM exchange_rate_coverage").raw().all(), [["2026-11-11", "2026-11-17"]],
+      "their day is not covered");
+    await ensureRates(app, "2026-11-18", "2026-11-18", start + 31 * MINUTE);
+    assert.deepEqual(asked, ["2026-11-18..2026-11-18", "2026-11-18..2026-11-18"]);
   } finally { await close(); }
 });
 
