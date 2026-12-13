@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { WorkspaceApiError as ApiError, changeWorkspaceCurrency, createCategory, createDeviceLink, createIncomeCategory, createInvitation, createTag, deleteTag, getSession, leaveWorkspace, listInvitations, listMembers, listSessions, prepareInitialOrManualRecovery, removeMember, renameWorkspace, reorderIncomeCategories, revokeInvitation, revokeSession, saveMemberSettings, transferOwnership, updateCategory, updateIncomeCategory, updateProfile, updateTag } from '../workspace-api'
 import { clearWorkspaceOfflineData } from '../workspace-offline'
@@ -396,18 +396,39 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
         :error instanceof ApiError?error.message:'Не удалось сохранить категорию',undefined,true)
     }
   }
-  // Новый порядок виден сразу; сервер возвращает весь видимый список, им он и заменяется.
-  const reorderIncome=async(ids:string[])=>{
-    const before=bootstrap.incomeCategories
-    const rank=new Map(ids.map((id,index)=>[id,index]))
-    setBootstrap((b)=>({...b,incomeCategories:(b.incomeCategories??[]).map((x)=>rank.has(x.id)?{...x,sortOrder:rank.get(x.id)!}:x)}))
-    try{
-      const {categories:saved}=await reorderIncomeCategories(workspaceId,ids)
-      setBootstrap((b)=>({...b,incomeCategories:[...saved,...(b.incomeCategories??[]).filter((x)=>!saved.some((item)=>item.id===x.id))]}))
-    }catch(error){
-      setBootstrap((b)=>({...b,incomeCategories:before}))
-      setNotice(error instanceof ApiError?error.message:'Не удалось сохранить порядок',undefined,true)
-    }
+  /*
+   * Новый порядок виден сразу, а на сервер перестановки уходят по одной: следующая ждёт ответа на предыдущую, и ответы
+   * не лягут в обратном порядке. Ответ двигает строки, только если после его перестановки ничего не переставляли, —
+   * иначе на экране уже более поздний порядок, и его ответ придёт следом. Отказ возвращает порядок, который сервер
+   * подтвердил последним, и только порядок: имена и новые категории, сохранённые тем временем, остаются. Об отказе
+   * говорит последняя перестановка: в каждой весь порядок целиком, и следующая всё равно отправит его заново.
+   */
+  const incomeOrder=useRef<{queue:Promise<void>;last:number;confirmed:Map<string,number>|null}>({queue:Promise.resolve(),last:0,confirmed:null})
+  const reorderIncome=(ids:string[])=>{
+    const order=incomeOrder.current
+    const turn=++order.last
+    order.confirmed??=new Map((bootstrap.incomeCategories??[]).map((x)=>[x.id,x.sortOrder]))
+    const sort=(places:Map<string,number>)=>setBootstrap((b)=>({...b,incomeCategories:(b.incomeCategories??[]).map((x)=>places.has(x.id)?{...x,sortOrder:places.get(x.id)!}:x)}))
+    sort(new Map(ids.map((id,index)=>[id,index])))
+    order.queue=order.queue.then(async()=>{
+      try{
+        const {categories:saved}=await reorderIncomeCategories(workspaceId,ids)
+        const latest=turn===order.last
+        order.confirmed=latest?null:new Map(saved.map((x)=>[x.id,x.sortOrder]))
+        // Версии берутся из каждого ответа, если они не старше тех, что уже на экране: по ним сохраняется следующая
+        // правка категории. Порядок из ответа ложится, только если ответ последний.
+        setBootstrap((b)=>{
+          const list=b.incomeCategories??[]
+          const stored=new Map(saved.map((x)=>[x.id,x]))
+          const merged=list.map((x)=>{const item=stored.get(x.id);return item&&item.version>=x.version?{...item,sortOrder:latest?item.sortOrder:x.sortOrder}:x})
+          return{...b,incomeCategories:latest?[...merged,...saved.filter((x)=>!list.some((item)=>item.id===x.id))]:merged}
+        })
+      }catch(error){
+        if(turn!==order.last)return
+        if(order.confirmed){sort(order.confirmed);order.confirmed=null}
+        setNotice(error instanceof ApiError?error.message:'Не удалось сохранить порядок',undefined,true)
+      }
+    })
   }
   const blankIncomeCategory=():IncomeCategory=>{const now=new Date().toISOString();return{id:crypto.randomUUID(),name:'',color:TAG_COLORS[0]!,emoji:null,sortOrder:activeIncome.reduce((max,item)=>Math.max(max,item.sortOrder+1),0),createdAt:now,updatedAt:now,archivedAt:null,version:1}}
   // Скрытые видны только здесь: имя за ними остаётся занятым, поэтому вернуть их нужно уметь без повторного создания.
@@ -480,7 +501,7 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
       {/* Доходы — внизу, своим списком. Старая копия данных без категорий доходов раздела не показывает. */}
       {incomeCategories.length>0&&<>
         <h3>Доходы</h3>
-        {activeIncome.length>0?<DragList items={activeIncome} disabled={!online} onReorder={(ids)=>void reorderIncome(ids)} render={(category)=><>
+        {activeIncome.length>0?<DragList items={activeIncome} disabled={!online} onReorder={reorderIncome} render={(category)=><>
           <CategoryMark category={category}/>
           <button type="button" className="category-name" disabled={!online} onClick={()=>setEditingIncome(category)}>{category.name}</button>
         </>}/>:<p className="sheet-copy">Категорий доходов пока нет.</p>}

@@ -472,6 +472,63 @@ describe('income categories in the settings', () => {
     await waitFor(() => expect(reorder).toHaveBeenCalledWith('workspace-a', ['freelance', 'salary']))
   })
 
+  describe('reordering income categories', () => {
+    const cashback: IncomeCategory = { ...freelance, id: 'cashback', name: 'Кэшбэк', emoji: null, sortOrder: 2 }
+    const all = [salary, freelance, cashback]
+    const answer = (ids: string[]) => ({ categories: ids.map((id, index) => ({ ...all.find((item) => item.id === id)!, sortOrder: index, version: 2 })) })
+    const open = () => {
+      quietAccess()
+      render(<SettingsHarness initial={bootstrapWith({ incomeCategories: [...all, gifts] })}/>)
+      fireEvent.click(screen.getByRole('button', { name: /^Категории/ }))
+      const sheet = screen.getByRole('dialog', { name: 'Категории' })
+      // У единственной категории расходов ручки нет: ручки — только у доходов, по порядку строк.
+      const up = (index: number) => fireEvent.keyDown(within(sheet).getAllByRole('button', { name: 'Перетащить, чтобы изменить порядок' })[index]!, { key: 'ArrowUp' })
+      return { sheet, up, order: () => names(sheet).slice(2, 5) }
+    }
+
+    it('sends one reorder at a time, so a quick answer to the later one cannot be overwritten by the earlier one', async () => {
+      // Первый ответ задерживается, следующие приходят сразу: отправленные вместе, они легли бы в обратном порядке.
+      let answerFirst = () => {}
+      const reorder = vi.spyOn(workspaceApi, 'reorderIncomeCategories')
+        .mockImplementationOnce((_workspaceId, ids) => new Promise((resolve) => { answerFirst = () => resolve(answer(ids)) }))
+        .mockImplementation(async (_workspaceId, ids) => answer(ids))
+      const { up, order } = open()
+      up(1)
+      expect(order()).toEqual(['Подработка', 'Зарплата', 'Кэшбэк'])
+      up(2)
+      expect(order()).toEqual(['Подработка', 'Кэшбэк', 'Зарплата'])
+      // Вторая перестановка ждёт ответа на первую.
+      await waitFor(() => expect(reorder).toHaveBeenCalledTimes(1))
+      await act(async () => { await Promise.resolve() })
+      expect(reorder).toHaveBeenCalledTimes(1)
+      await act(async () => { answerFirst() })
+      await waitFor(() => expect(reorder).toHaveBeenCalledTimes(2))
+      expect(reorder.mock.calls.map((call) => call[1])).toEqual([['freelance', 'salary', 'cashback'], ['freelance', 'cashback', 'salary']])
+      expect(order()).toEqual(['Подработка', 'Кэшбэк', 'Зарплата'])
+    })
+
+    it('rolls back only its own reorder when the server refuses it, keeping a category added meanwhile', async () => {
+      let refuse = () => {}
+      vi.spyOn(workspaceApi, 'reorderIncomeCategories')
+        .mockImplementationOnce(async (_workspaceId, ids) => answer(ids))
+        .mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = () => reject(new workspaceApi.WorkspaceApiError(503, 'SERVICE_UNAVAILABLE', 'Сервер временно недоступен. Повторите позже.')) }))
+      vi.spyOn(workspaceApi, 'createIncomeCategory').mockImplementation(async (_workspaceId, category) => ({ ...salary, ...category, emoji: category.emoji ?? null, sortOrder: 3, version: 1 }))
+      const { sheet, up } = open()
+      up(1)
+      up(2)
+      await waitFor(() => expect(workspaceApi.reorderIncomeCategories).toHaveBeenCalledTimes(2))
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Новая категория дохода' }))
+      const editor = screen.getByRole('dialog', { name: 'Новая категория дохода' })
+      fireEvent.change(within(editor).getByLabelText('Название'), { target: { value: 'Бонус' } })
+      fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить' }))
+      await waitFor(() => expect(names(sheet)).toContain('Бонус'))
+      await act(async () => { refuse() })
+      // Первая перестановка сохранена, вторую сервер не принял: порядок — как после первой, новая категория на месте.
+      expect(names(sheet).slice(2, 6)).toEqual(['Подработка', 'Зарплата', 'Кэшбэк', 'Бонус'])
+      expect(await screen.findByText('Сервер временно недоступен. Повторите позже.')).not.toBeNull()
+    })
+  })
+
   it('shows no income group where the workspace knows no income categories', () => {
     quietAccess()
     render(<SettingsHarness initial={bootstrapWith({ incomeCategories: undefined })}/>)
