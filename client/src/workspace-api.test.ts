@@ -5,7 +5,7 @@ vi.mock('./workspace-offline', () => ({
 }))
 
 import { cacheBootstrap, queueMutation, queueMutations, readCachedBootstrap, readOutbox, removeMutation } from './workspace-offline'
-import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, discardOutboxIssues, flushSettings, getAnalytics, getBootstrap, getSession, getSessionContext, forgetPlace, prepareRecovery, previewInvitation, putPlaceAmount, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, SEND_WAIT_MS, sendTimeout, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, undoExpenseDeletion, undoExpenseDeletions, updateCategory, updateExpense, withLoadedPlaces, withPhonePlaces, createPlace } from './workspace-api'
+import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, discardOutboxIssues, flushSettings, getAnalytics, getBootstrap, getSession, getSessionContext, forgetPlace, prepareRecovery, previewInvitation, putPlaceAmount, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, SEND_WAIT_MS, sendTimeout, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, undoExpenseDeletion, undoExpenseDeletions, updateCategory, updateExpense, withLoadedPlaces, withPhonePlaces, createPlace, isServerReachable, probeServer, updatePlace } from './workspace-api'
 import { queueMemberSettings, queuedAccountSettings, queuedMemberSettings } from './settings'
 import type { AuthenticatedSession, Expense, SyncResult, WorkspaceBootstrap, WorkspaceOutboxItem } from './types'
 
@@ -1089,5 +1089,34 @@ describe('places in a workspace snapshot', () => {
     expect(loaded).toEqual({ data: stale, offline: true, ticket: 0 })
     expect(withPhonePlaces('workspace-a', shown, loaded.data).placeAmounts).toEqual([yesterday, saved])
     expect(withPhonePlaces('workspace-a', undefined, loaded.data)).toEqual(stale)
+  })
+})
+
+// Ревью круга 5, замечание 10: связь с сервером — признак нынешней сессии. Запрос, отправленный прежней сессией, своим
+// обрывом новую сессию офлайн не делает, а своим ответом — онлайн.
+describe('server reachability', () => {
+  beforeEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); setSessionContext(session); allowWorkspaceMutations() })
+  afterEach(() => setSessionContext(null))
+
+  it('is not changed by a request an earlier session sent', async () => {
+    let fail = () => {}
+    vi.stubGlobal('fetch', vi.fn((url: RequestInfo | URL) => String(url).includes('/api/health')
+      ? Promise.resolve(response({ ok: true }))
+      : new Promise<Response>((_resolve, reject) => { fail = () => reject(new TypeError('Load failed')) })))
+    await probeServer()
+    const rename = updatePlace('workspace-a', 'card', { name: 'Новая', version: 1 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    setSessionContext({ ...session, currentSessionId: 'session-b' })
+    fail()
+    await expect(rename).rejects.toMatchObject({ code: 'SESSION_CONTEXT_CHANGED' })
+    expect(isServerReachable()).toBe(true)
+
+    // Запрос нынешней сессии по-прежнему говорит о связи.
+    const own = updatePlace('workspace-a', 'card', { name: 'Новая', version: 1 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    fail()
+    await expect(own).rejects.toThrow('Load failed')
+    expect(isServerReachable()).toBe(false)
+    await probeServer()
   })
 })

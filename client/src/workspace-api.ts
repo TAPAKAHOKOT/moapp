@@ -148,14 +148,18 @@ export async function request<T>(url: string, options: RequestOptions = {}): Pro
     headers.set('X-Moapp-Expected-User-Id', context.user.id)
     headers.set('X-Moapp-Expected-Session-Id', context.currentSessionId)
   }
+  // Reachability belongs to the current session: an answer or a transport failure of a request sent by an earlier
+  // session (the person or the session changed while it was on its way) says nothing about the network of this one.
+  const sender = context
+  const reachable = (next: boolean) => { if (sameContext(sender, context)) setServerReachable(next) }
   let response: Response
   try { response = await fetch(url, { ...init, headers, credentials: 'include' }) }
   catch (error) {
     // Only a transport failure means the server is unreachable; an aborted request says nothing about the network.
-    if (!isAbortError(error)) setServerReachable(false)
+    if (!isAbortError(error)) reachable(false)
     throw error
   }
-  setServerReachable(true)
+  reachable(true)
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as ErrorEnvelope
     const code = body.error?.code ?? 'REQUEST_ERROR'
