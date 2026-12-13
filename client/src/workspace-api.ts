@@ -319,10 +319,12 @@ export function createIncomeCategory(workspaceId: string, category: Pick<IncomeC
   const { id, name, color, emoji } = category
   return request<IncomeCategory>(workspacePath(workspaceId, '/income-categories'), { method: 'POST', body: JSON.stringify({ id, name, color, emoji: emoji ?? null }), signal })
 }
-export function updateIncomeCategory(workspaceId: string, categoryId: string, update: Partial<IncomeCategory> & Pick<IncomeCategory, 'version'>, signal?: AbortSignal) {
+/** Правка категории дохода: уходят только переданные поля. Места в ней нет — порядок меняет только перестановка
+ *  (`reorderIncomeCategories`): место из правки записало бы на сервер перестановку, которую он не принял. */
+export function updateIncomeCategory(workspaceId: string, categoryId: string, update: Partial<Pick<IncomeCategory, 'name' | 'color' | 'emoji' | 'archivedAt'>> & Pick<IncomeCategory, 'version'>, signal?: AbortSignal) {
   assertMutationsAllowed()
-  const { name, sortOrder, color, emoji, archivedAt, version } = update
-  return request<IncomeCategory>(workspacePath(workspaceId, `/income-categories/${encodeURIComponent(categoryId)}`), { method: 'PATCH', body: JSON.stringify({ name, sortOrder, color, emoji, archivedAt, version }), signal })
+  const { name, color, emoji, archivedAt, version } = update
+  return request<IncomeCategory>(workspacePath(workspaceId, `/income-categories/${encodeURIComponent(categoryId)}`), { method: 'PATCH', body: JSON.stringify({ name, color, emoji, archivedAt, version }), signal })
 }
 /** Новый порядок всех видимых категорий доходов, общий для пространства. */
 export function reorderIncomeCategories(workspaceId: string, ids: string[], signal?: AbortSignal) {

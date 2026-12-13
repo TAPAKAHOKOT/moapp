@@ -397,7 +397,7 @@ type IncomeCategory = {
 
 - `listIncomeCategories(workspaceId)` → `GET /api/workspaces/:workspaceId/income-categories?includeArchived=true` → `{categories}`.
 - `createIncomeCategory(workspaceId, {id,name,color,emoji})` → `POST /income-categories` → `IncomeCategory`; the server puts it at the end, or brings back a hidden category with that name (`200` with another id).
-- `updateIncomeCategory(workspaceId, id, {name?,sortOrder?,color?,emoji?,archivedAt?,version})` → `PATCH /income-categories/:id` → `IncomeCategory`; an ISO `archivedAt` hides it, `null` brings it back.
+- `updateIncomeCategory(workspaceId, id, {name?,color?,emoji?,archivedAt?,version})` → `PATCH /income-categories/:id` → `IncomeCategory`; an ISO `archivedAt` hides it, `null` brings it back. The wrapper never sends `sortOrder`, and Settings send only the fields the person changed: the order goes only through `reorderIncomeCategories`, so an edit made while a reorder is on its way cannot write a position the server refused.
 - `reorderIncomeCategories(workspaceId, ids)` → `PUT /income-categories/order` with every open income category once → `{categories}`.
 
 Income category changes are online requests, like spending categories. A name already used by an open income category

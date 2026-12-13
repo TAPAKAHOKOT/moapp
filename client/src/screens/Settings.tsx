@@ -370,7 +370,9 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
     const matchesOptimistic=(item:IncomeCategory)=>item.version===category.version&&item.updatedAt===category.updatedAt&&item.name===category.name&&item.color===category.color&&item.emoji===category.emoji&&item.sortOrder===category.sortOrder&&item.archivedAt===category.archivedAt
     setBootstrap((b)=>({...b,incomeCategories:[category,...(b.incomeCategories??[]).filter((x)=>x.id!==category.id)]}))
     try{
-      const saved=previous?await updateIncomeCategory(workspaceId,category.id,category):await createIncomeCategory(workspaceId,category)
+      // Правка шлёт только то, что в ней поменяли: место на экране может быть ещё не принятой перестановкой.
+      const changed=previous&&Object.fromEntries((['name','color','emoji','archivedAt'] as const).filter((field)=>category[field]!==previous[field]).map((field)=>[field,category[field]]))
+      const saved=previous?await updateIncomeCategory(workspaceId,category.id,{...changed,version:category.version}):await createIncomeCategory(workspaceId,category)
       // Как у трат: вместо новой сервер мог вернуть скрытую категорию с тем же именем.
       const restored=!previous&&saved.id!==category.id
       setBootstrap((b)=>{

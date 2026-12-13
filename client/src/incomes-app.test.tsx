@@ -448,6 +448,43 @@ describe('reordering income categories in the app', () => {
     expect((await openCategories()).names()).toEqual(first)
     phone.unmount()
   })
+
+  it('keeps the server order when a category is renamed while a reorder is on its way and the server refuses the reorder', async () => {
+    const home = await household()
+    const places = async () => Object.fromEntries((await home.zhenya.call('GET', '/income-categories') as { categories: IncomeCategory[] }).categories.map((item) => [item.name, item.sortOrder]))
+    const before = await places()
+    const phone = await openPhone()
+    const categories = await openCategories()
+    // Перестановка застряла по дороге, и сервер на неё ответит отказом.
+    let refuse = () => {}
+    const refused = new Promise<void>((resolve) => { refuse = resolve })
+    let stuck = () => {}
+    const arrived = new Promise<void>((resolve) => { stuck = resolve })
+    net.hooks.push(async (call) => {
+      if (!isOrder(call)) return undefined
+      stuck()
+      await refused
+      return new Response(JSON.stringify({ error: { code: 'SERVICE_UNAVAILABLE', message: 'Сервер временно недоступен' } }), { status: 503, headers: { 'content-type': 'application/json' } })
+    })
+    categories.up(1)
+    expect(categories.names()).toEqual(first)
+    await arrived
+
+    // Тем временем «Подработка» становится «Бонусом»: сервер правку принимает, а место у неё прежнее.
+    fireEvent.click(within(categories.sheet).getByRole('button', { name: 'Подработка' }))
+    const editor = screen.getByRole('dialog', { name: 'Категория дохода' })
+    fireEvent.change(within(editor).getByRole('textbox', { name: 'Название' }), { target: { value: 'Бонус' } })
+    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить' }))
+    await waitFor(async () => expect(Object.keys(await places())).toContain('Бонус'), WAIT)
+    const { Подработка: place, ...rest } = before
+    expect(await places()).toEqual({ ...rest, Бонус: place })
+    // Перестановке сервер отказал: порядок на сервере — прежний.
+    refuse()
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(await places()).toEqual({ ...rest, Бонус: place })
+    expect(await home.zhenya.serverOrder()).toEqual(['Зарплата', 'Бонус', 'Кэшбэк и проценты', 'Подарки', 'Другое'])
+    phone.unmount()
+  })
 })
 
 describe('«История» while the snapshot is on its way', () => {
