@@ -78,11 +78,13 @@ export function BalanceCard({ data, local, failed = false, onRetry = () => {}, o
   // Сервер не ответил — вместо вечного «Считаем…» сказано, что итог не посчитан, и его можно спросить ещё раз.
   const retry = <button type="button" className="text-button balance-retry" onClick={onRetry}>Повторить</button>
   const waitText = !online ? 'Записи этого периода ещё не загружены на телефон — их можно подгрузить в конце «Истории»' : failed ? <>Не удалось посчитать итог за этот период. {retry}</> : 'Считаем…'
+  // Записи без курса в итог не вошли: маленькая карточка тоже говорит, что он неполный.
+  const incomplete = data.missingCurrencies.length > 0 && <p className="mini-empty balance-minus">нет курса: {data.missingCurrencies.join(', ')}</p>
   if (small) return <div className="chart-card small balance-card">
     <h2>Итог</h2>
-    {notOnPhone ? <p className="mini-empty">{!online ? 'Не загружено' : failed ? <>Не посчитано. {retry}</> : 'Считаем…'}</p> : hasIncome
+    {notOnPhone ? <p className="mini-empty">{!online ? 'Не загружено' : failed ? <>Не посчитано. {retry}</> : 'Считаем…'}</p> : <>{hasIncome
       ? <><p className={`pace-value small${net > 0 ? ' income' : ''}`}>{net > 0 ? '+' : net < 0 ? '−' : ''}{formatCompactNumber(Math.abs(net))}</p><p className={`mini-empty${minus ? ' balance-minus' : ''}`}>{minus ? 'в минус' : 'осталось'} {lower}</p></>
-      : <p className="mini-empty">{data.expenseCount ? `Доходов ${lower} нет` : 'Пока пусто'}</p>}
+      : <p className="mini-empty">{data.expenseCount ? `Доходов ${lower} нет` : 'Пока пусто'}</p>}{incomplete}</>}
   </div>
   const sources = data.incomeCategories.filter((item) => item.amountMinor > 0)
   const months = data.months.filter((month) => !local || !onPhoneFrom || month.month >= onPhoneFrom.slice(0, 7)).slice(-BALANCE_MONTHS)

@@ -575,6 +575,14 @@ describe('«Итог» in the analytics', () => {
     expect(balance).toHaveBeenCalledTimes(2)
   })
 
+  it('marks a small «Итог» incomplete when some records have no rate', () => {
+    const now = new Date().toISOString()
+    const { container } = view(bootstrapWith({ incomes: [earned('pay', 30_000_00, now), earned('odd', 5_00, now, { currency: 'XXX' })] }), { shown: ['balance', 'trend'], hidden: [], small: ['balance'] })
+    const card = container.querySelector('.chart-card.small.balance-card')!
+    expect(card.querySelector('.pace-value')?.textContent).toMatch(/^\+30/)
+    expect(card.querySelector('.mini-empty.balance-minus')?.textContent).toBe('нет курса: XXX')
+  })
+
   it('asks the server when online and shows its answer', async () => {
     const now = new Date()
     const today = localDateKey(now)
