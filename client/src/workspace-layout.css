@@ -3123,6 +3123,205 @@ button.settings-row:disabled .settings-row-value {
   color: var(--income);
 }
 
+/* «Деньги»: всё вместе по курсу на сегодня, рост с 1-го и места — сумма в валюте пространства и когда обновляли.
+   ▲ — зелёный дохода (--income приходит с этапом доходов, до него — тот же цвет запасным), ▼ — нейтральный. */
+.money-card .money-total {
+  margin: 10px 0 0;
+  color: var(--ink);
+  font-size: 26px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.02em;
+  line-height: 1.1;
+}
+
+.money-card .money-total small {
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 700;
+  letter-spacing: normal;
+}
+
+.money-card .money-total.small {
+  margin-top: 8px;
+  font-size: 20px;
+}
+
+.money-card .money-change {
+  margin-top: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.money-card .money-missing {
+  margin-top: 3px;
+}
+
+.money-up {
+  color: var(--income, #3b7a4c);
+  font-weight: 650;
+}
+
+:root[data-theme="dark"] .money-up {
+  color: var(--income, #8fcf9c);
+}
+
+.money-down {
+  color: var(--muted);
+  font-weight: 650;
+}
+
+.money-card .money-empty {
+  margin-top: 10px;
+  font-size: calc(12px * var(--text-scale));
+  line-height: 1.45;
+}
+
+.money-places {
+  margin-top: 10px;
+}
+
+.money-place {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  width: 100%;
+  padding: 9px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+}
+
+.money-place > span {
+  overflow: hidden;
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.money-place > b {
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.money-place > small {
+  grid-column: 1;
+  color: var(--muted);
+  font-size: calc(11px * var(--text-scale));
+}
+
+.money-place > small.stale {
+  color: var(--pending);
+}
+
+.money-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  color: var(--sage);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 650;
+}
+
+.money-add:disabled {
+  color: var(--text-tertiary);
+}
+
+/* Шторка места: поле суммы со знаком валюты внутри, подсказка под ним, коробка «Раньше». */
+.place-sheet .sheet-title h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.place-amount {
+  position: relative;
+  display: block;
+}
+
+.editor .place-amount input {
+  padding-right: 44px;
+  font-variant-numeric: tabular-nums;
+}
+
+.place-amount small {
+  position: absolute;
+  top: 6px;
+  right: 14px;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.place-hint {
+  margin: -7px 0 12px;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  line-height: 1.4;
+}
+
+.place-hint b {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.place-history {
+  margin: 0 0 4px;
+  padding: 12px 14px 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--card);
+}
+
+.place-history h3 {
+  margin: 0 0 6px;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 700;
+}
+
+.place-history-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 76px;
+  align-items: baseline;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  font-size: calc(13px * var(--text-scale));
+}
+
+.place-history-row > span {
+  color: var(--muted);
+}
+
+.place-history-row > b {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.place-history-row > em {
+  font-size: calc(12px * var(--text-scale));
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
 /* «Крупные траты»: пять строк — категория, дата с пометками, сумма. */
 .top-list {
   display: flex;

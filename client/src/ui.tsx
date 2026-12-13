@@ -1129,6 +1129,20 @@ function queueGlide(run: object, start: GlideStart) {
   })
 }
 
+// Список, где строки приходят и уходят (GlideSlot): нынешние ключи в нынешнем порядке, а ушедшие — там, где стояли:
+// сразу за тем, что стоял перед ними. Так уходящая строка сворачивается на своём месте, а не прыгает в конец.
+export function keepLeaving(previous: readonly string[], current: readonly string[]) {
+  const result = [...current]
+  let at = 0
+  for (const key of previous) {
+    const index = result.indexOf(key)
+    if (index >= 0) { at = index + 1; continue }
+    result.splice(at, 0, key)
+    at += 1
+  }
+  return result
+}
+
 // Плавная высота по ключу. Обёртка держит одно из состояний `view` (null — обёртки нет) и, когда оно сменилось на
 // показанном экране, едет по высоте от прежней к новой, а всё под ней — следом, без скачка. Так в «Истории» появляются и
 // уходят карточки («Сохраните ссылку доступа», «N операций с карты ждут разбора») и панель фильтров меняет высоту при

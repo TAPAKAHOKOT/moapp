@@ -111,8 +111,10 @@ type WorkspaceBootstrap = {
   tags?: Tag[]
   incomes?: Income[]                 // absent in caches written before incomes
   incomeCategories?: IncomeCategory[] // absent in caches written before incomes
+  places?: Place[] // absent in caches written before «Деньги»
+  placeAmounts?: PlaceAmount[]
   currencies: Currency[]
-  rates: { base: 'RSD'; date: string | null; ratesToRsd: Record<string, number> }
+  rates: { base: 'RSD'; date: string | null; ratesToRsd: Record<string, number>; daily?: Record<string, Record<string, number>> }
   defaultAnalyticsCurrency: string
   settings: MemberSettings // absent in caches written before settings moved to the account
   serverTime: string
@@ -120,6 +122,10 @@ type WorkspaceBootstrap = {
 ```
 
 Bootstrap contains active expenses, both active and archived categories, and every tag. It also holds every active income (incomes are few, so they have no twelve-month window) and both active and archived income categories. The client treats a missing `tags`, `incomes` or `incomeCategories` array (older cached bootstraps) as empty; without an open income category it offers no way to write an income (see «Incomes»). `ratesToRsd` is RSD per major unit of each source currency and always contains `RSD: 1`.
+The live places of the workspace and their day amounts come along too (see [Places](#places)); a missing `places`
+array means there are none. `rates.daily` holds rates to RSD by calendar day: the days that have expenses or incomes and, when
+there are places, today and the 1st of the month for the place currencies; a missing day or code falls back to
+`ratesToRsd`.
 
 The client rejects a bootstrap whose `workspaceId` differs from the requested workspace. IndexedDB bootstrap records use the compound key `(userId, workspaceId)`. Outbox records use `(userId, workspaceId, operationId)`, and their stored `userId`/`workspaceId` must match the requested storage scope. Offline fallback reads only the current authenticated user's cache for the requested workspace.
 
@@ -202,14 +208,15 @@ the first income. Put there by «+» before that, it shows an empty view.
 |---|---|---|
 | «Расход» | `today`* and `usual`*, `keypad` and `tiles` (cannot be removed), `note`, `tags` | the amount and «Сохранить» |
 | «История» | `filters`, `total`, `day-totals` (stays by the dates) | the list, reminders, card review |
-| «Аналитика» (cards can be small) | `balance`*, `trend`, `pace`*, `categories`, `top`*, `tags`, `weekdays` (month only), `calendar`* | the total and the period switch |
+| «Аналитика» (cards can be small) | `balance`*, `money`*, `trend`, `pace`*, `categories`, `top`*, `tags`, `weekdays` (month only), `calendar`* | the total and the period switch |
 
 \* Optional blocks, off until the person adds them. `today` shows what was spent today in the totals currency; `usual`
 offers up to four expenses repeated at least three times in the last 90 days (same category, amount, currency and tags),
 and a tap fills them into the form. `pace` projects the period at the current pace next to the whole previous period,
 `top` lists the five biggest expenses of the period under the current focus, and `calendar` tints each day of the
 period by its share of the busiest day. `balance` («Итог») is the waiting block described above: what came in, what went
-out and what is left (see «Incomes»).
+out and what is left (see «Incomes»). `money` («Деньги») is about today rather than the period: where the money lies
+(see [Places](#places)); its small view is the total in short and the growth since the 1st.
 
 Without the `filters` block the saved history filters do not apply (they return with the block). Without the `categories` or
 `tags` card the analytics focus on a category or tag does not apply.
@@ -463,6 +470,35 @@ joined ones such as 🧑‍🍳 and tag flags included; invisible and control ch
 - `PUT /api/workspaces/:workspaceId/categories/order` with `{ids}` → `{categories}`.
 
 Category mutations are online requests. A stale category or expense version returns `409 VERSION_CONFLICT`; `error.details.current` contains the canonical current object. Incompatible create retries return `409 IDEMPOTENCY_CONFLICT`.
+
+## Places
+
+«Деньги» shows where the money lies: cards, cash, wallets, a broker. A place has a name, one currency and one amount per
+day, updated by hand; expenses never touch it.
+
+```ts
+type Place = { id: string; name: string; currency: string; kind: 'sum'; sortOrder: number; version: number; createdAt: string; createdByUserId: string | null; archivedAt: string | null }
+type PlaceAmount = { placeId: string; day: string; amountMinor: number; scale: number } // scale = minor digits
+```
+
+- `POST /api/workspaces/:workspaceId/places` with `{id,name,currency,amountMinor,day}` → `201 {place,amount}` (a compatible
+  retry with the same id → `200`, anything else → `409 IDEMPOTENCY_CONFLICT` with `details.current = {place,amount}`).
+  The client sends today's phone day and keeps one id per open sheet, so a retry after a lost answer is harmless.
+- `PATCH /api/workspaces/:workspaceId/places/:placeId` with `{version,name?,sortOrder?}` → `Place`; a stale version →
+  `409 VERSION_CONFLICT` with the current place.
+- `DELETE /api/workspaces/:workspaceId/places/:placeId` with `{}` → `200 Place` (archived); repeating it is harmless.
+- `PUT /api/workspaces/:workspaceId/places/:placeId/amounts/:day` with `{amountMinor}` → `PlaceAmount`; the last one who
+  saved wins, the same day is replaced.
+
+Places change only online, like categories: without a connection the card and the sheets show the cached data and the
+buttons that change something are disabled. After a change the other device sees it with its next bootstrap (when the app
+comes back to the foreground).
+
+The card counts everything from the amount of a place on a day — its last `PlaceAmount` with `day <= d`. The total is
+the sum of the latest amounts in the workspace currency at today's rate; a place without a rate stays in its own currency
+and out of the total («без GBP: нет курса»). «▲ с 1-го» compares the same places now and on the 1st (amounts and rates of
+the 1st); a place that had no amount on the 1st is left out of it. The place sheet compares a new amount with the last one
+before today and lists the latest five amounts newest first («Раньше»).
 
 ## Tags
 

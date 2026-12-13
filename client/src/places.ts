@@ -1,0 +1,240 @@
+import type { Place, PlaceAmount, RateSnapshot } from './types'
+import { pluralRu } from './format'
+import { cachedDateTimeFormat, cachedNumberFormat, rateToRsd } from './utils'
+
+/*
+ * «Деньги»: где сколько лежит. Всё, что карточка показывает как «было» и «▲ с …», считается по одной вещи —
+ * сумме места на день: последней записи с днём не позже этого дня. Других источников истории нет.
+ */
+
+export const STALE_AFTER_DAYS = 30
+
+export const majorOf = (amount: Pick<PlaceAmount, 'amountMinor' | 'scale'>) => amount.amountMinor / 10 ** amount.scale
+
+/** Записи места по возрастанию дня. */
+export function amountsOfPlace(amounts: readonly PlaceAmount[], placeId: string): PlaceAmount[] {
+  return amounts.filter((amount) => amount.placeId === placeId).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))
+}
+
+/** Сумма места на день: последняя запись с day ≤ d. До первой записи места ещё не было — суммы нет. */
+export function placeAmountOnDay(amounts: readonly PlaceAmount[], placeId: string, day: string): PlaceAmount | undefined {
+  let found: PlaceAmount | undefined
+  for (const amount of amounts) {
+    if (amount.placeId !== placeId || amount.day > day) continue
+    if (!found || amount.day > found.day) found = amount
+  }
+  return found
+}
+
+/** Сумма в валюте итога по курсу дня. null — для одной из валют нет курса. */
+export function convertMajor(major: number, currency: string, target: string, rates: RateSnapshot, day: string): number | null {
+  if (currency === target) return major
+  const source = rateToRsd(rates, currency, day)
+  const destination = rateToRsd(rates, target, day)
+  return source && destination ? major * source / destination : null
+}
+
+export function daysBetween(from: string, to: string) {
+  return Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000)
+}
+
+export function firstOfMonth(day: string) {
+  return `${day.slice(0, 8)}01`
+}
+
+export type MoneyRow = {
+  place: Place
+  /** Последняя сумма места — она же сумма на сегодня. */
+  amount: PlaceAmount | undefined
+  /** В валюте итога по курсу на сегодня; null — курса нет, место показывается в своей валюте и в итог не входит. */
+  value: number | null
+  /** Сколько дней назад обновляли; null — сумм у места нет. */
+  daysAgo: number | null
+}
+
+export type MoneySummary = {
+  rows: MoneyRow[]
+  /** Сумма последних сумм мест в валюте итога по курсу на сегодня. */
+  total: number
+  /** Валюты мест без курса: их места не входят ни в итог, ни в сравнение. */
+  missingRates: string[]
+  /** 1-е число текущего месяца. */
+  firstDay: string
+  /** Всего сейчас минус всего на 1-е — только по местам, у которых на 1-е уже была сумма. null — сравнивать не с чем. */
+  change: number | null
+}
+
+export function orderPlaces(places: readonly Place[]) {
+  return [...places].sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+}
+
+/*
+ * Итог и «▲ с 1-го». Итог — последние суммы мест по курсу на сегодня. Сравнение — по тем же местам сейчас и на 1-е
+ * число (последние суммы на 1-е, курсы на 1-е). Место, у которого на 1-е суммы ещё не было, в сравнение не входит:
+ * иначе само добавление выглядело бы ростом. Место, которое не обновляли годами, входит и туда и туда — его последняя
+ * сумма до окна приходит в bootstrap.
+ */
+export function moneySummary({ places, amounts, rates, currency, today }: {
+  places: readonly Place[]
+  amounts: readonly PlaceAmount[]
+  rates: RateSnapshot
+  currency: string
+  today: string
+}): MoneySummary {
+  const firstDay = firstOfMonth(today)
+  const missing = new Set<string>()
+  let total = 0
+  let change = 0
+  let compared = 0
+  const rows = orderPlaces(places).map((place): MoneyRow => {
+    const amount = placeAmountOnDay(amounts, place.id, today)
+    const value = amount ? convertMajor(majorOf(amount), place.currency, currency, rates, today) : null
+    if (amount && value === null) missing.add(place.currency)
+    if (value !== null) total += value
+    const then = placeAmountOnDay(amounts, place.id, firstDay)
+    const thenValue = then ? convertMajor(majorOf(then), place.currency, currency, rates, firstDay) : null
+    if (value !== null && thenValue !== null) {
+      change += value - thenValue
+      compared += 1
+    }
+    return { place, amount, value, daysAgo: amount ? daysBetween(amount.day, today) : null }
+  })
+  return { rows, total, missingRates: [...missing], firstDay, change: compared ? change : null }
+}
+
+export type PlaceHistoryRow = {
+  amount: PlaceAmount
+  /** Разница с предыдущей суммой в валюте места; null — предыдущей нет. */
+  delta: number | null
+}
+
+/** «Раньше»: последние суммы места, новые сверху; у каждой — разница с предыдущей. */
+export function placeHistory(amounts: readonly PlaceAmount[], placeId: string, limit = 5): PlaceHistoryRow[] {
+  const ordered = amountsOfPlace(amounts, placeId)
+  return ordered.map((amount, index) => ({
+    amount,
+    delta: index ? majorOf(amount) - majorOf(ordered[index - 1]!) : null,
+  })).reverse().slice(0, limit)
+}
+
+/*
+ * Подсказка под «Сколько сейчас»: сколько это в валюте итога по курсу на сегодня и на сколько сумма изменилась с
+ * прошлого раза. Прошлый раз — последняя сумма до сегодняшнего дня: сегодняшнюю новая сумма заменит.
+ */
+export function placeDraft({ place, amounts, draftMajor, rates, currency, today }: {
+  place: Pick<Place, 'id' | 'currency'>
+  amounts: readonly PlaceAmount[]
+  draftMajor: number
+  rates: RateSnapshot
+  currency: string
+  today: string
+}) {
+  const value = convertMajor(draftMajor, place.currency, currency, rates, today)
+  const base = placeAmountOnDay(amounts, place.id, shiftDay(today, -1))
+  const delta = base ? draftMajor - majorOf(base) : null
+  return { value, base: base && delta ? { day: base.day, delta } : null }
+}
+
+function shiftDay(day: string, days: number) {
+  const date = new Date(`${day}T12:00:00Z`)
+  date.setUTCDate(date.getUTCDate() + days)
+  return date.toISOString().slice(0, 10)
+}
+
+// ——— Слова и числа карточки ———
+
+/** «сегодня», «вчера», «2 дня назад», «41 день назад». */
+export function formatDaysAgo(days: number) {
+  if (days <= 0) return 'сегодня'
+  if (days === 1) return 'вчера'
+  return `${days} ${pluralRu(days, ['день', 'дня', 'дней'])} назад`
+}
+
+export const isStale = (days: number | null) => days !== null && days > STALE_AFTER_DAYS
+
+/** «6 февраля»; другой год — «6 февраля 2025». */
+export function formatDayMonth(day: string, today: string) {
+  const options: Intl.DateTimeFormatOptions = day.slice(0, 4) === today.slice(0, 4)
+    ? { day: 'numeric', month: 'long', timeZone: 'UTC' }
+    : { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }
+  return cachedDateTimeFormat('ru-RU', options).format(new Date(`${day}T12:00:00Z`)).replace(' г.', '')
+}
+
+/** Целые единицы с разрядами: «1 551 453». */
+export function formatWhole(value: number) {
+  return cachedNumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(Math.round(value) || 0)
+}
+
+/** Разница со стрелкой: «▲ 86 600», «▼ 6 040»; ноль — без стрелки. */
+export function formatChange(value: number) {
+  const whole = Math.round(value)
+  return whole > 0 ? `▲ ${formatWhole(whole)}` : whole < 0 ? `▼ ${formatWhole(-whole)}` : '0'
+}
+
+export const changeTone = (value: number) => (Math.round(value) > 0 ? 'up' : Math.round(value) < 0 ? 'down' : 'flat')
+
+/** Сумма места в своей валюте: «44 960 ₽», «800 €», «1 500,50 $» — копейки только если они есть. */
+export function formatPlaceMoney(amountMinor: number, scale: number, currency: string) {
+  const major = amountMinor / 10 ** scale
+  const fraction = amountMinor % 10 ** scale ? scale : 0
+  try {
+    return cachedNumberFormat('ru-RU', { style: 'currency', currency, minimumFractionDigits: fraction, maximumFractionDigits: fraction }).format(major)
+  } catch {
+    return `${cachedNumberFormat('ru-RU', { minimumFractionDigits: fraction, maximumFractionDigits: fraction }).format(major)} ${currency}`
+  }
+}
+
+/** Разница в своей валюте: «▲ 7 340 ₽». */
+export function formatPlaceChange(delta: number, scale: number, currency: string) {
+  const minor = Math.round(Math.abs(delta) * 10 ** scale)
+  return `${delta > 0 ? '▲' : '▼'} ${formatPlaceMoney(minor, scale, currency)}`
+}
+
+/** Разница в своей валюте без знака валюты, для «Раньше»: «▼ 6 040». */
+export function formatPlaceDelta(delta: number, scale: number) {
+  const minor = Math.round(Math.abs(delta) * 10 ** scale)
+  const fraction = minor % 10 ** scale ? scale : 0
+  return `${delta > 0 ? '▲' : '▼'} ${cachedNumberFormat('ru-RU', { minimumFractionDigits: fraction, maximumFractionDigits: fraction }).format(minor / 10 ** scale)}`
+}
+
+/** Разница коротко, для маленькой карточки: «▲ 87 тыс.», «▼ 1,5 тыс.»; ноль — без стрелки. */
+export function formatCompactChange(value: number) {
+  const whole = Math.round(value)
+  return whole > 0 ? `▲ ${formatMoneyCompact(whole)}` : whole < 0 ? `▼ ${formatMoneyCompact(-whole)}` : '0'
+}
+
+/** Коротко для маленькой карточки: «1,55 млн», «87 тыс.», «1,5 тыс.», «950». */
+export function formatMoneyCompact(value: number) {
+  const size = Math.abs(value)
+  const digits = size >= 1_000_000 ? 2 : size >= 10_000 ? 0 : size >= 1_000 ? 1 : 0
+  return cachedNumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits: digits }).format(Math.round(value))
+}
+
+const CURRENCY_IN_WORDS: Record<string, string> = {
+  RSD: 'в динарах', EUR: 'в евро', USD: 'в долларах', RUB: 'в рублях', GBP: 'в фунтах', CHF: 'во франках',
+}
+
+/** «Всё в динарах по курсу на сегодня»; у редкой валюты — её код. */
+export function totalCaption(currency: string) {
+  return `Всё ${CURRENCY_IN_WORDS[currency] ?? `в ${currency}`} по курсу на сегодня`
+}
+
+// ——— Данные пространства после ответа сервера: места меняются только при сети, поэтому кладём ровно то, что он вернул ———
+
+export function withPlace(places: readonly Place[] | undefined, place: Place): Place[] {
+  const list = places ?? []
+  return list.some((item) => item.id === place.id) ? list.map((item) => (item.id === place.id ? place : item)) : [...list, place]
+}
+
+/** Сумма дня заменяет прежнюю сумму того же дня: одна запись на место и день. */
+export function withPlaceAmount(amounts: readonly PlaceAmount[] | undefined, amount: PlaceAmount): PlaceAmount[] {
+  return [...(amounts ?? []).filter((item) => item.placeId !== amount.placeId || item.day !== amount.day), amount]
+}
+
+/** Удалённое место уходит из карточки вместе со своими суммами. */
+export function withoutPlace(data: { places?: Place[]; placeAmounts?: PlaceAmount[] }, placeId: string) {
+  return {
+    places: (data.places ?? []).filter((place) => place.id !== placeId),
+    placeAmounts: (data.placeAmounts ?? []).filter((amount) => amount.placeId !== placeId),
+  }
+}

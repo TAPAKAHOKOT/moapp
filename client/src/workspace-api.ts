@@ -4,7 +4,7 @@ import { dropMemberSettings, queueAccountSettings, queueMemberSettings, queuedAc
 import type { SettingsPatch } from './settings'
 import type {
   AccountSettings, AnalyticsData, AuthenticatedSession, BalanceData, BybitCardStatus, BybitRegion, CardTransaction, Category, DeviceLinkMetadata, DeviceLinkPreview, DeviceSession, Expense, InvitationMetadata,
-  InvitationPreview, MemberSettings, Participant, RecoveryPrepareResponse, RecoveryPreview, SessionState, SyncResult, UserProfile, WorkspaceBootstrap,
+  InvitationPreview, MemberSettings, Participant, Place, PlaceAmount, RecoveryPrepareResponse, RecoveryPreview, SessionState, SyncResult, UserProfile, WorkspaceBootstrap,
   Tag, ExpenseSplitPart, Income, IncomeCategory, RecordKind, TbankStatementResult, WorkspaceMod, WorkspaceOutboxItem, WorkspaceSummary,
 } from './types'
 
@@ -296,6 +296,28 @@ export function listTags(workspaceId: string, signal?: AbortSignal) { return req
 export function createTag(workspaceId: string, input: { name: string; color?: string | null; id?: string }, signal?: AbortSignal) { assertMutationsAllowed(); return request<Tag>(workspacePath(workspaceId, '/tags'), { method: 'POST', body: JSON.stringify({ id: input.id ?? crypto.randomUUID(), name: input.name, color: input.color ?? null }), signal }) }
 export function updateTag(workspaceId: string, tagId: string, update: { name?: string; color?: string | null; sortOrder?: number; version: number }, signal?: AbortSignal) { assertMutationsAllowed(); return request<Tag>(workspacePath(workspaceId, `/tags/${encodeURIComponent(tagId)}`), { method: 'PATCH', body: JSON.stringify(update), signal }) }
 export async function deleteTag(workspaceId: string, tagId: string, version: number, signal?: AbortSignal): Promise<void> { assertMutationsAllowed(); return request<void>(workspacePath(workspaceId, `/tags/${encodeURIComponent(tagId)}`), { method: 'DELETE', body: JSON.stringify({ version }), signal }) }
+/*
+ * Места «Денег» меняются только при сети, как категории: offline-операций у них нет. Место создаётся сразу с первой
+ * суммой; сумма дня — последний сохранивший побеждает; удаление — архив, повтор безвреден.
+ */
+const placePath = (workspaceId: string, placeId = '', suffix = '') => workspacePath(workspaceId, `/places${placeId ? `/${encodeURIComponent(placeId)}` : ''}${suffix}`)
+export function createPlace(workspaceId: string, input: { id: string; name: string; currency: string; amountMinor: number; day: string }, signal?: AbortSignal) {
+  assertMutationsAllowed()
+  const { id, name, currency, amountMinor, day } = input
+  return request<{ place: Place; amount: PlaceAmount }>(placePath(workspaceId), { method: 'POST', body: JSON.stringify({ id, name, currency, amountMinor, day }), signal })
+}
+export function updatePlace(workspaceId: string, placeId: string, update: { name?: string; sortOrder?: number; version: number }, signal?: AbortSignal) {
+  assertMutationsAllowed()
+  return request<Place>(placePath(workspaceId, placeId), { method: 'PATCH', body: JSON.stringify(update), signal })
+}
+export function deletePlace(workspaceId: string, placeId: string, signal?: AbortSignal) {
+  assertMutationsAllowed()
+  return request<Place>(placePath(workspaceId, placeId), { method: 'DELETE', body: JSON.stringify({}), signal })
+}
+export function putPlaceAmount(workspaceId: string, placeId: string, day: string, amountMinor: number, signal?: AbortSignal) {
+  assertMutationsAllowed()
+  return request<PlaceAmount>(placePath(workspaceId, placeId, `/amounts/${encodeURIComponent(day)}`), { method: 'PUT', body: JSON.stringify({ amountMinor }), signal })
+}
 // Аналитику сервер считает по тому, что уже получил, поэтому запрос ждёт, пока уйдут изменения, сделанные до него.
 export async function getAnalytics(workspaceId: string, from: string, to: string, currency: string, filter: { categoryId?: string; tagId?: string } = {}, signal?: AbortSignal) {
   const query = new URLSearchParams({ from, to, currency, tz: appTimeZone() }); if (filter.categoryId) query.set('categoryId', filter.categoryId); if (filter.tagId) query.set('tagId', filter.tagId)

@@ -341,6 +341,27 @@ export type DeviceLinkPreview = { kind: 'device'; targetUserId: string; displayN
 export type RecoveryPreview = { kind: 'recovery'; targetUserId: string; displayName: string }
 export type RecoveryPrepareResponse = { recoveryUrl: string; completionToken: string; expiresAt: string; nextGeneration: number }
 
+/** Место «Денег»: карта, наличные, кошелёк, брокер. Одна валюта и одна сумма на день; общее для пространства. */
+export type Place = {
+  id: string
+  name: string
+  currency: string
+  kind: 'sum'
+  sortOrder: number
+  version: number
+  createdAt: string
+  createdByUserId: string | null
+  archivedAt: string | null
+}
+
+/** Сумма места на день телефона. `scale` — число знаков после запятой у `amountMinor`. */
+export type PlaceAmount = {
+  placeId: string
+  day: string
+  amountMinor: number
+  scale: number
+}
+
 export type WorkspaceBootstrap = {
   workspaceId: string
   workspace: WorkspaceSummary
@@ -357,6 +378,10 @@ export type WorkspaceBootstrap = {
   /** Все доходы пространства: их немного, окна, как у расходов, нет. Кэш до появления доходов поля не знает. */
   incomes?: Income[]
   incomeCategories?: IncomeCategory[]
+  /** Живые места «Денег». В кэше до их появления поля нет — значит, мест нет. */
+  places?: Place[]
+  /** Суммы мест за 13 месяцев и последняя сумма каждого места до них. */
+  placeAmounts?: PlaceAmount[]
   currencies: Currency[]
   rates: RateSnapshot
   defaultAnalyticsCurrency: string
