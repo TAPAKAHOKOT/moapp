@@ -2609,6 +2609,29 @@ async function renderSignedInApp({ recoveryConfigured = true, mods = [] as Works
   return { logout, fetchMock }
 }
 
+describe('the queue of the phone after connecting', () => {
+  afterEach(() => { workspaceApi.allowWorkspaceMutations(); workspaceApi.setSessionContext(null) })
+
+  it('takes the workspace snapshot again once the server accepted changes sent from the phone', async () => {
+    const now = new Date().toISOString()
+    const lunch = { id: 'lunch', amountMinor: 450_00, currency: 'RSD', categoryId: 'products', note: 'Обед', tagIds: [], occurredAt: now, createdAt: now, updatedAt: now, version: 1, deletedAt: null, pending: true }
+    let report: (workspaceId: string, accepted: boolean) => void = () => {}
+    await renderSignedInApp({ bootstrap: expenseBootstrap({ expenses: [lunch] }), sync: async (_userId, _workspaces, _active, _signal, onProgress) => { report = (id, accepted) => onProgress?.(id, accepted) } })
+    const load = vi.mocked(workspaceApi.getBootstrap)
+    await waitFor(() => expect(workspaceApi.syncAllWorkspaces).toHaveBeenCalled())
+    expect(load).toHaveBeenCalledTimes(1)
+
+    // Очередь, которую сервер не принял, и чужое пространство снимок не трогают.
+    act(() => { report('workspace-a', false); report('workspace-b', true) })
+    expect(load).toHaveBeenCalledTimes(1)
+    load.mockResolvedValue({ data: expenseBootstrap({ expenses: [{ ...lunch, note: 'Обед с работы', pending: undefined }], serverTime: new Date().toISOString() }), offline: false })
+    act(() => report('workspace-a', true))
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('button', { name: 'История' }))
+    expect(await screen.findByText('Обед с работы')).not.toBeNull()
+  })
+})
+
 describe('the first expense from an empty «История»', () => {
   afterEach(() => { workspaceApi.allowWorkspaceMutations(); workspaceApi.setSessionContext(null) })
 

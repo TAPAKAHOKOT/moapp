@@ -1,4 +1,4 @@
-import { cacheBootstrap, patchCachedBootstrap, queueMutation, queueMutations, readCachedBootstrap, readOutbox, removeMutation } from './workspace-offline'
+import { cacheBootstrap, queueMutation, queueMutations, readCachedBootstrap, readOutbox, removeMutation } from './workspace-offline'
 import { appTimeZone } from './utils'
 import { dropMemberSettings, queueAccountSettings, queueMemberSettings, queuedAccountSettings, queuedMemberSettings, settleAccountSettings, settleMemberSettings, withMemberSettings, workspacesWithQueuedSettings } from './settings'
 import type { SettingsPatch } from './settings'
@@ -234,9 +234,6 @@ export async function legacyClaim(pin: string, displayName: string, attemptToken
 // Tenant-scoped domain API.  Workspace ID is deliberately the first argument.
 export async function getBootstrap(workspaceId: string, signal?: AbortSignal): Promise<{ data: WorkspaceBootstrap; offline: boolean }> {
   const snapshot = context
-  // Слово сервера о записях, сказанное, пока идёт запрос: снимок мог собраться раньше, чем сервер принял изменение.
-  const heard: SettledRecords[] = []
-  const stopHearing = snapshot ? subscribeSettledRecords((settled) => { if (settled.userId === snapshot.user.id && settled.workspaceId === workspaceId) heard.push(settled) }) : () => {}
   try {
     // Снимок без изменения, которое ещё в пути, вытеснил бы его из списка до следующей загрузки.
     const sending = afterSends(workspaceId, signal)
@@ -245,21 +242,14 @@ export async function getBootstrap(workspaceId: string, signal?: AbortSignal): P
     const answer = await request<WorkspaceBootstrap>(workspacePath(workspaceId, `/bootstrap?tz=${encodeURIComponent(appTimeZone())}`), { signal })
     assertCurrentContext(snapshot)
     if (answer.workspaceId !== workspaceId) throw new WorkspaceApiError(409, 'WORKSPACE_RESPONSE_MISMATCH', 'Ответ сервера относится к другому пространству')
-    if (!snapshot) return { data: answer, offline: false }
-    // Записи, которые сервер подтвердил после начала запроса, сливаются с ответом по версии; поверх ложатся изменения,
-    // которые ещё ждут в очереди. Очередь читается после каждого слова сервера: слово приходит, когда она уже
-    // обновлена, а прочитанная раньше могла ещё держать отказанное изменение.
-    let base = withMemberSettings(snapshot.user.id, answer)
-    for (;;) {
-      base = withConfirmed(base, heard.splice(0))
-      const data = await withQueuedRecords(snapshot.user.id, workspaceId, base)
+    // Неотправленные изменения настроек и записей перекрывают ответ сервера, пока не уйдут.
+    const data = snapshot ? await withQueuedRecords(snapshot.user.id, workspaceId, withMemberSettings(snapshot.user.id, answer)) : answer
+    if (snapshot) {
       assertCurrentContext(snapshot)
-      if (heard.length) continue
       await cacheBootstrap(snapshot.user.id, workspaceId, data)
       assertCurrentContext(snapshot)
-      // Подтверждённое, пока снимок записывался, ложится и в него: иначе снимок, записанный последним, его бы стёр.
-      if (!heard.length) return { data, offline: false }
     }
+    return { data, offline: false }
   } catch (error) {
     // These responses are authoritative access changes, not offline failures.
     // Falling back to a cached bootstrap here would keep a removed workspace
@@ -269,42 +259,7 @@ export async function getBootstrap(workspaceId: string, signal?: AbortSignal): P
     assertCurrentContext(snapshot)
     if (snapshot && cached?.workspaceId === workspaceId) return { data: withMemberSettings(snapshot.user.id, cached), offline: true }
     throw error
-  } finally { stopHearing() }
-}
-
-/*
- * Записи, которые сервер подтвердил, пока шёл запрос снимка, сливаются со снимком по версии: более новая версия
- * побеждает, подтверждённое удаление убирает запись, новая запись добавляется. Запоздавший снимок так не вернёт
- * старую версию и не уберёт только что принятую запись.
- */
-function withConfirmed(data: WorkspaceBootstrap, heard: SettledRecords[]): WorkspaceBootstrap {
-  if (!heard.length) return data
-  const merge = <T extends Expense | Income>(records: T[], words: Array<ReadonlyMap<string, T | null>>): T[] => {
-    const latest = new Map<string, T>()
-    for (const word of words) for (const [id, stored] of word) if (stored) latest.set(id, stored)
-    if (!latest.size || !Array.isArray(records)) return records
-    const known = new Set(records.map((item) => item.id))
-    let changed = false
-    const kept = records.flatMap((item) => {
-      const stored = latest.get(item.id)
-      if (!stored || stored.version <= item.version) return [item]
-      changed = true
-      return stored.deletedAt ? [] : [stored]
-    })
-    const added = [...latest.values()].filter((stored) => !known.has(stored.id) && !stored.deletedAt)
-    return changed || added.length ? [...added, ...kept] : records
   }
-  const expenses = merge(data.expenses, heard.map((settled) => settled.expenses))
-  const incomes = data.incomes && merge(data.incomes, heard.map((settled) => settled.incomes))
-  return expenses === data.expenses && incomes === data.incomes ? data : { ...data, expenses, ...(incomes ? { incomes } : {}) }
-}
-
-/** id записи, которую меняет операция очереди; у повреждённой операции (нет объекта payload или строкового id) его нет. */
-function recordIdOf(item: WorkspaceOutboxItem): string | undefined {
-  const payload: unknown = item.payload
-  if (!payload || typeof payload !== 'object') return undefined
-  const id = (payload as { id?: unknown }).id
-  return typeof id === 'string' ? id : undefined
 }
 
 /*
@@ -312,14 +267,13 @@ function recordIdOf(item: WorkspaceOutboxItem): string | undefined {
  * сделаны. Снимок как есть убрал бы такую запись из списка и из кэша до следующей загрузки — и человек внёс бы её второй
  * раз. Поэтому записи, чьи изменения ждут в очереди телефона, берутся такими, какими их видит телефон: из прошлого снимка,
  * куда каждое изменение ложится сразу. Отказанные изменения («Не отправлено») сюда не входят: там прав сервер.
- * Повреждённая операция пропускается: её, как и любую, разберёт сервер, а снимок от неё не ломается.
  */
 async function withQueuedRecords(userId: string, workspaceId: string, answer: WorkspaceBootstrap): Promise<WorkspaceBootstrap> {
-  const queued = (await readOutbox(userId, workspaceId)).filter((item) => (!item.status || item.status === 'queued') && recordIdOf(item) !== undefined)
+  const queued = (await readOutbox(userId, workspaceId)).filter((item) => !item.status || item.status === 'queued')
   if (!queued.length) return answer
   const local = await readCachedBootstrap(userId, workspaceId)
   if (local?.workspaceId !== workspaceId) return answer
-  const ids = (incomes: boolean) => new Set(queued.filter((item) => isIncomeOperation(item.type) === incomes).map(recordIdOf))
+  const ids = (incomes: boolean) => new Set(queued.filter((item) => isIncomeOperation(item.type) === incomes).map((item) => item.payload.id))
   const overlay = <T extends Expense | Income>(fresh: T[], mine: readonly T[] | undefined, wanted: Set<unknown>): T[] => {
     const kept = new Map((mine ?? []).filter((item) => wanted.has(item.id)).map((item) => [item.id, item]))
     if (!kept.size) return fresh
@@ -499,9 +453,8 @@ export function buildExpenseOperation(userId: string, workspaceId: string, type:
  */
 const sendTails = new Map<string, Promise<void>>()
 
-// Изменения, чей ход ещё впереди: их отправит свой ход, а не чужой и не общая отправка очереди. При каждом — какую
-// запись оно меняет: ответ на более раннее изменение этой записи её на экране не трогает.
-const claimed = new Map<string, { workspaceId: string; recordId?: string }>()
+// Изменения, чей ход ещё впереди: их отправит свой ход, а не чужой и не общая отправка очереди.
+const claimed = new Set<string>()
 
 // Ответа на отправку ждут не дольше этого: на iPhone запрос бывает и висит без ответа при живой сети. Оборванная
 // отправка — то же, что обрыв связи: изменение остаётся в очереди телефона под тем же operationId, повтор безопасен.
@@ -581,106 +534,10 @@ function recordSyncResult(userId: string, workspaceId: string, item: WorkspaceOu
   return queueMutation(userId, workspaceId, { ...item, status: result.status === 'conflict' ? 'conflict' : 'failed', error: result.error?.message, errorCode: result.error?.code, current: result.current })
 }
 
-/*
- * Ответ сервера на изменение записи — его последнее слово о ней, и оно сразу ложится в данные пространства: в снимок в
- * кэше телефона и, через подписку, на экран — и в фоновой отправке очереди, и в немедленной вместе с хвостом прежних
- * изменений. Отдельной загрузки снимка после отправки нет. Принято — запись становится серверной, без пометки «ждёт
- * отправки». Конфликт — на экране и в кэше версия сервера (`current`), своя остаётся в «Не отправлено». Окончательный
- * отказ — запись такая, какой её держит сервер: новой у него нет, и она убирается; существующая перечитывается с
- * сервера, не найденная убирается. Запись, у которой на телефоне ждёт отправки более позднее изменение, не трогается:
- * её уточнит ответ на него. Отказ изменению, которое экран отправил сразу, разбирает сам экран: он возвращает запись и
- * правку в форму (`restoredByScreen`).
- */
-export type SettledRecords = { userId: string; workspaceId: string; expenses: ReadonlyMap<string, Expense | null>; incomes: ReadonlyMap<string, Income | null> }
-
-const settledListeners = new Set<(settled: SettledRecords) => void>()
-
-/** Слово сервера о записях: id → запись, как её держит сервер; null — такой записи у сервера нет. */
-export function subscribeSettledRecords(listener: (settled: SettledRecords) => void): () => void {
-  settledListeners.add(listener)
-  return () => { settledListeners.delete(listener) }
-}
-
-/** Кладёт слово сервера в снимок: запись заменяется серверной, несуществующая убирается. Новых записей не добавляет:
- *  запись, которой ещё нет в списке, положит туда экран, который её сделал (карточка «Расхода» — когда долетит). */
-export function withSettledRecords(data: WorkspaceBootstrap, settled: Pick<SettledRecords, 'expenses' | 'incomes'>): WorkspaceBootstrap {
-  const settle = <T extends Expense | Income>(records: T[], word: ReadonlyMap<string, T | null>): T[] => {
-    if (!word.size || !records.some((item) => word.has(item.id))) return records
-    return records.flatMap((item) => {
-      if (!word.has(item.id)) return [item]
-      const stored = word.get(item.id)
-      return stored ? [stored] : []
-    })
-  }
-  const expenses = settle(data.expenses, settled.expenses)
-  const incomes = data.incomes && settle(data.incomes, settled.incomes)
-  return expenses === data.expenses && incomes === data.incomes ? data : { ...data, expenses, ...(incomes ? { incomes } : {}) }
-}
-
-/** Запись, как её держит сервер сейчас, — после отказа изменению; удалённая приходит с deletedAt. */
-function readRecord(workspaceId: string, income: boolean, id: string): Promise<Expense | Income> {
-  return request<Expense | Income>(workspacePath(workspaceId, `/${income ? 'incomes' : 'expenses'}/${encodeURIComponent(id)}`))
-}
-
-async function settleSyncResults(userId: string, workspaceId: string, items: WorkspaceOutboxItem[], results: ReadonlyMap<string, SyncResult>, snapshot: ExpectedContext, restoredByScreen: ReadonlySet<string> = new Set()): Promise<void> {
-  // A successful server response is authoritative. Failed local cleanup leaves
-  // the original stable operationId in the outbox, so a later sync can safely
-  // retry it without rolling the already-applied UI action back.
-  await Promise.allSettled(items.map((item) => recordSyncResult(userId, workspaceId, item, results.get(item.operationId))))
-  assertCurrentContext(snapshot)
-  // Слово о записи — по последнему ответу о ней: ответы идут в порядке, в каком изменения сделаны.
-  const words = new Map<string, { income: boolean; stored: Expense | Income | null | 'reread' }>()
-  for (const item of items) {
-    const result = results.get(item.operationId)
-    const id = recordIdOf(item)
-    if (!result || id === undefined) continue
-    const income = isIncomeOperation(item.type)
-    const stored = result.status === 'applied' || result.status === 'unchanged' ? (income ? result.income : result.expense)
-      : result.status === 'conflict' ? result.current
-        : restoredByScreen.has(item.operationId) ? undefined
-          : isCreateOperation(item.type) || result.error?.code === 'NOT_FOUND' ? null : 'reread'
-    if (stored === undefined) words.delete(id)
-    else words.set(id, { income, stored })
-  }
-  for (const [id, word] of words) {
-    if (word.stored !== 'reread') continue
-    try { word.stored = await readRecord(workspaceId, word.income, id) }
-    catch (error) {
-      if (isObjectNotFound(error)) word.stored = null
-      else if (isAbortError(error) || isAuthoritativeWorkspaceError(error)) throw error
-      // Связи нет: запись остаётся, как есть, а отказ ждёт в «Не отправлено».
-      else words.delete(id)
-    }
-    assertCurrentContext(snapshot)
-  }
-  if (!words.size) return
-  // Более позднее изменение записи ещё ждёт отправки (в очереди телефона или своего хода) — её не трогаем.
-  const sent = new Set(items.map((item) => item.operationId))
-  const waiting = new Set<string>()
-  for (const item of await readOutbox(userId, workspaceId)) {
-    const id = recordIdOf(item)
-    if ((!item.status || item.status === 'queued') && !sent.has(item.operationId) && id !== undefined) waiting.add(id)
-  }
-  for (const [operationId, claim] of claimed) if (claim.workspaceId === workspaceId && claim.recordId && !sent.has(operationId)) waiting.add(claim.recordId)
-  const expenses = new Map<string, Expense | null>(), incomes = new Map<string, Income | null>()
-  for (const [id, { income, stored }] of words) {
-    if (waiting.has(id) || stored === 'reread') continue
-    if (income) incomes.set(id, stored as Income | null)
-    else expenses.set(id, stored as Expense | null)
-  }
-  if (!expenses.size && !incomes.size) return
-  const settled: SettledRecords = { userId, workspaceId, expenses, incomes }
-  assertCurrentContext(snapshot)
-  await patchCachedBootstrap(userId, workspaceId, (data) => withSettledRecords(data, settled)).catch(() => {})
-  assertCurrentContext(snapshot)
-  for (const listener of [...settledListeners]) listener(settled)
-}
-
 // Ход отправляет одним запросом то, что осталось в очереди телефона от прошлых ходов (обрыв связи, прошлый запуск), и
 // свои изменения — по времени создания: сервер применяет их по порядку. Иначе «Вернуть» ушло бы раньше удаления,
-// застрявшего после обрыва, а правка — раньше самого расхода. Ответ ложится в очередь и в данные для всех отправленных;
-// отказ своим изменениям разбирает экран, если `screenRestores`.
-async function sendWithBacklog(userId: string, workspaceId: string, own: WorkspaceOutboxItem[], snapshot: ExpectedContext, signal?: AbortSignal, screenRestores = true): Promise<Map<string, SyncResult>> {
+// застрявшего после обрыва, а правка — раньше самого расхода. Ответ записывается в очередь для всех отправленных.
+async function sendWithBacklog(userId: string, workspaceId: string, own: WorkspaceOutboxItem[], snapshot: ExpectedContext, signal?: AbortSignal): Promise<Map<string, SyncResult>> {
   const ownIds = new Set(own.map((item) => item.operationId))
   const backlog = (await readOutbox(userId, workspaceId)).filter((item) => (!item.status || item.status === 'queued') && !ownIds.has(item.operationId) && !claimed.has(item.operationId))
   assertCurrentContext(snapshot)
@@ -688,20 +545,21 @@ async function sendWithBacklog(userId: string, workspaceId: string, own: Workspa
   const response = await sendOperations(workspaceId, items, signal)
   assertCurrentContext(snapshot)
   const results = new Map(response.results.map((result) => [result.operationId, result]))
-  await settleSyncResults(userId, workspaceId, items, results, snapshot, screenRestores ? ownIds : undefined)
+  // A successful server response is authoritative. Failed local cleanup leaves
+  // the original stable operationId in the outbox, so a later sync can safely
+  // retry it without rolling the already-applied UI action back.
+  await Promise.allSettled(items.map((item) => recordSyncResult(userId, workspaceId, item, results.get(item.operationId))))
   assertCurrentContext(snapshot)
   return results
 }
 
-function claimedTurn<T>(claims: ReadonlyArray<{ operationId: string; recordId?: string }>, workspaceId: string, work: (ready: Promise<void>) => Promise<T>): Promise<T> {
-  for (const { operationId, recordId } of claims) claimed.set(operationId, { workspaceId, recordId })
-  return inSendTurn(workspaceId, work).finally(() => { for (const { operationId } of claims) claimed.delete(operationId) })
+function claimedTurn<T>(operationIds: readonly string[], workspaceId: string, work: (ready: Promise<void>) => Promise<T>): Promise<T> {
+  for (const id of operationIds) claimed.add(id)
+  return inSendTurn(workspaceId, work).finally(() => { for (const id of operationIds) claimed.delete(id) })
 }
 
-const claimsOf = (items: readonly WorkspaceOutboxItem[]) => items.map((item) => ({ operationId: item.operationId, recordId: recordIdOf(item) }))
-
 export function submitExpenseOperation(userId: string, workspaceId: string, type: WorkspaceOutboxItem['type'], expense: Expense | Income, operationId: string = crypto.randomUUID(), signal?: AbortSignal): Promise<SyncResult | null> {
-  return claimedTurn([{ operationId, recordId: expense.id }], workspaceId, (ready) => submitExpenseOperationInTurn(userId, workspaceId, type, expense, operationId, ready, signal))
+  return claimedTurn([operationId], workspaceId, (ready) => submitExpenseOperationInTurn(userId, workspaceId, type, expense, operationId, ready, signal))
 }
 
 async function submitExpenseOperationInTurn(userId: string, workspaceId: string, type: WorkspaceOutboxItem['type'], expense: Expense | Income, operationId: string, ready: Promise<void>, signal?: AbortSignal): Promise<SyncResult | null> {
@@ -731,7 +589,7 @@ async function submitExpenseOperationInTurn(userId: string, workspaceId: string,
 export function submitExpenseOperations(userId: string, workspaceId: string, type: WorkspaceOutboxItem['type'], expenses: Array<Expense | Income>, signal?: AbortSignal): Promise<(SyncResult | null)[]> {
   const createdAt = new Date().toISOString()
   const items = expenses.map((expense) => buildExpenseOperation(userId, workspaceId, type, expense, crypto.randomUUID(), createdAt))
-  return claimedTurn(claimsOf(items), workspaceId, (ready) => submitExpenseOperationsInTurn(userId, workspaceId, items, ready, signal))
+  return claimedTurn(items.map((item) => item.operationId), workspaceId, (ready) => submitExpenseOperationsInTurn(userId, workspaceId, items, ready, signal))
 }
 
 async function submitExpenseOperationsInTurn(userId: string, workspaceId: string, items: WorkspaceOutboxItem[], ready: Promise<void>, signal?: AbortSignal): Promise<(SyncResult | null)[]> {
@@ -814,7 +672,7 @@ function undoDeletions<T extends Expense | Income>(userId: string, workspaceId: 
   const items = originals.map((original) => buildExpenseOperation(userId, workspaceId, update, revivedAfter(original, original.version + 1, updatedAt), crypto.randomUUID(), createdAt))
   // Отказ удаления разбирает ход возврата; если ход оборвётся раньше, он не должен всплыть необработанным.
   deletion.catch(() => {})
-  return claimedTurn(claimsOf(items), workspaceId, (ready) => undoDeletionsInTurn(userId, workspaceId, deletion, deleteOperationIds, originals, items, updatedAt, kind, ready))
+  return claimedTurn(items.map((item) => item.operationId), workspaceId, (ready) => undoDeletionsInTurn(userId, workspaceId, deletion, deleteOperationIds, originals, items, updatedAt, kind, ready))
 }
 
 async function undoDeletionsInTurn<T extends Expense | Income>(userId: string, workspaceId: string, deletion: Promise<(SyncResult | null)[]>, deleteOperationIds: readonly string[], originals: T[], provisional: WorkspaceOutboxItem[], updatedAt: string, kind: RecordKind, ready: Promise<void>): Promise<UndoDeletion<T>[]> {
@@ -879,7 +737,7 @@ const isOutboxIssue = (item: WorkspaceOutboxItem) => item.status === 'conflict' 
 export function retryOutboxIssue(userId: string, workspaceId: string, operationId: string): Promise<SyncResult | null> {
   // The server remembers the rejected operationId with its verdict, so the retry needs a fresh id.
   const fresh = crypto.randomUUID()
-  return claimedTurn([{ operationId: fresh }], workspaceId, (ready) => retryOutboxIssueInTurn(userId, workspaceId, operationId, fresh, ready))
+  return claimedTurn([fresh], workspaceId, (ready) => retryOutboxIssueInTurn(userId, workspaceId, operationId, fresh, ready))
 }
 
 async function retryOutboxIssueInTurn(userId: string, workspaceId: string, operationId: string, fresh: string, ready: Promise<void>): Promise<SyncResult | null> {
@@ -897,8 +755,7 @@ async function retryOutboxIssueInTurn(userId: string, workspaceId: string, opera
   if (typeof navigator !== 'undefined' && !navigator.onLine) return null
   await ready
   assertCurrentContext(snapshot)
-  // Повтор отправляют из «Не отправлено», а не с экрана записи: его отказ разбирает общее устройство, как у очереди.
-  try { return (await sendWithBacklog(userId, workspaceId, [item], snapshot, undefined, false)).get(item.operationId) ?? null }
+  try { return (await sendWithBacklog(userId, workspaceId, [item], snapshot)).get(item.operationId) ?? null }
   catch (error) {
     // A lost response leaves the item queued under its stable id; the next sync retries it safely.
     if (isAbortError(error) || isAuthoritativeWorkspaceError(error)) throw error
@@ -935,39 +792,51 @@ export async function syncOutbox(userId: string, workspaceId: string, signal?: A
   await syncOutboxWithContext(userId, workspaceId, captureMutationContext(userId), signal, onProgress)
 }
 
-function syncOutboxWithContext(userId: string, workspaceId: string, expectedContext: ExpectedContext, signal?: AbortSignal, onProgress?: () => void): Promise<void> {
+function syncOutboxWithContext(userId: string, workspaceId: string, expectedContext: ExpectedContext, signal?: AbortSignal, onProgress?: () => void): Promise<boolean> {
   return inSendTurn(workspaceId, async (ready) => {
     await ready
-    await sendQueuedOutbox(userId, workspaceId, expectedContext, signal, onProgress)
+    return sendQueuedOutbox(userId, workspaceId, expectedContext, signal, onProgress)
   })
 }
 
-async function sendQueuedOutbox(userId: string, workspaceId: string, expectedContext: ExpectedContext, signal?: AbortSignal, onProgress?: () => void): Promise<void> {
+/** Отправляет то, что ждёт в очереди телефона; `true` — сервер принял хотя бы одно изменение. */
+async function sendQueuedOutbox(userId: string, workspaceId: string, expectedContext: ExpectedContext, signal?: AbortSignal, onProgress?: () => void): Promise<boolean> {
   // Изменения, чей ход ещё впереди, уйдут своим ходом — он стоит в очереди после этого.
   const items = (await readOutbox(userId, workspaceId)).filter((item) => (!item.status || item.status === 'queued') && !claimed.has(item.operationId)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(0, SYNC_BATCH_LIMIT)
   assertCurrentContext(expectedContext)
-  if (!items.length) return
+  if (!items.length) return false
   let response: { results: SyncResult[]; serverTime: string; workspaceId: string }
   try {
     response = await sendOperations(workspaceId, items, signal)
     assertCurrentContext(expectedContext)
   } catch (error) {
     if (isAbortError(error) || isAuthoritativeWorkspaceError(error)) throw error
-    return
+    return false
   }
-  await settleSyncResults(userId, workspaceId, items, new Map(response.results.map((result) => [result.operationId, result])), expectedContext)
-  onProgress?.()
+  let accepted = false
+  for (const result of response.results) {
+    assertCurrentContext(expectedContext)
+    const item = items.find((candidate) => candidate.operationId === result.operationId)
+    if (!item) continue
+    if (result.status === 'applied' || result.status === 'unchanged') { await removeMutation(userId, workspaceId, item.operationId); accepted = true }
+    else await queueMutation(userId, workspaceId, { ...item, status: result.status === 'conflict' ? 'conflict' : 'failed', error: result.error?.message, errorCode: result.error?.code, current: result.current })
+    onProgress?.()
+  }
+  return accepted
 }
 
-/** Active workspace first, then every other workspace with queued operations; `onProgress` hears about every workspace once its queue is sent. */
-export async function syncAllWorkspaces(userId: string, workspaces: readonly WorkspaceSummary[], activeWorkspaceId: string | null, signal?: AbortSignal, onProgress?: (workspaceId: string) => void): Promise<void> {
+/**
+ * Active workspace first, then every other workspace with queued operations. `onProgress` hears about every workspace
+ * once its queue is sent; `accepted` says the server took at least one of its changes, so its snapshot is worth reloading.
+ */
+export async function syncAllWorkspaces(userId: string, workspaces: readonly WorkspaceSummary[], activeWorkspaceId: string | null, signal?: AbortSignal, onProgress?: (workspaceId: string, accepted: boolean) => void): Promise<void> {
   const snapshot = captureMutationContext(userId)
   const ordered = [...workspaces].sort((a, b) => Number(b.id === activeWorkspaceId) - Number(a.id === activeWorkspaceId))
   for (const workspace of ordered) {
     assertCurrentContext(snapshot)
-    await syncOutboxWithContext(userId, workspace.id, snapshot, signal)
+    const accepted = await syncOutboxWithContext(userId, workspace.id, snapshot, signal)
     assertCurrentContext(snapshot)
-    onProgress?.(workspace.id)
+    onProgress?.(workspace.id, accepted)
   }
 }
 
