@@ -14,18 +14,25 @@ export function normalizeCurrencyCode(value: unknown): string | undefined {
 }
 
 const TIMESTAMP = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+/* Поддерживаемые моменты — с 1970 по 9999 год по UTC: в этих границах сохранённый момент снова проходит проверку. */
+const FIRST_MOMENT = Date.UTC(1970, 0, 1);
+const LAST_MOMENT = Date.UTC(10_000, 0, 1) - 1;
 
 /*
  * Момент времени — строго ISO 8601 в профиле RFC 3339: дата, время с секундами, `Z` или смещение. Date.parse
  * для этого не годится: «2026-11-31T10:00:00Z» он молча превращает в 1 декабря, а «0» считает 2000 годом.
  * Все, кто пишет записи (клиент, очередь карт, Bybit, выписка Т-Банка), шлют вывод toISOString.
+ * Запись хранит момент по UTC, поэтому границы проверяются после перевода: «9999-12-31T23:30:00-01:00» — уже
+ * 10000 год, а «0100-01-01T00:00:00+01:00» — 99-й, и такую запись нельзя было бы ни поправить, ни найти по курсору.
  */
 export function isTimestamp(value: unknown): value is string {
   if (typeof value !== "string") return false;
   const match = TIMESTAMP.exec(value);
   if (!match || !isCalendarDate(match[1])) return false;
   const [hour, minute, second, offsetHour, offsetMinute] = match.slice(2).map((part) => Number(part ?? 0));
-  return hour! <= 23 && minute! <= 59 && second! <= 59 && offsetHour! <= 23 && offsetMinute! <= 59;
+  if (hour! > 23 || minute! > 59 || second! > 59 || offsetHour! > 23 || offsetMinute! > 59) return false;
+  const moment = Date.parse(value);
+  return moment >= FIRST_MOMENT && moment <= LAST_MOMENT;
 }
 
 /**

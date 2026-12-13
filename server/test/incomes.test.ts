@@ -359,7 +359,9 @@ const outcomes = (response: { json(): { results: Array<{ status: string; error?:
 
 test("an impossible moment is refused for incomes and expenses alike, one operation at a time in the queue", async () => {
   for (const occurredAt of ["2026-11-31T10:00:00Z", "0", "2026-02-29T10:00:00.000Z", "2026-11-05T24:00:00Z", "2026-11-05T10:60:00Z",
-    "2026-11-05T10:00:00", "2026-11-05", "2026-11-05 10:00:00Z", "2026-11-05T10:00:00+25:00", "Thu, 05 Nov 2026 10:00:00 GMT"]) {
+    "2026-11-05T10:00:00", "2026-11-05", "2026-11-05 10:00:00Z", "2026-11-05T10:00:00+25:00", "Thu, 05 Nov 2026 10:00:00 GMT",
+    // По UTC это уже 10000 и 99 год, а поддерживаются 1970–9999.
+    "9999-12-31T23:30:00-01:00", "0100-01-01T00:00:00+01:00", "1970-01-01T00:30:00+01:00"]) {
     const asIncome = await api("POST", "/incomes", income({ occurredAt }));
     assert.equal(asIncome.statusCode, 400, `${occurredAt}: ${asIncome.body}`);
     assert.equal(asIncome.json().error.code, "VALIDATION");
@@ -389,6 +391,39 @@ test("an impossible moment is refused for incomes and expenses alike, one operat
   assert.equal(synced.statusCode, 200, synced.body);
   assert.deepEqual(outcomes(synced), ["VALIDATION", "VALIDATION", "VALIDATION", "applied"]);
   assert.equal((await api("GET", `/incomes/${good.id}`)).statusCode, 200, "the next correct operation is saved");
+});
+
+test("the server takes back its own moments and cursors at the edges of the supported years", async () => {
+  const workspace = member("Края");
+  const edges = ["1970-01-01T00:30:00+00:30", "9999-12-31T22:30:00-01:00"];
+  const stored = ["1970-01-01T00:00:00.000Z", "9999-12-31T23:30:00.000Z"];
+  for (const [path, list, body] of [
+    ["/incomes", "incomes", (occurredAt: string) => income({ occurredAt })],
+    ["/expenses", "expenses", (occurredAt: string) => ({ id: randomUUID(), amountMinor: 100, currency: "RSD", categoryId: "products", occurredAt, note: "Край", tagIds: [] })]
+  ] as const) {
+    const ids: string[] = [];
+    for (const [index, occurredAt] of edges.entries()) {
+      const created = await call(workspace, "POST", path, body(occurredAt));
+      assert.equal(created.statusCode, 201, `${path} ${occurredAt}: ${created.body}`);
+      assert.equal(created.json().occurredAt, stored[index]);
+      ids.push(created.json().id);
+      // Правка присылает запись целиком, с моментом из ответа сервера; удаление и «Отменить» — тоже.
+      const record = created.json();
+      const kind = path === "/incomes" ? "Income" : "Expense";
+      const fields = { amountMinor: record.amountMinor, currency: record.currency, categoryId: record.categoryId, occurredAt: record.occurredAt };
+      const edited = await sync(workspace, [operation(`update${kind}`, { id: record.id, ...fields, note: "Поправлено", version: 1 })]);
+      assert.deepEqual(outcomes(edited), ["applied"], `${path} ${occurredAt}`);
+      assert.equal((await call(workspace, "DELETE", `${path}/${record.id}`, { version: 2 })).statusCode, 204);
+      const back = await sync(workspace, [operation(`update${kind}`, { id: record.id, ...fields, note: "Поправлено", version: 3 })]);
+      assert.deepEqual(outcomes(back), ["applied"], `${path} ${occurredAt}: brought back`);
+    }
+    const first = await call(workspace, "GET", `${path}?limit=1`);
+    assert.equal(first.statusCode, 200, first.body);
+    assert.deepEqual(first.json()[list].map((item: { id: string }) => item.id), [ids[1]]);
+    const second = await call(workspace, "GET", `${path}?limit=1&cursor=${encodeURIComponent(first.json().nextCursor)}`);
+    assert.equal(second.statusCode, 200, second.body);
+    assert.deepEqual(second.json()[list].map((item: { id: string }) => item.id), [ids[0]]);
+  }
 });
 
 test("null in a required field of an edit is refused and does not bring a deleted income back", async () => {
