@@ -730,7 +730,9 @@ export function openDatabase(path: string): Database.Database {
          * Только добавление: memberships и прежние таблицы не перестраиваются. Стартовые категории доходов получает
          * каждое пространство, которое уже есть; новые — при создании (workspaces.ts).
          * Покрытие курсов — какие дни источник уже отдал (rates.ts). У прежних курсов его нет: период, о котором
-         * спросят, один раз скачивается заново.
+         * спросят, один раз скачивается заново. Прежний сервер не проверял курс и мог записать строку (`"N/A"`): SQLite
+         * кладёт её в REAL как текст, а суммы по такому курсу выходили `null`. Такие курсы и курсы не больше нуля
+         * удаляются, день считается по ближайшему годному; новые курсы проверяются при разборе ответа.
          */
         else if (version === 18) {
           db.exec(`
@@ -774,6 +776,7 @@ export function openDatabase(path: string): Database.Database {
               from_date TEXT PRIMARY KEY,
               to_date TEXT NOT NULL CHECK(to_date >= from_date)
             );
+            DELETE FROM exchange_rates WHERE typeof(rate) NOT IN ('integer', 'real') OR rate <= 0;
           `);
           for (const workspaceId of db.prepare("SELECT id FROM workspaces").pluck().all() as string[]) {
             seedWorkspaceIncomeCategories(db, workspaceId, appliedAt);

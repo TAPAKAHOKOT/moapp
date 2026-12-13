@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, test } from "node:test";
 import type { FastifyInstance } from "fastify";
 import { createSession, sessionCookieName } from "../src/auth.js";
+import { openDatabase } from "../src/db.js";
 import { ensureRates, refreshRates } from "../src/rates.js";
 import { registerSettingsRoutes } from "../src/settings.js";
 import { registerTenantDomainRoutes } from "../src/tenant-domain.js";
@@ -495,6 +499,38 @@ test("a row in another base next to good rows refuses the whole answer: nothing 
     assert.deepEqual(asked.slice(1), ["2026-11-18..2026-11-18"]);
     assert.equal((await call(sasha, "GET", balanceOf("2026-11-18", "2026-11-18"))).json().incomeMinor, 1_170_000);
   } finally { await close(); }
+});
+
+test("a rate the old server stored as text is dropped by migration 18, and its day counts by the nearest good rate", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "moapp-rates-"));
+  const path = join(directory, "moapp.sqlite");
+  try {
+    // База схемы 17. Курсы пишутся тем же запросом, что у прежнего сервера, без проверки: у динара 18 ноября строка.
+    const old = openDatabase(path);
+    old.exec(`DROP TABLE incomes; DROP TABLE income_categories; DROP INDEX expenses_author_idx; ALTER TABLE expenses DROP COLUMN created_by_user_id;
+      DROP TABLE exchange_rate_coverage; DELETE FROM schema_migrations WHERE version=18;`);
+    const write = old.prepare(`INSERT INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at)
+      VALUES (?,?,?,?,?) ON CONFLICT(rate_date,base_currency,quote_currency) DO UPDATE SET rate=excluded.rate,fetched_at=excluded.fetched_at`);
+    const rows: Array<[string, string, number | string]> = [["2026-11-17", "RSD", 111], ["2026-11-18", "RSD", "N/A"], ["2026-11-18", "USD", 1.05], ["2026-11-19", "RSD", 122]];
+    for (const [date, quote, rate] of rows) write.run(date, "EUR", quote, rate, created);
+    for (const date of ["2026-11-17", "2026-11-18", "2026-11-19"]) write.run(date, "EUR", "EUR", 1, created);
+    assert.equal(old.prepare("SELECT typeof(rate) FROM exchange_rates WHERE rate_date='2026-11-18' AND quote_currency='RSD'").pluck().get(), "text");
+    old.close();
+    const { app, covered, call, income, expense, sasha, close } = await stand({ databasePath: path });
+    try {
+      assert.deepEqual(app.db.prepare("SELECT rate_date,quote_currency,rate FROM exchange_rates ORDER BY rate_date,quote_currency").raw().all(), [
+        ["2026-11-17", "EUR", 1], ["2026-11-17", "RSD", 111], ["2026-11-18", "EUR", 1], ["2026-11-18", "USD", 1.05], ["2026-11-19", "EUR", 1], ["2026-11-19", "RSD", 122]
+      ], "the good rates stay, the integer 1 of euro to euro too, the text one is gone");
+      covered("2026-11-11", "2026-11-19");
+      await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
+      await expense(sasha, "2026-11-18T11:00:00.000Z", 10_000);
+      const balance = (await call(sasha, "GET", balanceOf("2026-11-18", "2026-11-18"))).json();
+      assert.deepEqual([balance.incomeMinor, balance.expenseMinor, balance.missingCurrencies], [1_110_000, 1_110_000, []], "by the dinar rate of 17 November, not null");
+      assert.equal((await call(sasha, "GET", spendingOf("2026-11-18", "2026-11-18"))).json().totalMinor, 1_110_000);
+      assert.equal((await call(sasha, "GET", "/bootstrap?tz=Europe/Belgrade")).json().rates.daily["2026-11-18"].EUR, 111);
+      assert.deepEqual(asked, []);
+    } finally { await close(); }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
 test("rates of a download are not kept when its coverage cannot be written", async () => {
