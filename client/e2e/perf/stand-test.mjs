@@ -6,7 +6,7 @@
 //   node --test client/e2e/perf/stand-test.mjs
 // Имя не *.test.mjs: vitest клиента собирает такие файлы и в e2e/.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import { createServer, request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -580,20 +580,35 @@ test('gwStand: стенд замеров, устаревший и подняты
   assert.deepEqual(calls.map((call) => call.url), ['http://localhost:4672/__stand', 'http://192.0.2.10:4672/__stand'])
 })
 
-test('gw-places.mjs проверяет стенд до первого браузера, гостевого тоже: на устаревшем стенде выходит, браузер не запуская', () => {
+// Ревью круга 5, замечание 12: сценарий не заводит своё пространство и не запускает ни одного браузера, гостевого тоже,
+// на стенде, который не прошёл проверку. Сервер стенда здесь — пустой процесс с той же командной строкой.
+test('gw-places.mjs проверяет стенд до первого браузера, гостевого тоже: устаревший, замеров или до последнего посева — выход без браузера', async () => {
   records.publishGwSet(generation('now'))
-  // Процесса с таким pid не бывает (на macOS pid меньше 100 000); браузеров в пустой папке нет — запуск упал бы иначе.
-  standRecords(4673, { pid: 4_194_304, run: 'run-gone-places', kind: 'gw', workspaceId: 'ws-now' })
+  const sleeper = (port, run) => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', SERVER, `--port=${port}`, `--stand-run=${run}`], { stdio: 'ignore' })
+  const perf = sleeper(4674, 'run-perf-places')
+  const before = sleeper(4675, 'run-before-places')
   const noBrowsers = fs.mkdtempSync(join(tmpdir(), 'stand-test-browsers-'))
   try {
-    const result = spawnSync(process.execPath, [join(records.HERE, '..', 'gw-places.mjs'), '--port=4673'], {
-      env: { ...process.env, PERF_WORK: WORK, PLAYWRIGHT_BROWSERS_PATH: noBrowsers }, encoding: 'utf8', timeout: 60_000,
-    })
-    assert.equal(result.status, 1, result.stderr)
-    assert.match(result.stderr, /запись стенда на 4673 устарела: сервер \(pid 4194304\) не работает; к порту не обращаемся/)
-    assert.doesNotMatch(result.stderr, /Executable doesn't exist|browserType\.launch/)
-    assert.equal(result.stdout, '')
+    // Процесса с таким pid не бывает (на macOS pid меньше 100 000); браузеров в пустой папке нет — запуск упал бы иначе.
+    standRecords(4673, { pid: 4_194_304, run: 'run-gone-places', kind: 'gw', workspaceId: 'ws-now' })
+    standRecords(4674, { pid: perf.pid, run: 'run-perf-places', kind: 'perf' })
+    standRecords(4675, { pid: before.pid, run: 'run-before-places', kind: 'gw', workspaceId: 'ws-before' })
+    for (const [port, refusal] of [
+      [4674, /на 4674 стенд замеров, а не «Целей и кошельков»/],
+      [4675, /поднят до последнего seed --gw/],
+      [4673, /запись стенда на 4673 устарела: сервер \(pid 4194304\) не работает; к порту не обращаемся/],
+    ]) {
+      const result = spawnSync(process.execPath, [join(records.HERE, '..', 'gw-places.mjs'), `--port=${port}`], {
+        env: { ...process.env, PERF_WORK: WORK, PLAYWRIGHT_BROWSERS_PATH: noBrowsers }, encoding: 'utf8', timeout: 60_000,
+      })
+      assert.equal(result.status, 1, result.stderr)
+      assert.match(result.stderr, refusal)
+      assert.doesNotMatch(result.stderr, /Executable doesn't exist|browserType\.launch/)
+      assert.equal(result.stdout, '')
+    }
   } finally {
+    perf.kill()
+    before.kill()
     fs.rmSync(noBrowsers, { recursive: true, force: true })
   }
 })
