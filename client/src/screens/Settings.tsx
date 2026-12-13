@@ -562,8 +562,9 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
     {sheet==='screens'&&<ListSheet title="Мои экраны" onClose={()=>setSheet(null)}>
       <div className="settings-rows">{BLOCK_SCREENS.map((screen)=>{
         const hidden=blocksOf(screen,user.settings).hidden.filter((block)=>!block.optional).length
-        // Историю и аналитику нечего настраивать, пока нет ни одной записи — траты или дохода: их блоки появляются вместе с записями.
-        const waiting=screen!=='entry'&&!hasRecords
+        // Историю нечего настраивать, пока нет ни одной записи — траты или дохода: её блоки появляются вместе
+        // с записями. Аналитику можно — «Деньгам» записи не нужны.
+        const waiting=screen==='history'&&!hasRecords
         return <SettingsRow key={screen} label={SCREENS[screen].title} value={waiting?'после первой записи':hidden?`убрано ${hidden}`:'всё на месте'} disabled={waiting} onClick={()=>{setSheet(null);onEditScreen(screen)}}/>
       })}</div>
       <p className="sheet-copy">Экран откроется в режиме настройки: «−» убирает блок, пунктир возвращает. Видно только вам — на любом вашем устройстве.</p>

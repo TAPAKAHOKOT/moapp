@@ -2186,12 +2186,13 @@ describe('screens made of blocks', () => {
     expect(edit).toHaveBeenCalledWith('history')
     expect(screen.queryByRole('dialog', { name: 'Мои экраны' })).toBeNull()
 
-    // Пока нет ни одной записи, в истории и аналитике нечего настраивать.
+    // Пока нет ни одной записи, в истории нечего настраивать. Аналитику можно: «Деньгам» записи не нужны.
     rerender(view(expenseBootstrap()))
     fireEvent.click(screen.getByRole('button', { name: /^Мои экраны/ }))
     const empty = screen.getByRole('dialog', { name: 'Мои экраны' })
-    expect((within(empty).getByRole('button', { name: /^Аналитика/ }) as HTMLButtonElement).disabled).toBe(true)
-    expect(within(empty).getByRole('button', { name: /^Аналитика/ }).textContent).toBe('Аналитикапосле первой записи')
+    expect((within(empty).getByRole('button', { name: /^История/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect(within(empty).getByRole('button', { name: /^История/ }).textContent).toBe('Историяпосле первой записи')
+    expect((within(empty).getByRole('button', { name: /^Аналитика/ }) as HTMLButtonElement).disabled).toBe(false)
     expect((within(empty).getByRole('button', { name: /^Расход/ }) as HTMLButtonElement).disabled).toBe(false)
   })
 })
@@ -2704,6 +2705,23 @@ describe('appearance in the account', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Расход' }))
     fireEvent.click(screen.getByRole('button', { name: 'Настроить экран' }))
     expect(screen.getAllByText('Экран можно настроить и удержанием любого блока')).toHaveLength(1)
+  })
+
+  // Ревью, замечание 8: в новом пространстве трат ещё нет, а «Деньгам» они и не нужны — аналитику можно настроить.
+  it('arranges «Аналитика» of a workspace without expenses and puts the empty «Деньги» card there', async () => {
+    const { fetchMock } = await renderSignedInApp()
+    fireEvent.click(await screen.findByRole('button', { name: 'Аналитика' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Настроить экран' }))
+    expect(screen.getByText('Настройка экрана')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Вернуть «Деньги»' }))
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => url === '/api/me/settings' && init?.method === 'PATCH'
+      && String(init.body).includes('"money"'))).toBe(true))
+    fireEvent.click(screen.getByRole('button', { name: 'Готово' }))
+    expect(await screen.findByRole('button', { name: 'Добавить первое место' })).not.toBeNull()
+    expect(screen.getByText('Добавьте места и обновляйте суммы, когда захотите. Траты их не трогают.')).not.toBeNull()
+    // История без трат по-прежнему без настройки.
+    fireEvent.click(screen.getByRole('button', { name: 'История' }))
+    expect(screen.queryByRole('button', { name: 'Настроить экран' })).toBeNull()
   })
 
   it('leaves the screen setup when the person goes to another tab', async () => {

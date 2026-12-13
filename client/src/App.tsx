@@ -910,7 +910,9 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   const workspace=auth&&workspaceId?auth.workspaces.find((item)=>item.id===workspaceId):undefined
   if(!auth||!workspaceId||!workspace||!bootstrap||!sharedBootstrap)return <div className="splash"><div className="brand-mark">m</div><p role={runtime?.status==='error'?'alert':'status'}>{runtime?.status==='error'?'Не удалось открыть пространство':'Загружаем пространство…'}</p>{error&&<><p className="form-error" role="alert">{error}</p><button type="button" className="sheet-cancel" onClick={()=>void refresh(true)}>Повторить</button></>}</div>
   // Значок настройки — на экранах из блоков. Историю и аналитику нечего настраивать, пока нет ни одной траты.
-  const arrangeable=tab==='entry'||((tab==='history'||tab==='analytics')&&hasRecords)
+  // Историю без записей настраивать нечего: её блоки появляются вместе с записями. В аналитике есть «Деньги»,
+  // которым записи не нужны, поэтому её настраивают и в пустом пространстве.
+  const arrangeable=tab==='entry'||tab==='analytics'||(tab==='history'&&hasRecords)
   const stats=runtime.outbox
   const serverAvailable=online&&!runtime.offline
   const issueCount=stats.conflicts+stats.failed
