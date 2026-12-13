@@ -2584,13 +2584,13 @@ const authSession = (recoveryConfigured: boolean, settings: AccountSettings = {}
 // Целое приложение в jsdom: сеть и офлайн-хранилище подменены. Сервер доступен: неудачный запрос из прошлого теста
 // мог оставить в модуле пометку «сервер недоступен», поэтому сначала её снимает удачная проверка связи.
 // Другие пространства профиля (otherWorkspaces) грузятся так, как скажет тест (loadOther).
-async function renderSignedInApp({ recoveryConfigured = true, mods = [] as WorkspaceMod[], settings = {} as AccountSettings, bootstrap = expenseBootstrap(), otherWorkspaces = [] as AuthenticatedSession['workspaces'], loadOther = (_id: string): Promise<{ data: WorkspaceBootstrap; offline: boolean }> => new Promise(() => {}) } = {}) {
+async function renderSignedInApp({ recoveryConfigured = true, mods = [] as WorkspaceMod[], settings = {} as AccountSettings, bootstrap = expenseBootstrap(), otherWorkspaces = [] as AuthenticatedSession['workspaces'], loadOther = (_id: string): Promise<{ data: WorkspaceBootstrap; offline: boolean; ticket: number }> => new Promise(() => {}) } = {}) {
   const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(null, { status: 204 }))
   vi.stubGlobal('fetch', fetchMock)
   await workspaceApi.probeServer()
   let loggedOut = false
   vi.spyOn(workspaceApi, 'getSession').mockImplementation(async () => loggedOut ? guest : { ...authSession(recoveryConfigured, settings), workspaces: [appWorkspace, ...otherWorkspaces] })
-  vi.spyOn(workspaceApi, 'getBootstrap').mockImplementation(async (id: string) => id === appWorkspace.id ? { data: bootstrap, offline: false } : loadOther(id))
+  vi.spyOn(workspaceApi, 'getBootstrap').mockImplementation(async (id: string) => id === appWorkspace.id ? { data: bootstrap, offline: false, ticket: 0 } : loadOther(id))
   vi.spyOn(workspaceApi, 'syncAllWorkspaces').mockResolvedValue(undefined)
   vi.spyOn(workspaceApi, 'listMods').mockResolvedValue(mods)
   vi.spyOn(workspaceApi, 'getCardQueueStatus').mockResolvedValue({ pendingCount: 0 })
@@ -3139,7 +3139,7 @@ describe('an edit opened from «История»', () => {
     let refuse: (reason: unknown) => void = () => {}
     vi.spyOn(workspaceApi, 'submitExpenseOperation').mockReturnValue(new Promise((_, reject) => { refuse = reject }))
     const work = { id: 'workspace-b', name: 'Работа', role: 'member' as const, version: 1, joinedAt: '2026-08-01T00:00:00.000Z' }
-    let loadWork: (value: { data: WorkspaceBootstrap; offline: boolean }) => void = () => {}
+    let loadWork: (value: { data: WorkspaceBootstrap; offline: boolean; ticket: number }) => void = () => {}
     await openFromHistory('b', { otherWorkspaces: [work], loadOther: () => new Promise((resolve) => { loadWork = resolve }) })
     fireEvent.click(screen.getByRole('button', { name: '5' }))
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить 105 RSD' }))
@@ -3149,7 +3149,7 @@ describe('an edit opened from «История»', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Работа/ }))
     await waitFor(() => expect(document.querySelector('.entry-view')).toBeNull())
     await act(async () => refuse(new workspaceApi.WorkspaceApiError(422, 'CATEGORY_INVALID', 'Категория недоступна или перенесена в архив.')))
-    await act(async () => loadWork({ data: expenseBootstrap({ workspaceId: 'workspace-b', workspace: work, expenses: [spent('z', '2026-08-07T10:00:00.000Z', 700)] }), offline: false }))
+    await act(async () => loadWork({ data: expenseBootstrap({ workspaceId: 'workspace-b', workspace: work, expenses: [spent('z', '2026-08-07T10:00:00.000Z', 700)] }), offline: false, ticket: 0 }))
     await waitFor(() => expect(document.querySelector('.entry-view')).not.toBeNull())
     await act(() => new Promise((done) => setTimeout(done, 300)))
 

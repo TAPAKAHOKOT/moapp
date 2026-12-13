@@ -68,7 +68,7 @@ async function renderApp({ workspaces = [workspace] as WorkspaceSummary[] } = {}
   vi.spyOn(workspaceApi, 'getSession').mockResolvedValue({ ...session, workspaces })
   vi.spyOn(workspaceApi, 'getBootstrap').mockImplementation(async (id) => {
     const summary = workspaces.find((item) => item.id === id)!
-    return { data: { ...bootstrap, workspaceId: summary.id, workspace: summary }, offline: false }
+    return { data: { ...bootstrap, workspaceId: summary.id, workspace: summary }, offline: false, ticket: 0 }
   })
   vi.spyOn(workspaceApi, 'syncAllWorkspaces').mockResolvedValue(undefined)
   vi.spyOn(workspaceApi, 'listMods').mockResolvedValue([])
@@ -179,7 +179,7 @@ describe('renders on a tab switch', () => {
     vi.spyOn(workspaceOffline, 'clearWorkspaceOfflineData').mockResolvedValue(undefined)
     vi.mocked(workspaceApi.getBootstrap).mockImplementation(async (id) => {
       if (id === workspace.id) throw new workspaceApi.WorkspaceApiError(404, 'WORKSPACE_NOT_FOUND', 'Пространство не найдено')
-      return { data: { ...bootstrap, workspaceId: family.id, workspace: family }, offline: false }
+      return { data: { ...bootstrap, workspaceId: family.id, workspace: family }, offline: false, ticket: 0 }
     })
     vi.spyOn(utils, 'appTimeZone').mockReturnValue('Asia/Tokyo')
     act(() => { document.dispatchEvent(new Event('visibilitychange')) })

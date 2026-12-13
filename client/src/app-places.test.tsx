@@ -39,7 +39,7 @@ const card: Place = { id: 'card', name: 'Карта', currency: 'RSD', kind: 'su
 const amount = (day: string, major: number): PlaceAmount => ({ placeId: 'card', day, amountMinor: major * 100, scale: 2 })
 const otherExpense: Expense = { id: 'other', amountMinor: 50_000, currency: 'RSD', categoryId: 'products', note: 'хлеб', tagIds: [], occurredAt: '2026-12-13T08:00:00.000Z', createdAt: '2026-12-13T08:00:00.000Z', updatedAt: '2026-12-13T08:00:00.000Z', version: 1, deletedAt: null }
 
-type Server = { places: Place[]; amounts: PlaceAmount[]; expenses: Expense[]; settings: MemberSettings; snapshotFails?: boolean; created: Map<string, string> }
+type Server = { places: Place[]; amounts: PlaceAmount[]; expenses: Expense[]; settings: MemberSettings; snapshotFails?: boolean; syncFails?: boolean; created: Map<string, string> }
 let server: Server
 let requests: string[]
 type Gate = { match: (method: string, path: string) => boolean; mode: 'before' | 'after' | 'lost'; arrived: Promise<void>; arrive: () => void; release: () => void; released: Promise<void> }
@@ -107,6 +107,10 @@ const zhenya = {
     server.amounts = [...server.amounts.filter((item) => item.placeId !== placeId || item.day !== day), { placeId, day, amountMinor: major * 100, scale: 2 }]
   },
   remove(placeId: string) { server.places = server.places.map((place) => (place.id === placeId ? { ...place, archivedAt: new Date().toISOString(), version: place.version + 1 } : place)) },
+  create(placeId: string, name: string, major: number) {
+    server.places = [...server.places, { ...card, id: placeId, name, sortOrder: server.places.length, createdAt: new Date().toISOString() }]
+    zhenya.write(placeId, TODAY, major)
+  },
 }
 
 function answer(method: string, url: URL, body: Record<string, unknown> | undefined): Response {
@@ -124,6 +128,7 @@ function answer(method: string, url: URL, body: Record<string, unknown> | undefi
   }
   if (path === '/sync' && method === 'POST') {
     const operations = (body?.operations ?? []) as Array<{ operationId: string; type: string; payload: Expense }>
+    if (server.syncFails) return json({ results: operations.map(({ operationId }) => ({ operationId, status: 'error', error: { code: 'VALIDATION', message: 'Сумма не прошла проверку' } })), serverTime: new Date().toISOString(), workspaceId: workspace.id })
     const results = operations.map(({ operationId, payload }) => {
       const expense = { ...payload, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), version: 1, deletedAt: null }
       server.expenses = [expense, ...server.expenses.filter((item) => item.id !== expense.id)]
@@ -251,18 +256,8 @@ async function foreground() {
   await act(async () => { window.dispatchEvent(new Event('online')) })
 }
 
-/** Саша поправил название и сумму «Карты» и нажал «Сохранить»; свежие места после 409 задержаны в пути. */
-async function renameAndSaveWithFreshPlacesHeld(name: string, value: string) {
-  const sheet = await openPlace('Карта')
-  fireEvent.change(field(sheet, 'Название'), { target: { value: name } })
-  fireEvent.change(field(sheet, 'Сколько сейчас'), { target: { value } })
-  const fresh = hold('GET', '/bootstrap', 'after')
-  fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' }))
-  await fresh.arrived
-  return { sheet, fresh }
-}
-
 const amountsOf = async (placeId: string) => (await phone())?.placeAmounts?.filter((item) => item.placeId === placeId)
+const historyOf = (sheet: HTMLElement) => [...sheet.querySelectorAll('.place-history-row')].map((line) => plain(line.textContent))
 
 async function saveAmount(value: string) {
   fireEvent.click(cardRow()!)
@@ -395,86 +390,271 @@ describe('a save just after midnight', () => {
   })
 })
 
-// Ревью круга 3, блокер 1: Женя уже назвал место так же и записал 310; Саша поправил название и сумму. После 409 свежие
-// места задержались в пути — пока они не пришли, сумма Саши не уходит, сколько ни нажимай.
-describe('a second «Сохранить» right after a conflict', () => {
-  it('sends no amount until fresh places come, then shows the other member’s amount instead of writing over it', async () => {
+/*
+ * Сумма — последний сохранивший побеждает (00-architecture.md, 08-places.md): «Сохранить» пишет сразу, без сверки с тем,
+ * что успел записать другой участник.
+ */
+describe('two members saving an amount almost at once', () => {
+  it('keep the one saved last: the other member’s amount written just before is replaced without a question', async () => {
     await startOnAnalytics()
-    zhenya.rename('card', 'Общая'); zhenya.write('card', TODAY, 310)
-    const { sheet, fresh } = await renameAndSaveWithFreshPlacesHeld('Общая', '222')
-
-    // Шторка ждёт свежие места: кнопка занята, под ней строка ожидания; повторное нажатие ничего не отправляет.
-    await waitFor(() => expect(within(sheet).getByText('Смотрим, что уже сохранено…')).not.toBeNull())
-    expect((within(sheet).getByRole('button', { name: 'Сохраняем…' }) as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.submit(sheet)
-    await pause()
-    expect(server.amounts).toEqual([amount(YESTERDAY, 100), amount(TODAY, 310)])
-    fresh.release()
-
-    await waitFor(() => expect(plain(within(sheet).getByRole('alert').textContent)).toBe('Место уже назвали так же. Сумму уже обновили на другом устройстве: 310 RSD. «Сохранить» ещё раз запишет вашу.'))
-    expect(within(sheet).queryByText('Смотрим, что уже сохранено…')).toBeNull()
-    expect(server.amounts).toEqual([amount(YESTERDAY, 100), amount(TODAY, 310)])
-    expect(placeAmount('Общая')).toBe('310')
-    await waitFor(async () => expect((await phone())?.placeAmounts).toEqual([amount(YESTERDAY, 100), amount(TODAY, 310)]))
-
-    // Теперь записать своё — решение Саши.
+    const sheet = await openPlace('Карта')
+    fireEvent.change(field(sheet, 'Сколько сейчас'), { target: { value: '222' } })
+    zhenya.write('card', TODAY, 310)
     fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' }))
+
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(server.amounts).toEqual([amount(YESTERDAY, 100), amount(TODAY, 222)])
-    expect(placeAmount('Общая')).toBe('222')
+    expect(placeAmount('Карта')).toBe('222')
+    await waitFor(async () => expect(await amountsOf('card')).toEqual([amount(YESTERDAY, 100), amount(TODAY, 222)]))
   })
 
-  it('keeps the draft when fresh places do not come, and «Сохранить» checks again before sending', async () => {
+  it('keep the one saved last when the other member writes right after: the phone shows it with the next load', async () => {
     await startOnAnalytics()
-    zhenya.rename('card', 'Общая'); zhenya.write('card', TODAY, 310)
-    server.snapshotFails = true
     const sheet = await openPlace('Карта')
+    fireEvent.change(field(sheet, 'Сколько сейчас'), { target: { value: '222' } })
+    const answer = hold('PUT', '/places/card/amounts/2026-12-13', 'after')
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' }))
+    await answer.arrived
+    zhenya.write('card', TODAY, 310)
+    answer.release()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(placeAmount('Карта')).toBe('222')
+
+    await foreground()
+    await waitFor(() => expect(placeAmount('Карта')).toBe('310'))
+    expect(server.amounts).toEqual([amount(YESTERDAY, 100), amount(TODAY, 310)])
+    await waitFor(async () => expect(await amountsOf('card')).toEqual([amount(YESTERDAY, 100), amount(TODAY, 310)]))
+  })
+})
+
+/*
+ * Название — по версии, как у категорий: 409 приносит нынешнее место, черновик остаётся, следующее «Сохранить» уходит с
+ * новой версией. 409 на название сумму не останавливает.
+ */
+describe('a place renamed elsewhere while its sheet was open', () => {
+  it('shows the current name after the conflict, saves the changed amount anyway, and the next press keeps the person’s name', async () => {
+    await startOnAnalytics()
+    const sheet = await openPlace('Карта')
+    zhenya.rename('card', 'Общая')
+    fireEvent.change(field(sheet, 'Название'), { target: { value: 'Наличные' } })
+    fireEvent.change(field(sheet, 'Сколько сейчас'), { target: { value: '222' } })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' }))
+
+    await waitFor(() => expect(plain(within(sheet).getByRole('alert').textContent)).toBe('Сумма сохранена. Название уже меняли на другом устройстве, сейчас — «Общая». «Сохранить» ещё раз оставит ваше.'))
+    expect(server.places.map((item) => [item.name, item.version])).toEqual([['Общая', 2]])
+    expect(server.amounts).toEqual([amount(YESTERDAY, 100), amount(TODAY, 222)])
+    expect(screen.getByRole('dialog', { name: 'Общая' })).toBe(sheet)
+    expect((field(sheet, 'Название') as HTMLInputElement).value).toBe('Наличные')
+    expect(placeAmount('Общая')).toBe('222')
+    await waitFor(async () => expect(await phone()).toMatchObject({ places: [expect.objectContaining({ name: 'Общая', version: 2 })], placeAmounts: [amount(YESTERDAY, 100), amount(TODAY, 222)] }))
+
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(server.places.map((item) => [item.name, item.version])).toEqual([['Наличные', 3]])
+    expect(requests.filter((line) => line.startsWith('PUT '))).toHaveLength(1)
+    expect(placeAmount('Наличные')).toBe('222')
+    await waitFor(async () => expect((await phone())?.places?.map((item) => item.name)).toEqual(['Наличные']))
+  })
+
+  it('counts the name as saved when the place already has it', async () => {
+    await startOnAnalytics()
+    const sheet = await openPlace('Карта')
+    zhenya.rename('card', 'Общая')
     fireEvent.change(field(sheet, 'Название'), { target: { value: 'Общая' } })
     fireEvent.change(field(sheet, 'Сколько сейчас'), { target: { value: '222' } })
     fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' }))
 
-    await waitFor(() => expect(within(sheet).getByRole('alert').textContent).toBe('Не удалось проверить, что уже сохранено. Правки остались в полях — «Сохранить» проверит ещё раз.'))
-    expect(plain((field(sheet, 'Сколько сейчас') as HTMLInputElement).value)).toBe('222')
-    expect(server.amounts).toEqual([amount(YESTERDAY, 100), amount(TODAY, 310)])
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(server.places.map((item) => [item.name, item.version])).toEqual([['Общая', 2]])
+    expect(server.amounts).toEqual([amount(YESTERDAY, 100), amount(TODAY, 222)])
+    expect(placeAmount('Общая')).toBe('222')
+  })
 
-    server.snapshotFails = false
+  // Ревью круга 4, блокер 4: загрузка ушла до переименования и пришла после 409. Нынешнее название остаётся в шторке, в
+  // подтверждении удаления, на экране и в копии телефона.
+  it('keeps the name it learned from the conflict when an older load comes after it, even in the delete confirmation', async () => {
+    await startOnAnalytics()
+    server.expenses = [otherExpense]
+    const late = hold('GET', '/bootstrap', 'after')
+    await foreground()
+    await late.arrived
+    zhenya.rename('card', 'Общая')
+    const sheet = await openPlace('Карта')
+    fireEvent.change(field(sheet, 'Название'), { target: { value: 'Новая' } })
     fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' }))
-    await waitFor(() => expect(plain(within(sheet).getByRole('alert').textContent)).toBe('Сумму уже обновили на другом устройстве: 310 RSD. «Сохранить» ещё раз запишет вашу.'))
-    expect(server.amounts).toEqual([amount(YESTERDAY, 100), amount(TODAY, 310)])
+    await waitFor(() => expect(within(sheet).getByRole('alert').textContent).toBe('Название уже меняли на другом устройстве, сейчас — «Общая». «Сохранить» ещё раз оставит ваше.'))
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Удалить место' }))
+    expect(screen.getByRole('alertdialog', { name: 'Удалить «Общая»?' })).toBeTruthy()
+    late.release()
+
+    // Загрузка легла: трата второго участника из неё уже в копии телефона.
+    await waitFor(async () => expect((await phone())?.expenses.map((item) => item.id)).toEqual(['other']))
+    await pause()
+    expect(screen.getByRole('alertdialog', { name: 'Удалить «Общая»?' })).toBeTruthy()
+    // Шторка под подтверждением скрыта от чтения с экрана — её заголовок проверяем напрямую.
+    expect(plain(sheet.querySelector('h2')?.textContent)).toBe('Общая')
+    expect(placeRow('Общая')).toBeTruthy()
+    expect((await phone())?.places?.map((item) => [item.name, item.version])).toEqual([['Общая', 2]])
   })
 })
 
-// Ревью круга 3, блокер 6: свежие места после 409 задержались, а более поздняя загрузка уже легла.
-describe('loads of places that come back in reverse order', () => {
-  it('keep what the later load brought, on the screen and on the phone', async () => {
-    await startOnAnalytics()
-    zhenya.rename('card', 'Общая'); zhenya.write('card', TODAY, 310)
-    const { sheet, fresh } = await renameAndSaveWithFreshPlacesHeld('Общая', '222')
-    zhenya.write('card', TODAY, 400)
-    await foreground()
-    await waitFor(() => expect(placeAmount('Общая')).toBe('400'))
-    fresh.release()
+/*
+ * Сохранение принадлежит открытой шторке и вошедшему человеку (ревью круга 4, блокеры 1 и 2): после каждого ожидания
+ * шторка проверяет, что она открыта и что человек, сессия и пространство те же. Нет — дальше ничего не уходит и не
+ * ложится ни на экран, ни в копию телефона, и порядок загрузок не сдвигается.
+ */
+describe('a save the sheet no longer owns', () => {
+  async function renameAndSaveWithRenameHeld() {
+    const sheet = await openPlace('Карта')
+    fireEvent.change(field(sheet, 'Название'), { target: { value: 'Новая' } })
+    fireEvent.change(field(sheet, 'Сколько сейчас'), { target: { value: '222' } })
+    const rename = hold('PATCH', '/places/card', 'after')
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' }))
+    await rename.arrived
+    return rename
+  }
+  const sentAmounts = () => requests.filter((line) => line.startsWith('PUT '))
 
-    await waitFor(() => expect(plain(within(sheet).getByRole('alert').textContent)).toBe('Место уже назвали так же. Сумму уже обновили на другом устройстве: 400 RSD. «Сохранить» ещё раз запишет вашу.'))
+  it('stops when the sheet closes in the middle: the amount is not sent, nothing lands', async () => {
+    await startOnAnalytics()
+    const rename = await renameAndSaveWithRenameHeld()
+    // Блок «Деньги» убрали с экрана на другом телефоне — карточка и шторка уходят.
+    vi.mocked(workspaceApi.getSession).mockResolvedValue({ ...session, settings: { analyticsBlocks: { shown: ['trend', 'categories'], hidden: ['money'] } } })
+    await foreground()
+    await waitFor(() => expect(document.querySelector('.analytics .money-card')).toBeNull())
+    rename.release()
+
     await pause()
-    expect(placeAmount('Общая')).toBe('400')
-    expect((await phone())?.placeAmounts).toEqual([amount(YESTERDAY, 100), amount(TODAY, 400)])
+    expect(sentAmounts()).toEqual([])
+    expect(server.amounts).toEqual([amount(YESTERDAY, 100)])
+    expect(await amountsOf('card')).toEqual([amount(YESTERDAY, 100)])
   })
 
-  it('do not bring back a place the second member deleted while fresh places were on their way', async () => {
+  it('stops when another person signs in in the middle: the amount is not sent, nothing lands on the phone', async () => {
     await startOnAnalytics()
-    zhenya.rename('card', 'Общая'); zhenya.write('card', TODAY, 310)
-    const { sheet, fresh } = await renameAndSaveWithFreshPlacesHeld('Общая', '222')
-    zhenya.remove('card')
+    const rename = await renameAndSaveWithRenameHeld()
+    vi.mocked(workspaceApi.getSession).mockResolvedValue({ ...session, user: { ...session.user, id: 'user-b', displayName: 'Гость' }, currentSessionId: 'session-b' })
     await foreground()
-    await waitFor(() => expect(within(sheet).getByRole('alert').textContent).toBe('Место уже удалено.'))
-    await waitFor(async () => expect(await phone()).toMatchObject({ places: [], placeAmounts: [] }))
-    fresh.release()
+    await waitFor(() => expect(screen.getByText('Вход истёк')).not.toBeNull())
+    rename.release()
 
     await pause()
-    expect(cardRow()).toBeNull()
-    expect(within(sheet).getByRole('alert').textContent).toBe('Место уже удалено.')
-    expect(await phone()).toMatchObject({ places: [], placeAmounts: [] })
+    expect(sentAmounts()).toEqual([])
+    expect(server.amounts).toEqual([amount(YESTERDAY, 100)])
+    expect(await phone()).toMatchObject({ places: [expect.objectContaining({ name: 'Карта', version: 1 })], placeAmounts: [amount(YESTERDAY, 100)] })
+  })
+
+  it('stops when the session changes in the middle, and the load of the new session lands', async () => {
+    await startOnAnalytics()
+    const rename = await renameAndSaveWithRenameHeld()
+    zhenya.write('card', TODAY, 310)
+    vi.mocked(workspaceApi.getSession).mockResolvedValue({ ...session, currentSessionId: 'session-b' })
+    const late = hold('GET', '/bootstrap', 'after')
+    await foreground()
+    await late.arrived
+    rename.release()
+    await pause()
+    late.release()
+
+    await waitFor(() => expect(placeAmount('Новая')).toBe('310'))
+    expect(sentAmounts()).toEqual([])
+    expect(server.amounts).toEqual([amount(YESTERDAY, 100), amount(TODAY, 310)])
+    await waitFor(async () => expect(await amountsOf('card')).toEqual([amount(YESTERDAY, 100), amount(TODAY, 310)]))
+  })
+})
+
+/*
+ * Ответ на сумму потерялся в 23:59, повтор — уже после полуночи. Повтор той же суммы идёт за её день: если первая попытка
+ * дошла, вторая записи не добавит, и сумма не разъедется на два дня.
+ */
+describe('a lost save repeated after midnight', () => {
+  it('goes on its own day: yesterday on the server, on the screen and on the phone', async () => {
+    server.amounts = [amount('2026-12-11', 100)]
+    vi.setSystemTime(new Date('2026-12-12T22:59:40.000Z')) // 23:59:40 по Белграду, 12 декабря
+    await startOnAnalytics()
+    const sheet = await openPlace('Карта')
+    fireEvent.change(field(sheet, 'Сколько сейчас'), { target: { value: '222' } })
+    hold('PUT', '/places/card/amounts/2026-12-12', 'lost')
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(within(sheet).getByRole('alert').textContent).toBe('Не удалось сохранить место. Проверьте связь и повторите.'))
+    // Обрыв связи выключил правки мест; связь вернулась — проверка сервера снова их включает.
+    await act(async () => { await workspaceApi.probeServer() })
+
+    vi.setSystemTime(new Date('2026-12-12T23:00:10.000Z')) // 00:00:10, 13 декабря
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(requests.filter((line) => line.startsWith('PUT '))).toEqual(['PUT /places/card/amounts/2026-12-12', 'PUT /places/card/amounts/2026-12-12'])
+    expect(server.amounts).toEqual([amount('2026-12-11', 100), amount(YESTERDAY, 222)])
+    expect(placeAmount('Карта')).toBe('222')
+    expect(plain(placeRow('Карта')?.querySelector('small')?.textContent)).toBe('вчера')
+    await waitFor(async () => expect(await amountsOf('card')).toEqual([amount('2026-12-11', 100), amount(YESTERDAY, 222)]))
+  })
+})
+
+// Ревью круга 4, блокер 7: загрузка ждала, пока уйдёт трата, а за это время Саша сохранил 222, а Женя — 310. Номер
+// загрузка берёт, когда уходит сама — после траты, поэтому ложится с 310.
+describe('a load that waited for an expense on its way', () => {
+  it('lands with what the server has when it finally leaves, though a place save was confirmed while it waited', async () => {
+    await seedPhone(snapshot())
+    await start()
+    await waitFor(() => expect(bootstrapRequests()).toBe(1))
+    await pause()
+    const sync = hold('POST', '/sync', 'before')
+    fireEvent.click(screen.getByRole('button', { name: '1' }))
+    fireEvent.click(within(document.querySelector('.entry-view .main-categories')!).getByRole('button', { name: /Продукты/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Сохранить 1/ }))
+    await sync.arrived
+    await goTo('Аналитика')
+    await foreground()
+    await pause()
+    // Загрузка ждёт трату и ещё не ушла.
+    expect(bootstrapRequests()).toBe(1)
+    await saveAmount('222')
+    expect(server.amounts).toEqual([amount(YESTERDAY, 100), amount(TODAY, 222)])
+    zhenya.write('card', TODAY, 310)
+    sync.release()
+
+    await waitFor(() => expect(placeAmount('Карта')).toBe('310'))
+    await waitFor(async () => expect(await amountsOf('card')).toEqual([amount(YESTERDAY, 100), amount(TODAY, 310)]))
+    expect(server.expenses).toHaveLength(1)
+  })
+})
+
+/*
+ * Ревью круга 4, блокер 6: две загрузки разошлись. Раньше ушедшая дошла до сервера позже и уже знает «Сейф» Жени, позже
+ * ушедшая сформирована до него. Отсутствие в одной загрузке место не хоронит: следующая загрузка его возвращает.
+ */
+describe('a place missing from one of two overlapping loads', () => {
+  it('comes back with the next load, on the screen and on the phone', async () => {
+    // Трата, которую сервер не принял: её отмена загружает пространство отдельно от обычной загрузки.
+    server.syncFails = true
+    await seedPhone(snapshot())
+    await start()
+    await waitFor(() => expect(bootstrapRequests()).toBe(1))
+    await pause()
+    fireEvent.click(screen.getByRole('button', { name: '1' }))
+    fireEvent.click(within(document.querySelector('.entry-view .main-categories')!).getByRole('button', { name: /Продукты/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Сохранить 1/ }))
+    await screen.findByRole('button', { name: /^Не отправлено: 1/ })
+    await goTo('Аналитика')
+
+    const early = hold('GET', '/bootstrap', 'before')
+    await foreground()
+    await early.arrived
+    const late = hold('GET', '/bootstrap', 'after')
+    fireEvent.click(screen.getByRole('button', { name: /^Не отправлено: 1/ }))
+    const list = await screen.findByRole('dialog', { name: 'Не отправлено' })
+    fireEvent.click(await within(list).findByRole('button', { name: 'Отменить' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Отменить изменение' }))
+    await late.arrived
+    zhenya.create('safe', 'Сейф', 800)
+    early.release()
+    await waitFor(() => expect(placeRow('Сейф')).toBeTruthy())
+    late.release()
+
+    await waitFor(() => expect(bootstrapRequests()).toBe(4))
+    await waitFor(() => expect(placeAmount('Сейф')).toBe('800'))
+    await waitFor(async () => expect((await phone())?.places?.map((item) => item.name)).toEqual(['Карта', 'Сейф']))
   })
 })
 
@@ -488,7 +668,7 @@ describe('a place change the server refused', () => {
     await late.arrived
     fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
     const sheet = await screen.findByRole('dialog', { name: 'Новое место' })
-    fireEvent.change(field(sheet, 'Название'), { target: { value: 'Касса\u200B' } })
+    fireEvent.change(field(sheet, 'Название'), { target: { value: 'Касса​' } })
     fireEvent.change(field(sheet, 'Сколько сейчас'), { target: { value: '50' } })
     fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' }))
     await waitFor(() => expect(within(sheet).getByRole('alert')).not.toBeNull())
@@ -503,7 +683,7 @@ describe('a place change the server refused', () => {
 
 /*
  * Ответ на сохранение суммы потерялся, а сервер её записал. Снимок, ушедший раньше этого сохранения, несёт 310 Жени,
- * которые сумма Саши уже заменила: он не ложится, и повтор Саши не встречает ложного «уже обновили».
+ * которые сумма Саши уже заменила: он не ложится, а повтор Саши записывает ту же сумму ещё раз.
  */
 describe('a saved amount whose answer was lost', () => {
   it('is not overridden by a snapshot that left before it, and the repeat writes it once', async () => {
@@ -530,9 +710,10 @@ describe('a saved amount whose answer was lost', () => {
   })
 })
 
-// Ревью круга 3, блокер 5: ответ сервера пришёл, когда телефон уже получил данные новее.
+// Ревью круга 3, блокер 5: ответ сервера пришёл, когда телефон уже получил загрузку, ушедшую после отправки, — он не
+// ложится (тот же порядок номеров, что у загрузок).
 describe('a late answer', () => {
-  it('to a saved amount does not replace the other member’s amount the phone already got, and the sheet says so', async () => {
+  it('to a saved amount does not replace what the phone got from a load sent after it', async () => {
     await startOnAnalytics()
     const sheet = await openPlace('Карта')
     fireEvent.change(field(sheet, 'Сколько сейчас'), { target: { value: '222' } })
@@ -544,13 +725,13 @@ describe('a late answer', () => {
     await waitFor(() => expect(placeAmount('Карта')).toBe('310'))
     answer.release()
 
-    await waitFor(() => expect(plain(within(sheet).getByRole('alert').textContent)).toBe('Сумму уже обновили на другом устройстве: 310 RSD. «Сохранить» ещё раз запишет вашу.'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(placeAmount('Карта')).toBe('310')
     expect(server.amounts).toEqual([amount(YESTERDAY, 100), amount(TODAY, 310)])
-    await waitFor(async () => expect((await phone())?.placeAmounts).toEqual([amount(YESTERDAY, 100), amount(TODAY, 310)]))
+    await waitFor(async () => expect(await amountsOf('card')).toEqual([amount(YESTERDAY, 100), amount(TODAY, 310)]))
   })
 
-  it('to a new place keeps what the phone already got from the server: the other member’s name and amount', async () => {
+  it('to a new place keeps what the phone got from a load sent after it: the other member’s name and amount', async () => {
     await startOnAnalytics()
     fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
     const sheet = await screen.findByRole('dialog', { name: 'Новое место' })
@@ -571,7 +752,7 @@ describe('a late answer', () => {
     await waitFor(async () => expect(await amountsOf(id)).toEqual([{ placeId: id, day: TODAY, amountMinor: 90_000, scale: 2 }]))
   })
 
-  it('to a new place does not bring it back when the phone saw it deleted meanwhile', async () => {
+  it('to a new place does not bring it back when a load sent after it no longer has it', async () => {
     await startOnAnalytics()
     fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
     const sheet = await screen.findByRole('dialog', { name: 'Новое место' })
@@ -587,7 +768,7 @@ describe('a late answer', () => {
     await waitFor(() => expect(placeRow('Сейф')).toBeUndefined())
     answer.release()
 
-    await waitFor(() => expect(within(sheet).getByRole('alert').textContent).toBe('Это место уже успели удалить. «Добавить» заведёт его заново.'))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Новое место' })).toBeNull())
     expect(placeRow('Сейф')).toBeUndefined()
     expect((await phone())?.places?.map((item) => item.name)).toEqual(['Карта'])
   })
@@ -595,10 +776,11 @@ describe('a late answer', () => {
 
 /*
  * Ревью круга 3, блокер 8: 12 декабря место добавлено с 800, ответ потерялся; 13-го Женя записал 900, и сервер узнал
- * повтор. Место ложится сразу со всей историей — на экран и в копию телефона, и без связи читается так же.
+ * повтор. Место ложится сразу с тем, что подтвердил сервер, — последней суммой; всю историю приносит следующая загрузка.
+ * Копия телефона идёт за экраном и без связи читается так же.
  */
 describe('a place added again after its answer was lost', () => {
-  it('lands with its whole history at once, on the screen and on the phone, and reads the same without a connection', async () => {
+  it('lands at once with what the server confirmed, its whole history comes with the next load and reads the same without a connection', async () => {
     vi.setSystemTime(new Date('2026-12-12T09:00:00.000Z'))
     await startOnAnalytics()
     fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
@@ -609,7 +791,6 @@ describe('a place added again after its answer was lost', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' }))
     await waitFor(() => expect(within(sheet).getByRole('alert').textContent).toBe('Не удалось добавить место. Проверьте связь и повторите.'))
     const id = server.places.find((item) => item.name === 'Копилка')!.id
-    // Обрыв связи выключил правки мест; связь вернулась — проверка сервера снова их включает.
     await act(async () => { await workspaceApi.probeServer() })
 
     vi.setSystemTime(MORNING)
@@ -617,74 +798,23 @@ describe('a place added again after its answer was lost', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Новое место' })).toBeNull())
     expect(placeAmount('Копилка')).toBe('900')
-    const history = ['13 декабря900 RSD▲ 100', '12 декабря800 RSD']
-    const placeSheet = await openPlace('Копилка')
-    expect([...placeSheet.querySelectorAll('.place-history-row')].map((line) => plain(line.textContent))).toEqual(history)
+    await waitFor(async () => expect(await amountsOf(id)).toEqual([{ placeId: id, day: TODAY, amountMinor: 90_000, scale: 2 }]))
+    let placeSheet = await openPlace('Копилка')
+    expect(historyOf(placeSheet)).toEqual(['13 декабря900 RSD'])
+    fireEvent.click(within(placeSheet).getByRole('button', { name: 'Закрыть' }))
+
+    await foreground()
     const both = [{ placeId: id, day: YESTERDAY, amountMinor: 80_000, scale: 2 }, { placeId: id, day: TODAY, amountMinor: 90_000, scale: 2 }]
     await waitFor(async () => expect(await amountsOf(id)).toEqual(both))
-    await pause()
-    expect(await amountsOf(id)).toEqual(both)
+    const history = ['13 декабря900 RSD▲ 100', '12 декабря800 RSD']
+    placeSheet = await openPlace('Копилка')
+    expect(historyOf(placeSheet)).toEqual(history)
 
     // Приложение открыто заново без связи: всё — с телефона.
     cleanup()
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Load failed') }))
     await start()
     await goTo('Аналитика')
-    const offline = await openPlace('Копилка')
-    expect([...offline.querySelectorAll('.place-history-row')].map((line) => plain(line.textContent))).toEqual(history)
-  })
-})
-
-/*
- * Ревью круга 3, блокер 7: пока шли свежие места после узнанного повтора, сервер подтвердил трату и валюту аналитики.
- * Свежие места приносят только места: трата и валюта остаются и на экране, и в копии телефона.
- */
-describe('an expense and a setting confirmed while fresh places were on their way', () => {
-  it('stay on the screen and on the phone', async () => {
-    await seedPhone(snapshot())
-    await start()
-    await waitFor(() => expect(bootstrapRequests()).toBe(1))
-    await pause()
-    // Трата и валюта отправлены, но сервер возьмётся за них, только когда свежие места уже сформированы.
-    const sync = hold('POST', '/sync', 'before')
-    const setting = hold('PATCH', '/me/settings', 'before')
-    fireEvent.click(screen.getByRole('button', { name: '1' }))
-    fireEvent.click(within(document.querySelector('.entry-view .main-categories')!).getByRole('button', { name: /Продукты/ }))
-    fireEvent.click(screen.getByRole('button', { name: /^Сохранить 1/ }))
-    await goTo('Аналитика')
-    fireEvent.click(document.querySelector('.analytics .currency-choice')!)
-    const currencies = screen.getByRole('dialog', { name: 'Валюта' })
-    fireEvent.click(within(currencies).getByRole('button', { name: 'Другая валюта…' }))
-    fireEvent.click(within(currencies).getByRole('button', { name: /^EUR/ }))
-
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
-    const sheet = await screen.findByRole('dialog', { name: 'Новое место' })
-    fireEvent.change(field(sheet, 'Название'), { target: { value: 'Копилка' } })
-    fireEvent.change(field(sheet, 'Сколько сейчас'), { target: { value: '800' } })
-    hold('POST', '/places', 'lost')
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' }))
-    await waitFor(() => expect(within(sheet).getByRole('alert')).not.toBeNull())
-    await act(async () => { await workspaceApi.probeServer() })
-    const fresh = hold('GET', '/bootstrap', 'after')
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' }))
-    await fresh.arrived
-
-    await sync.arrived; await setting.arrived
-    sync.release(); setting.release()
-    await waitFor(() => expect([server.expenses.length, server.settings.analyticsCurrency]).toEqual([1, 'EUR']))
-    await waitFor(async () => expect(await workspaceOffline.outboxStats('user-a', 'workspace-a')).toMatchObject({ total: 0 }))
-    expect(queuedMemberSettings('user-a', 'workspace-a')).toEqual({})
-    fresh.release()
-
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Новое место' })).toBeNull())
-    expect(placeAmount('Копилка')).toBe('800')
-    expect(plain(document.querySelector('.analytics .currency-choice')?.textContent)).toBe('EUR')
-    await pause()
-    const stored = await phone()
-    expect(stored?.expenses).toHaveLength(1)
-    expect(stored?.settings?.analyticsCurrency).toBe('EUR')
-    expect(stored?.places?.map((item) => item.name)).toEqual(['Карта', 'Копилка'])
-    await goTo('История')
-    expect([...document.querySelectorAll('.history-row strong')].map((node) => plain(node.textContent))).toEqual(['1,00 RSD'])
+    expect(historyOf(await openPlace('Копилка'))).toEqual(history)
   })
 })

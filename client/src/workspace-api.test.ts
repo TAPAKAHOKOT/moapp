@@ -5,7 +5,7 @@ vi.mock('./workspace-offline', () => ({
 }))
 
 import { cacheBootstrap, queueMutation, queueMutations, readCachedBootstrap, readOutbox, removeMutation } from './workspace-offline'
-import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, discardOutboxIssues, flushSettings, getAnalytics, getBootstrap, getSession, getSessionContext, placesTicket, prepareRecovery, previewInvitation, putPlaceAmount, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, SEND_WAIT_MS, sendTimeout, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, undoExpenseDeletion, undoExpenseDeletions, updateCategory, updateExpense, withLoadedPlaces, withPhonePlaces, createPlace } from './workspace-api'
+import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, discardOutboxIssues, flushSettings, getAnalytics, getBootstrap, getSession, getSessionContext, forgetPlace, prepareRecovery, previewInvitation, putPlaceAmount, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, SEND_WAIT_MS, sendTimeout, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, undoExpenseDeletion, undoExpenseDeletions, updateCategory, updateExpense, withLoadedPlaces, withPhonePlaces, createPlace } from './workspace-api'
 import { queueMemberSettings, queuedAccountSettings, queuedMemberSettings } from './settings'
 import type { AuthenticatedSession, Expense, SyncResult, WorkspaceBootstrap, WorkspaceOutboxItem } from './types'
 
@@ -152,7 +152,7 @@ describe('workspace api identity context', () => {
     vi.mocked(readCachedBootstrap).mockResolvedValue(cached)
     vi.stubGlobal('fetch', vi.fn(async () => errorResponse(503, 'SERVICE_UNAVAILABLE')))
 
-    await expect(getBootstrap('workspace-a')).resolves.toEqual({ data: cached, offline: true })
+    await expect(getBootstrap('workspace-a')).resolves.toEqual({ data: cached, offline: true, ticket: 0 })
     expect(readCachedBootstrap).toHaveBeenCalledWith('user-a', 'workspace-a')
   })
 
@@ -341,7 +341,7 @@ describe('workspace api identity context', () => {
     vi.mocked(readOutbox).mockResolvedValueOnce([first, second])
     vi.stubGlobal('fetch', vi.fn(async () => response(bootstrap)))
 
-    await expect(discardOutboxIssues('user-a', 'workspace-a', ['issue-b'])).resolves.toEqual(bootstrap)
+    await expect(discardOutboxIssues('user-a', 'workspace-a', ['issue-b'])).resolves.toEqual({ data: bootstrap, ticket: expect.any(Number) })
     expect(removeMutation).toHaveBeenCalledTimes(1)
     expect(removeMutation).toHaveBeenCalledWith('user-a', 'workspace-a', 'issue-b')
   })
@@ -395,7 +395,7 @@ describe('workspace api identity context', () => {
       : response(bootstrap))
     vi.stubGlobal('fetch', fetchMock)
 
-    await expect(discardOutboxIssues('user-a', 'workspace-a')).resolves.toEqual(bootstrap)
+    await expect(discardOutboxIssues('user-a', 'workspace-a')).resolves.toEqual({ data: bootstrap, ticket: expect.any(Number) })
     // Места в кэш кладёт экран вместе с тем, что он показывает (App), — запись снимка их не трогает.
     expect(cacheBootstrap).toHaveBeenCalledWith('user-a', 'workspace-a', bootstrap, { keepPlaces: true })
     expect(removeMutation).toHaveBeenCalledTimes(2)
@@ -868,7 +868,7 @@ describe('order of changes sent to the server', () => {
 /*
  * Места меняются мимо очереди, поэтому снимок пространства их не ждёт. Ревью, блокер 3: снимок со вчерашними 100 RSD
  * задержался, человек сохранил 444 — карточка показала 444, а пришедший следом снимок вернул 100 и на экран, и в кэш.
- * Теперь места любого снимка ложатся по одному порядку (withLoadedPlaces), а в кэш их кладёт экран.
+ * Места любого снимка ложатся по одному порядку номеров (withLoadedPlaces), а в кэш их кладёт экран.
  */
 describe('places in a workspace snapshot', () => {
   const yesterday = { placeId: 'card', day: '2026-12-12', amountMinor: 10_000, scale: 2 }
@@ -881,80 +881,204 @@ describe('places in a workspace snapshot', () => {
   // Снимок с суммой второго участника.
   const fresher = { workspaceId: 'workspace-a', places: [place], placeAmounts: [yesterday, zhenya], expenses: [expense] } as unknown as WorkspaceBootstrap
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
-  // Сервер, у которого снимок задерживается до нужного тесту момента; правки мест отвечают сразу.
-  const slowSnapshot = (answer: () => Response) => {
-    const state = { snapshots: 0, release: () => {} }
-    vi.stubGlobal('fetch', vi.fn((url: RequestInfo | URL) => {
-      if (!String(url).includes('/bootstrap')) return Promise.resolve(response(saved))
-      state.snapshots += 1
-      return new Promise<Response>((resolve) => { state.release = () => resolve(answer()) })
+  /**
+   * Сервер, у которого снимки ждут команды теста: release(n, ответ) — n-й по счёту снимок. Правки мест отвечают change;
+   * по умолчанию — сразу, записанной суммой.
+   */
+  const slowSnapshots = (change: (init?: RequestInit) => Promise<Response> = async () => response(saved)) => {
+    const held: Array<(body: unknown) => void> = []
+    vi.stubGlobal('fetch', vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(url).includes('/bootstrap')) return change(init)
+      return new Promise<Response>((resolve) => { held.push((body) => resolve(body instanceof Response ? body : response(body))) })
     }))
-    return state
+    return { get snapshots() { return held.length }, release: (index: number, body: unknown) => held[index]!(body) }
+  }
+  /** Снимок, который ушёл сейчас и пришёл с ответом `body`. */
+  const loadNow = async (server: ReturnType<typeof slowSnapshots>, body: unknown) => {
+    const loading = getBootstrap('workspace-a')
+    await settle()
+    server.release(server.snapshots - 1, body)
+    return loading
   }
 
   beforeEach(() => {
     vi.unstubAllGlobals(); vi.clearAllMocks(); vi.useRealTimers()
-    setSessionContext(session); allowWorkspaceMutations()
+    setSessionContext(session); allowWorkspaceMutations(); vi.stubGlobal('navigator', { onLine: true })
     vi.mocked(cacheBootstrap).mockResolvedValue(undefined)
+    vi.mocked(readOutbox).mockResolvedValue([])
   })
-  afterEach(() => { setSessionContext(null); vi.mocked(cacheBootstrap).mockReset(); vi.mocked(readCachedBootstrap).mockReset() })
+  afterEach(() => {
+    setSessionContext(null)
+    for (const mock of [cacheBootstrap, readCachedBootstrap, readOutbox, queueMutation, removeMutation]) vi.mocked(mock).mockReset()
+  })
 
-  it('is handed out once, cached keeping the places already on the phone, and its places wait behind a later change', async () => {
-    const server = slowSnapshot(() => response(stale))
-    const ticket = placesTicket()
+  it('is handed out once, cached keeping the places already on the phone, and its places wait behind a change that ended after it left', async () => {
+    const server = slowSnapshots()
     const loading = getBootstrap('workspace-a')
     await settle()
     await putPlaceAmount('workspace-a', 'card', '2026-12-13', 44_400)
-    server.release()
+    server.release(0, stale)
 
-    await expect(loading).resolves.toEqual({ data: stale, offline: false })
+    const loaded = await loading
+    expect(loaded).toEqual({ data: stale, offline: false, ticket: expect.any(Number) })
     expect(server.snapshots).toBe(1)
     expect(cacheBootstrap).toHaveBeenCalledWith('user-a', 'workspace-a', stale, { keepPlaces: true })
     // На экран идут места экрана, остальное — из снимка.
-    expect(withLoadedPlaces('workspace-a', ticket, shown, stale)).toEqual({ ...stale, placeAmounts: [yesterday, saved] })
+    expect(withLoadedPlaces('workspace-a', loaded.ticket, shown, stale)).toEqual({ ...stale, placeAmounts: [yesterday, saved] })
   })
 
-  // Ревью круга 3, блокер 9: сервер отказал (400) — ничего не записано, и свежий снимок ложится.
+  // Ревью круга 4, блокер 7: снимок ждёт отправки трат, а номер берёт уже после неё — правка места, подтверждённая за
+  // это время, его не задерживает: сервер ответит снимком, который её уже учёл.
+  it('takes its number after the expenses it waits for, so a place change confirmed meanwhile does not hold it back', async () => {
+    vi.mocked(queueMutation).mockResolvedValue(undefined)
+    let answerSync = () => {}
+    vi.stubGlobal('fetch', vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).includes('/sync')) {
+        return new Promise<Response>((resolve) => {
+          answerSync = () => {
+            const { operations } = JSON.parse(String(init?.body)) as { operations: Array<{ operationId: string }> }
+            resolve(response({ workspaceId: 'workspace-a', serverTime: '2026-12-13T10:00:00.000Z', results: operations.map(({ operationId }) => ({ operationId, status: 'applied', expense })) }))
+          }
+        })
+      }
+      return Promise.resolve(response(String(url).includes('/bootstrap') ? fresher : saved))
+    }))
+    const sending = submitExpenseOperation('user-a', 'workspace-a', 'createExpense', expense)
+    const loading = getBootstrap('workspace-a')
+    await settle()
+    await putPlaceAmount('workspace-a', 'card', '2026-12-13', 44_400)
+    answerSync()
+    await sending
+
+    const loaded = await loading
+    expect(withLoadedPlaces('workspace-a', loaded.ticket, shown, fresher).placeAmounts).toEqual([yesterday, zhenya])
+  })
+
+  // Ревью круга 3, блокер 9: сервер отказал (400) — ничего не записано, и снимок, ушедший раньше, ложится.
   it('lands after a place change the server refused: nothing was written', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => errorResponse(400, 'VALIDATION_ERROR')))
-    const ticket = placesTicket()
+    const server = slowSnapshots(async () => errorResponse(400, 'VALIDATION_ERROR'))
+    const loading = getBootstrap('workspace-a')
+    await settle()
     await expect(createPlace('workspace-a', { id: 'new', name: 'Касса', currency: 'RSD', amountMinor: 100, day: '2026-12-13' })).rejects.toMatchObject({ status: 400 })
-    expect(withLoadedPlaces('workspace-a', ticket, shown, fresher).placeAmounts).toEqual([yesterday, zhenya])
+    server.release(0, fresher)
+    expect(withLoadedPlaces('workspace-a', (await loading).ticket, shown, fresher).placeAmounts).toEqual([yesterday, zhenya])
   })
 
   it('waits behind a place change whose answer was lost — the server may have written it — and a snapshot sent after lands', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Load failed') }))
-    const before = placesTicket()
+    const server = slowSnapshots(async () => { throw new TypeError('Load failed') })
+    const before = getBootstrap('workspace-a')
+    await settle()
     await expect(putPlaceAmount('workspace-a', 'card', '2026-12-13', 44_400)).rejects.toBeTruthy()
-    expect(withLoadedPlaces('workspace-a', before, shown, fresher).placeAmounts).toEqual([yesterday, saved])
-    expect(withLoadedPlaces('workspace-a', placesTicket(), shown, fresher).placeAmounts).toEqual([yesterday, zhenya])
+    server.release(0, fresher)
+    const early = await before
+    expect(withLoadedPlaces('workspace-a', early.ticket, shown, fresher).placeAmounts).toEqual([yesterday, saved])
+    expect(withLoadedPlaces('workspace-a', (await loadNow(server, fresher)).ticket, shown, fresher).placeAmounts).toEqual([yesterday, zhenya])
     // Другое пространство правка не задерживает.
-    expect(withLoadedPlaces('workspace-b', before, shown, fresher).placeAmounts).toEqual([yesterday, zhenya])
+    expect(withLoadedPlaces('workspace-b', early.ticket, shown, fresher).placeAmounts).toEqual([yesterday, zhenya])
   })
 
-  // Ревью круга 3, блокер 6: позже отправленный снимок уже показал, что место удалили, — ранний его не возвращает.
-  it('keeps the later of two snapshots that came back in reverse order, and does not bring back a place the later one dropped', () => {
-    const older = placesTicket()
-    const later = placesTicket()
+  // Ревью круга 3, блокер 6, и круга 4, блокер 6: два снимка пришли в обратном порядке, и в позднем места нет. Ранний места не возвращает, но
+  // и отсутствие его не хоронит: следующий снимок, где оно есть, его возвращает.
+  it('keeps the later of two snapshots that came back in reverse order, and a place missing from it comes back with the next snapshot', async () => {
+    const server = slowSnapshots()
+    const olderLoad = getBootstrap('workspace-a')
+    await settle()
+    const laterLoad = getBootstrap('workspace-a')
+    await settle()
     const withoutCard = { ...fresher, places: [], placeAmounts: [] } as WorkspaceBootstrap
-    const afterLater = withLoadedPlaces('workspace-a', later, shown, withoutCard)
+    server.release(1, withoutCard)
+    const afterLater = withLoadedPlaces('workspace-a', (await laterLoad).ticket, shown, withoutCard)
     expect(afterLater.places).toEqual([])
-    const afterOlder = withLoadedPlaces('workspace-a', older, afterLater, stale)
-    expect(afterOlder.places).toEqual([])
-    expect(afterOlder.placeAmounts).toEqual([])
-    expect(afterOlder.expenses).toEqual(stale.expenses)
-    // Ни копия телефона, ни ещё одна загрузка удалённое место не возвращают.
-    expect(withPhonePlaces('workspace-a', undefined, stale).places).toEqual([])
-    expect(withLoadedPlaces('workspace-a', placesTicket(), afterOlder, stale).places).toEqual([])
+    server.release(0, stale)
+    const afterOlder = withLoadedPlaces('workspace-a', (await olderLoad).ticket, afterLater, stale)
+    expect(afterOlder).toEqual({ ...stale, places: [], placeAmounts: [] })
+
+    expect(withLoadedPlaces('workspace-a', (await loadNow(server, fresher)).ticket, afterOlder, fresher)).toEqual(fresher)
+  })
+
+  it('does not bring back a place the server said is deleted, neither from a snapshot nor from the phone’s copy', async () => {
+    const server = slowSnapshots()
+    forgetPlace('workspace-a', 'card')
+    expect(withLoadedPlaces('workspace-a', (await loadNow(server, fresher)).ticket, shown, fresher)).toMatchObject({ places: [], placeAmounts: [] })
+    expect(withPhonePlaces('workspace-a', undefined, stale)).toMatchObject({ places: [], placeAmounts: [] })
+  })
+
+  // Ревью круга 4, блокер 4: телефон уже знает место в более новой версии (из ответа 409) — более старый снимок его
+  // название не откатывает; суммы и остальное ложатся из снимка.
+  it('keeps a newer version of a place the phone already knows over the one in a snapshot', async () => {
+    const server = slowSnapshots()
+    const renamed = { ...place, name: 'Общая', version: 2 }
+    const loaded = await loadNow(server, fresher)
+    expect(withLoadedPlaces('workspace-a', loaded.ticket, { ...shown, places: [renamed] }, fresher)).toEqual({ ...fresher, places: [renamed] })
+  })
+
+  it('says whether the answer to a change may land: not when a snapshot sent after the change landed first', async () => {
+    let answer = (_value: Response) => {}
+    const server = slowSnapshots(() => new Promise<Response>((resolve) => { answer = resolve }))
+    const late = putPlaceAmount('workspace-a', 'card', '2026-12-13', 44_400)
+    await settle()
+    withLoadedPlaces('workspace-a', (await loadNow(server, fresher)).ticket, shown, fresher)
+    answer(response(saved))
+    await expect(late).resolves.toEqual({ value: saved, fresh: false })
+
+    const onTime = putPlaceAmount('workspace-a', 'card', '2026-12-13', 44_400)
+    await settle()
+    answer(response(saved))
+    await expect(onTime).resolves.toEqual({ value: saved, fresh: true })
+  })
+
+  // Ревью круга 4, блокер 2: ответ правки, отправленной другой сессией, никому не принадлежит — ни данных, ни сдвига
+  // порядка: снимок новой сессии, ушедший раньше этого ответа, ложится.
+  it('lets nothing of an answer to a change sent by an earlier session land, and holds nothing back by it', async () => {
+    let answer = (_value: Response) => {}
+    const server = slowSnapshots(() => new Promise<Response>((resolve) => { answer = resolve }))
+    const put = putPlaceAmount('workspace-a', 'card', '2026-12-13', 44_400)
+    await settle()
+    setSessionContext({ ...session, currentSessionId: 'session-b' })
+    const loading = getBootstrap('workspace-a')
+    await settle()
+    answer(response(saved))
+    await expect(put).rejects.toMatchObject({ code: 'SESSION_CONTEXT_CHANGED' })
+    server.release(0, fresher)
+    expect(withLoadedPlaces('workspace-a', (await loading).ticket, shown, fresher).placeAmounts).toEqual([yesterday, zhenya])
+  })
+
+  // Ревью круга 4, блокер 1: шторку закрыли, пока шёл ответ. Её сигнал отменён — ответ не ложится и порядок не сдвигает.
+  it('lets nothing of an answer land after its sender cancelled, and holds nothing back by it', async () => {
+    let answer = (_value: Response) => {}
+    const server = slowSnapshots(() => new Promise<Response>((resolve) => { answer = resolve }))
+    const controller = new AbortController()
+    const put = putPlaceAmount('workspace-a', 'card', '2026-12-13', 44_400, controller.signal)
+    await settle()
+    const loading = getBootstrap('workspace-a')
+    await settle()
+    controller.abort()
+    // Сервер всё-таки ответил: запрос дошёл, а шторки уже нет.
+    answer(response(saved))
+    await expect(put).rejects.toMatchObject({ name: 'AbortError' })
+    server.release(0, fresher)
+    expect(withLoadedPlaces('workspace-a', (await loading).ticket, shown, fresher).placeAmounts).toEqual([yesterday, zhenya])
+  })
+
+  // Повтор создания с тем же id и другими полями: сервер ничего не записал и ответил 409 тем, что сохранено. Это ответ,
+  // а не ошибка, и порядок он не сдвигает.
+  it('turns a create retry with other fields into what is saved, and holds nothing back by it', async () => {
+    const current = { place: { ...place, id: 'new', name: 'Касса' }, amount: { ...zhenya, placeId: 'new' } }
+    const server = slowSnapshots(async () => new Response(JSON.stringify({ error: { code: 'IDEMPOTENCY_CONFLICT', message: 'conflict', details: { current } } }), { status: 409, headers: { 'Content-Type': 'application/json' } }))
+    const loading = getBootstrap('workspace-a')
+    await settle()
+    await expect(createPlace('workspace-a', { id: 'new', name: 'Касса 2', currency: 'RSD', amountMinor: 100, day: '2026-12-13' })).resolves.toEqual({ value: { ...current, conflict: true }, fresh: true })
+    server.release(0, fresher)
+    expect(withLoadedPlaces('workspace-a', (await loading).ticket, shown, fresher).placeAmounts).toEqual([yesterday, zhenya])
   })
 
   it('falls back to the phone’s copy as before; the copy only fills places the screen does not have yet', async () => {
     let finishReading = () => {}
     vi.mocked(readCachedBootstrap).mockImplementation(() => new Promise((resolve) => { finishReading = () => resolve(stale) }))
-    const server = slowSnapshot(() => errorResponse(503, 'SERVICE_UNAVAILABLE'))
+    const server = slowSnapshots()
     const loading = getBootstrap('workspace-a')
     await settle()
-    server.release()
+    server.release(0, errorResponse(503, 'SERVICE_UNAVAILABLE'))
     await settle()
     // Копия читается; в это время сохраняется сумма.
     expect(readCachedBootstrap).toHaveBeenCalledTimes(1)
@@ -962,7 +1086,7 @@ describe('places in a workspace snapshot', () => {
     finishReading()
 
     const loaded = await loading
-    expect(loaded).toEqual({ data: stale, offline: true })
+    expect(loaded).toEqual({ data: stale, offline: true, ticket: 0 })
     expect(withPhonePlaces('workspace-a', shown, loaded.data).placeAmounts).toEqual([yesterday, saved])
     expect(withPhonePlaces('workspace-a', undefined, loaded.data)).toEqual(stale)
   })

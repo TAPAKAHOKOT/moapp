@@ -236,41 +236,57 @@ export async function legacyClaim(pin: string, displayName: string, attemptToken
 
 // Tenant-scoped domain API.  Workspace ID is deliberately the first argument.
 /*
- * Данные мест «Денег» приходят из разных мест: загрузки пространства, свежие места из шторки (после 409 и узнанного
- * повтора создания) и ответы правок мест. Порядок у них один.
+ * Места «Денег» меняются мимо очереди (createPlace, updatePlace, deletePlace, putPlaceAmount) и приходят с загрузками
+ * пространства. Порядок у них один — номера.
  *
- * Загрузка берёт номер, когда уходит запрос (placesTicket). Правка места берёт номер, когда закончилась, если сервер её
- * принял или исход неизвестен (транспортная ошибка, сбой сервера, потерянный ответ). Однозначный отказ (4xx) ничего не
- * записал и номера не берёт. Места загрузки ложатся на экран (а оттуда — в кэш телефона), только если с её номера не
- * легло ничего новее: ни более поздней загрузки, ни правки (withLoadedPlaces). Иначе остаются нынешние места, а
- * остальное берётся из загрузки как обычно.
+ * Номер берётся прямо перед сетевым запросом: у загрузки — после ожидания очереди трат (getBootstrap), у правки — при
+ * отправке. Данные ложатся на экран (а оттуда — в кэш телефона), только если после их номера не легло ничего новее:
+ * места загрузки — в withLoadedPlaces, ответы на создание и сумму — по `fresh` из directChange. Правка, которую сервер
+ * принял или исход которой неизвестен (транспортная ошибка, 5xx, потерянный ответ), делает устаревшими загрузки, ушедшие
+ * до её конца. Отказ 4xx ничего не записал и ничего не сдвигает.
  *
- * Место, которое телефон видел удалённым, из более старых данных не возвращается: удаление на сервере окончательное.
- * Удалённым оно становится, когда сервер так ответил (onGone в шторках) или когда его нет в легшей загрузке.
+ * Название — по версии: более новая известная версия места не откатывается более старой загрузкой. Удалённым место
+ * считается только по слову сервера — свой успешный DELETE или 404 (forgetPlace); отсутствие в загрузке место не
+ * «хоронит», и следующая загрузка, где оно есть, его вернёт.
  *
- * Две вкладки с общим кэшем друг друга не видят — принятое ограничение.
+ * Правка принадлежит человеку и сессии, с которыми ушла, и тому, кто её отправил (signal): сменились или отменили —
+ * её ответ ничего не трогает, ни номеров, ни данных. Две вкладки с общим кэшем друг друга не видят — принятое
+ * ограничение.
  */
 type PlaceData = Pick<WorkspaceBootstrap, 'places' | 'placeAmounts'>
 let placeClock = 0
 const placesLanded = new Map<string, number>()
 const gonePlaces = new Map<string, Set<string>>()
-/** Номер загрузки мест: берётся, когда уходит запрос. */
-export const placesTicket = () => ++placeClock
+const placesTicket = () => ++placeClock
 function placesChanged(workspaceId: string) { placesLanded.set(workspaceId, ++placeClock) }
 // Отказ 4xx — сервер ничего не записал. Транспортная ошибка или 5xx — мог записать.
 const refused = (error: unknown) => error instanceof WorkspaceApiError && error.status >= 400 && error.status < 500
-async function directChange<T>(workspaceId: string, send: () => Promise<T>): Promise<T> {
-  let result: T
+/** Ответ правки места: `fresh` — после отправки не легло ничего новее, и ответ может лечь на экран. */
+export type PlaceAnswer<T> = { value: T; fresh: boolean }
+async function directChange<T>(workspaceId: string, signal: AbortSignal | undefined, send: () => Promise<T>, wrote: (value: T) => boolean = () => true): Promise<PlaceAnswer<T>> {
+  const snapshot = context
+  const ticket = placesTicket()
+  // Человек или сессия сменились, отправивший отменил — ответ уже не свой: ничего не трогаем.
+  const own = () => {
+    assertCurrentContext(snapshot)
+    if (signal?.aborted) throw new DOMException('The operation was aborted', 'AbortError')
+  }
+  let value: T
   try {
-    result = await send()
+    value = await send()
   } catch (error) {
+    own()
     if (!refused(error)) placesChanged(workspaceId)
     throw error
   }
-  placesChanged(workspaceId)
-  return result
+  own()
+  const fresh = ticket >= (placesLanded.get(workspaceId) ?? 0)
+  if (wrote(value)) placesChanged(workspaceId)
+  return { value, fresh }
 }
-/** Место удалено на сервере: телефон его больше не покажет, сколько бы старых данных о нём ни пришло. */
+/** Та же сессия, что `snapshot` (getSessionContext() в начале действия): человек и сессия не сменились. */
+export const isSameSession = (snapshot: ExpectedContext | null) => sameContext(snapshot, context)
+/** Сервер сказал, что место удалено: телефон его больше не покажет, сколько бы старых данных о нём ни пришло. */
 export function forgetPlace(workspaceId: string, placeId: string) {
   const gone = gonePlaces.get(workspaceId) ?? new Set<string>()
   gone.add(placeId)
@@ -282,19 +298,21 @@ function withoutGone<T extends PlaceData>(workspaceId: string, data: T): T {
   if (!gone?.size || (!(data.places ?? []).some((place) => gone.has(place.id)) && !(data.placeAmounts ?? []).some((amount) => gone.has(amount.placeId)))) return data
   return { ...data, places: data.places?.filter((place) => !gone.has(place.id)), placeAmounts: data.placeAmounts?.filter((amount) => !gone.has(amount.placeId)) }
 }
+/** Места загрузки, но место, которое телефон уже знает в более новой версии, остаётся своим. */
+function keepNewerVersions(current: PlaceData['places'], incoming: PlaceData['places']) {
+  const known = new Map((current ?? []).map((place) => [place.id, place]))
+  if (!incoming || !incoming.some((place) => (known.get(place.id)?.version ?? 0) > place.version)) return incoming
+  return incoming.map((place) => ((known.get(place.id)?.version ?? 0) > place.version ? known.get(place.id)! : place))
+}
 /**
- * Места загрузки с номером `ticket` поверх нынешних `current`. С её номера легло что-то новее — остаются нынешние места,
- * остальное берётся из загрузки. Места, которых в легшей загрузке нет, удалены: телефон их запоминает.
+ * Места загрузки с номером `ticket` поверх нынешних `current`. После её номера легло что-то новее — остаются нынешние
+ * места, остальное берётся из загрузки как обычно.
  */
 export function withLoadedPlaces<T extends PlaceData>(workspaceId: string, ticket: number, current: PlaceData | null | undefined, incoming: T): T {
   const landed = placesLanded.get(workspaceId) ?? 0
   if (current && ticket < landed) return withoutGone(workspaceId, { ...incoming, places: current.places, placeAmounts: current.placeAmounts })
   placesLanded.set(workspaceId, Math.max(ticket, landed))
-  if (incoming.places) {
-    const kept = new Set(incoming.places.map((place) => place.id))
-    for (const place of current?.places ?? []) if (!kept.has(place.id)) forgetPlace(workspaceId, place.id)
-  }
-  return withoutGone(workspaceId, incoming)
+  return withoutGone(workspaceId, { ...incoming, places: keepNewerVersions(current?.places, incoming.places) })
 }
 /**
  * Данные из копии телефона (запуск, нет сети). Копия идёт за экраном и новее его не бывает: места на экране остаются,
@@ -304,21 +322,15 @@ export function withPhonePlaces<T extends PlaceData>(workspaceId: string, curren
   return withoutGone(workspaceId, current?.places ? { ...incoming, places: current.places, placeAmounts: current.placeAmounts } : incoming)
 }
 
-/** Свежие места и суммы пространства: тот же снимок, что у загрузки, но из него берутся только они. */
-export async function getPlaces(workspaceId: string, signal?: AbortSignal): Promise<Required<PlaceData>> {
-  const snapshot = context
-  const answer = await request<WorkspaceBootstrap>(workspacePath(workspaceId, `/bootstrap?tz=${encodeURIComponent(appTimeZone())}`), { signal })
-  assertCurrentContext(snapshot)
-  if (answer.workspaceId !== workspaceId) throw new WorkspaceApiError(409, 'WORKSPACE_RESPONSE_MISMATCH', 'Ответ сервера относится к другому пространству')
-  return { places: answer.places ?? [], placeAmounts: answer.placeAmounts ?? [] }
-}
-
-export async function getBootstrap(workspaceId: string, signal?: AbortSignal): Promise<{ data: WorkspaceBootstrap; offline: boolean }> {
+/** `ticket` — номер мест этой загрузки (withLoadedPlaces); у копии телефона (offline) он не нужен. */
+export async function getBootstrap(workspaceId: string, signal?: AbortSignal): Promise<{ data: WorkspaceBootstrap; offline: boolean; ticket: number }> {
   const snapshot = context
   try {
     // Снимок без изменения, которое ещё в пути, вытеснил бы его из списка до следующей загрузки.
     const sending = afterSends(workspaceId, signal)
     if (sending) await sending
+    // Номер — прямо перед запросом: всё, что ушло раньше, сервер уже учтёт.
+    const ticket = placesTicket()
     // Курсы по дням и «сегодня» сервер считает по календарю телефона.
     const answer = await request<WorkspaceBootstrap>(workspacePath(workspaceId, `/bootstrap?tz=${encodeURIComponent(appTimeZone())}`), { signal })
     assertCurrentContext(snapshot)
@@ -330,7 +342,7 @@ export async function getBootstrap(workspaceId: string, signal?: AbortSignal): P
       await cacheBootstrap(snapshot.user.id, workspaceId, data, { keepPlaces: true })
       assertCurrentContext(snapshot)
     }
-    return { data, offline: false }
+    return { data, offline: false, ticket }
   } catch (error) {
     // These responses are authoritative access changes, not offline failures.
     // Falling back to a cached bootstrap here would keep a removed workspace
@@ -338,7 +350,7 @@ export async function getBootstrap(workspaceId: string, signal?: AbortSignal): P
     if (isAbortError(error) || isAuthoritativeWorkspaceError(error)) throw error
     const cached = snapshot ? await readCachedBootstrap(snapshot.user.id, workspaceId) : undefined
     assertCurrentContext(snapshot)
-    if (snapshot && cached?.workspaceId === workspaceId) return { data: withMemberSettings(snapshot.user.id, cached), offline: true }
+    if (snapshot && cached?.workspaceId === workspaceId) return { data: withMemberSettings(snapshot.user.id, cached), offline: true, ticket: 0 }
     throw error
   }
 }
@@ -383,22 +395,36 @@ export async function deleteTag(workspaceId: string, tagId: string, version: num
  * суммой; сумма дня — последний сохранивший побеждает; удаление — архив, повтор безвреден.
  */
 const placePath = (workspaceId: string, placeId = '', suffix = '') => workspacePath(workspaceId, `/places${placeId ? `/${encodeURIComponent(placeId)}` : ''}${suffix}`)
-export function createPlace(workspaceId: string, input: { id: string; name: string; currency: string; amountMinor: number; day: string }, signal?: AbortSignal) {
+/**
+ * Сохранённое место с последней суммой. `conflict` — повтор с тем же id и другими полями: сервер ничего не записал и
+ * ответил 409 тем, что сохранено (у удалённого места есть archivedAt).
+ */
+export type CreatedPlace = { place: Place; amount: PlaceAmount | null; conflict: boolean }
+export function createPlace(workspaceId: string, input: { id: string; name: string; currency: string; amountMinor: number; day: string }, signal?: AbortSignal): Promise<PlaceAnswer<CreatedPlace>> {
   assertMutationsAllowed()
   const { id, name, currency, amountMinor, day } = input
-  return directChange(workspaceId, () => request<{ place: Place; amount: PlaceAmount }>(placePath(workspaceId), { method: 'POST', body: JSON.stringify({ id, name, currency, amountMinor, day }), signal }))
+  return directChange(workspaceId, signal, async () => {
+    try {
+      return { ...await request<{ place: Place; amount: PlaceAmount }>(placePath(workspaceId), { method: 'POST', body: JSON.stringify({ id, name, currency, amountMinor, day }), signal }), conflict: false }
+    } catch (error) {
+      const current = error instanceof WorkspaceApiError && error.code === 'IDEMPOTENCY_CONFLICT' ? (error.details as { current?: { place: Place; amount: PlaceAmount | null } } | undefined)?.current : undefined
+      if (current) return { ...current, conflict: true }
+      throw error
+    }
+  }, (created) => !created.conflict)
 }
-export function updatePlace(workspaceId: string, placeId: string, update: { name?: string; sortOrder?: number; version: number }, signal?: AbortSignal) {
+// Название сверяет версия, удалённое место сервер не возвращает: этим ответам `fresh` не нужен.
+export function updatePlace(workspaceId: string, placeId: string, update: { name?: string; sortOrder?: number; version: number }, signal?: AbortSignal): Promise<Place> {
   assertMutationsAllowed()
-  return directChange(workspaceId, () => request<Place>(placePath(workspaceId, placeId), { method: 'PATCH', body: JSON.stringify(update), signal }))
+  return directChange(workspaceId, signal, () => request<Place>(placePath(workspaceId, placeId), { method: 'PATCH', body: JSON.stringify(update), signal })).then((answer) => answer.value)
 }
-export function deletePlace(workspaceId: string, placeId: string, signal?: AbortSignal) {
+export function deletePlace(workspaceId: string, placeId: string, signal?: AbortSignal): Promise<Place> {
   assertMutationsAllowed()
-  return directChange(workspaceId, () => request<Place>(placePath(workspaceId, placeId), { method: 'DELETE', body: JSON.stringify({}), signal }))
+  return directChange(workspaceId, signal, () => request<Place>(placePath(workspaceId, placeId), { method: 'DELETE', body: JSON.stringify({}), signal })).then((answer) => answer.value)
 }
-export function putPlaceAmount(workspaceId: string, placeId: string, day: string, amountMinor: number, signal?: AbortSignal) {
+export function putPlaceAmount(workspaceId: string, placeId: string, day: string, amountMinor: number, signal?: AbortSignal): Promise<PlaceAnswer<PlaceAmount>> {
   assertMutationsAllowed()
-  return directChange(workspaceId, () => request<PlaceAmount>(placePath(workspaceId, placeId, `/amounts/${encodeURIComponent(day)}`), { method: 'PUT', body: JSON.stringify({ amountMinor }), signal }))
+  return directChange(workspaceId, signal, () => request<PlaceAmount>(placePath(workspaceId, placeId, `/amounts/${encodeURIComponent(day)}`), { method: 'PUT', body: JSON.stringify({ amountMinor }), signal }))
 }
 // Аналитику сервер считает по тому, что уже получил, поэтому запрос ждёт, пока уйдут изменения, сделанные до него.
 export async function getAnalytics(workspaceId: string, from: string, to: string, currency: string, filter: { categoryId?: string; tagId?: string } = {}, signal?: AbortSignal) {
@@ -846,7 +872,7 @@ async function retryOutboxIssueInTurn(userId: string, workspaceId: string, opera
 }
 
 /** Drops rejected local changes (all of them, or only the given operation ids) and returns the authoritative snapshot. */
-export async function discardOutboxIssues(userId: string, workspaceId: string, operationIds?: readonly string[]): Promise<WorkspaceBootstrap> {
+export async function discardOutboxIssues(userId: string, workspaceId: string, operationIds?: readonly string[]): Promise<{ data: WorkspaceBootstrap; ticket: number }> {
   const snapshot = captureMutationContext(userId)
   const selected = (item: WorkspaceOutboxItem) => isOutboxIssue(item) && (!operationIds || operationIds.includes(item.operationId))
   let items = await readOutbox(userId, workspaceId)
@@ -859,6 +885,7 @@ export async function discardOutboxIssues(userId: string, workspaceId: string, o
   }
   // Do not use getBootstrap's offline fallback here. Once an issue is removed,
   // only an authoritative snapshot can safely replace its optimistic value.
+  const ticket = placesTicket()
   const answer = await request<WorkspaceBootstrap>(workspacePath(workspaceId, '/bootstrap'))
   assertCurrentContext(snapshot)
   if (answer.workspaceId !== workspaceId) throw new WorkspaceApiError(409, 'WORKSPACE_RESPONSE_MISMATCH', 'Ответ сервера относится к другому пространству')
@@ -868,7 +895,7 @@ export async function discardOutboxIssues(userId: string, workspaceId: string, o
   assertCurrentContext(snapshot)
   await Promise.all(items.filter(selected).map((item) => removeMutation(userId, workspaceId, item.operationId)))
   assertCurrentContext(snapshot)
-  return data
+  return { data, ticket }
 }
 
 export async function syncOutbox(userId: string, workspaceId: string, signal?: AbortSignal, onProgress?: () => void): Promise<void> {

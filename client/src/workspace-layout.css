@@ -3331,21 +3331,11 @@ button.settings-row:disabled .settings-row-value {
 
 /* Ошибки, конфликты, «нет сети» и «место уже добавлено» в шторках мест — цветом ожидания: это «посмотрите и повторите»,
    а не беда. Красное — только само действие удаления. Общий .form-error других экранов не трогаем. */
-.place-sheet .place-error,
-.place-sheet .place-note {
+.place-sheet .place-error {
   margin: 2px 0 12px;
   color: var(--pending);
   font-size: calc(12px * var(--text-scale));
   line-height: 1.4;
-}
-
-/* Шторка места ждёт свежие места: короткая строка под занятой кнопкой. */
-.place-sheet .place-wait {
-  margin: 8px 0 0;
-  color: var(--muted);
-  font-size: calc(12px * var(--text-scale));
-  line-height: 1.4;
-  text-align: center;
 }
 
 /* «Крупные траты»: пять строк — категория, дата с пометками, сумма. */

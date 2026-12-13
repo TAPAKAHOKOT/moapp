@@ -49,7 +49,7 @@ async function renderApp(data: WorkspaceBootstrap = bootstrap) {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion'), media: query, addEventListener() {}, removeEventListener() {} }))
   await workspaceApi.probeServer()
   vi.spyOn(workspaceApi, 'getSession').mockResolvedValue(session)
-  vi.spyOn(workspaceApi, 'getBootstrap').mockResolvedValue({ data, offline: false })
+  vi.spyOn(workspaceApi, 'getBootstrap').mockResolvedValue({ data, offline: false, ticket: 0 })
   vi.spyOn(workspaceApi, 'getAnalytics').mockRejectedValue(new Error('offline'))
   vi.spyOn(workspaceApi, 'syncAllWorkspaces').mockResolvedValue(undefined)
   vi.spyOn(workspaceApi, 'listMods').mockResolvedValue([])

@@ -1,7 +1,6 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
 import { appTimeZone, localDateKey, localInputToIso, workspaceCurrency } from './utils'
-import { WorkspaceApiError as ApiError, allowWorkspaceMutations, blockWorkspaceMutations, discardOutboxIssues, flushSettings, getBootstrap, getCardQueueStatus, getPlaces, getSession, listExpenses, listMods, logoutExpected, placesTicket, prepareInitialOrManualRecovery, probeServer, retryOutboxIssue, saveAccountSettings, setSessionContext, syncAllWorkspaces, withLoadedPlaces, withPhonePlaces } from './workspace-api'
+import { WorkspaceApiError as ApiError, allowWorkspaceMutations, blockWorkspaceMutations, discardOutboxIssues, flushSettings, getBootstrap, getCardQueueStatus, getSession, listExpenses, listMods, logoutExpected, prepareInitialOrManualRecovery, probeServer, retryOutboxIssue, saveAccountSettings, setSessionContext, syncAllWorkspaces, withLoadedPlaces, withPhonePlaces } from './workspace-api'
 import { cacheBootstrap, cachePlaces, cacheProfile, migrateLegacyOfflineData, outboxStats, readCachedProfile, waitForWorkspaceOfflineWrites } from './workspace-offline'
 import { patchSettings, sameButHistoryFilters } from './settings'
 import type { SettingsPatch } from './settings'
@@ -609,41 +608,15 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     const id=stateRef.current.activeWorkspaceId;const session=stateRef.current.session
     if(!id||!session?.authenticated)return
     const userId=session.user.id,sessionId=session.currentSessionId
-    const ticket=placesTicket()
     void getBootstrap(id).then((value)=>{
       if(value.offline)return
       updateState((current)=>{
         if(!current.session?.authenticated||current.session.user.id!==userId||current.session.currentSessionId!==sessionId||!current.runtimes[id])return current
-        const bootstrap=withLoadedPlaces(id,ticket,current.runtimes[id].bootstrap,value.data)
+        const bootstrap=withLoadedPlaces(id,value.ticket,current.runtimes[id].bootstrap,value.data)
         void cachePlaces(userId,id,bootstrap)
         return updateWorkspace(current,id,(runtime)=>({...runtime,bootstrap,source:'network',offline:false}))
       })
     }).catch(()=>{/* the next regular load refreshes it */})
-  },[updateState])
-  /*
-   * Свежие места для шторок «Денег» (после 409 и узнанного повтора создания): тот же GET bootstrap, но из него берутся
-   * только места и суммы — и на экран, и в кэш. Траты, настройки и остальное не трогаются. Порядок — общий с загрузками
-   * (withLoadedPlaces). Ложатся одним обновлением и сразу (flushSync): шторка, дождавшись, сверяется уже с ними. false —
-   * свежие места не пришли.
-   */
-  const refreshPlaces=useCallback(async():Promise<boolean>=>{
-    const id=stateRef.current.activeWorkspaceId;const session=stateRef.current.session
-    if(!id||!session?.authenticated)return false
-    const userId=session.user.id,sessionId=session.currentSessionId
-    const ticket=placesTicket()
-    let fresh:Awaited<ReturnType<typeof getPlaces>>
-    try{fresh=await getPlaces(id)}catch{return false}
-    let ok=false
-    flushSync(()=>updateState((current)=>{
-      const runtime=current.runtimes[id]
-      if(!current.session?.authenticated||current.session.user.id!==userId||current.session.currentSessionId!==sessionId||!runtime?.bootstrap)return current
-      ok=true
-      const bootstrap=withLoadedPlaces(id,ticket,runtime.bootstrap,{...runtime.bootstrap,...fresh})
-      if(bootstrap.places===runtime.bootstrap.places&&bootstrap.placeAmounts===runtime.bootstrap.placeAmounts)return current
-      void cachePlaces(userId,id,bootstrap)
-      return updateWorkspace(current,id,(item)=>({...item,bootstrap}))
-    }))
-    return ok
   },[updateState])
   const refreshWorkspaceStats=useCallback(async(userId:string,id:string)=>{
     const stats=await outboxStats(userId,id)
@@ -659,7 +632,6 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     const id=workspaceId,userId=auth.user.id,sessionId=auth.currentSessionId,workspaces=auth.workspaces
     const epoch=(requestEpoch.current[id]??0)+1;requestEpoch.current[id]=epoch
     updateState((value)=>value.runtimes[id]?updateWorkspace(value,id,(runtime)=>({...runtime,status:'loading',requestEpoch:epoch})):value)
-    const ticket=placesTicket()
     void getBootstrap(id,controller.signal).then((value)=>{
       if(controller.signal.aborted)return
       updateState((current)=>{
@@ -667,7 +639,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
         // Места из сети ложатся по общему порядку и вместе с экраном уходят в кэш; копия телефона (нет сети) их только
         // заполняет (workspace-api.ts).
         const shown=current.runtimes[id].bootstrap
-        const bootstrap=value.offline?withPhonePlaces(id,shown,value.data):withLoadedPlaces(id,ticket,shown,value.data)
+        const bootstrap=value.offline?withPhonePlaces(id,shown,value.data):withLoadedPlaces(id,value.ticket,shown,value.data)
         if(!value.offline)void cachePlaces(userId,id,bootstrap)
         return updateWorkspace(current,id,(runtime)=>({...runtime,bootstrap,source:value.offline?'cache':'network',offline:value.offline,status:'ready'}))
       })
@@ -893,8 +865,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     const userId=current.session.user.id
     const sessionId=current.session.currentSessionId
     const activeWorkspaceId=current.activeWorkspaceId
-    const ticket=placesTicket()
-    const data=await discardOutboxIssues(userId,activeWorkspaceId,operationIds)
+    const {data,ticket}=await discardOutboxIssues(userId,activeWorkspaceId,operationIds)
     updateState((value)=>{
       if(!(value.session?.authenticated&&value.session.user.id===userId&&value.session.currentSessionId===sessionId&&value.activeWorkspaceId===activeWorkspaceId&&value.runtimes[activeWorkspaceId]))return value
       const bootstrap=withLoadedPlaces(activeWorkspaceId,ticket,value.runtimes[activeWorkspaceId].bootstrap,data)
@@ -978,7 +949,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     <main className="pager" ref={pager} onScroll={onPagerScroll} onPointerDown={()=>{stopPagerAnimation();pagerTarget.current=null}} onTouchStart={()=>{stopPagerAnimation();pagerTarget.current=null}}>
       <div className="page-slot" inert={tab!=='entry'} aria-hidden={tab!=='entry'}>{mountedTabs.includes('entry')&&<EntryView userId={auth.user.id} workspaceId={workspaceId} workspace={workspace} bootstrap={sharedBootstrap} timeZone={timeZone} today={today} setBootstrap={setWorkspaceData} currentId={currentId} setCurrentId={setCurrentId} refreshPending={refreshPending} onDraftDirtyChange={setDraftDirty} onEditSaved={editSaved} onEditKept={editKept} onNotice={setNotice} active={tab==='entry'} newExpenseRequest={newExpenseRequest} expenseRequest={expenseRequest} blocks={auth.settings?.entryBlocks} editing={editingScreen==='entry'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
       <div className="page-slot" inert={tab!=='history'} aria-hidden={tab!=='history'}>{mountedTabs.includes('history')&&<HistoryView userId={auth.user.id} workspaceId={workspaceId} bootstrap={bootstrap} setBootstrap={setWorkspaceData} edit={editExpense} light={historyLight} createNew={createNewExpense} refreshPending={refreshPending} inbox={historyInbox} reminder={historyReminder} timeZone={timeZone} today={today} older={historyOlder} blocks={auth.settings?.historyBlocks} editing={editingScreen==='history'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
-      <div className="page-slot" inert={tab!=='analytics'} aria-hidden={tab!=='analytics'}>{mountedTabs.includes('analytics')&&<AnalyticsView userId={auth.user.id} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} theme={theme} accent={appearance.accent} online={serverAvailable} timeZone={timeZone} today={today} blocks={auth.settings?.analyticsBlocks} period={auth.settings?.analyticsPeriod} range={auth.settings?.analyticsRange} editing={editingScreen==='analytics'} onEditScreen={startEditing} onScreensChange={changeAccountSettings} refreshPlaces={refreshPlaces} checkDay={checkCalendar}/>}</div>
+      <div className="page-slot" inert={tab!=='analytics'} aria-hidden={tab!=='analytics'}>{mountedTabs.includes('analytics')&&<AnalyticsView userId={auth.user.id} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} theme={theme} accent={appearance.accent} online={serverAvailable} timeZone={timeZone} today={today} blocks={auth.settings?.analyticsBlocks} period={auth.settings?.analyticsPeriod} range={auth.settings?.analyticsRange} editing={editingScreen==='analytics'} onEditScreen={startEditing} onScreensChange={changeAccountSettings} checkDay={checkCalendar}/>}</div>
       <div className="page-slot" inert={tab!=='settings'} aria-hidden={tab!=='settings'}>{mountedTabs.includes('settings')&&<SettingsView user={auth} workspace={workspace} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} pendingCount={stats.total} refreshPending={refreshPending} onLogout={logout} appearance={appearance} onAppearanceChange={changeAccountSettings} onEditScreen={startEditing} onSession={settingsSession} online={serverAvailable} mods={mods} onOpenMods={openMods} loadOlderExpenses={loadOlderExpenses}/>}</div>
     </main>
     <nav className="bottom-nav" ref={navRef} aria-label="Основная навигация"><span className="nav-lens" ref={navLens} aria-hidden="true"/>{navigationTabs.map((item)=><button type="button" key={item.id} aria-current={tab===item.id?'page':undefined} aria-label={item.id==='history'&&reviewCount?`История: ${reviewCount} операций с карты ждут разбора`:item.label} className={tab===item.id?'active':''} onClick={()=>{if(tab!==item.id)tap(4);else if(item.id==='entry'&&currentId)setNewExpenseRequest((value)=>value+1);setTab(item.id)}}><span><NavIcon tab={item.id}/>{item.id==='history'&&reviewCount>0&&<b className="nav-badge">{reviewCount>99?'99+':reviewCount}</b>}</span><small>{item.label}</small></button>)}</nav>

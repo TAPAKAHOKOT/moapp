@@ -7,7 +7,7 @@
 //     приложение на передний план (visibilitychange).
 //  3. У Жени открыта шторка этого места, Саша переименовывает его и меняет сумму. Женя возвращается в приложение: в
 //     нетронутых полях уже новое, «Сохранить» ничего старого не отправляет. Потом Женя вписывает свою сумму, Саша тем
-//     временем — свою; шторка Жени сначала говорит, что сумму уже обновили, и записывает свою по второму нажатию.
+//     временем — свою; «Сохранить» Жени записывает его сумму сразу: последний сохранивший побеждает.
 //  4. Саша удаляет место с подтверждением — у Жени оно пропадает. Саша делает свою карточку маленькой; когда это
 //     сохранено в её аккаунте, оба возвращаются в приложение: у Саши карточка маленькая, у Жени — большая (мест в ней
 //     может и не быть: на чистом стенде место прогона было единственным). Раскладка у каждого своя.
@@ -164,27 +164,25 @@ try {
   assert.deepEqual(afterNothing.amounts.map(([, amount]) => amount), [30_000], 'сумма Саши осталась, старая не записана')
   console.log('у Жени шторка подтянула новое и ничего не затёрла:', JSON.stringify(afterNothing))
 
-  // Женя вписывает свою сумму, а Саша тем временем — свою.
+  // Женя вписывает свою сумму, а Саша тем временем — свою. Сумма — последний сохранивший побеждает: «Сохранить» Жени
+  // записывает её сразу, без вопросов.
   await row(zhenya.page, renamed).click()
   await zhenyaSheet.getByLabel('Сколько сейчас').fill('320')
   await row(page, renamed).click()
   await page.getByRole('dialog', { name: renamed }).getByLabel('Сколько сейчас').fill('310')
   await page.getByRole('dialog', { name: renamed }).getByRole('button', { name: 'Сохранить' }).click()
   await page.getByRole('dialog', { name: renamed }).waitFor({ state: 'detached' })
+  assert.deepEqual((await serverPlace(page, placeId)).amounts.map(([, amount]) => amount), [31_000])
   await backToForeground(zhenya.page)
   await waitForRow(zhenya.page, renamed, /310 € · сегодня$/)
   assert.equal(plain(await zhenyaSheet.getByLabel('Сколько сейчас').inputValue()), '320', 'введённое Женей не пропало')
   await zhenyaSheet.getByRole('button', { name: 'Сохранить' }).click()
-  const warning = zhenyaSheet.getByRole('alert')
-  await warning.waitFor()
-  assert.equal(plain(await warning.textContent()), 'Сумму уже обновили на другом устройстве: 310 €. «Сохранить» ещё раз запишет вашу.')
-  assert.deepEqual((await serverPlace(page, placeId)).amounts.map(([, amount]) => amount), [31_000], 'первое нажатие ничего не отправило')
-  await zhenyaSheet.getByRole('button', { name: 'Сохранить' }).click()
   await zhenyaSheet.waitFor({ state: 'detached' })
+  assert.deepEqual((await serverPlace(page, placeId)).amounts.map(([, amount]) => amount), [32_000], 'осталась сумма последнего сохранившего')
   await waitForRow(zhenya.page, renamed, /320 € · сегодня$/)
   await backToForeground(page)
   await waitForRow(page, renamed, /320 € · сегодня$/)
-  console.log('свою сумму Женя записал вторым нажатием, Саша видит:', await rowText(page, renamed))
+  console.log('последней осталась сумма Жени, Саша видит:', await rowText(page, renamed))
 
   // 4. Удаление — только через подтверждение.
   await row(page, renamed).click()
