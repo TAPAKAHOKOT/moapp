@@ -146,6 +146,60 @@ for (const key of ["entryBlocks", "historyBlocks", "analyticsBlocks"]) {
   }
 }
 
+test("waiting blocks of a screen are a list of its shown ones, checked like the other lists", async () => {
+  const phone = person("Аня");
+  const ids = (letter: string, count: number) => Array.from({ length: count }, (_, index) => `${letter}${"x".repeat(index)}`);
+  const full = { shown: ids("a", 24), hidden: ids("b", 24), small: ids("a", 3), waiting: ids("a", 24) };
+  const saved = await saveAccount(phone, { analyticsBlocks: full });
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.deepEqual(saved.json().settings.analyticsBlocks, full);
+  const empty = await saveAccount(phone, { entryBlocks: { shown: ["note"], hidden: [], waiting: [] } });
+  assert.deepEqual(empty.json().settings.entryBlocks, { shown: ["note"], hidden: [] }, "an empty list is not stored");
+  for (const layout of [
+    { shown: ["trend"], hidden: [], waiting: ["balance"] },
+    { shown: ["trend"], hidden: ["balance"], waiting: ["balance"] },
+    { shown: ["trend"], hidden: [], waiting: "trend" },
+    { shown: ["trend"], hidden: [], waiting: ["Trend"] },
+    { shown: ids("a", 24), hidden: [], waiting: [...ids("a", 24), "a"] }
+  ]) {
+    const refused = await saveAccount(phone, { analyticsBlocks: layout });
+    assert.equal(refused.statusCode, 400, JSON.stringify(layout));
+    assert.equal(refused.json().error.details.key, "analyticsBlocks");
+  }
+});
+
+test("a removed block stays removed when another device saves the screen without it or with it still waiting", async () => {
+  const phone = person("Аня");
+  const tablet = device(phone.userId);
+  // Телефон с новой версией: «Итог» и «Деньги» стояли сами, человек убрал маленький «Итог».
+  const removed = { shown: ["money", "trend", "categories", "weekdays"], hidden: ["balance", "pace"], small: ["balance"], waiting: ["money"] };
+  assert.equal((await saveAccount(phone, { analyticsBlocks: removed })).statusCode, 200);
+
+  // Планшет со старой версией этих блоков не знает и сохраняет перестановку без них.
+  const old = await saveAccount(tablet, { analyticsBlocks: { shown: ["categories", "trend", "weekdays"], hidden: ["pace"] } });
+  assert.equal(old.statusCode, 200, old.body);
+  assert.deepEqual(old.json().settings.analyticsBlocks, { shown: ["categories", "trend", "weekdays"], hidden: ["pace", "balance"], small: ["balance"] });
+
+  // Новая версия, собравшая экран до того, как «Итог» убрали: у неё он ещё ждёт на своём месте.
+  const stale = await saveAccount(tablet, { analyticsBlocks: { shown: ["trend", "balance", "money", "categories", "weekdays"], hidden: ["pace"], waiting: ["balance", "money"] } });
+  assert.equal(stale.statusCode, 200, stale.body);
+  assert.deepEqual(stale.json().settings.analyticsBlocks,
+    { shown: ["trend", "money", "categories", "weekdays"], hidden: ["pace", "balance"], small: ["balance"], waiting: ["money"] });
+
+  // Вернуть его можно только «＋»: блок приходит в `shown`, и не среди ждущих.
+  const back = await saveAccount(phone, { analyticsBlocks: { shown: ["balance", "trend", "money", "categories", "weekdays"], hidden: ["pace"], small: ["balance"], waiting: ["money"] } });
+  assert.deepEqual(back.json().settings.analyticsBlocks,
+    { shown: ["balance", "trend", "money", "categories", "weekdays"], hidden: ["pace"], small: ["balance"], waiting: ["money"] });
+  assert.deepEqual((await session(device(phone.userId))).json().settings.analyticsBlocks.shown, ["balance", "trend", "money", "categories", "weekdays"]);
+
+  // `null` по-прежнему возвращает экран к исходному виду, и после этого ничего не держится убранным.
+  const reset = await saveAccount(tablet, { analyticsBlocks: null });
+  assert.equal(reset.statusCode, 200, reset.body);
+  assert.equal(reset.json().settings.analyticsBlocks, undefined);
+  const fresh = await saveAccount(phone, { analyticsBlocks: { shown: ["trend"], hidden: [] } });
+  assert.deepEqual(fresh.json().settings.analyticsBlocks, { shown: ["trend"], hidden: [] }, "after a reset nothing is kept removed");
+});
+
 test("unknown keys and impossible values are refused, and null returns a setting to its default", async () => {
   const phone = person("Аня");
   for (const settings of [{ theme: "purple" }, { fontSize: 18 }, { theme: ["dark"] }]) {

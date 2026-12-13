@@ -70,24 +70,51 @@ function screenOrder(value: unknown) {
 
 /*
  * Какие блоки стоят на экране и в каком порядке (`shown`), какие человек убрал (`hidden`) и какие карточки сделал
- * маленькими (`small`, по две в ряд; размер помнится и у убранной). Каталог блоков знает клиент (screen-blocks.ts),
- * поэтому незнакомое имя блока — не ошибка: так настройки переживают и старую, и более новую версию приложения.
- * В каждом списке до 24 блоков — с запасом над каталогом самого длинного экрана, «Аналитики».
+ * маленькими (`small`, по две в ряд; размер помнится и у убранной). `waiting` — ждущие блоки из `shown`, которые
+ * стоят на экране сами, только когда в пространстве есть что показать: для них `shown` хранит лишь место.
+ * Каталог блоков знает клиент (screen-blocks.ts), поэтому незнакомое имя блока — не ошибка: так настройки переживают
+ * и старую, и более новую версию приложения. В каждом списке до 24 блоков — с запасом над каталогом самого длинного
+ * экрана, «Аналитики».
  */
 const BLOCK_ID = /^[a-z][a-z-]{0,29}$/;
 const MAX_SCREEN_BLOCKS = 24;
+const BLOCK_LAYOUT_KEYS = new Set(["entryBlocks", "historyBlocks", "analyticsBlocks"]);
 
-function blockLayout(value: unknown) {
+type BlockLayout = { shown: string[]; hidden: string[]; small?: string[]; waiting?: string[] };
+
+function layoutOf(shown: string[], hidden: string[], small: string[], waiting: string[]): BlockLayout {
+  return { shown, hidden, ...(small.length ? { small } : {}), ...(waiting.length ? { waiting } : {}) };
+}
+
+function blockLayout(value: unknown): BlockLayout | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
   const input = value as Record<string, unknown>;
-  if (Object.keys(input).some((key) => key !== "shown" && key !== "hidden" && key !== "small")) return undefined;
+  if (Object.keys(input).some((key) => !["shown", "hidden", "small", "waiting"].includes(key))) return undefined;
   const block = (item: string) => BLOCK_ID.test(item);
   const shown = idList(input.shown, block, MAX_SCREEN_BLOCKS);
   const hidden = idList(input.hidden, block, MAX_SCREEN_BLOCKS);
   const small = input.small === undefined ? [] : idList(input.small, block, MAX_SCREEN_BLOCKS);
-  if (!shown || !hidden || !small || shown.some((id) => hidden.includes(id))) return undefined;
+  const waiting = input.waiting === undefined ? [] : idList(input.waiting, block, MAX_SCREEN_BLOCKS);
+  if (!shown || !hidden || !small || !waiting || shown.some((id) => hidden.includes(id))) return undefined;
   if (small.some((id) => !shown.includes(id) && !hidden.includes(id))) return undefined;
-  return small.length ? { shown, hidden, small } : { shown, hidden };
+  if (waiting.some((id) => !shown.includes(id))) return undefined;
+  return layoutOf(shown, hidden, small, waiting);
+}
+
+/*
+ * Убранный блок возвращается на экран только явно: его присылают в `shown`, и не среди ждущих. Раскладка, где его
+ * нет совсем (старая версия приложения, которая этого блока не знает), или где он ждёт (экран, собранный до того, как
+ * блок убрали на другом устройстве), его не возвращает: он остаётся среди убранных вместе со своим размером.
+ * `null` по-прежнему сбрасывает раскладку целиком.
+ */
+function keepRemovedBlocks(stored: BlockLayout | undefined, incoming: BlockLayout): BlockLayout {
+  const waiting = incoming.waiting ?? [];
+  const kept = (stored?.hidden ?? []).filter((id) => !incoming.hidden.includes(id) && (!incoming.shown.includes(id) || waiting.includes(id)));
+  if (!kept.length) return incoming;
+  const hidden = [...incoming.hidden, ...kept].slice(0, MAX_SCREEN_BLOCKS);
+  const small = [...new Set([...(incoming.small ?? []), ...(stored?.small ?? []).filter((id) => kept.includes(id))])]
+    .filter((id) => hidden.includes(id) || (incoming.shown.includes(id) && !kept.includes(id)));
+  return layoutOf(incoming.shown.filter((id) => !kept.includes(id)), hidden, small, waiting.filter((id) => !kept.includes(id)));
 }
 
 /*
@@ -132,7 +159,8 @@ export function readMemberSettings(db: Database, workspaceId: string, userId: st
     .all(workspaceId, userId) as SettingRow[], MEMBER_SETTINGS);
 }
 
-type Change = { key: string; valueJson: string | null };
+/* `value: null` — вернуть ключ к значению по умолчанию. */
+type Change = { key: string; value: unknown };
 
 /* Тело `{settings: {ключ: значение | null}}` → список изменений, либо ключ, на котором проверка споткнулась. */
 function parseChanges(body: unknown, catalog: Readonly<Record<string, Normalize>>): { changes: Change[] } | { invalid: string | null } {
@@ -143,11 +171,10 @@ function parseChanges(body: unknown, catalog: Readonly<Record<string, Normalize>
   const changes: Change[] = [];
   for (const [key, value] of entries) {
     if (!Object.hasOwn(catalog, key)) return { invalid: key };
-    if (value === null) { changes.push({ key, valueJson: null }); continue; }
+    if (value === null) { changes.push({ key, value: null }); continue; }
     const normalized = catalog[key]!(value);
-    const valueJson = normalized === undefined ? undefined : JSON.stringify(normalized);
-    if (valueJson === undefined || valueJson.length > MAX_VALUE_LENGTH) return { invalid: key };
-    changes.push({ key, valueJson });
+    if (normalized === undefined || JSON.stringify(normalized).length > MAX_VALUE_LENGTH) return { invalid: key };
+    changes.push({ key, value: normalized });
   }
   return { changes };
 }
@@ -165,11 +192,16 @@ export async function registerSettingsRoutes(app: FastifyInstance): Promise<void
     const parsed = parseChanges(request.body, ACCOUNT_SETTINGS);
     if ("invalid" in parsed) return sendInvalid(reply, parsed.invalid);
     const now = new Date().toISOString();
+    const stored = (key: string) => {
+      const json = app.db.prepare("SELECT value_json FROM user_settings WHERE user_id=? AND key=?").pluck().get(userId, key) as string | undefined;
+      return json === undefined ? undefined : blockLayout(JSON.parse(json));
+    };
     app.db.transaction(() => {
       for (const change of parsed.changes) {
-        if (change.valueJson === null) app.db.prepare("DELETE FROM user_settings WHERE user_id=? AND key=?").run(userId, change.key);
-        else app.db.prepare(`INSERT INTO user_settings(user_id,key,value_json,updated_at) VALUES (?,?,?,?)
-          ON CONFLICT(user_id,key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at`).run(userId, change.key, change.valueJson, now);
+        if (change.value === null) { app.db.prepare("DELETE FROM user_settings WHERE user_id=? AND key=?").run(userId, change.key); continue; }
+        const value = BLOCK_LAYOUT_KEYS.has(change.key) ? keepRemovedBlocks(stored(change.key), change.value as BlockLayout) : change.value;
+        app.db.prepare(`INSERT INTO user_settings(user_id,key,value_json,updated_at) VALUES (?,?,?,?)
+          ON CONFLICT(user_id,key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at`).run(userId, change.key, JSON.stringify(value), now);
       }
     })();
     return { settings: readUserSettings(app.db, userId) };
@@ -184,10 +216,10 @@ export async function registerSettingsRoutes(app: FastifyInstance): Promise<void
     const saved = app.db.transaction(() => {
       if (!hasWorkspaceMembership(app, workspaceId, userId)) return false;
       for (const change of parsed.changes) {
-        if (change.valueJson === null) app.db.prepare("DELETE FROM member_settings WHERE workspace_id=? AND user_id=? AND key=?").run(workspaceId, userId, change.key);
+        if (change.value === null) app.db.prepare("DELETE FROM member_settings WHERE workspace_id=? AND user_id=? AND key=?").run(workspaceId, userId, change.key);
         else app.db.prepare(`INSERT INTO member_settings(workspace_id,user_id,key,value_json,updated_at) VALUES (?,?,?,?,?)
           ON CONFLICT(workspace_id,user_id,key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at`)
-          .run(workspaceId, userId, change.key, change.valueJson, now);
+          .run(workspaceId, userId, change.key, JSON.stringify(change.value), now);
       }
       return true;
     })();
