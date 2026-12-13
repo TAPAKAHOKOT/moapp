@@ -999,7 +999,7 @@ describe('on the analytics screen', () => {
     expect(document.querySelector('.money-card')).toBeNull()
     rerender(<AnalyticsView {...props} bootstrap={workspace({ expenses: [expense], places: [deleted], placeAmounts: [] })}/>)
     expect(document.querySelector('.money-card')).toBeNull()
-    // Тот, кто про карточку не решал: с первым живым местом она встаёт сама, первой — «Итога» в каталоге ещё нет.
+    // Тот, кто про карточку не решал: с первым живым местом она встаёт сама, первой — доходов здесь нет, «Итог» не стоит.
     rerender(<AnalyticsView {...props} bootstrap={workspace({ expenses: [expense] })}/>)
     expect(cardIds()[0]).toBe(true)
     expect(textOf(document.querySelector('.money-total')!)).toBe('768 336 RSD')

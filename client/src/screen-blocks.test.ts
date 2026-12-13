@@ -208,13 +208,26 @@ describe('the block catalog', () => {
     const ready = readyBlocks('analytics', workspace('home', { places: [place('old', `${today}T09:00:00.000Z`), place('cash', null)] }), today)
     expect(ready).toEqual(['money'])
     const blocks = screenBlocks('analytics', undefined, ready)
-    expect([ids(blocks.shown), blocks.undecided]).toEqual([['money', 'trend', 'categories', 'tags', 'weekdays'], ['money']])
+    // Про «Итог» тоже не решали, но он ждёт первого дохода и без доходов не стоит.
+    expect([ids(blocks.shown), blocks.undecided]).toEqual([['money', 'trend', 'categories', 'tags', 'weekdays'], ['balance', 'money']])
     // Стоит сама, пока про неё не решали; раскладка помнит её место и что она ждёт.
     expect(toBlockLayout(toggleSize(blocks, 'money'))).toEqual({ shown: ['money', 'trend', 'categories', 'tags', 'weekdays'], hidden: ['pace', 'top', 'calendar'], small: ['money'], waiting: ['money'] })
     // «−» — решение: убрана насовсем, хотя места есть.
     const removed = toBlockLayout(hideBlock(blocks, 'money'))
     expect(removed).toEqual({ shown: ['trend', 'categories', 'tags', 'weekdays'], hidden: ['money', 'pace', 'top', 'calendar'] })
     expect(isShown(screenBlocks('analytics', removed, ready), 'money')).toBe(false)
+  })
+
+  // Решение владельца по вопросу 3 ТЗ 08: «Деньги» в каталоге сразу за «Итогом» — и когда оба встали сами, и с «+».
+  it('stands «Деньги» right after «Итог»', () => {
+    const at = `${today}T08:00:00.000Z`
+    const income = { id: 'salary', amountMinor: 100_000, currency: 'EUR', categoryId: 'work', note: null, occurredAt: at, createdAt: at, updatedAt: at, version: 1, deletedAt: null }
+    const place = { id: 'cash', name: 'cash', currency: 'EUR', kind: 'sum' as const, sortOrder: 0, version: 1, createdAt: at, createdByUserId: null, archivedAt: null }
+    const ready = readyBlocks('analytics', workspace('home', { incomes: [income], places: [place] }), today)
+    expect(ready).toEqual(['balance', 'money'])
+    expect(ids(screenBlocks('analytics', undefined, ready).shown)).toEqual(['balance', 'money', 'trend', 'categories', 'tags', 'weekdays'])
+    const byHand = showBlock(showBlock(screenBlocks('analytics'), 'balance'), 'money')
+    expect(ids(byHand.shown)).toEqual(['balance', 'money', 'trend', 'categories', 'tags', 'weekdays'])
   })
 
   it('keeps ids the server stores and waiting blocks that can always be removed', () => {
