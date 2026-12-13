@@ -81,11 +81,35 @@ export function convertMajor(app: FastifyInstance, amount: number, source: strin
   return { amount: amount / sourceRate.rate * targetRate.rate, rateDate: sourceRate.rate_date < targetRate.rate_date ? sourceRate.rate_date : targetRate.rate_date };
 }
 
-export async function ensureRates(app: FastifyInstance, from: string, to: string): Promise<void> {
+/* Одно и то же окно курсов спрашиваем не чаще раза в полчаса. */
+export const RATE_RETRY_MS = 30 * 60_000;
+const rateAttempts = new WeakMap<FastifyInstance, Map<string, number>>();
+
+const dayAfter = (date: string) => {
+  const next = new Date(`${date}T12:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
+};
+
+/*
+ * Курсы за [from, to] — из базы, а недостающие докачиваются. Если не хватает только свежих дней, качается лишь хвост
+ * после последнего известного курса, а не весь период. Курс публикуется по рабочим дням: в выходные и до публикации
+ * сегодняшнего хвоста просто нет, поэтому одно и то же окно спрашивается не чаще раза в полчаса — иначе каждый запрос
+ * аналитики заново скачивал и переписывал бы месяцы курсов.
+ */
+export async function ensureRates(app: FastifyInstance, from: string, to: string, now = Date.now()): Promise<void> {
   const row = app.db.prepare("SELECT MIN(rate_date) min, MAX(rate_date) max FROM exchange_rates WHERE base_currency='EUR'").get() as { min: string | null; max: string | null };
-  if (!row.min || !row.max || row.min > from || row.max < to) {
-    try { await refreshRates(app, from, to); } catch (error) { app.log.warn({ err: error }, "Could not refresh rates; using cache"); }
-  }
+  const missingHead = !row.min || !row.max || row.min > from;
+  if (!missingHead && row.max! >= to) return;
+  const window = missingHead ? { from, to } : { from: dayAfter(row.max!), to };
+  const key = `${window.from}:${window.to}`;
+  const attempts = rateAttempts.get(app) ?? new Map<string, number>();
+  rateAttempts.set(app, attempts);
+  const last = attempts.get(key);
+  if (last !== undefined && now - last < RATE_RETRY_MS) return;
+  attempts.set(key, now);
+  if (attempts.size > 200) attempts.delete(attempts.keys().next().value!);
+  try { await refreshRates(app, window.from, window.to); } catch (error) { app.log.warn({ err: error }, "Could not refresh rates; using cache"); }
 }
 
 export async function registerRateRoutes(app: FastifyInstance): Promise<void> {
