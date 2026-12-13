@@ -1,7 +1,8 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { appTimeZone, localDateKey, localInputToIso, workspaceCurrency } from './utils'
-import { WorkspaceApiError as ApiError, allowWorkspaceMutations, blockWorkspaceMutations, discardOutboxIssues, flushSettings, getBootstrap, getCardQueueStatus, getSession, keepNewerPlaces, listExpenses, listMods, logoutExpected, prepareInitialOrManualRecovery, probeServer, retryOutboxIssue, saveAccountSettings, setSessionContext, syncAllWorkspaces, workspaceChangeCount, workspaceChangeCounts } from './workspace-api'
-import { cacheBootstrap, cacheProfile, migrateLegacyOfflineData, outboxStats, readCachedProfile, waitForWorkspaceOfflineWrites } from './workspace-offline'
+import { WorkspaceApiError as ApiError, allowWorkspaceMutations, blockWorkspaceMutations, discardOutboxIssues, flushSettings, getBootstrap, getCardQueueStatus, getPlaces, getSession, listExpenses, listMods, logoutExpected, placesTicket, prepareInitialOrManualRecovery, probeServer, retryOutboxIssue, saveAccountSettings, setSessionContext, syncAllWorkspaces, withLoadedPlaces, withPhonePlaces } from './workspace-api'
+import { cacheBootstrap, cachePlaces, cacheProfile, migrateLegacyOfflineData, outboxStats, readCachedProfile, waitForWorkspaceOfflineWrites } from './workspace-offline'
 import { patchSettings, sameButHistoryFilters } from './settings'
 import type { SettingsPatch } from './settings'
 import { DEFAULT_APPEARANCE, appearanceOf, applyAppearance, readAppearanceMirror, writeAppearanceMirror } from './appearance'
@@ -327,12 +328,11 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     setState((value)=>{const next=updater(value);stateRef.current=next;return next})
   },[])
   const commitState=useCallback((next:AppState)=>{stateRef.current=next;setState(next)},[])
-  // Данные пространств, прочитанные с телефона, пока менялось место, старше экрана: места остаются с экрана
-  // (keepNewerPlaces в workspace-api.ts).
-  const commitBuilt=useCallback((built:AppState,since:ReadonlyMap<string,number>)=>{
+  // Данные пространств из копии телефона: места на экране новее копии или такие же — они остаются (withPhonePlaces).
+  const commitBuilt=useCallback((built:AppState)=>{
     const shown=stateRef.current
     const same=built.session?.authenticated&&shown.session?.authenticated&&shown.session.user.id===built.session.user.id
-    commitState(same?{...built,runtimes:Object.fromEntries(Object.entries(built.runtimes).map(([id,runtime])=>[id,runtime.bootstrap?{...runtime,bootstrap:keepNewerPlaces(id,since.get(id)??0,shown.runtimes[id]?.bootstrap,runtime.bootstrap)}:runtime]))}:built)
+    commitState(same?{...built,runtimes:Object.fromEntries(Object.entries(built.runtimes).map(([id,runtime])=>[id,runtime.bootstrap?{...runtime,bootstrap:withPhonePlaces(id,shown.runtimes[id]?.bootstrap,runtime.bootstrap)}:runtime]))}:built)
   },[commitState])
   const stopNetwork=useCallback(()=>{
     requestAbort.current.abort();syncAbort.current.abort();sessionAbort.current.abort();refreshEpoch.current+=1;identityEpoch.current+=1
@@ -345,10 +345,9 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   },[])
   const hydrate=useCallback(async(next:SessionState,announce=false,expectedIdentityEpoch=identityEpoch.current)=>{
     if(expectedIdentityEpoch!==identityEpoch.current){setSessionContext(stateRef.current.session);return}
-    const since=workspaceChangeCounts()
     const built=await buildState(next)
     if(expectedIdentityEpoch!==identityEpoch.current){setSessionContext(stateRef.current.session);return}
-    commitBuilt(built,since)
+    commitBuilt(built)
     if(announce&&next.authenticated)coordinator.current?.announce(next.user.id,next.currentSessionId)
   },[buildState,commitBuilt])
 
@@ -361,7 +360,6 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     const controller=new AbortController();sessionAbort.current=controller
     const epoch=++refreshEpoch.current
     const current=()=>!controller.signal.aborted&&refreshEpoch.current===epoch
-    const since=workspaceChangeCounts()
     const settled=await settlePendingLogout(navigator.onLine,controller.signal)
     if(!current())return
     if(!settled){
@@ -375,7 +373,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
       if(!current())return
       const built=await buildState(next)
       if(!current()){setSessionContext(stateRef.current.session);return}
-      commitBuilt(built,since)
+      commitBuilt(built)
       if(reloadWorkspace)setWorkspaceReloadEpoch((value)=>value+1)
     }
     catch{
@@ -390,7 +388,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
           if(!current()){setSessionContext(stateRef.current.session);return}
           if(Object.values(offline.runtimes).some((runtime)=>runtime.bootstrap)){
             const activeWorkspaceId=chooseCachedWorkspace(known,candidate.workspaces,offline.runtimes)
-            commitBuilt({...offline,activeWorkspaceId,runtimes:Object.fromEntries(Object.entries(offline.runtimes).map(([id,runtime])=>[id,{...runtime,offline:Boolean(runtime.bootstrap)}]))},since)
+            commitBuilt({...offline,activeWorkspaceId,runtimes:Object.fromEntries(Object.entries(offline.runtimes).map(([id,runtime])=>[id,{...runtime,offline:Boolean(runtime.bootstrap)}]))})
             return
           }
         }
@@ -611,14 +609,41 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     const id=stateRef.current.activeWorkspaceId;const session=stateRef.current.session
     if(!id||!session?.authenticated)return
     const userId=session.user.id,sessionId=session.currentSessionId
-    const since=workspaceChangeCount(id)
+    const ticket=placesTicket()
     void getBootstrap(id).then((value)=>{
       if(value.offline)return
       updateState((current)=>{
         if(!current.session?.authenticated||current.session.user.id!==userId||current.session.currentSessionId!==sessionId||!current.runtimes[id])return current
-        return updateWorkspace(current,id,(runtime)=>({...runtime,bootstrap:keepNewerPlaces(id,since,runtime.bootstrap,value.data),source:'network',offline:false}))
+        const bootstrap=withLoadedPlaces(id,ticket,current.runtimes[id].bootstrap,value.data)
+        void cachePlaces(userId,id,bootstrap)
+        return updateWorkspace(current,id,(runtime)=>({...runtime,bootstrap,source:'network',offline:false}))
       })
     }).catch(()=>{/* the next regular load refreshes it */})
+  },[updateState])
+  /*
+   * Свежие места для шторок «Денег» (после 409 и узнанного повтора создания): тот же GET bootstrap, но из него берутся
+   * только места и суммы — и на экран, и в кэш. Траты, настройки и остальное не трогаются. Порядок — общий с загрузками
+   * (withLoadedPlaces). Ложатся одним обновлением и сразу (flushSync): шторка, дождавшись, сверяется уже с ними. false —
+   * свежие места не пришли.
+   */
+  const refreshPlaces=useCallback(async():Promise<boolean>=>{
+    const id=stateRef.current.activeWorkspaceId;const session=stateRef.current.session
+    if(!id||!session?.authenticated)return false
+    const userId=session.user.id,sessionId=session.currentSessionId
+    const ticket=placesTicket()
+    let fresh:Awaited<ReturnType<typeof getPlaces>>
+    try{fresh=await getPlaces(id)}catch{return false}
+    let ok=false
+    flushSync(()=>updateState((current)=>{
+      const runtime=current.runtimes[id]
+      if(!current.session?.authenticated||current.session.user.id!==userId||current.session.currentSessionId!==sessionId||!runtime?.bootstrap)return current
+      ok=true
+      const bootstrap=withLoadedPlaces(id,ticket,runtime.bootstrap,{...runtime.bootstrap,...fresh})
+      if(bootstrap.places===runtime.bootstrap.places&&bootstrap.placeAmounts===runtime.bootstrap.placeAmounts)return current
+      void cachePlaces(userId,id,bootstrap)
+      return updateWorkspace(current,id,(item)=>({...item,bootstrap}))
+    }))
+    return ok
   },[updateState])
   const refreshWorkspaceStats=useCallback(async(userId:string,id:string)=>{
     const stats=await outboxStats(userId,id)
@@ -634,13 +659,17 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     const id=workspaceId,userId=auth.user.id,sessionId=auth.currentSessionId,workspaces=auth.workspaces
     const epoch=(requestEpoch.current[id]??0)+1;requestEpoch.current[id]=epoch
     updateState((value)=>value.runtimes[id]?updateWorkspace(value,id,(runtime)=>({...runtime,status:'loading',requestEpoch:epoch})):value)
-    const since=workspaceChangeCount(id)
+    const ticket=placesTicket()
     void getBootstrap(id,controller.signal).then((value)=>{
       if(controller.signal.aborted)return
       updateState((current)=>{
         if(!current.session?.authenticated||current.session.user.id!==userId||current.session.currentSessionId!==sessionId||!current.runtimes[id]||current.runtimes[id].requestEpoch!==epoch)return current
-        // И ответ сервера, и копия с телефона (без сети) могут не знать правки места, закончившейся за время загрузки.
-        return updateWorkspace(current,id,(runtime)=>({...runtime,bootstrap:keepNewerPlaces(id,since,runtime.bootstrap,value.data),source:value.offline?'cache':'network',offline:value.offline,status:'ready'}))
+        // Места из сети ложатся по общему порядку и вместе с экраном уходят в кэш; копия телефона (нет сети) их только
+        // заполняет (workspace-api.ts).
+        const shown=current.runtimes[id].bootstrap
+        const bootstrap=value.offline?withPhonePlaces(id,shown,value.data):withLoadedPlaces(id,ticket,shown,value.data)
+        if(!value.offline)void cachePlaces(userId,id,bootstrap)
+        return updateWorkspace(current,id,(runtime)=>({...runtime,bootstrap,source:value.offline?'cache':'network',offline:value.offline,status:'ready'}))
       })
       void flushSettings(userId)
       void syncAllWorkspaces(userId,workspaces,id,syncAbort.current.signal,(syncedId)=>void refreshWorkspaceStats(userId,syncedId)).catch((reason)=>{
@@ -864,8 +893,14 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     const userId=current.session.user.id
     const sessionId=current.session.currentSessionId
     const activeWorkspaceId=current.activeWorkspaceId
+    const ticket=placesTicket()
     const data=await discardOutboxIssues(userId,activeWorkspaceId,operationIds)
-    updateState((value)=>value.session?.authenticated&&value.session.user.id===userId&&value.session.currentSessionId===sessionId&&value.activeWorkspaceId===activeWorkspaceId&&value.runtimes[activeWorkspaceId]?updateWorkspace(value,activeWorkspaceId,(runtime)=>({...runtime,bootstrap:data,source:'network',offline:false,status:'ready'})):value)
+    updateState((value)=>{
+      if(!(value.session?.authenticated&&value.session.user.id===userId&&value.session.currentSessionId===sessionId&&value.activeWorkspaceId===activeWorkspaceId&&value.runtimes[activeWorkspaceId]))return value
+      const bootstrap=withLoadedPlaces(activeWorkspaceId,ticket,value.runtimes[activeWorkspaceId].bootstrap,data)
+      void cachePlaces(userId,activeWorkspaceId,bootstrap)
+      return updateWorkspace(value,activeWorkspaceId,(runtime)=>({...runtime,bootstrap,source:'network',offline:false,status:'ready'}))
+    })
     await refreshWorkspaceStats(userId,activeWorkspaceId)
     setWorkspaceReloadEpoch((value)=>value+1)
     if(operationIds)return
@@ -943,7 +978,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     <main className="pager" ref={pager} onScroll={onPagerScroll} onPointerDown={()=>{stopPagerAnimation();pagerTarget.current=null}} onTouchStart={()=>{stopPagerAnimation();pagerTarget.current=null}}>
       <div className="page-slot" inert={tab!=='entry'} aria-hidden={tab!=='entry'}>{mountedTabs.includes('entry')&&<EntryView userId={auth.user.id} workspaceId={workspaceId} workspace={workspace} bootstrap={sharedBootstrap} timeZone={timeZone} today={today} setBootstrap={setWorkspaceData} currentId={currentId} setCurrentId={setCurrentId} refreshPending={refreshPending} onDraftDirtyChange={setDraftDirty} onEditSaved={editSaved} onEditKept={editKept} onNotice={setNotice} active={tab==='entry'} newExpenseRequest={newExpenseRequest} expenseRequest={expenseRequest} blocks={auth.settings?.entryBlocks} editing={editingScreen==='entry'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
       <div className="page-slot" inert={tab!=='history'} aria-hidden={tab!=='history'}>{mountedTabs.includes('history')&&<HistoryView userId={auth.user.id} workspaceId={workspaceId} bootstrap={bootstrap} setBootstrap={setWorkspaceData} edit={editExpense} light={historyLight} createNew={createNewExpense} refreshPending={refreshPending} inbox={historyInbox} reminder={historyReminder} timeZone={timeZone} today={today} older={historyOlder} blocks={auth.settings?.historyBlocks} editing={editingScreen==='history'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
-      <div className="page-slot" inert={tab!=='analytics'} aria-hidden={tab!=='analytics'}>{mountedTabs.includes('analytics')&&<AnalyticsView userId={auth.user.id} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} theme={theme} accent={appearance.accent} online={serverAvailable} timeZone={timeZone} today={today} blocks={auth.settings?.analyticsBlocks} period={auth.settings?.analyticsPeriod} range={auth.settings?.analyticsRange} editing={editingScreen==='analytics'} onEditScreen={startEditing} onScreensChange={changeAccountSettings} reloadWorkspace={reloadWorkspaceData} checkDay={checkCalendar}/>}</div>
+      <div className="page-slot" inert={tab!=='analytics'} aria-hidden={tab!=='analytics'}>{mountedTabs.includes('analytics')&&<AnalyticsView userId={auth.user.id} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} theme={theme} accent={appearance.accent} online={serverAvailable} timeZone={timeZone} today={today} blocks={auth.settings?.analyticsBlocks} period={auth.settings?.analyticsPeriod} range={auth.settings?.analyticsRange} editing={editingScreen==='analytics'} onEditScreen={startEditing} onScreensChange={changeAccountSettings} refreshPlaces={refreshPlaces} checkDay={checkCalendar}/>}</div>
       <div className="page-slot" inert={tab!=='settings'} aria-hidden={tab!=='settings'}>{mountedTabs.includes('settings')&&<SettingsView user={auth} workspace={workspace} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} pendingCount={stats.total} refreshPending={refreshPending} onLogout={logout} appearance={appearance} onAppearanceChange={changeAccountSettings} onEditScreen={startEditing} onSession={settingsSession} online={serverAvailable} mods={mods} onOpenMods={openMods} loadOlderExpenses={loadOlderExpenses}/>}</div>
     </main>
     <nav className="bottom-nav" ref={navRef} aria-label="Основная навигация"><span className="nav-lens" ref={navLens} aria-hidden="true"/>{navigationTabs.map((item)=><button type="button" key={item.id} aria-current={tab===item.id?'page':undefined} aria-label={item.id==='history'&&reviewCount?`История: ${reviewCount} операций с карты ждут разбора`:item.label} className={tab===item.id?'active':''} onClick={()=>{if(tab!==item.id)tap(4);else if(item.id==='entry'&&currentId)setNewExpenseRequest((value)=>value+1);setTab(item.id)}}><span><NavIcon tab={item.id}/>{item.id==='history'&&reviewCount>0&&<b className="nav-badge">{reviewCount>99?'99+':reviewCount}</b>}</span><small>{item.label}</small></button>)}</nav>

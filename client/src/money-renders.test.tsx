@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
+import { flushSync } from 'react-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AnalyticsBlocksEditor, AnalyticsView } from './screens/Analytics'
 import { MoneyCard } from './screens/Money'
@@ -56,16 +57,28 @@ function workspace(overrides: Partial<WorkspaceBootstrap> = {}): WorkspaceBootst
 }
 
 // Карточка с настоящим состоянием пространства: что вернул сервер, сразу видно на ней. refresh — новый снимок
-// пространства, как после возврата приложения на передний план. reload и checkDay — просьбы карточки к приложению:
-// загрузить пространство заново и сверить календарь.
+// пространства, как после возврата приложения на передний план. serverPlaces — места и суммы, которые сервер отдаст,
+// когда карточка попросит свежие места (после 409 и узнанного повтора создания): undefined — то же, что на телефоне,
+// null — свежие места не пришли. checkDay — просьба карточки сверить календарь.
 let refresh: (data: WorkspaceBootstrap) => void = () => {}
-const reload = vi.fn()
+let serverPlaces: Pick<WorkspaceBootstrap, 'places' | 'placeAmounts'> | null | undefined
 const checkDay = vi.fn()
 function Harness({ initial, online = true }: { initial: WorkspaceBootstrap; online?: boolean }) {
   const [bootstrap, setBootstrap] = useState(initial)
   refresh = (data) => act(() => setBootstrap(data))
-  return <div className="analytics-cards"><MoneyCard workspaceId="workspace-a" bootstrap={bootstrap} setBootstrap={setBootstrap} online={online} today={today} reloadWorkspace={reload} checkDay={checkDay}/></div>
+  const refreshPlaces = async () => {
+    if (serverPlaces === null) return false
+    const fresh = serverPlaces
+    if (fresh) flushSync(() => setBootstrap((data) => ({ ...data, ...fresh })))
+    return true
+  }
+  return <div className="analytics-cards"><MoneyCard workspaceId="workspace-a" bootstrap={bootstrap} setBootstrap={setBootstrap} online={online} today={today} refreshPlaces={refreshPlaces} checkDay={checkDay}/></div>
 }
+/** У сервера — места примера и ещё это место с суммой. */
+const serverHas = (saved: { place: Place; amount: PlaceAmount | null }, extra: PlaceAmount[] = []) => {
+  serverPlaces = { places: [...PLACES, saved.place], placeAmounts: [...AMOUNTS, ...extra, ...(saved.amount ? [saved.amount] : [])] }
+}
+const waitLine = (sheet: HTMLElement) => within(sheet).queryByText('Смотрим, что уже сохранено…')
 
 /** Ответ сервера, который придёт, когда скажет тест. */
 function deferred<T>() {
@@ -85,7 +98,10 @@ const MORNING = new Date('2027-02-15T08:40:00.000Z')
 const setClock = (moment: string | Date) => vi.setSystemTime(new Date(moment))
 
 beforeEach(() => {
-  reload.mockReset(); checkDay.mockReset()
+  checkDay.mockReset()
+  serverPlaces = undefined
+  // Удалённые места, которые телефон запомнил, — с нуля.
+  workspaceApi.setSessionContext(null)
   // Без движения: строки и шторки встают и уходят сразу.
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
   vi.useFakeTimers({ toFake: ['Date'] })
@@ -237,8 +253,8 @@ describe('the sheet of a place', () => {
     // Конфликт — «посмотрите и повторите», цветом ожидания, а не общей красной ошибкой.
     expect(alert.className).toBe('place-error')
     expect(row('Кошелёк')).toBeTruthy()
-    // Чужую сумму телефон мог ещё не получить: пространство загружается заново.
-    expect(reload).toHaveBeenCalledTimes(1)
+    // Свежие места пришли — шторка их больше не ждёт.
+    expect(waitLine(sheet)).toBeNull()
     expect((within(sheet).getByLabelText('Название') as HTMLInputElement).value).toBe('Копилка')
 
     // Второе нажатие оставляет своё — уже поверх новой версии.
@@ -386,12 +402,13 @@ describe('the sheet of a place', () => {
   })
 
   /*
-   * Ревью круга 2, замечание 8: Женя выбрал то же новое название и записал свою сумму, а телефон Саши её ещё не видел.
-   * Конфликт версии останавливает и сумму: пространство загружается заново, и сумма сверяется уже со свежими данными.
+   * Ревью круга 2, замечание 8, и круга 3, блокер 1: Женя выбрал то же новое название и записал свою сумму, а телефон
+   * Саши её ещё не видел. После 409 шторка ждёт свежие места и сверяет сумму уже с ними.
    */
-  it('stops the amount when the server says the place changed even to the same name, and checks it against fresh data', async () => {
+  it('stops the amount when the server says the place changed even to the same name, and checks it against fresh places', async () => {
     vi.spyOn(workspaceApi, 'updatePlace').mockRejectedValueOnce(conflict({ ...PLACES[2]!, name: 'Копилка', version: 2 }))
     const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockImplementation(async (_workspace, placeId, day, amountMinor) => ({ placeId, day, amountMinor, scale: 2 }))
+    serverPlaces = { places: PLACES.map((item) => item.id === 'cash' ? { ...item, name: 'Копилка', version: 2 } : item), placeAmounts: [...AMOUNTS, amount('cash', today, 900)] }
     render(<Harness initial={workspace()}/>)
     fireEvent.click(row('Наличные'))
     const sheet = screen.getByRole('dialog', { name: 'Наличные' })
@@ -399,12 +416,48 @@ describe('the sheet of a place', () => {
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '850' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
     expect(put).not.toHaveBeenCalled()
-    expect(reload).toHaveBeenCalledTimes(1)
     const placeSheet = screen.getByRole('dialog', { name: 'Копилка' })
-    expect(within(placeSheet).getByRole('alert').textContent).toBe('На другом устройстве место уже назвали так же. Сумму проверьте: «Сохранить» ещё раз запишет вашу.')
+    expect(plain(within(placeSheet).getByRole('alert').textContent)).toBe('Место уже назвали так же. Сумму уже обновили на другом устройстве: 900 €. «Сохранить» ещё раз запишет вашу.')
+    expect(textOf(row('Копилка'))).toBe('Копилка105 858900 € · сегодня')
+    expect(plain((within(placeSheet).getByLabelText('Сколько сейчас') as HTMLInputElement).value)).toBe('850')
+    await act(async () => { fireEvent.click(within(placeSheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).toHaveBeenCalledWith('workspace-a', 'cash', today, 85_000)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
 
-    // Загрузка принесла сумму Жени: следующее «Сохранить» сначала показывает её.
-    refresh(workspace({ places: PLACES.map((item) => item.id === 'cash' ? { ...item, name: 'Копилка', version: 2 } : item), placeAmounts: [...AMOUNTS, amount('cash', today, 900)] }))
+  it('writes the amount at once when the place got the same name elsewhere and fresh places show nobody touched the amount', async () => {
+    vi.spyOn(workspaceApi, 'updatePlace').mockRejectedValueOnce(conflict({ ...PLACES[2]!, name: 'Копилка', version: 2 }))
+    const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockImplementation(async (_workspace, placeId, day, amountMinor) => ({ placeId, day, amountMinor, scale: 2 }))
+    serverPlaces = { places: PLACES.map((item) => item.id === 'cash' ? { ...item, name: 'Копилка', version: 2 } : item), placeAmounts: AMOUNTS }
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(row('Наличные'))
+    const sheet = screen.getByRole('dialog', { name: 'Наличные' })
+    fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '850' } })
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).toHaveBeenCalledWith('workspace-a', 'cash', today, 85_000)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(textOf(row('Копилка'))).toBe('Копилка99 977850 € · сегодня')
+  })
+
+  // Ревью круга 3, блокер 1: свежие места не пришли — сумма не уходит, правки остаются, «Сохранить» проверит ещё раз.
+  it('keeps the draft and sends nothing when fresh places did not come after a conflict, and checks again on the next press', async () => {
+    vi.spyOn(workspaceApi, 'updatePlace').mockRejectedValueOnce(conflict({ ...PLACES[2]!, name: 'Копилка', version: 2 }))
+    const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockImplementation(async (_workspace, placeId, day, amountMinor) => ({ placeId, day, amountMinor, scale: 2 }))
+    serverPlaces = null
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(row('Наличные'))
+    const sheet = screen.getByRole('dialog', { name: 'Наличные' })
+    fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '850' } })
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).not.toHaveBeenCalled()
+    const placeSheet = screen.getByRole('dialog', { name: 'Копилка' })
+    expect(within(placeSheet).getByRole('alert').textContent).toBe('Не удалось проверить, что уже сохранено. Правки остались в полях — «Сохранить» проверит ещё раз.')
+    expect(plain((within(placeSheet).getByLabelText('Сколько сейчас') as HTMLInputElement).value)).toBe('850')
+
+    // Сервер снова отвечает — с суммой Жени: «Сохранить» сначала берёт свежие места и показывает её.
+    serverPlaces = { places: PLACES.map((item) => item.id === 'cash' ? { ...item, name: 'Копилка', version: 2 } : item), placeAmounts: [...AMOUNTS, amount('cash', today, 900)] }
     await act(async () => { fireEvent.click(within(placeSheet).getByRole('button', { name: 'Сохранить' })) })
     expect(put).not.toHaveBeenCalled()
     expect(plain(within(placeSheet).getByRole('alert').textContent)).toBe('Сумму уже обновили на другом устройстве: 900 €. «Сохранить» ещё раз запишет вашу.')
@@ -461,6 +514,47 @@ describe('the sheet of a place', () => {
     fireEvent.change(within(screen.getByRole('dialog', { name: 'Т-Банк' })).getByLabelText('Сколько сейчас'), { target: { value: '52400' } })
     await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Т-Банк' })).getByRole('button', { name: 'Сохранить' })) })
     expect(put).toHaveBeenLastCalledWith('workspace-a', 'tbank', '2027-02-16', 5_240_000)
+  })
+
+  // Ревью круга 3, блокер 2: участник в другом часовом поясе уже живёт завтрашним днём и записал сумму на него.
+  it('checks the amount on the day it is written: just after midnight that is the new day', async () => {
+    const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockImplementation(async (_workspace, placeId, day, amountMinor) => ({ placeId, day, amountMinor, scale: 2 }))
+    setClock('2027-02-15T22:59:49.000Z') // 23:59:49 по Белграду
+    render(<Harness initial={workspace({ placeAmounts: [...AMOUNTS, amount('cash', '2027-02-16', 900)] })}/>)
+    fireEvent.click(row('Наличные'))
+    const sheet = screen.getByRole('dialog', { name: 'Наличные' })
+    // На сегодня у места 800 €: запись на завтра ждёт своего дня.
+    expect(plain((within(sheet).getByLabelText('Сколько сейчас') as HTMLInputElement).value)).toBe('800')
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '850' } })
+
+    setClock('2027-02-15T23:00:04.000Z') // 00:00:04: день записи — 16 февраля, а на нём уже 900 €
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).not.toHaveBeenCalled()
+    expect(plain(within(sheet).getByRole('alert').textContent)).toBe('Сумму уже обновили на другом устройстве: 900 €. «Сохранить» ещё раз запишет вашу.')
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).toHaveBeenCalledWith('workspace-a', 'cash', '2027-02-16', 85_000)
+  })
+
+  it('names the day in the warning when a lost save is repeated for yesterday, and checks the amount of that day', async () => {
+    const put = vi.spyOn(workspaceApi, 'putPlaceAmount')
+      .mockRejectedValueOnce(new TypeError('Load failed'))
+      .mockImplementation(async (_workspace, placeId, day, amountMinor) => ({ placeId, day, amountMinor, scale: 2 }))
+    setClock('2027-02-15T22:59:49.000Z')
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(row('Наличные'))
+    const sheet = screen.getByRole('dialog', { name: 'Наличные' })
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '850' } })
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(within(sheet).getByRole('alert').textContent).toBe('Не удалось сохранить место. Проверьте связь и повторите.')
+
+    // Уже 16-е. Свежий снимок: за 15-е Женя записал 900 €, за 16-е — 950 €. Повтор идёт за 15-е — с ним и сверяется.
+    setClock('2027-02-15T23:00:04.000Z')
+    refresh(workspace({ placeAmounts: [...AMOUNTS, amount('cash', '2027-02-15', 900), amount('cash', '2027-02-16', 950)] }))
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(plain(within(sheet).getByRole('alert').textContent)).toBe('Сумму за 15 февраля уже обновили на другом устройстве: 900 €. «Сохранить» ещё раз запишет вашу.')
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).toHaveBeenLastCalledWith('workspace-a', 'cash', '2027-02-15', 85_000)
   })
 
   it('takes its own lost save brought back by fresh data for saved, not for someone else’s change', async () => {
@@ -535,6 +629,33 @@ describe('the sheet of a place', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByText('Брокер', { selector: '.money-place > span' })).toBeNull()
     expect(textOf(card().querySelector('.money-total')!)).toBe('335 588 RSD')
+  })
+
+  // Ревью круга 3, важно 11: пока открыто подтверждение, Женя переименовал место — спрашиваем заново, с новым названием.
+  it('asks again with the new name when the place was renamed while the confirmation was open', async () => {
+    const remove = vi.spyOn(workspaceApi, 'deletePlace').mockResolvedValue({ ...PLACES[3]!, name: 'Брокерский счёт', archivedAt: '2027-02-15T08:40:00.000Z', version: 3 })
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(row('Брокер'))
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить место' }))
+    expect(screen.getByRole('alertdialog', { name: 'Удалить «Брокер»?' })).toBeTruthy()
+    await act(async () => { refresh(workspace({ places: PLACES.map((item) => item.id === 'broker' ? { ...item, name: 'Брокерский счёт', version: 2 } : item) })) })
+    expect(screen.queryByRole('alertdialog', { name: 'Удалить «Брокер»?' })).toBeNull()
+    const again = screen.getByRole('alertdialog', { name: 'Удалить «Брокерский счёт»?' })
+    expect(remove).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(within(again).getByRole('button', { name: 'Удалить' })) })
+    expect(remove).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('Брокерский счёт', { selector: '.money-place > span' })).toBeNull()
+  })
+
+  it('closes the confirmation when the place was deleted elsewhere while it was open', async () => {
+    const remove = vi.spyOn(workspaceApi, 'deletePlace')
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(row('Брокер'))
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить место' }))
+    await act(async () => { refresh(workspace({ places: PLACES.filter((item) => item.id !== 'broker'), placeAmounts: AMOUNTS.filter((item) => item.placeId !== 'broker') })) })
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(remove).not.toHaveBeenCalled()
+    expect(within(screen.getByRole('dialog', { name: 'Брокер' })).getByRole('alert').textContent).toBe('Место уже удалено.')
   })
 
   // Ревью круга 2, замечание 12: без сети подтверждение закрывается, а сообщения — цветом ожидания, не красным.
@@ -615,7 +736,11 @@ describe('a new place', () => {
   it('repeats a lost request as the same request, with its id and its day, even after midnight', async () => {
     const create = vi.spyOn(workspaceApi, 'createPlace')
       .mockRejectedValueOnce(new TypeError('Load failed'))
-      .mockImplementationOnce(async (_workspace, input) => ({ ...saved(input.amountMinor, { id: input.id }), amount: { placeId: input.id, day: input.day, amountMinor: input.amountMinor, scale: 2 } }))
+      .mockImplementationOnce(async (_workspace, input) => {
+        const answer = { ...saved(input.amountMinor, { id: input.id }), amount: { placeId: input.id, day: input.day, amountMinor: input.amountMinor, scale: 2 } }
+        serverHas(answer)
+        return answer
+      })
     setClock('2027-02-15T22:59:58.000Z')
     render(<Harness initial={workspace({ places: [], placeAmounts: [] })}/>)
     fireEvent.click(screen.getByRole('button', { name: 'Добавить первое место' }))
@@ -643,6 +768,7 @@ describe('a new place', () => {
       .mockRejectedValueOnce(new workspaceApi.WorkspaceApiError(409, 'IDEMPOTENCY_CONFLICT', 'conflict', { current: saved(80_000) }))
     const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockImplementation(async (_workspace, placeId, day, amountMinor) => ({ placeId, day, amountMinor, scale: 2 }))
     const rename = vi.spyOn(workspaceApi, 'updatePlace')
+    serverHas(saved(80_000))
     render(<Harness initial={workspace()}/>)
     fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
     const sheet = screen.getByRole('dialog', { name: 'Новое место' })
@@ -672,6 +798,7 @@ describe('a new place', () => {
     vi.spyOn(workspaceApi, 'createPlace')
       .mockRejectedValueOnce(new TypeError('Load failed'))
       .mockRejectedValueOnce(new workspaceApi.WorkspaceApiError(409, 'IDEMPOTENCY_CONFLICT', 'conflict', { current: saved(80_000) }))
+    serverHas(saved(80_000))
     render(<Harness initial={workspace()}/>)
     fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
     const sheet = screen.getByRole('dialog', { name: 'Новое место' })
@@ -717,6 +844,7 @@ describe('a new place', () => {
       .mockRejectedValueOnce(new workspaceApi.WorkspaceApiError(409, 'IDEMPOTENCY_CONFLICT', 'conflict', { current: zhenya }))
     const rename = vi.spyOn(workspaceApi, 'updatePlace').mockImplementation(async (_workspace, _id, update) => ({ ...zhenya.place, name: update.name!, version: 2 }))
     const put = vi.spyOn(workspaceApi, 'putPlaceAmount')
+    serverHas(zhenya)
     render(<Harness initial={workspace()}/>)
     fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
     const sheet = screen.getByRole('dialog', { name: 'Новое место' })
@@ -730,8 +858,6 @@ describe('a new place', () => {
     expect((within(placeSheet).getByLabelText('Название') as HTMLInputElement).value).toBe('Общая')
     expect(plain((within(placeSheet).getByLabelText('Сколько сейчас') as HTMLInputElement).value)).toBe('900')
     expect(plain(placeSheet.querySelector('.place-note')!.textContent)).toBe('Это место уже было добавлено: «Карта», 900 RSD. Ваши правки — в полях, «Сохранить» запишет их.')
-    // Вся история места — у сервера: пространство загружается заново.
-    expect(reload).toHaveBeenCalledTimes(1)
     await act(async () => { fireEvent.click(within(placeSheet).getByRole('button', { name: 'Сохранить' })) })
     expect(rename).toHaveBeenCalledWith('workspace-a', 'kept', { name: 'Общая', version: 1 })
     expect(put).not.toHaveBeenCalled()
@@ -745,6 +871,7 @@ describe('a new place', () => {
       .mockRejectedValueOnce(new workspaceApi.WorkspaceApiError(409, 'IDEMPOTENCY_CONFLICT', 'conflict', { current: zhenya }))
     const rename = vi.spyOn(workspaceApi, 'updatePlace')
     const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockImplementation(async (_workspace, placeId, day, amountMinor) => ({ placeId, day, amountMinor, scale: 2 }))
+    serverHas(zhenya)
     render(<Harness initial={workspace()}/>)
     fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
     const sheet = screen.getByRole('dialog', { name: 'Новое место' })
@@ -791,12 +918,14 @@ describe('a new place', () => {
   })
 
   /*
-   * Ревью круга 2, блокер 6: сервер узнал повтор и ответил местом, каким оно стало (с последней суммой Жени). Начало
-   * истории приходит с пространством: карточка просит загрузить его заново и не вставляет сумму черновика.
+   * Ревью круга 2, блокер 6, и круга 3, блокер 8: первая попытка 14 февраля дошла (800), ответ потерялся; сегодня Женя
+   * записал 900, и сервер узнал повтор. Место ложится вместе со всей историей с сервера — не суммой черновика и не
+   * одной последней суммой.
    */
-  it('asks for the whole workspace after a recognised retry and shows the amount the server answered, not the draft', async () => {
+  it('brings the place with its whole history after a recognised retry, not the draft', async () => {
+    let id = ''
     vi.spyOn(workspaceApi, 'createPlace')
-      .mockRejectedValueOnce(new TypeError('Load failed'))
+      .mockImplementationOnce(async (_workspace, input) => { id = input.id; throw new TypeError('Load failed') })
       .mockImplementationOnce(async (_workspace, input) => ({ place: place(input.id, input.name, input.currency, 4), amount: { placeId: input.id, day: today, amountMinor: 90_000, scale: 2 } }))
     render(<Harness initial={workspace()}/>)
     fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
@@ -804,21 +933,42 @@ describe('a new place', () => {
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '800' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
-    expect(reload).not.toHaveBeenCalled()
+    serverHas({ place: place(id, 'Копилка', 'RSD', 4), amount: { placeId: id, day: today, amountMinor: 90_000, scale: 2 } }, [{ placeId: id, day: '2027-02-14', amountMinor: 80_000, scale: 2 }])
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
-    expect(reload).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(textOf(row('Копилка'))).toBe('Копилка900сегодня')
+    fireEvent.click(row('Копилка'))
+    const placeSheet = screen.getByRole('dialog', { name: 'Копилка' })
+    expect([...placeSheet.querySelectorAll('.place-history-row')].map(textOf)).toEqual(['15 февраля900 RSD▲ 100', '14 февраля800 RSD'])
   })
 
-  it('does not ask for the workspace again after a plain first-time add', async () => {
-    vi.spyOn(workspaceApi, 'createPlace').mockImplementation(async (_workspace, input) => ({ place: place(input.id, input.name, input.currency, 4), amount: { placeId: input.id, day: input.day, amountMinor: input.amountMinor, scale: 2 } }))
+  it('falls back to what the server answered when fresh places do not come after a recognised retry', async () => {
+    vi.spyOn(workspaceApi, 'createPlace')
+      .mockRejectedValueOnce(new TypeError('Load failed'))
+      .mockImplementationOnce(async (_workspace, input) => ({ place: place(input.id, input.name, input.currency, 4), amount: { placeId: input.id, day: today, amountMinor: 90_000, scale: 2 } }))
+    serverPlaces = null
     render(<Harness initial={workspace()}/>)
     fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
     const sheet = screen.getByRole('dialog', { name: 'Новое место' })
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '800' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
-    expect(reload).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(textOf(row('Копилка'))).toBe('Копилка900сегодня')
+  })
+
+  it('adds a place from the answer to a plain first-time add, without waiting for fresh places', async () => {
+    vi.spyOn(workspaceApi, 'createPlace').mockImplementation(async (_workspace, input) => ({ place: place(input.id, input.name, input.currency, 4), amount: { placeId: input.id, day: input.day, amountMinor: input.amountMinor, scale: 2 } }))
+    serverPlaces = null
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
+    const sheet = screen.getByRole('dialog', { name: 'Новое место' })
+    fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '800' } })
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(textOf(row('Копилка'))).toBe('Копилка800сегодня')
     expect(checkDay).not.toHaveBeenCalled()
   })
 })

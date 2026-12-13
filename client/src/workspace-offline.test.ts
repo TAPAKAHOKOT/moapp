@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  WORKSPACE_DB_NAME, cacheBootstrap, clearUserOfflineData, clearWorkspaceOfflineData, migrateLegacyOfflineData, outboxStats, queueMutation, queueMutations, readCachedBootstrap, readOutbox,
+  WORKSPACE_DB_NAME, cacheBootstrap, cachePlaces, clearUserOfflineData, clearWorkspaceOfflineData, migrateLegacyOfflineData, outboxStats, queueMutation, queueMutations, readCachedBootstrap, readOutbox,
 } from './workspace-offline'
 import type { WorkspaceBootstrap, WorkspaceOutboxItem } from './types'
 
@@ -155,6 +155,18 @@ describe('a cached snapshot that missed a place change', () => {
     await Promise.all([cacheBootstrap('user-a', 'workspace-a', screen), cacheBootstrap('user-a', 'workspace-a', { ...snapshot, serverTime: 'later' }, { keepPlaces: true })])
 
     expect(await readCachedBootstrap('user-a', 'workspace-a')).toMatchObject({ serverTime: 'later', placeAmounts: screen.placeAmounts })
+  })
+
+  // Свежие места из шторки и места, легшие на экран: в копию телефона идут только они, остальное в ней остаётся.
+  it('takes only places and amounts from the screen and keeps the rest of the copy', async () => {
+    const stored = { ...bootstrap('workspace-a'), places: [place], placeAmounts: [amount('2026-12-12', 10_000)], defaultAnalyticsCurrency: 'EUR' }
+    await cacheBootstrap('user-a', 'workspace-a', stored)
+    await cachePlaces('user-a', 'workspace-a', { places: [{ ...place, version: 2 }], placeAmounts: [amount('2026-12-12', 10_000), amount('2026-12-13', 31_000)] })
+
+    expect(await readCachedBootstrap('user-a', 'workspace-a')).toEqual({ ...stored, places: [{ ...place, version: 2 }], placeAmounts: [amount('2026-12-12', 10_000), amount('2026-12-13', 31_000)] })
+    // Копии ещё нет — класть некуда.
+    await cachePlaces('user-a', 'workspace-b', { places: [place], placeAmounts: [] })
+    expect(await readCachedBootstrap('user-a', 'workspace-b')).toBeUndefined()
   })
 
   it('is stored whole when nothing is cached yet', async () => {

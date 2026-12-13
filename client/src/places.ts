@@ -262,6 +262,17 @@ export function withPlaceAmount(data: { places?: Place[]; placeAmounts?: PlaceAm
   return [...amounts.filter((item) => item.placeId !== amount.placeId || item.day !== amount.day), amount]
 }
 
+/**
+ * Отметка места и его записи на день: версия места (0 — места на телефоне нет) и сумма этого дня. Ответ на запрос ложится,
+ * только если отметка с отправки не поменялась: иначе, пока он шёл, на телефон пришли данные новее, и какая запись
+ * легла последней, знает только сервер.
+ */
+export function placeMark(data: { places?: Place[]; placeAmounts?: PlaceAmount[] }, placeId: string, day: string) {
+  const version = data.places?.find((place) => place.id === placeId)?.version ?? 0
+  const amount = data.placeAmounts?.find((item) => item.placeId === placeId && item.day === day)
+  return `${version}:${amount ? amount.amountMinor : ''}`
+}
+
 /** Удалённое место уходит из карточки вместе со своими суммами. */
 export function withoutPlace(data: { places?: Place[]; placeAmounts?: PlaceAmount[] }, placeId: string) {
   return {

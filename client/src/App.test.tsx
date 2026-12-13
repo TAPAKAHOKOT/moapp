@@ -2601,6 +2601,7 @@ async function renderSignedInApp({ recoveryConfigured = true, mods = [] as Works
   const logout = vi.spyOn(workspaceApi, 'logoutExpected').mockImplementation(async () => { loggedOut = true })
   vi.spyOn(workspaceOffline, 'cacheProfile').mockResolvedValue(undefined)
   vi.spyOn(workspaceOffline, 'cacheBootstrap').mockResolvedValue(undefined)
+  vi.spyOn(workspaceOffline, 'cachePlaces').mockResolvedValue(undefined)
   vi.spyOn(workspaceOffline, 'readCachedBootstrap').mockResolvedValue(undefined)
   vi.spyOn(workspaceOffline, 'readCachedProfile').mockResolvedValue(undefined)
   vi.spyOn(workspaceOffline, 'outboxStats').mockResolvedValue({ total: 0, conflicts: 0, failed: 0 })

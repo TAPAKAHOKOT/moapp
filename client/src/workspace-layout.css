@@ -3339,6 +3339,15 @@ button.settings-row:disabled .settings-row-value {
   line-height: 1.4;
 }
 
+/* Шторка места ждёт свежие места: короткая строка под занятой кнопкой. */
+.place-sheet .place-wait {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  line-height: 1.4;
+  text-align: center;
+}
+
 /* «Крупные траты»: пять строк — категория, дата с пометками, сумма. */
 .top-list {
   display: flex;

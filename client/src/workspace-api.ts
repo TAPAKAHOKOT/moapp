@@ -74,7 +74,10 @@ export const isLinkInvalid = (error: unknown): error is WorkspaceApiError => err
 export const isRateLimited = (error: unknown): error is WorkspaceApiError => error instanceof WorkspaceApiError && error.status === 429
 
 export function setSessionContext(session: SessionState | null): void {
-  context = session?.authenticated ? { user: session.user, currentSessionId: session.currentSessionId } : null
+  const next = session?.authenticated ? { user: session.user, currentSessionId: session.currentSessionId } : null
+  // Выход или другой человек — данные мест с нуля (порядок загрузок и удалённые места ниже).
+  if (!next || next.user.id !== context?.user.id) { placesLanded.clear(); gonePlaces.clear() }
+  context = next
 }
 export const getSessionContext = () => context
 export const blockWorkspaceMutations = () => { mutationsBlocked = true }
@@ -233,29 +236,85 @@ export async function legacyClaim(pin: string, displayName: string, attemptToken
 
 // Tenant-scoped domain API.  Workspace ID is deliberately the first argument.
 /*
- * Правки мест «Денег» идут на сервер мимо очереди: снимок пространства их не ждёт, а они не ждут его. Снимок, начатый
- * до такой правки, может прийти позже её ответа и не знать о ней. Поэтому каждая правка места, закончившись (успехом
- * или ошибкой — ответ мог потеряться уже после записи), сдвигает счётчик своего пространства. Снимок, за время которого
- * счётчик сдвинулся, отдаёт места и суммы текущим данным, а остальное берётся из него как обычно: так и на экране
- * (keepNewerPlaces), и в кэше телефона (getBootstrap). Две вкладки с общим кэшем друг друга не видят — принятое
- * ограничение.
+ * Данные мест «Денег» приходят из разных мест: загрузки пространства, свежие места из шторки (после 409 и узнанного
+ * повтора создания) и ответы правок мест. Порядок у них один.
+ *
+ * Загрузка берёт номер, когда уходит запрос (placesTicket). Правка места берёт номер, когда закончилась, если сервер её
+ * принял или исход неизвестен (транспортная ошибка, сбой сервера, потерянный ответ). Однозначный отказ (4xx) ничего не
+ * записал и номера не берёт. Места загрузки ложатся на экран (а оттуда — в кэш телефона), только если с её номера не
+ * легло ничего новее: ни более поздней загрузки, ни правки (withLoadedPlaces). Иначе остаются нынешние места, а
+ * остальное берётся из загрузки как обычно.
+ *
+ * Место, которое телефон видел удалённым, из более старых данных не возвращается: удаление на сервере окончательное.
+ * Удалённым оно становится, когда сервер так ответил (onGone в шторках) или когда его нет в легшей загрузке.
+ *
+ * Две вкладки с общим кэшем друг друга не видят — принятое ограничение.
  */
-const directChanges = new Map<string, number>()
-export const workspaceChangeCount = (workspaceId: string) => directChanges.get(workspaceId) ?? 0
-/** Счётчики всех пространств на сейчас: для снимков, которые читают сразу несколько пространств. */
-export const workspaceChangeCounts = (): ReadonlyMap<string, number> => new Map(directChanges)
+type PlaceData = Pick<WorkspaceBootstrap, 'places' | 'placeAmounts'>
+let placeClock = 0
+const placesLanded = new Map<string, number>()
+const gonePlaces = new Map<string, Set<string>>()
+/** Номер загрузки мест: берётся, когда уходит запрос. */
+export const placesTicket = () => ++placeClock
+function placesChanged(workspaceId: string) { placesLanded.set(workspaceId, ++placeClock) }
+// Отказ 4xx — сервер ничего не записал. Транспортная ошибка или 5xx — мог записать.
+const refused = (error: unknown) => error instanceof WorkspaceApiError && error.status >= 400 && error.status < 500
 async function directChange<T>(workspaceId: string, send: () => Promise<T>): Promise<T> {
-  try { return await send() } finally { directChanges.set(workspaceId, workspaceChangeCount(workspaceId) + 1) }
+  let result: T
+  try {
+    result = await send()
+  } catch (error) {
+    if (!refused(error)) placesChanged(workspaceId)
+    throw error
+  }
+  placesChanged(workspaceId)
+  return result
 }
-/** Снимок, начатый при счётчике `since`: если места с тех пор менялись, они остаются из `current`. */
-export function keepNewerPlaces<T extends Pick<WorkspaceBootstrap, 'places' | 'placeAmounts'>>(workspaceId: string, since: number, current: T | null | undefined, incoming: T): T {
-  if (!current || workspaceChangeCount(workspaceId) === since) return incoming
-  return { ...incoming, places: current.places, placeAmounts: current.placeAmounts }
+/** Место удалено на сервере: телефон его больше не покажет, сколько бы старых данных о нём ни пришло. */
+export function forgetPlace(workspaceId: string, placeId: string) {
+  const gone = gonePlaces.get(workspaceId) ?? new Set<string>()
+  gone.add(placeId)
+  gonePlaces.set(workspaceId, gone)
+}
+export const isPlaceGone = (workspaceId: string, placeId: string) => gonePlaces.get(workspaceId)?.has(placeId) ?? false
+function withoutGone<T extends PlaceData>(workspaceId: string, data: T): T {
+  const gone = gonePlaces.get(workspaceId)
+  if (!gone?.size || (!(data.places ?? []).some((place) => gone.has(place.id)) && !(data.placeAmounts ?? []).some((amount) => gone.has(amount.placeId)))) return data
+  return { ...data, places: data.places?.filter((place) => !gone.has(place.id)), placeAmounts: data.placeAmounts?.filter((amount) => !gone.has(amount.placeId)) }
+}
+/**
+ * Места загрузки с номером `ticket` поверх нынешних `current`. С её номера легло что-то новее — остаются нынешние места,
+ * остальное берётся из загрузки. Места, которых в легшей загрузке нет, удалены: телефон их запоминает.
+ */
+export function withLoadedPlaces<T extends PlaceData>(workspaceId: string, ticket: number, current: PlaceData | null | undefined, incoming: T): T {
+  const landed = placesLanded.get(workspaceId) ?? 0
+  if (current && ticket < landed) return withoutGone(workspaceId, { ...incoming, places: current.places, placeAmounts: current.placeAmounts })
+  placesLanded.set(workspaceId, Math.max(ticket, landed))
+  if (incoming.places) {
+    const kept = new Set(incoming.places.map((place) => place.id))
+    for (const place of current?.places ?? []) if (!kept.has(place.id)) forgetPlace(workspaceId, place.id)
+  }
+  return withoutGone(workspaceId, incoming)
+}
+/**
+ * Данные из копии телефона (запуск, нет сети). Копия идёт за экраном и новее его не бывает: места на экране остаются,
+ * копия их только заполняет, если на экране их ещё нет.
+ */
+export function withPhonePlaces<T extends PlaceData>(workspaceId: string, current: PlaceData | null | undefined, incoming: T): T {
+  return withoutGone(workspaceId, current?.places ? { ...incoming, places: current.places, placeAmounts: current.placeAmounts } : incoming)
+}
+
+/** Свежие места и суммы пространства: тот же снимок, что у загрузки, но из него берутся только они. */
+export async function getPlaces(workspaceId: string, signal?: AbortSignal): Promise<Required<PlaceData>> {
+  const snapshot = context
+  const answer = await request<WorkspaceBootstrap>(workspacePath(workspaceId, `/bootstrap?tz=${encodeURIComponent(appTimeZone())}`), { signal })
+  assertCurrentContext(snapshot)
+  if (answer.workspaceId !== workspaceId) throw new WorkspaceApiError(409, 'WORKSPACE_RESPONSE_MISMATCH', 'Ответ сервера относится к другому пространству')
+  return { places: answer.places ?? [], placeAmounts: answer.placeAmounts ?? [] }
 }
 
 export async function getBootstrap(workspaceId: string, signal?: AbortSignal): Promise<{ data: WorkspaceBootstrap; offline: boolean }> {
   const snapshot = context
-  const since = workspaceChangeCount(workspaceId)
   try {
     // Снимок без изменения, которое ещё в пути, вытеснил бы его из списка до следующей загрузки.
     const sending = afterSends(workspaceId, signal)
@@ -267,8 +326,8 @@ export async function getBootstrap(workspaceId: string, signal?: AbortSignal): P
     // Неотправленные изменения настроек перекрывают ответ сервера, пока не уйдут.
     const data = snapshot ? withMemberSettings(snapshot.user.id, answer) : answer
     if (snapshot) {
-      // Места, изменённые за время загрузки, в кэше уже новее снимка: запись оставляет их.
-      await (workspaceChangeCount(workspaceId) === since ? cacheBootstrap(snapshot.user.id, workspaceId, data) : cacheBootstrap(snapshot.user.id, workspaceId, data, { keepPlaces: true }))
+      // Места в кэш кладёт тот, кто кладёт их на экран (withLoadedPlaces в App): кэш идёт за экраном в одном порядке.
+      await cacheBootstrap(snapshot.user.id, workspaceId, data, { keepPlaces: true })
       assertCurrentContext(snapshot)
     }
     return { data, offline: false }
@@ -804,7 +863,8 @@ export async function discardOutboxIssues(userId: string, workspaceId: string, o
   assertCurrentContext(snapshot)
   if (answer.workspaceId !== workspaceId) throw new WorkspaceApiError(409, 'WORKSPACE_RESPONSE_MISMATCH', 'Ответ сервера относится к другому пространству')
   const data = withMemberSettings(userId, answer)
-  await cacheBootstrap(userId, workspaceId, data)
+  // Места — как у getBootstrap: в кэш их кладёт App вместе с экраном.
+  await cacheBootstrap(userId, workspaceId, data, { keepPlaces: true })
   assertCurrentContext(snapshot)
   await Promise.all(items.filter(selected).map((item) => removeMutation(userId, workspaceId, item.operationId)))
   assertCurrentContext(snapshot)
