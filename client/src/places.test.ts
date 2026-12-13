@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Place, PlaceAmount, RateSnapshot } from './types'
 import {
-  convertMajor, formatChange, formatCompactChange, formatDayMonth, formatDaysAgo, formatMoneyCompact, formatPlaceChange, formatPlaceDelta, formatPlaceMoney,
+  changeTone, convertMajor, formatChange, formatCompactChange, formatDayMonth, formatDaysAgo, formatMoneyCompact, formatPlaceChange, formatPlaceDelta, formatPlaceMoney,
   formatWhole, isStale, moneySummary, placeAmountOnDay, placeDraft, placeHistory, totalCaption, withPlace, withPlaceAmount, withoutPlace,
 } from './places'
 
@@ -64,13 +64,13 @@ describe('the February 2027 example', () => {
   })
 
   it('«Раньше» lists Т-Банк newest first: ▼ 6 040, ▲ 8 500 and nothing for the first amount', () => {
-    const history = placeHistory(amounts, 'tbank')
-    expect(history.map((row) => [row.amount.day, row.delta === null ? '' : plain(formatPlaceDelta(row.delta, 2))])).toEqual([
+    const history = placeHistory(amounts, 'tbank', today)
+    expect(history.map((row) => [row.day, row.delta === null ? '' : plain(formatPlaceDelta(row.delta, 2))])).toEqual([
       ['2027-02-06', '▼ 6 040'],
       ['2027-01-25', '▲ 8 500'],
       ['2027-01-15', ''],
     ])
-    expect(history.map((row) => formatDayMonth(row.amount.day, today))).toEqual(['6 февраля', '25 января', '15 января'])
+    expect(history.map((row) => formatDayMonth(row.day, today))).toEqual(['6 февраля', '25 января', '15 января'])
   })
 
   it('the small card says 1,55 млн and ▲ 87 тыс.', () => {
@@ -173,10 +173,40 @@ describe('the total and «▲ с 1-го» on our own numbers', () => {
 
   it('caps «Раньше» at the latest amounts, still comparing each with the one before it', () => {
     const amounts = Array.from({ length: 8 }, (_, index) => amount('cash', `2026-11-${String(index + 10)}`, 100 + index * 10))
-    const history = placeHistory(amounts, 'cash')
+    const history = placeHistory(amounts, 'cash', today)
     expect(history).toHaveLength(5)
-    expect(history[0]!.amount.day).toBe('2026-11-17')
+    expect(history[0]!.day).toBe('2026-11-17')
     expect(history.every((row) => row.delta === 10)).toBe(true)
+  })
+
+  /*
+   * Второй участник живёт в UTC+14: у него уже 14 декабря, у этого телефона ещё 13-е. Его запись на 14-е — впереди.
+   */
+  it('keeps «Раньше» and the card on this phone’s calendar: an amount ahead waits for its day', () => {
+    const places = [place('card', 'Карта', 'RSD', 0)]
+    const amounts = [amount('card', '2026-11-30', 100), amount('card', '2026-12-10', 150), amount('card', '2026-12-14', 200)]
+    const summary = moneySummary({ places, amounts, rates, currency: 'RSD', today })
+    expect(summary.rows[0]!.amount?.day).toBe('2026-12-10')
+    expect(summary.rows[0]!.daysAgo).toBe(3)
+    expect(summary.total).toBe(150)
+    expect(placeHistory(amounts, 'card', today).map((row) => [row.day, row.amount.amountMinor, row.delta])).toEqual([
+      ['2026-12-10', 15_000, 50],
+      ['2026-11-30', 10_000, null],
+    ])
+    // Наступило 14-е и на этом телефоне — запись встаёт в карточку и в «Раньше».
+    expect(placeHistory(amounts, 'card', '2026-12-14')[0]).toEqual({ day: '2026-12-14', amount: amounts[2], delta: 50 })
+  })
+
+  it('shows a place whose only amount is still ahead as today’s, so its row is never empty', () => {
+    const places = [place('cash', 'Наличные', 'EUR', 0), place('fresh', 'Новая карта', 'RSD', 1, '2026-12-13T20:00:00.000Z')]
+    const amounts = [amount('cash', '2026-11-20', 1_000), amount('fresh', '2026-12-14', 30_000)]
+    const summary = moneySummary({ places, amounts, rates, currency: 'RSD', today })
+    expect(summary.rows[1]!.amount?.amountMinor).toBe(3_000_000)
+    expect(formatDaysAgo(summary.rows[1]!.daysAgo!)).toBe('сегодня')
+    expect(summary.total).toBe(1_000 * 118 + 30_000)
+    // В сравнение с 1-м такое место не входит: на 1-е его ещё не было.
+    expect(summary.change).toBe(1_000 * 118 - 1_000 * 117)
+    expect(placeHistory(amounts, 'fresh', today)).toEqual([])
   })
 })
 
@@ -191,6 +221,14 @@ describe('words', () => {
     expect(totalCaption('EUR')).toBe('Всё в евро по курсу на сегодня')
     expect(totalCaption('KZT')).toBe('Всё в KZT по курсу на сегодня')
     expect(formatDayMonth('2025-12-31', '2026-01-05')).toBe('31 декабря 2025')
+  })
+
+  it('colours a change by its sign, a hundredth included, and a whole total by what it shows', () => {
+    // 100 → 100,01 — это рост, а не «без изменений»; дробное падение — нейтральное ▼.
+    expect([changeTone(100.01 - 100), changeTone(99.99 - 100), changeTone(0)]).toEqual(['up', 'down', 'flat'])
+    expect([formatPlaceChange(100.01 - 100, 2, 'EUR'), formatPlaceDelta(99.99 - 100, 2)].map(plain)).toEqual(['▲ 0,01 €', '▼ 0,01'])
+    // Итог — в целых: 0,3 на экране — «0», и цвет у него нейтральный (карточка передаёт округлённое).
+    expect([formatChange(0.3), changeTone(Math.round(0.3))]).toEqual(['0', 'flat'])
   })
 
   it('shows minor units only when they are there, and the arrow only when something changed', () => {

@@ -55,22 +55,33 @@ function workspace(overrides: Partial<WorkspaceBootstrap> = {}): WorkspaceBootst
   }
 }
 
-// Карточка с настоящим состоянием пространства: что вернул сервер, сразу видно на ней.
+// Карточка с настоящим состоянием пространства: что вернул сервер, сразу видно на ней. refresh — новый снимок
+// пространства, как после возврата приложения на передний план.
+let refresh: (data: WorkspaceBootstrap) => void = () => {}
 function Harness({ initial, online = true }: { initial: WorkspaceBootstrap; online?: boolean }) {
   const [bootstrap, setBootstrap] = useState(initial)
+  refresh = (data) => act(() => setBootstrap(data))
   return <div className="analytics-cards"><MoneyCard workspaceId="workspace-a" bootstrap={bootstrap} setBootstrap={setBootstrap} online={online} today={today}/></div>
 }
 
 const row = (name: string) => screen.getByText(name, { selector: '.money-place > span' }).closest('button')!
 const card = () => document.querySelector('.money-card')!
 
+// Часы телефона: 15 февраля 2027, 9:40 по Белграду (тесты идут в Europe/Belgrade, зимой это UTC+1). Подменены только
+// даты — таймеры настоящие, шторки и waitFor работают как обычно.
+const MORNING = new Date('2027-02-15T08:40:00.000Z')
+const setClock = (moment: string | Date) => vi.setSystemTime(new Date(moment))
+
 beforeEach(() => {
   // Без движения: строки и шторки встают и уходят сразу.
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
+  vi.useFakeTimers({ toFake: ['Date'] })
+  setClock(MORNING)
 })
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -161,30 +172,207 @@ describe('the sheet of a place', () => {
     expect(textOf(card().querySelector('.money-total')!)).toBe('777 999 RSD')
   })
 
-  it('renames by version and keeps the amount when it did not change today', async () => {
-    const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockResolvedValue({ placeId: 'broker', day: today, amountMinor: 32_870_000, scale: 2 })
+  it('renames by version and sends only the name when only the name changed', async () => {
+    const put = vi.spyOn(workspaceApi, 'putPlaceAmount')
     const rename = vi.spyOn(workspaceApi, 'updatePlace').mockResolvedValue({ ...PLACES[3]!, name: 'Брокерский счёт', version: 2 })
     render(<Harness initial={workspace()}/>)
     fireEvent.click(row('Брокер'))
     const sheet = screen.getByRole('dialog', { name: 'Брокер' })
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: '  Брокерский счёт ' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
-    // Та же сумма за прошлый день — «проверили, всё так»: она ложится на сегодня.
-    expect(put).toHaveBeenCalledWith('workspace-a', 'broker', today, 32_870_000)
     expect(rename).toHaveBeenCalledWith('workspace-a', 'broker', { name: 'Брокерский счёт', version: 1 })
-    expect(row('Брокерский счёт')).toBeTruthy()
+    expect(put).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(textOf(row('Брокерский счёт'))).toBe('Брокерский счёт432 748328 700 ₽ · 3 дня назад')
   })
 
-  it('takes the current place from a version conflict and says what happened', async () => {
-    vi.spyOn(workspaceApi, 'putPlaceAmount').mockResolvedValue({ placeId: 'cash', day: today, amountMinor: 80_000, scale: 2 })
-    vi.spyOn(workspaceApi, 'updatePlace').mockRejectedValue(new workspaceApi.WorkspaceApiError(409, 'VERSION_CONFLICT', 'Данные на сервере уже изменились. Обновите экран и повторите действие.', { current: { ...PLACES[2]!, name: 'Кошелёк', version: 3 } }))
+  it('confirms an unchanged amount only when the person touched it: it lands on today', async () => {
+    const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockResolvedValue({ placeId: 'cash', day: today, amountMinor: 80_000, scale: 2 })
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(row('Наличные'))
+    let sheet = screen.getByRole('dialog', { name: 'Наличные' })
+    // Ничего не трогали — «Сохранить» просто закрывает шторку.
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    // Вписали ту же сумму — «проверили, всё так»: она ложится на сегодня, дата у места свежая.
+    fireEvent.click(row('Наличные'))
+    sheet = screen.getByRole('dialog', { name: 'Наличные' })
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '80' } })
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '800' } })
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).toHaveBeenCalledWith('workspace-a', 'cash', today, 80_000)
+    expect(textOf(row('Наличные'))).toBe('Наличные94 096800 € · сегодня')
+  })
+
+  /*
+   * Ревью, блокер 1: вчера на месте была одна сумма, Женя сегодня записал новую и переименовал место, а у Саши шторка
+   * открыта со вчерашними данными. Саша меняет только название — его сохранение не должно тронуть сумму Жени.
+   */
+  it('keeps the other member’s fresh amount: a rename alone never sends the amount, and a version conflict stops it', async () => {
+    const put = vi.spyOn(workspaceApi, 'putPlaceAmount')
+    const rename = vi.spyOn(workspaceApi, 'updatePlace').mockRejectedValue(new workspaceApi.WorkspaceApiError(409, 'VERSION_CONFLICT', 'Данные на сервере уже изменились. Обновите экран и повторите действие.', { current: { ...PLACES[2]!, name: 'Кошелёк', version: 2 } }))
     render(<Harness initial={workspace()}/>)
     fireEvent.click(row('Наличные'))
     const sheet = screen.getByRole('dialog', { name: 'Наличные' })
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
-    expect(within(sheet).getByRole('alert').textContent).toBe('Данные на сервере уже изменились. Обновите экран и повторите действие.')
+    expect(rename).toHaveBeenCalledWith('workspace-a', 'cash', { name: 'Копилка', version: 1 })
+    expect(put).not.toHaveBeenCalled()
+    const alert = within(sheet).getByRole('alert')
+    expect(alert.textContent).toBe('Название уже поменяли на другом устройстве: «Кошелёк». «Сохранить» ещё раз оставит ваше.')
+    // Конфликт — «посмотрите и повторите», цветом ожидания, а не общей красной ошибкой.
+    expect(alert.className).toBe('place-error')
     expect(row('Кошелёк')).toBeTruthy()
+    expect((within(sheet).getByLabelText('Название') as HTMLInputElement).value).toBe('Копилка')
+
+    // Второе нажатие оставляет своё — уже поверх новой версии.
+    rename.mockResolvedValue({ ...PLACES[2]!, name: 'Копилка', version: 3 })
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(rename).toHaveBeenLastCalledWith('workspace-a', 'cash', { name: 'Копилка', version: 2 })
+    expect(put).not.toHaveBeenCalled()
+    expect(row('Копилка')).toBeTruthy()
+  })
+
+  /*
+   * Ревью, блокер 2: шторка открыта, приложение вернулось на передний план с новым снимком — Женя переименовал место и
+   * записал сумму. Нетронутые поля показывают свежее, и простое «Сохранить» не отправляет старое с новой версией.
+   */
+  it('follows fresh data in untouched fields while the sheet is open, so saving sends nothing stale', async () => {
+    const put = vi.spyOn(workspaceApi, 'putPlaceAmount')
+    const rename = vi.spyOn(workspaceApi, 'updatePlace')
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(row('Наличные'))
+    const fresh = workspace({ places: PLACES.map((item) => item.id === 'cash' ? { ...item, name: 'Кошелёк', version: 2 } : item), placeAmounts: [...AMOUNTS, amount('cash', today, 900)] })
+    refresh(fresh)
+    const sheet = screen.getByRole('dialog', { name: 'Кошелёк' })
+    expect(plain((within(sheet).getByLabelText('Сколько сейчас') as HTMLInputElement).value)).toBe('900')
+    expect((within(sheet).getByLabelText('Название') as HTMLInputElement).value).toBe('Кошелёк')
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).not.toHaveBeenCalled()
+    expect(rename).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(textOf(row('Кошелёк'))).toBe('Кошелёк105 858900 € · сегодня')
+  })
+
+  it('keeps what the person typed when fresh data comes, and says the amount moved before writing over it', async () => {
+    const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockResolvedValue({ placeId: 'cash', day: today, amountMinor: 85_000, scale: 2 })
+    const rename = vi.spyOn(workspaceApi, 'updatePlace')
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(row('Наличные'))
+    fireEvent.change(within(screen.getByRole('dialog', { name: 'Наличные' })).getByLabelText('Сколько сейчас'), { target: { value: '850' } })
+    refresh(workspace({ places: PLACES.map((item) => item.id === 'cash' ? { ...item, name: 'Кошелёк', version: 2 } : item), placeAmounts: [...AMOUNTS, amount('cash', today, 900)] }))
+    const sheet = screen.getByRole('dialog', { name: 'Кошелёк' })
+    expect(plain((within(sheet).getByLabelText('Сколько сейчас') as HTMLInputElement).value)).toBe('850')
+    expect((within(sheet).getByLabelText('Название') as HTMLInputElement).value).toBe('Кошелёк')
+
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).not.toHaveBeenCalled()
+    expect(plain(within(sheet).getByRole('alert').textContent)).toBe('Сумму уже обновили на другом устройстве: 900 €. «Сохранить» ещё раз запишет вашу.')
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).toHaveBeenCalledWith('workspace-a', 'cash', today, 85_000)
+    expect(rename).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('renames first and writes the amount only after the version check passed', async () => {
+    const calls: string[] = []
+    vi.spyOn(workspaceApi, 'updatePlace').mockImplementation(async () => { calls.push('PATCH'); return { ...PLACES[1]!, name: 'Т-Банк Black', version: 2 } })
+    vi.spyOn(workspaceApi, 'putPlaceAmount').mockImplementation(async (_workspace, placeId, day, amountMinor) => { calls.push('PUT'); return { placeId, day, amountMinor, scale: 2 } })
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(row('Т-Банк'))
+    const sheet = screen.getByRole('dialog', { name: 'Т-Банк' })
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '52300' } })
+    fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Т-Банк Black' } })
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(calls).toEqual(['PATCH', 'PUT'])
+    expect(textOf(row('Т-Банк Black'))).toBe('Т-Банк Black68 85552 300 ₽ · сегодня')
+  })
+
+  /*
+   * Ревью, блокер 4: шторка простояла открытой за полночь, таймер календаря ещё не сработал. Сумма ложится на новый
+   * день телефона, а повтор уже отправленной суммы — на её первоначальный день.
+   */
+  it('puts an amount saved just after midnight on the new day, and a retry of a lost save on its own day', async () => {
+    const put = vi.spyOn(workspaceApi, 'putPlaceAmount')
+      .mockRejectedValueOnce(new TypeError('Load failed'))
+      .mockImplementation(async (_workspace, placeId, day, amountMinor) => ({ placeId, day, amountMinor, scale: 2 }))
+    setClock('2027-02-15T22:59:49.000Z') // 23:59:49 по Белграду
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(row('Т-Банк'))
+    const sheet = screen.getByRole('dialog', { name: 'Т-Банк' })
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '52300' } })
+    setClock('2027-02-15T22:59:58.000Z')
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).toHaveBeenLastCalledWith('workspace-a', 'tbank', '2027-02-15', 5_230_000)
+    // Обрыв сети — своими словами, без «Load failed».
+    expect(within(sheet).getByRole('alert').textContent).toBe('Не удалось сохранить место. Проверьте связь и повторите.')
+
+    // 00:00:04: тот же запрос повторяется на свой день — если первая попытка дошла, второй записи не будет.
+    setClock('2027-02-15T23:00:04.000Z')
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).toHaveBeenLastCalledWith('workspace-a', 'tbank', '2027-02-15', 5_230_000)
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    // Новая сумма после полуночи — на новый день, хотя карточка ещё живёт вчерашним днём.
+    fireEvent.click(row('Т-Банк'))
+    fireEvent.change(within(screen.getByRole('dialog', { name: 'Т-Банк' })).getByLabelText('Сколько сейчас'), { target: { value: '52400' } })
+    await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Т-Банк' })).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).toHaveBeenLastCalledWith('workspace-a', 'tbank', '2027-02-16', 5_240_000)
+  })
+
+  it('takes its own lost save brought back by fresh data for saved, not for someone else’s change', async () => {
+    const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockRejectedValueOnce(new TypeError('Load failed'))
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(row('Т-Банк'))
+    const sheet = screen.getByRole('dialog', { name: 'Т-Банк' })
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '52300' } })
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    // Запрос дошёл, ответ — нет; следующий снимок уже со своей суммой.
+    refresh(workspace({ placeAmounts: [...AMOUNTS, amount('tbank', today, 52_300)] }))
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(textOf(row('Т-Банк'))).toBe('Т-Банк68 85552 300 ₽ · сегодня')
+  })
+
+  it('colours a change of a hundredth as growth in the hint', () => {
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(row('Т-Банк'))
+    const sheet = screen.getByRole('dialog', { name: 'Т-Банк' })
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '44960,01' } })
+    const hint = within(sheet).getByRole('status')
+    expect(textOf(hint)).toBe('≈ 59 192 RSD по курсу на сегодня · ▲ 0,01 ₽ с 6 февраля')
+    expect(hint.querySelector('.money-up')).toBeTruthy()
+  })
+
+  it('stays open with «Место уже удалено» when the place was deleted elsewhere, and nothing can be edited', async () => {
+    vi.spyOn(workspaceApi, 'putPlaceAmount').mockRejectedValue(new workspaceApi.WorkspaceApiError(404, 'NOT_FOUND', 'Запрошенные данные не найдены.'))
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(row('Брокер'))
+    const sheet = screen.getByRole('dialog', { name: 'Брокер' })
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '330000' } })
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(screen.getByRole('dialog', { name: 'Брокер' })).toBe(sheet)
+    expect(within(sheet).getByRole('alert').textContent).toBe('Место уже удалено.')
+    expect((within(sheet).getByLabelText('Сколько сейчас') as HTMLInputElement).disabled).toBe(true)
+    expect((within(sheet).getByLabelText('Название') as HTMLInputElement).disabled).toBe(true)
+    expect((within(sheet).getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(sheet).getByRole('button', { name: 'Удалить место' }) as HTMLButtonElement).disabled).toBe(true)
+    // «Раньше» остаётся, место из карточки уже ушло.
+    expect(within(sheet).getByRole('group', { name: 'Раньше' })).toBeTruthy()
+    expect(screen.queryByText('Брокер', { selector: '.money-place > span' })).toBeNull()
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Закрыть' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('says «Место уже удалено» when a fresh snapshot no longer has the place', () => {
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(row('Наличные'))
+    refresh(workspace({ places: PLACES.filter((item) => item.id !== 'cash'), placeAmounts: AMOUNTS.filter((item) => item.placeId !== 'cash') }))
+    const sheet = screen.getByRole('dialog', { name: 'Наличные' })
+    expect(within(sheet).getByRole('alert').textContent).toBe('Место уже удалено.')
+    expect((within(sheet).getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('deletes only after the confirmation, and the place is gone from the card', async () => {
@@ -205,6 +393,21 @@ describe('the sheet of a place', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByText('Брокер', { selector: '.money-place > span' })).toBeNull()
     expect(textOf(card().querySelector('.money-total')!)).toBe('335 588 RSD')
+  })
+
+  it('does not delete when the network dropped while the confirmation was open', async () => {
+    const remove = vi.spyOn(workspaceApi, 'deletePlace')
+    const { rerender } = render(<Harness initial={workspace()}/>)
+    fireEvent.click(row('Брокер'))
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить место' }))
+    rerender(<Harness initial={workspace()} online={false}/>)
+    await act(async () => { fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Удалить' })) })
+    expect(remove).not.toHaveBeenCalled()
+    const alert = within(screen.getByRole('dialog', { name: 'Брокер' })).getByRole('alert')
+    expect(alert.textContent).toBe('Нет сети — место не удалено. Удалить можно при подключении.')
+    // Красным — только то, что касается удаления.
+    expect(alert.className).toBe('place-error danger')
+    expect(row('Брокер')).toBeTruthy()
   })
 
   it('shows cached data without a connection, but nothing can be changed', () => {
@@ -248,22 +451,103 @@ describe('a new place', () => {
     expect(textOf(card().querySelector('.money-change')!)).toBe('▲ 48 036 с 1 февраля')
   })
 
-  it('repeats a lost request with the same id and takes what the server already saved', async () => {
-    const saved = { place: { ...place('kept', 'Наличные', 'EUR', 4) }, amount: { placeId: 'kept', day: today, amountMinor: 50_000, scale: 2 } }
+  const saved = (amountMinor: number, extra: Partial<Place> = {}) => ({
+    place: { ...place('kept', 'Копилка', 'EUR', 4), ...extra },
+    amount: { placeId: 'kept', day: today, amountMinor, scale: 2 },
+  })
+
+  it('repeats a lost request as the same request, with its id and its day, even after midnight', async () => {
     const create = vi.spyOn(workspaceApi, 'createPlace')
-      .mockRejectedValueOnce(new workspaceApi.WorkspaceApiError(503, 'NETWORK', 'Нет связи с сервером'))
-      .mockRejectedValueOnce(new workspaceApi.WorkspaceApiError(409, 'IDEMPOTENCY_CONFLICT', 'conflict', { current: saved }))
+      .mockRejectedValueOnce(new TypeError('Load failed'))
+      .mockImplementationOnce(async (_workspace, input) => ({ ...saved(input.amountMinor, { id: input.id }), amount: { placeId: input.id, day: input.day, amountMinor: input.amountMinor, scale: 2 } }))
+    setClock('2027-02-15T22:59:58.000Z')
     render(<Harness initial={workspace({ places: [], placeAmounts: [] })}/>)
     fireEvent.click(screen.getByRole('button', { name: 'Добавить первое место' }))
     const sheet = screen.getByRole('dialog', { name: 'Новое место' })
-    fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Наличные' } })
+    fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '500' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
-    expect(within(sheet).getByRole('alert').textContent).toBe('Нет связи с сервером')
+    expect(within(sheet).getByRole('alert').textContent).toBe('Не удалось добавить место. Проверьте связь и повторите.')
+    setClock('2027-02-15T23:00:04.000Z')
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
-    expect(create.mock.calls[0]![1].id).toBe(create.mock.calls[1]![1].id)
+    const [first, second] = create.mock.calls.map((call) => call[1])
+    expect(second).toEqual(first)
+    expect(first).toMatchObject({ name: 'Копилка', currency: 'RSD', amountMinor: 50_000, day: '2027-02-15' })
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(row('Наличные')).toBeTruthy()
+    expect(row('Копилка')).toBeTruthy()
+  })
+
+  /*
+   * Ревью, замечание 7: первая попытка дошла (800), ответ потерялся, человек поправил сумму на 900 и нажал снова. Сервер
+   * отвечает тем, что сохранено. Правка не теряется молча: открывается шторка места с сохранённым и правкой в поле.
+   */
+  it('meets a retry with changed fields with what is saved, and lets the person apply the rest', async () => {
+    const create = vi.spyOn(workspaceApi, 'createPlace')
+      .mockRejectedValueOnce(new TypeError('Load failed'))
+      .mockRejectedValueOnce(new workspaceApi.WorkspaceApiError(409, 'IDEMPOTENCY_CONFLICT', 'conflict', { current: saved(80_000) }))
+    const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockImplementation(async (_workspace, placeId, day, amountMinor) => ({ placeId, day, amountMinor, scale: 2 }))
+    const rename = vi.spyOn(workspaceApi, 'updatePlace')
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
+    const sheet = screen.getByRole('dialog', { name: 'Новое место' })
+    fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Валюта' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Валюта' })).getByRole('button', { name: /EUR/ }))
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '800' } })
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '900' } })
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
+    expect(create.mock.calls[1]![1].id).toBe(create.mock.calls[0]![1].id)
+
+    // Новое место уже в карточке с тем, что сохранено; правка ждёт в шторке этого места.
+    expect(screen.queryByRole('dialog', { name: 'Новое место' })).toBeNull()
+    const placeSheet = screen.getByRole('dialog', { name: 'Копилка' })
+    expect(plain((within(placeSheet).getByLabelText('Сколько сейчас') as HTMLInputElement).value)).toBe('900')
+    expect(plain(placeSheet.querySelector('.place-note')!.textContent)).toBe('Это место уже было добавлено: «Копилка», 800 €. Ваши правки — в полях, «Сохранить» запишет их.')
+    expect(textOf(row('Копилка'))).toBe('Копилка94 096800 € · сегодня')
+    await act(async () => { fireEvent.click(within(placeSheet).getByRole('button', { name: 'Сохранить' })) })
+    expect(put).toHaveBeenCalledWith('workspace-a', 'kept', today, 90_000)
+    expect(rename).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(textOf(row('Копилка'))).toBe('Копилка105 858900 € · сегодня')
+  })
+
+  it('says the currency of a saved place stays, and carries only the name', async () => {
+    vi.spyOn(workspaceApi, 'createPlace')
+      .mockRejectedValueOnce(new TypeError('Load failed'))
+      .mockRejectedValueOnce(new workspaceApi.WorkspaceApiError(409, 'IDEMPOTENCY_CONFLICT', 'conflict', { current: saved(80_000) }))
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
+    const sheet = screen.getByRole('dialog', { name: 'Новое место' })
+    fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '800' } })
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
+    fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Кошелёк' } })
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
+    // Человек добавлял в динарах, а сохранено в евро: валюту не поменять, сумма в динарах не переносится.
+    const placeSheet = screen.getByRole('dialog', { name: 'Копилка' })
+    expect(plain(placeSheet.querySelector('.place-note')!.textContent)).toBe('Это место уже было добавлено: «Копилка», 800 €. Валюту места не поменять — EUR. Ваши правки — в полях, «Сохранить» запишет их.')
+    expect((within(placeSheet).getByLabelText('Название') as HTMLInputElement).value).toBe('Кошелёк')
+    expect(plain((within(placeSheet).getByLabelText('Сколько сейчас') as HTMLInputElement).value)).toBe('800')
+  })
+
+  it('starts over with a new id when the place met by a retry was already deleted', async () => {
+    const create = vi.spyOn(workspaceApi, 'createPlace')
+      .mockRejectedValueOnce(new TypeError('Load failed'))
+      .mockRejectedValueOnce(new workspaceApi.WorkspaceApiError(409, 'IDEMPOTENCY_CONFLICT', 'conflict', { current: saved(50_000, { archivedAt: '2027-02-15T09:00:00.000Z' }) }))
+      .mockImplementationOnce(async (_workspace, input) => ({ place: place(input.id, input.name, input.currency, 5), amount: { placeId: input.id, day: input.day, amountMinor: input.amountMinor, scale: 2 } }))
+    render(<Harness initial={workspace()}/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
+    const sheet = screen.getByRole('dialog', { name: 'Новое место' })
+    fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '500' } })
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
+    fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '600' } })
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
+    expect(within(sheet).getByRole('alert').textContent).toBe('Это место уже успели удалить. «Добавить» заведёт его заново.')
+    await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
+    expect(create.mock.calls[2]![1].id).not.toBe(create.mock.calls[0]![1].id)
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })
 
@@ -279,6 +563,16 @@ describe('on the analytics screen', () => {
     rerender(<AnalyticsView {...props} bootstrap={workspace({ expenses: [expense] })} blocks={{ shown: ['money', 'categories'], hidden: [], small: ['money'] }}/>)
     const small = document.querySelector('.money-card.small')!
     expect(textOf(small)).toBe('Деньгина сегодня768 тыс.▲ 48 тыс. с 1-го')
+  })
+
+  it('says in the small view which currencies have no rate', () => {
+    const extra = (code: string, id: string, order: number) => ({ place: place(id, code, code, order), amount: { placeId: id, day: '2027-02-10', amountMinor: 30_000, scale: 2 } })
+    const gbp = extra('GBP', 'gbp', 9), chf = extra('CHF', 'chf', 10)
+    const small = { shown: ['money'], hidden: [], small: ['money'] }
+    const { rerender } = render(<AnalyticsView {...props} bootstrap={workspace({ expenses: [expense], places: [gbp.place], placeAmounts: [gbp.amount] })} blocks={small}/>)
+    expect(textOf(document.querySelector('.money-card.small')!)).toBe('Деньгина сегодня0без GBP: нет курса')
+    rerender(<AnalyticsView {...props} bootstrap={workspace({ expenses: [expense], places: [...PLACES, gbp.place, chf.place], placeAmounts: [...AMOUNTS, gbp.amount, chf.amount] })} blocks={small}/>)
+    expect(textOf(document.querySelector('.money-card.small')!)).toBe('Деньгина сегодня768 тыс.▲ 48 тыс. с 1-гобез GBP, CHF: нет курса')
   })
 
   it('is not on the screen until the person adds it: it waits dashed in the screen settings', () => {
