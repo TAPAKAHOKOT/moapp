@@ -1,0 +1,442 @@
+// Этап 01 «Доходы» в WebKit на стенде «Целей и кошельков», 430×932 (openGwStand), Саша и Женя.
+//   PERF_WORK=… node client/e2e/incomes.mjs first --port=4601 [--shots=<папка>]   стенд без доходов: сразу после `up … --gw`
+//   PERF_WORK=… node client/e2e/incomes.mjs main --port=4601 [--shots=<папка>]    после `demo`
+// first — до первого дохода и сразу после него:
+//   точки входа (переключатель «Расход · Доход», чип «Доходы» с пустым списком, раздел «Доходы» в «Категориях»), «Итога»
+//   нет ни у Саши, ни у Жени; Саша записывает первый доход — «Итог» встаёт сам у Саши сразу, у Жени после перезагрузки,
+//   а в раскладку Жени ничего не пишется; Женя убирает его «−» — после перезагрузки он не возвращается, у Саши стоит;
+//   без сети Саша записывает доход, сеть вернулась — Женя видит его после перезагрузки. Снимки: «Итог» месяца без доходов.
+// main — на данных demo:
+//   доход на «Расходе» (зелёная сумма с «+», после сохранения карточка снова «Расход»), удаление на его карточке и
+//   «Вернуть»; «История» → «Доходы»: смахнуть и удалить — строка сворачивается, «Вернуть» возвращает; «Итог» месяца
+//   в плюс и в минус («в минус» цветом --pending, без красного); «Настройки» → «Категории» → «Доходы».
+//   Снимки в светлой и тёмной теме: «Доход» на «Расходе», «Вернуть» после удаления, «История» с чипом, «Итог»,
+//   «Категории».
+// Каждый сценарий пишет на стенд свои записи, поэтому повтор — с нового `up` (main — ещё и после `demo`).
+// Код выхода 1, если хоть одна проверка не прошла.
+import { mkdirSync } from 'node:fs'
+import { openGwStand } from './gw-stand.mjs'
+import { guard, pinLocalState, sleep, touchDrag } from './common.mjs'
+import { api, parseArgs, readGwMember, readGwProfile } from './perf/common.mjs'
+
+guard(10 * 60_000, 'incomes.mjs')
+const { positional, flags } = parseArgs(process.argv.slice(2))
+const scenario = positional[0]
+if (!['first', 'main'].includes(scenario)) {
+  console.error('incomes.mjs first|main --port=N [--shots=<папка>]')
+  process.exit(2)
+}
+const port = Number(flags.port ?? 4601)
+const shots = typeof flags.shots === 'string' ? `${flags.shots.replace(/\/$/, '')}/` : null
+if (shots) mkdirSync(shots, { recursive: true })
+const { workspaceId } = readGwProfile()
+const SASHA = readGwMember('Саша')
+const ZHENYA = readGwMember('Женя')
+const inWorkspace = (path) => `/api/workspaces/${workspaceId}${path}`
+
+const failures = []
+function check(name, ok, detail = '') {
+  console.log(`${ok ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`)
+  if (!ok) failures.push(name)
+  return ok
+}
+async function until(what, probe, ms = 15_000) {
+  const end = Date.now() + ms
+  let last
+  while (Date.now() < end) {
+    last = await probe().catch((error) => `ошибка: ${error.message}`)
+    if (last && !(typeof last === 'string' && last.startsWith('ошибка'))) return last
+    await sleep(250)
+  }
+  throw new Error(`не дождался: ${what}${last ? ` (${String(last)})` : ''}`)
+}
+
+const ENTRY = 0, HISTORY = 1, ANALYTICS = 2, SETTINGS = 3
+const slot = (page, index) => page.locator('.page-slot').nth(index)
+async function tab(page, label) {
+  await page.locator(`.bottom-nav button:has-text("${label}")`).click()
+  await sleep(700)
+}
+async function open(as, theme = 'light') {
+  const stand = await openGwStand({ port, as, theme, setup: pinLocalState })
+  const operations = []
+  // Что телефон отправил на сервер: id записи, сделанной через экран, берётся отсюда.
+  stand.page.on('request', (request) => {
+    if (request.method() !== 'POST' || !request.url().endsWith('/sync')) return
+    try { operations.push(...(request.postDataJSON()?.operations ?? [])) } catch { /* не JSON — не наш запрос */ }
+  })
+  stand.page.on('pageerror', (error) => console.log(`  pageerror (${as}): ${error.message}`))
+  await sleep(600)
+  return { ...stand, operations }
+}
+async function shot(page, name) {
+  if (!shots) return
+  await sleep(450)
+  await page.screenshot({ path: `${shots}${name}.png` })
+  console.log(`  снимок ${name}.png`)
+}
+
+const serverIncome = (id, member = SASHA) => api(port, 'GET', inWorkspace(`/incomes/${encodeURIComponent(id)}`), undefined, member)
+const accountSettings = async (member) => (await api(port, 'GET', '/api/session', undefined, member)).settings ?? {}
+
+// «Расход» → «Доход» → сумма → категория; save — нажать «Сохранить». Возвращает операцию очереди, если сохраняли.
+async function typeIncome(stand, { amount, category, save = true }) {
+  const { page } = stand
+  await tab(page, 'Расход')
+  const entry = slot(page, ENTRY)
+  const live = entry.locator('.entry-card:not(.aside)')
+  await live.getByRole('radio', { name: 'Доход' }).click()
+  for (const key of String(amount)) await entry.getByRole('button', { name: key, exact: true }).first().click()
+  await entry.locator('.categories').getByRole('button', { name: category }).first().click()
+  await sleep(250)
+  if (!save) return null
+  const before = stand.operations.length
+  await entry.getByRole('button', { name: /^Сохранить/ }).first().click()
+  return { before }
+}
+async function savedOperation(stand, before, amount) {
+  return until('отправка нового дохода', async () => stand.operations.slice(before).find((operation) => operation.type === 'createIncome' && operation.payload.amountMinor === amount * 100))
+}
+async function liveKind(page) {
+  return slot(page, ENTRY).locator('.entry-card:not(.aside) [role="radio"][aria-checked="true"]').getAttribute('data-kind').catch(() => null)
+}
+
+// Сколько точек по высоте над переключателем и датой отдаёт касанию каждый из них (через elementFromPoint).
+async function touchBands(page) {
+  return slot(page, ENTRY).evaluate((root) => {
+    const live = root.querySelector('.entry-card:not(.aside)')
+    const result = {}
+    for (const button of live.querySelectorAll('.kind-switch button')) {
+      const box = button.getBoundingClientRect()
+      const x = box.left + box.width / 2
+      let switchPoints = 0, datePoints = 0
+      for (let y = box.top - 40; y <= box.top + 80; y += 1) {
+        const hit = document.elementFromPoint(x, y)
+        if (hit?.closest('.kind-switch button') === button) switchPoints++
+        else if (hit?.closest('.date-chip') && live.contains(hit)) datePoints++
+      }
+      const date = live.querySelector('.date-chip').getBoundingClientRect()
+      result[button.textContent.trim()] = { switchHeight: switchPoints, width: Math.round(box.width + 8), dateHeight: datePoints, dateBox: Math.round(date.height) }
+    }
+    return result
+  })
+}
+
+async function analyticsCards(page) {
+  return slot(page, ANALYTICS).evaluate((root) => [...root.querySelectorAll('.analytics-cards > *')].map((card) => card.classList.contains('balance-card') ? 'balance' : card.querySelector('h2')?.textContent ?? card.className))
+}
+async function balanceText(page) {
+  return slot(page, ANALYTICS).locator('.balance-card').first().innerText().then((text) => text.replace(/\s+/g, ' ').trim()).catch(() => null)
+}
+// «Аналитика» → «Месяц» на back месяцев назад от текущего (0 — текущий), откуда бы ни начинали.
+async function showMonth(page, back) {
+  await tab(page, 'Аналитика')
+  const analytics = slot(page, ANALYTICS)
+  await analytics.getByRole('button', { name: 'Месяц', exact: true }).click()
+  await sleep(300)
+  const next = analytics.getByRole('button', { name: 'Следующий месяц' })
+  while (await next.isEnabled()) { await next.click(); await sleep(150) }
+  for (let step = 0; step < back; step++) { await analytics.getByRole('button', { name: 'Предыдущий месяц' }).click(); await sleep(250) }
+  await sleep(900)
+}
+
+// Строка «Истории» по id: её середина на экране и видна ли она над капсулой вкладок.
+async function historyRow(page, id) {
+  const row = slot(page, HISTORY).locator(`.history-day > .history-expense[data-id="${id}"]`)
+  if (!await row.count()) return null
+  await row.scrollIntoViewIfNeeded()
+  await sleep(300)
+  const box = await row.boundingBox()
+  const capsule = await page.locator('.bottom-nav').boundingBox()
+  return { y: Math.round(box.y + box.height / 2), clear: box.y + box.height <= capsule.y, height: Math.round(box.height) }
+}
+async function showIncomesInHistory(page) {
+  await tab(page, 'История')
+  const chip = slot(page, HISTORY).getByRole('button', { name: 'Показывать доходы' })
+  if (await chip.getAttribute('aria-pressed') !== 'true') await chip.click()
+  await sleep(500)
+  return chip
+}
+
+// Смахнуть строку влево и нажать «Удалить»; кадры сворачивания — высота её копии (history-ghost) по rAF.
+async function swipeDelete(page, id) {
+  const row = await historyRow(page, id)
+  if (!row) throw new Error(`нет строки ${id} в «Истории»`)
+  await touchDrag(page, null, { x: 330, y: row.y }, { x: 190, y: row.y }, { steps: 8, stepDelay: 16 })
+  await sleep(450)
+  const button = slot(page, HISTORY).locator(`.history-expense[data-id="${id}"] .history-swipe-delete`)
+  await page.evaluate(() => {
+    const record = window.__fold = { heights: [], t0: performance.now() }
+    const tick = () => {
+      const ghost = document.querySelectorAll('.page-slot')[1].querySelector('.history-ghost')
+      record.heights.push(ghost ? Math.round(ghost.getBoundingClientRect().height) : null)
+      if (performance.now() - record.t0 < 900) requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  })
+  await button.click()
+  await sleep(1000)
+  return { row, heights: await page.evaluate(() => window.__fold.heights) }
+}
+
+async function undoToast(page) {
+  const toast = page.locator('.toast-undo')
+  await toast.waitFor({ state: 'visible', timeout: 5000 })
+  return { toast, text: (await toast.innerText()).replace(/\s+/g, ' ').trim() }
+}
+
+async function cssColor(page, selector) {
+  return page.evaluate((selector) => { const node = document.querySelector(selector); return node ? getComputedStyle(node).color : null }, selector)
+}
+async function varColor(page, name) {
+  return page.evaluate((name) => {
+    const probe = document.createElement('span')
+    probe.style.color = `var(${name})`
+    document.querySelector('.app-shell').append(probe)
+    const color = getComputedStyle(probe).color
+    probe.remove()
+    return color
+  }, name)
+}
+
+async function first() {
+  const sasha = await open('Саша')
+  const zhenya = await open('Женя')
+  try {
+    const before = await api(port, 'GET', inWorkspace('/incomes?limit=1'), undefined, SASHA)
+    if (before.incomes.length) throw new Error('на стенде уже есть доходы: сценарий first идёт на свежем `up … --gw`, до `demo`')
+
+    // Точки входа до первого дохода.
+    const kinds = await slot(sasha.page, ENTRY).locator('.entry-card:not(.aside) [role="radiogroup"][aria-label="Что записываем"] [role="radio"]').allInnerTexts()
+    check('переключатель «Расход · Доход» над суммой до первого дохода', kinds.join('|').toLowerCase() === 'расход|доход' && await liveKind(sasha.page) === 'expense', kinds.join(' · '))
+    const bands = await touchBands(sasha.page)
+    check('дата над суммой отдаёт касанию все 44 pt, как без переключателя', Object.values(bands).every((band) => band.dateHeight >= 44), JSON.stringify(bands))
+    console.log(`  зона касания переключателя: ${Object.entries(bands).map(([name, band]) => `«${name}» ${band.width}×${band.switchHeight} pt`).join(', ')}`)
+    const chip = await showIncomesInHistory(sasha.page)
+    const empty = await slot(sasha.page, HISTORY).innerText()
+    check('чип «Доходы» в «Истории» до первого дохода, список пуст', await chip.isVisible() && empty.includes('Доходов пока нет'))
+    await chip.click()
+    await sleep(400)
+    check('чип выключается: снова расходы', await chip.getAttribute('aria-pressed') === 'false' && await slot(sasha.page, HISTORY).locator('.history-expense').count() > 0)
+    await tab(sasha.page, 'Настройки')
+    await slot(sasha.page, SETTINGS).getByRole('button', { name: /^Категории/ }).click()
+    const sheet = sasha.page.getByRole('dialog', { name: 'Категории' })
+    await sheet.waitFor()
+    await sleep(500)
+    const incomeHeading = sheet.locator('h3', { hasText: /^Доходы$/ })
+    check('«Настройки» → «Категории»: раздел «Доходы» до первого дохода', await incomeHeading.count() === 1 && (await sheet.innerText()).includes('Новая категория дохода'))
+    await sheet.getByRole('button', { name: 'Закрыть' }).first().click()
+    await sleep(500)
+    for (const [name, stand] of [['Саши', sasha], ['Жени', zhenya]]) {
+      await tab(stand.page, 'Аналитика')
+      check(`«Итога» нет у ${name}, пока нет доходов`, !(await analyticsCards(stand.page)).includes('balance'))
+    }
+
+    // Первый доход Саши — с экрана, как на телефоне: 210 000 «Зарплата».
+    await typeIncome(sasha, { amount: 210000, category: 'Зарплата', save: false })
+    const amountText = await slot(sasha.page, ENTRY).locator('.entry-card:not(.aside) .amount-value').innerText()
+    const green = await cssColor(sasha.page, '.page-slot .entry-card:not(.aside) .amount-value.income')
+    check('сумма дохода зелёная и со знаком «+»', amountText.replace(/\s/g, '').startsWith('+210') && green === await varColor(sasha.page, '--income'), `${amountText.replace(/\s+/g, ' ')} · ${green}`)
+    const sent = sasha.operations.length
+    await slot(sasha.page, ENTRY).getByRole('button', { name: /^Сохранить/ }).first().click()
+    const operation = await savedOperation(sasha, sent, 210000)
+    await sleep(500)
+    const said = await slot(sasha.page, ENTRY).locator('p.sr-only[role="status"]').innerText()
+    check('сохранение без ожидания: экранный диктор слышит «Доход добавлен», карточка снова «Расход»', said.trim() === 'Доход добавлен' && await liveKind(sasha.page) === 'expense', `«${said.trim()}», ${await liveKind(sasha.page)}`)
+    await until('доход на сервере', () => serverIncome(operation.payload.id))
+
+    await tab(sasha.page, 'Аналитика')
+    const sashaCards = await analyticsCards(sasha.page)
+    check('«Итог» встал сам у Саши, первым', sashaCards[0] === 'balance', sashaCards.join(', '))
+    check('«Итог» Саши: пришло 210 000 · Зарплата', (await balanceText(sasha.page))?.includes('Пришло · Зарплата +210 000'), await balanceText(sasha.page))
+
+    const zhenyaBefore = (await accountSettings(ZHENYA)).analyticsBlocks ?? null
+    await zhenya.page.reload()
+    await zhenya.page.waitForSelector('.app-shell .bottom-nav')
+    await sleep(600)
+    await tab(zhenya.page, 'Аналитика')
+    const zhenyaCards = await analyticsCards(zhenya.page)
+    check('«Итог» встал сам у Жени после перезагрузки, первым', zhenyaCards[0] === 'balance', zhenyaCards.join(', '))
+    await sleep(800)
+    const zhenyaAfter = (await accountSettings(ZHENYA)).analyticsBlocks ?? null
+    check('раскладка Жени не изменилась от того, что «Итог» встал', JSON.stringify(zhenyaAfter) === JSON.stringify(zhenyaBefore), JSON.stringify(zhenyaAfter))
+
+    // Женя убирает «Итог» — насовсем.
+    await zhenya.page.getByRole('button', { name: 'Настроить экран' }).click()
+    await sleep(600)
+    await slot(zhenya.page, ANALYTICS).getByRole('button', { name: 'Убрать «Итог»' }).click()
+    await sleep(400)
+    await zhenya.page.locator('.screen-edit-done').click()
+    const stored = await until('раскладка Жени с убранным «Итогом» на сервере', async () => {
+      const blocks = (await accountSettings(ZHENYA)).analyticsBlocks
+      return blocks?.hidden?.includes('balance') ? blocks : null
+    })
+    check('убранный «Итог» записан в убранные', stored.hidden.includes('balance') && !stored.shown.includes('balance'), JSON.stringify(stored))
+    await zhenya.page.reload()
+    await zhenya.page.waitForSelector('.app-shell .bottom-nav')
+    await sleep(600)
+    await tab(zhenya.page, 'Аналитика')
+    check('после перезагрузки убранный «Итог» у Жени не вернулся', !(await analyticsCards(zhenya.page)).includes('balance'))
+    await sasha.page.reload()
+    await sasha.page.waitForSelector('.app-shell .bottom-nav')
+    await sleep(600)
+    await tab(sasha.page, 'Аналитика')
+    check('у Саши «Итог» стоит: раскладка у каждого своя', (await analyticsCards(sasha.page))[0] === 'balance')
+
+    // Месяц, в котором доходов нет, а траты есть: «Пришло — пока ничего», «Осталось» нет.
+    await showMonth(sasha.page, 1)
+    const quiet = await balanceText(sasha.page)
+    check('«Итог» месяца без доходов: пришло «пока ничего», ушло — траты, «Осталось» нет', Boolean(quiet?.includes('Пришло пока ничего') && quiet.includes('Ушло −') && !quiet.includes('Осталось')), quiet)
+    await shot(sasha.page, 'itog-empty-light')
+
+    // Без сети: доход ложится в очередь, сеть вернулась — он уходит, Женя видит его после перезагрузки.
+    await sasha.context.setOffline(true)
+    await sleep(500)
+    const offlineSent = sasha.operations.length
+    await typeIncome(sasha, { amount: 1500, category: 'Подработка' })
+    await sleep(800)
+    await showIncomesInHistory(sasha.page)
+    const pendingRow = await slot(sasha.page, HISTORY).locator('.history-expense', { hasText: '1 500' }).count()
+    check('без сети доход сразу в «Истории» Саши', pendingRow > 0)
+    await sasha.context.setOffline(false)
+    const offlineOperation = await until('отправка дохода после возвращения сети', async () => sasha.operations.slice(offlineSent).find((item) => item.type === 'createIncome' && item.payload.amountMinor === 150000), 30_000)
+    await until('доход без сети дошёл до сервера', () => serverIncome(offlineOperation.payload.id), 30_000)
+    await zhenya.page.reload()
+    await zhenya.page.waitForSelector('.app-shell .bottom-nav')
+    await sleep(600)
+    await showIncomesInHistory(zhenya.page)
+    check('Женя видит доход, записанный без сети, после перезагрузки', Boolean(await historyRow(zhenya.page, offlineOperation.payload.id)))
+  } finally {
+    await sasha.close()
+    await zhenya.close()
+  }
+  if (shots) {
+    const dark = await open('Саша', 'dark')
+    try {
+      await showMonth(dark.page, 1)
+      await shot(dark.page, 'itog-empty-dark')
+    } finally { await dark.close() }
+  }
+}
+
+async function main() {
+  const sasha = await open('Саша')
+  try {
+    const demo = await api(port, 'GET', inWorkspace('/incomes?limit=50'), undefined, SASHA)
+    if (demo.incomes.length < 12) throw new Error('на стенде нет доходов demo: сценарий main идёт после `demo`')
+
+    // Доход на «Расходе».
+    const typed = await typeIncome(sasha, { amount: 12500, category: 'Подработка' })
+    const operation = await savedOperation(sasha, typed.before, 12500)
+    await sleep(500)
+    check('после сохранения дохода карточка снова «Расход», диктор слышит «Доход добавлен»', await liveKind(sasha.page) === 'expense' && (await slot(sasha.page, ENTRY).locator('p.sr-only[role="status"]').innerText()).trim() === 'Доход добавлен')
+    const stored = await until('доход на сервере', () => serverIncome(operation.payload.id))
+    check('доход дошёл до сервера с категорией «Подработка»', stored.amountMinor === 1250000 && stored.categoryId === operation.payload.categoryId && stored.deletedAt === null)
+
+    // Удалить его на его карточке: «Доход» → свайп к прошлому → «Удалить доход» → «Вернуть».
+    await slot(sasha.page, ENTRY).locator('.entry-card:not(.aside)').getByRole('radio', { name: 'Доход' }).click()
+    await sleep(300)
+    await touchDrag(sasha.page, null, { x: 70, y: 300 }, { x: 380, y: 300 }, { steps: 12, stepDelay: 16 })
+    await sleep(700)
+    const card = await slot(sasha.page, ENTRY).locator('.entry-card:not(.aside)').innerText()
+    // innerText отдаёт подпись так, как она видна: заглавными.
+    check('свайп открывает сохранённый доход', card.toLowerCase().includes('сохранённый доход') && card.replace(/\s/g, '').includes('+12500'), card.replace(/\s+/g, ' ').slice(0, 80))
+    await slot(sasha.page, ENTRY).getByRole('button', { name: 'Удалить доход' }).click()
+    const entryToast = await undoToast(sasha.page)
+    check('удаление на карточке: «Доход удалён · Вернуть»', entryToast.text.startsWith('Доход удалён') && entryToast.text.endsWith('Вернуть'), entryToast.text)
+    await until('удаление на сервере', async () => (await serverIncome(operation.payload.id)).deletedAt ? true : null).catch(() => null)
+    await entryToast.toast.getByRole('button', { name: 'Вернуть' }).click()
+    const back = await until('возврат на сервере', async () => { const income = await serverIncome(operation.payload.id); return income.deletedAt === null && income.version > stored.version ? income : null })
+    check('«Вернуть» возвращает доход и на сервере', back.deletedAt === null, `версия ${stored.version} → ${back.version}`)
+
+    // «История» → «Доходы»: смахнуть, удалить, «Вернуть».
+    const chip = await showIncomesInHistory(sasha.page)
+    check('чип «Доходы» включён, доход в списке', await chip.getAttribute('aria-pressed') === 'true' && Boolean(await historyRow(sasha.page, operation.payload.id)))
+    const amount = await slot(sasha.page, HISTORY).locator(`.history-expense[data-id="${operation.payload.id}"] strong`).first()
+    check('сумма дохода в «Истории» зелёная, с «+»', (await amount.innerText()).trim().startsWith('+') && await amount.evaluate((node) => getComputedStyle(node).color) === await varColor(sasha.page, '--income'), (await amount.innerText()).trim())
+    const removed = await swipeDelete(sasha.page, operation.payload.id)
+    check('строка была видна над капсулой вкладок', removed.row.clear)
+    const heights = removed.heights.filter((height) => height !== null)
+    const folds = heights.length >= 3 && heights[0] >= removed.row.height - 2 && heights.at(-1) <= 2 && heights.every((height, index) => index === 0 || height <= heights[index - 1] + 1)
+    check('строка сворачивается: копия строки сжимается до нуля по кадрам', folds, heights.join(' '))
+    check('удалённой строки в списке нет', !await historyRow(sasha.page, operation.payload.id))
+    const historyToast = await undoToast(sasha.page)
+    check('«Доход удалён · Вернуть» над капсулой', historyToast.text.startsWith('Доход удалён'), historyToast.text)
+    await historyToast.toast.getByRole('button', { name: 'Вернуть' }).click()
+    await sleep(800)
+    check('«Вернуть» возвращает строку', Boolean(await historyRow(sasha.page, operation.payload.id)))
+    await until('возврат после смахивания на сервере', async () => { const income = await serverIncome(operation.payload.id); return income.deletedAt === null && income.version > back.version ? income : null })
+
+    // «Итог»: октябрь (44 000 осталось) и сентябрь (в минус на 8 000).
+    await showMonth(sasha.page, 2)
+    const october = await balanceText(sasha.page)
+    check('«Итог» октября: пришло 210 000 · Зарплата, осталось 44 000', Boolean(october?.includes('Пришло · Зарплата +210 000') && october.includes('Осталось 44 000')), october)
+    await showMonth(sasha.page, 3)
+    const september = await balanceText(sasha.page)
+    const minusColor = await cssColor(sasha.page, '.page-slot .balance-card small.balance-minus')
+    const reds = await slot(sasha.page, ANALYTICS).locator('.balance-card').evaluate((card, danger) => [...card.querySelectorAll('*')].filter((node) => getComputedStyle(node).color === danger).length, await varColor(sasha.page, '--danger'))
+    check('«Итог» сентября: «Осталось −8 000 RSD в минус»', Boolean(september?.includes('Осталось −8 000 RSD в минус')), september)
+    check('«в минус» цветом --pending, красного нет, «перерасход» не пишется', minusColor === await varColor(sasha.page, '--pending') && reds === 0 && !september.toLowerCase().includes('перерасход'), `${minusColor}, красных ${reds}`)
+
+    // «Категории» → «Доходы».
+    await tab(sasha.page, 'Настройки')
+    await slot(sasha.page, SETTINGS).getByRole('button', { name: /^Категории/ }).click()
+    const sheet = sasha.page.getByRole('dialog', { name: 'Категории' })
+    await sheet.waitFor()
+    await sleep(500)
+    const names = await sheet.evaluate((node) => {
+      const heading = [...node.querySelectorAll('h3')].find((item) => item.textContent === 'Доходы')
+      const list = heading?.nextElementSibling
+      return list ? [...list.querySelectorAll('.category-name')].map((item) => item.textContent) : []
+    })
+    check('«Категории» → «Доходы»: пять стартовых категорий дохода', names.join('|') === 'Зарплата|Подработка|Кэшбэк и проценты|Подарки|Другое', names.join(', '))
+  } finally { await sasha.close() }
+
+  if (shots) for (const theme of ['light', 'dark']) await mainShots(theme)
+}
+
+// Снимки main в одной теме: свой контекст Саши; запись, удалённая для снимка «Вернуть», возвращается.
+async function mainShots(theme) {
+  const stand = await open('Саша', theme)
+  const { page } = stand
+  try {
+    await typeIncome(stand, { amount: 210000, category: 'Зарплата', save: false })
+    await shot(page, `entry-income-${theme}`)
+    // Черновик не сохраняем: карточка возвращается к «Расходу» пустой.
+    for (let index = 0; index < 6; index++) await slot(page, ENTRY).getByRole('button', { name: 'Удалить цифру' }).first().click()
+    await slot(page, ENTRY).locator('.entry-card:not(.aside)').getByRole('radio', { name: 'Расход' }).click()
+    await showIncomesInHistory(page)
+    await page.evaluate(() => document.querySelectorAll('.page-slot')[1].closest('.app-shell')?.scrollTo?.(0, 0))
+    await shot(page, `history-incomes-${theme}`)
+    const target = (await api(port, 'GET', inWorkspace('/incomes?limit=50'), undefined, SASHA)).incomes.find((income) => income.amountMinor === 1250000)
+    if (target) {
+      await swipeDelete(page, target.id)
+      const toast = await undoToast(page)
+      await shot(page, `undo-toast-${theme}`)
+      await toast.toast.getByRole('button', { name: 'Вернуть' }).click()
+      await until('возврат после снимка', async () => (await serverIncome(target.id)).deletedAt === null ? true : null)
+    }
+    await showMonth(page, 2)
+    await shot(page, `itog-month-${theme}`)
+    await showMonth(page, 3)
+    await shot(page, `itog-minus-${theme}`)
+    await tab(page, 'Настройки')
+    await slot(page, SETTINGS).getByRole('button', { name: /^Категории/ }).click()
+    const sheet = page.getByRole('dialog', { name: 'Категории' })
+    await sheet.waitFor()
+    await sleep(500)
+    // Раздел «Доходы» — к верху шторки: видно его целиком, с кнопкой новой категории.
+    await sheet.locator('h3', { hasText: /^Доходы$/ }).evaluate((heading) => heading.scrollIntoView({ block: 'start' }))
+    await shot(page, `categories-incomes-${theme}`)
+  } finally { await stand.close() }
+}
+
+try {
+  if (scenario === 'first') await first()
+  else await main()
+} catch (error) {
+  console.error(`✗ сценарий ${scenario} оборвался: ${error.message}`)
+  failures.push(error.message)
+}
+console.log(failures.length ? `\nне прошло: ${failures.length}` : '\nвсё прошло')
+process.exit(failures.length ? 1 : 0)
