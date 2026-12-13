@@ -8,8 +8,8 @@ const ids = (blocks: Array<{ id: string }>) => blocks.map((block) => block.id)
 describe('screens made of blocks', () => {
   it('shows every block in the usual order to someone who never changed a screen', () => {
     const blocks = screenBlocks('analytics')
-    // Новые блоки ждут среди убранных, пока человек их не поставит.
-    expect([ids(blocks.shown), ids(blocks.hidden), blocks.small]).toEqual([['trend', 'categories', 'tags', 'weekdays'], ['pace', 'top', 'calendar'], []])
+    // Новые блоки ждут среди убранных, пока человек их не поставит. «Итог» ждёт там же первого дохода.
+    expect([ids(blocks.shown), ids(blocks.hidden), blocks.small]).toEqual([['trend', 'categories', 'tags', 'weekdays'], ['balance', 'pace', 'top', 'calendar'], []])
     expect([ids(screenBlocks('entry').shown), ids(screenBlocks('entry').hidden)]).toEqual([['keypad', 'tiles', 'note', 'tags'], ['today', 'usual']])
     // Поставленный новый блок встаёт на своё место: «Темп» — сразу за «Динамикой».
     expect(ids(showBlock(blocks, 'pace').shown)).toEqual(['trend', 'pace', 'categories', 'tags', 'weekdays'])
@@ -19,7 +19,7 @@ describe('screens made of blocks', () => {
   it('follows the saved layout, skips unknown names and puts a block the layout does not know yet in its usual place', () => {
     const blocks = screenBlocks('analytics', { shown: ['weekdays', 'future', 'trend', 'weekdays'], hidden: ['categories', 'removed'] })
     expect(ids(blocks.shown)).toEqual(['weekdays', 'trend', 'tags'])
-    expect(ids(blocks.hidden)).toEqual(['categories', 'pace', 'top', 'calendar'])
+    expect(ids(blocks.hidden)).toEqual(['categories', 'balance', 'pace', 'top', 'calendar'])
     // Раскладка «Расхода», сохранённая до того, как клавиатура и плитки стали блоками: они встают на свои места.
     expect(ids(screenBlocks('entry', { shown: ['tags'], hidden: ['note'] }).shown)).toEqual(['keypad', 'tiles', 'tags'])
   })
@@ -33,7 +33,7 @@ describe('screens made of blocks', () => {
   it('hides a block at the top of the removed ones, brings it back to its usual place and reorders what is shown', () => {
     const start = screenBlocks('analytics')
     const hidden = hideBlock(start, 'categories')
-    expect([ids(hidden.shown), ids(hidden.hidden)]).toEqual([['trend', 'tags', 'weekdays'], ['categories', 'pace', 'top', 'calendar']])
+    expect([ids(hidden.shown), ids(hidden.hidden)]).toEqual([['trend', 'tags', 'weekdays'], ['categories', 'balance', 'pace', 'top', 'calendar']])
     const back = showBlock(hidden, 'categories')
     expect(ids(back.shown)).toEqual(['trend', 'categories', 'tags', 'weekdays'])
     // Переставленные блоки не мешают: вернувшийся встаёт сразу за тем, кто обычно стоит перед ним.
