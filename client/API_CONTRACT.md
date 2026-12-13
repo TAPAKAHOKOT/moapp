@@ -180,9 +180,11 @@ its size. A removed block comes back only when a layout sends it in `shown` outs
 screen); sent in `waiting` — a screen built before the block was removed on another device — it stays removed, with its
 size. Everything else follows the incoming layout, and `null` still resets the whole screen. The merged layout is checked
 like an incoming one before it is written: if it cannot hold every stored decision within 24 ids per list, the request
-is `400 VALIDATION` and none of its keys change. Between two explicit decisions the last save wins: a screen built
-before a block was put with «+» elsewhere still has it in `waiting` and makes it a waiting block again, and a screen
-that put a block with «+» before it was removed elsewhere sends it in `shown` and returns it.
+is `400 VALIDATION` and none of its keys change. A block the stored layout has in `shown` outside `waiting` — put with «+» or otherwise
+decided — is never made waiting again: a screen built before that «+» still sends it in `waiting`, and its order and size
+are taken while the block keeps its explicit place. A block becomes waiting only when the stored layout does not have it
+at all or after `null` reset the screen. Between two explicit decisions the last save wins: a screen that put a block
+with «+» before it was removed elsewhere sends it in `shown` and returns it.
 
 A waiting block is an optional block that has nothing to show at first (`waitsFor` in the catalog: a condition on the
 workspace's bootstrap and today's date). Whether it stands on the screen is decided by the workspace's data: with
