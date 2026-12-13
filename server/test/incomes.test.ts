@@ -7,7 +7,7 @@ import { seedWorkspaceCategories, seedWorkspaceIncomeCategories } from "../src/d
 import { registerTenantDomainRoutes } from "../src/tenant-domain.js";
 import { createUser } from "../src/users.js";
 import { createWorkspace } from "../src/workspaces.js";
-import { buildTestApp, testConfig } from "./test-app.js";
+import { buildTestApp, coverRates, testConfig } from "./test-app.js";
 
 const config = testConfig();
 const app = await buildTestApp({ config, plugins: [registerTenantDomainRoutes, registerCardQueueRoutes] });
@@ -55,7 +55,7 @@ const days = (from: string, to: string) => {
 };
 
 /*
- * Курсы на каждый день с запасом вокруг всех дат теста: аналитика ходит в сеть только за днями, которых в кэше нет.
+ * Курсы на каждый день с запасом вокруг всех дат теста, записанные и уже скачанными: расчёты к источнику не ходят.
  * Евро везде по 117 динаров, кроме июня 2026: там курс меняется посреди месяца.
  */
 function seedRates(dates: string[], quotes: Record<string, number>): void {
@@ -71,6 +71,7 @@ function seedRates(dates: string[], quotes: Record<string, number>): void {
 seedRates(days("2024-12-01", "2027-12-31"), { RSD: 117, USD: 1.1 });
 seedRates(days("2026-06-01", "2026-06-14"), { RSD: 116, USD: 1.1 });
 seedRates(days("2026-06-15", "2026-06-30"), { RSD: 119, USD: 1.1 });
+coverRates(app, "2024-12-01", "2027-12-31");
 
 const income = (fields: Record<string, unknown> = {}) => ({
   id: randomUUID(), amountMinor: 25_000_000, currency: "RSD", categoryId: "salary", occurredAt: "2026-11-05T09:00:00.000Z", note: "Аванс", ...fields

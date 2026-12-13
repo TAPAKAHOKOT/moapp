@@ -5,7 +5,7 @@ import { createSession, sessionCookieName } from "../src/auth.js";
 import { seedWorkspaceCategories } from "../src/db.js";
 import { registerTenantDomainRoutes } from "../src/tenant-domain.js";
 import { createUser } from "../src/users.js";
-import { buildTestApp, testConfig } from "./test-app.js";
+import { buildTestApp, coverRates, testConfig } from "./test-app.js";
 
 const config = testConfig();
 const app = await buildTestApp({ config, plugins: [registerTenantDomainRoutes] });
@@ -60,6 +60,8 @@ app.db.transaction(() => {
     VALUES (?,'EUR','RSD',117,?)`).run("2026-08-04", now);
   app.db.prepare(`INSERT INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at)
     VALUES (?,'EUR','EUR',1,?)`).run("2026-08-04", now);
+  // Аналитика тестов смотрит 4–11 августа с неделей до них: эти дни считаются уже скачанными.
+  coverRates(app, "2026-07-28", "2026-08-11");
 })();
 
 after(async () => app.close());

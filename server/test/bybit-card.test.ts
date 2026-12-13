@@ -5,7 +5,7 @@ import { registerBybitCardRoutes } from "../src/bybit-card.js";
 import { registerCardQueueRoutes } from "../src/card-queue.js";
 import { registerModRoutes } from "../src/mods.js";
 import { registerTenantDomainRoutes } from "../src/tenant-domain.js";
-import { buildTestApp, testConfig } from "./test-app.js";
+import { buildTestApp, coverRates, testConfig } from "./test-app.js";
 
 const config = testConfig();
 const assetRequests: Array<Record<string, unknown>> = [];
@@ -129,11 +129,12 @@ before(async () => {
   assert.equal(workspace.statusCode, 201, workspace.body);
   const mod = await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/mods/bybit-card`, headers: { ...origin, ...contextHeaders() }, payload: {} });
   assert.equal(mod.statusCode, 200, mod.body);
-  /* Analytics loads rates for the requested day; seed them so the test never reaches the network. */
+  /* Analytics loads rates for the requested day and the week before it; seed them as already downloaded so the test never reaches the network. */
   const today = new Date().toISOString().slice(0, 10);
   const now = new Date().toISOString();
   app.db.prepare("INSERT INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at) VALUES (?,'EUR','RSD',117,?)").run(today, now);
   app.db.prepare("INSERT INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at) VALUES (?,'EUR','EUR',1,?)").run(today, now);
+  coverRates(app, new Date(Date.now() - 8 * 86_400_000).toISOString().slice(0, 10), new Date(Date.now() + 86_400_000).toISOString().slice(0, 10));
 });
 
 after(async () => app.close());

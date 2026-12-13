@@ -5,7 +5,7 @@ import { createSession, sessionCookieName } from "../src/auth.js";
 import { seedWorkspaceCategories } from "../src/db.js";
 import { registerTenantDomainRoutes } from "../src/tenant-domain.js";
 import { createUser } from "../src/users.js";
-import { buildTestApp, testConfig } from "./test-app.js";
+import { buildTestApp, coverRates, testConfig } from "./test-app.js";
 
 const config = testConfig();
 const app = await buildTestApp({ config, plugins: [registerTenantDomainRoutes] });
@@ -142,6 +142,8 @@ test("analytics adds records up by tag, splitting a record with two tags evenly,
   const vpn = await tag("впн-аналитика");
   const dice = await tag("дайс-аналитика");
   const day = "2026-08-20";
+  // Записи в динарах, курсы не нужны; неделя до дня записана скачанной, чтобы аналитика не ходила к источнику.
+  coverRates(app, "2026-08-13", day);
   const expense = (amountMinor: number, tagIds: string[]) => api("POST", "/expenses", { id: randomUUID(), amountMinor, currency: "RSD", categoryId: "subscriptions", note: null, tagIds, occurredAt: `${day}T12:00:00.000Z` });
   for (const response of [await expense(10_000, [vpn]), await expense(20_000, [vpn, dice]), await expense(5_000, [])]) assert.equal(response.statusCode, 201, response.body);
   const analytics = (query = "") => api("GET", `/analytics?from=${day}&to=${day}&currency=RSD&tz=UTC${query}`);

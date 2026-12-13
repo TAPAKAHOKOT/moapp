@@ -38,6 +38,15 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   };
 }
 
+/*
+ * Курсы, которые тест кладёт в базу сам, — подготовленная история: дни [from, to] записываются и уже скачанными, и
+ * расчёты за них к источнику не ходят. Курсы без покрытия — это старая база; такие сценарии — в тестах загрузки
+ * (rates-window.test.ts), где источник подменён.
+ */
+export function coverRates(app: FastifyInstance, from: string, to: string): void {
+  app.db.prepare("INSERT INTO exchange_rate_coverage(from_date,to_date) VALUES (?,?)").run(from, to);
+}
+
 export async function buildTestApp(options: { config?: AppConfig; plugins?: TestRoutePlugin[] } = {}): Promise<FastifyInstance> {
   const config = options.config ?? testConfig();
   const app = Fastify({ logger: false, trustProxy: 1 });
