@@ -5,42 +5,54 @@ import type { FastifyInstance } from "fastify";
 import { createSession, sessionCookieName } from "../src/auth.js";
 import { ensureRates, refreshRates } from "../src/rates.js";
 import { registerTenantDomainRoutes } from "../src/tenant-domain.js";
+import type { AppConfig } from "../src/types.js";
 import { createUser } from "../src/users.js";
 import { createWorkspace } from "../src/workspaces.js";
 import { buildTestApp, testConfig } from "./test-app.js";
 
 /*
  * Курсы и их загрузка. Источник курсов здесь свой: на любой период отвечает тем, что лежит в `source`, без периода —
- * последним своим днём, помнит, о чём его спрашивали, и умеет придержать ответ, пока тест его не отпустит.
+ * последним своим днём. Он помнит, о чём его спрашивали и сколько запросов шло одновременно, умеет придержать ответ,
+ * пока тест его не отпустит, отказать (`failing`) или ответить чем-то своим (`answer`).
  */
 
 const created = "2026-09-01T10:00:00.000Z";
 let source = new Map<string, Record<string, number>>();
 let asked: string[] = [];
-let gate: Promise<void> | null = null;
-let onAsk: (() => void) | null = null;
+let running = 0;
+let peak = 0;
+let holds: Array<{ match: (span: string) => boolean; gate: Promise<void>; open: () => void }> = [];
+let failing: (span: string) => boolean = () => false;
+let answer: ((from: string, to: string) => unknown) | null = null;
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: string | URL | Request) => {
   const url = new URL(String(input));
   const from = url.searchParams.get("from"), to = url.searchParams.get("to");
-  asked.push(from && to ? `${from}..${to}` : "latest");
-  onAsk?.();
-  onAsk = null;
-  if (gate) await gate;
-  const latest = [...source.keys()].sort().at(-1);
-  const rows = [...source].filter(([date]) => (from && to ? date >= from && date <= to : date === latest))
-    .flatMap(([date, quotes]) => Object.entries(quotes).map(([quote, rate]) => ({ date, base: "EUR", quote, rate })));
-  return new Response(JSON.stringify(rows), { status: 200, headers: { "content-type": "application/json" } });
+  const span = from && to ? `${from}..${to}` : "latest";
+  asked.push(span);
+  running += 1;
+  peak = Math.max(peak, running);
+  try {
+    const hold = holds.find((item) => item.match(span));
+    if (hold) await hold.gate;
+    if (failing(span)) return new Response("unavailable", { status: 503 });
+    const latest = [...source.keys()].sort().at(-1);
+    const body = answer && from && to ? answer(from, to) : [...source]
+      .filter(([date]) => (from && to ? date >= from && date <= to : date === latest))
+      .flatMap(([date, quotes]) => Object.entries(quotes).map(([quote, rate]) => ({ date, base: "EUR", quote, rate })));
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  } finally { running -= 1; }
 }) as typeof fetch;
 after(() => { globalThis.fetch = realFetch; });
 
-/* Придержать ответы источника: `asked` наступает с первым запросом к нему, `release` отпускает всех ждущих. */
-function holdSource() {
+/* Придержать ответы источника на подходящие запросы (без условия — на все), пока тест не вызовет `release`. */
+function holdSource(match: (span: string) => boolean = () => true) {
   let open!: () => void;
-  gate = new Promise<void>((resolve) => { open = resolve; });
-  const askedOnce = new Promise<void>((resolve) => { onAsk = resolve; });
-  return { asked: askedOnce, release: () => { gate = null; open(); } };
+  const gate = new Promise<void>((resolve) => { open = resolve; });
+  const hold = { match, gate, open };
+  holds.push(hold);
+  return { release: () => { holds = holds.filter((item) => item !== hold); open(); } };
 }
 
 const day = (date: string, shift: number) => {
@@ -55,15 +67,31 @@ const days = (from: string, to: string) => {
 };
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/* Дождаться условия, но не дольше двух секунд: тест, который не дождался, падает, а не висит. */
+async function until(check: () => boolean) {
+  for (let tries = 0; tries < 400 && !check(); tries += 1) await pause(5);
+  assert.ok(check(), `the source was asked ${JSON.stringify(asked)}`);
+}
+
+/* Обещание и то, исполнилось ли оно уже. */
+function watch<T>(promise: Promise<T>) {
+  const state = { done: false, promise };
+  promise.then(() => { state.done = true; }, () => { state.done = true; });
+  return state;
+}
+
 type Member = { userId: string; headers: Record<string, string> };
 
 /* Свежее приложение на каждый тест: своя база курсов и своя память попыток. В «Доме» двое: Саша и Женя. */
-async function stand() {
+async function stand(overrides: Partial<AppConfig> = {}) {
   source = new Map();
   asked = [];
-  gate = null;
-  onAsk = null;
-  const config = testConfig();
+  running = 0;
+  peak = 0;
+  holds = [];
+  failing = () => false;
+  answer = null;
+  const config = testConfig(overrides);
   const app: FastifyInstance = await buildTestApp({ config, plugins: [registerTenantDomainRoutes] });
   const workspaceId = randomUUID();
   const enter = (name: string, owner: boolean): Member => {
@@ -110,7 +138,9 @@ async function stand() {
     const answer = await call(who, "POST", "/expenses", { id: randomUUID(), amountMinor, currency: "EUR", categoryId: "products", occurredAt });
     assert.equal(answer.statusCode, 201, answer.body);
   };
-  return { app, workspaceId, sasha, zhenya, known, covered, call, income, expense, close: () => app.close() };
+  // Упавший тест не должен зависнуть на придержанном ответе: перед закрытием источник отпускает всех.
+  const close = async () => { for (const hold of holds) hold.open(); holds = []; await app.close(); };
+  return { app, workspaceId, sasha, zhenya, known, covered, call, income, expense, close };
 }
 
 const balanceOf = (from: string, to: string, extra = "") =>
@@ -164,11 +194,16 @@ test("only the days no download has brought are asked", async () => {
   } finally { await close(); }
 });
 
-/* Шесть дней, скачанных по одному. Между ними пять дыр — больше четырёх, поэтому они качаются одним окном. */
+/*
+ * Шесть дней, скачанных по одному. С неделей перед `seriesFrom` в периоде [25 августа, 30 ноября] между ними шесть
+ * дыр: 25–31 августа, 2–14 и 16–30 сентября, 2–14 и 16–31 октября, 2–29 ноября.
+ */
 const SINGLE_DAYS = ["2026-09-01", "2026-09-15", "2026-10-01", "2026-10-15", "2026-11-01", "2026-11-30"];
+const SIX_GAPS = ["2026-08-25..2026-08-31", "2026-09-02..2026-09-14", "2026-09-16..2026-09-30", "2026-10-02..2026-10-14",
+  "2026-10-16..2026-10-31", "2026-11-02..2026-11-29"];
 
-test("a request for days a merged download is fetching waits for it instead of asking again", async () => {
-  const { known, covered, call, income, expense, sasha, zhenya, close } = await stand();
+test("each missing piece is its own download, and no more than four go at once", async () => {
+  const { known, covered, call, income, expense, sasha, close } = await stand();
   try {
     known(SINGLE_DAYS, { RSD: 111 });
     for (const date of SINGLE_DAYS) covered(date, date);
@@ -176,18 +211,98 @@ test("a request for days a merged download is fetching waits for it instead of a
     await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
     await expense(sasha, "2026-11-18T11:00:00.000Z", 10_000);
     const held = holdSource();
-    const first = call(sasha, "GET", balanceOf("2026-11-01", "2026-11-30", "&seriesFrom=2026-09-01"));
-    await held.asked;
-    // Другие участник и экран спрашивают только ноябрь — кусок того же окна.
-    const second = call(zhenya, "GET", balanceOf("2026-11-01", "2026-11-30"));
-    const third = call(zhenya, "GET", spendingOf("2026-11-01", "2026-11-30"));
+    const request = call(sasha, "GET", balanceOf("2026-11-01", "2026-11-30", "&seriesFrom=2026-09-01"));
+    await until(() => asked.length >= 4);
     await pause(50);
+    assert.deepEqual(asked, SIX_GAPS.slice(0, 4), "four pieces go at once, each on its own; the other two wait their turn");
     held.release();
-    const [a, b, c] = await Promise.all([first, second, third]);
-    assert.deepEqual(asked, ["2026-08-25..2026-11-29"], "one download for all three");
-    assert.deepEqual([a, b].map((answer) => [answer.json().incomeMinor, answer.json().expenseMinor]),
+    const balance = await request;
+    assert.deepEqual(asked, SIX_GAPS, "six pieces, six downloads, none merged with another");
+    assert.equal(peak, 4);
+    assert.equal(balance.json().incomeMinor, 1_170_000, "100 EUR by the rate of 18 November, 117");
+    assert.equal(balance.json().expenseMinor, 1_170_000);
+  } finally { await close(); }
+});
+
+test("four missing pieces all go at once, each on its own", async () => {
+  const { app, covered, close } = await stand();
+  try {
+    covered("2026-08-25", "2026-09-01");
+    for (const date of ["2026-09-15", "2026-10-01", "2026-10-15", "2026-10-31"]) covered(date, date);
+    const held = holdSource();
+    const loading = ensureRates(app, "2026-09-01", "2026-10-31");
+    await until(() => asked.length >= 4);
+    await pause(50);
+    assert.deepEqual(asked, ["2026-09-02..2026-09-14", "2026-09-16..2026-09-30", "2026-10-02..2026-10-14", "2026-10-16..2026-10-30"]);
+    assert.equal(peak, 4);
+    held.release();
+    await loading;
+    assert.equal(asked.length, 4);
+  } finally { await close(); }
+});
+
+test("a narrow download already running inside a wide request is waited for, and its days are not asked again", async () => {
+  const { known, covered, call, income, expense, sasha, zhenya, close } = await stand();
+  try {
+    known(SINGLE_DAYS, { RSD: 111 });
+    for (const date of SINGLE_DAYS) covered(date, date);
+    source.set("2026-11-18", { RSD: 117 });
+    await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
+    await expense(sasha, "2026-11-18T11:00:00.000Z", 10_000);
+    // Саша смотрит «Итог» за 18 ноября: качается неделя до него, и источник с этим ответом медлит.
+    const narrow = holdSource((span) => span === "2026-11-11..2026-11-18");
+    const daily = call(sasha, "GET", balanceOf("2026-11-18", "2026-11-18"));
+    await until(() => asked.includes("2026-11-11..2026-11-18"));
+    // Женя открывает ноябрь с рядом с 1 сентября: дыры вокруг идущей загрузки качаются, её дни — нет.
+    const wide = watch(call(zhenya, "GET", balanceOf("2026-11-01", "2026-11-30", "&seriesFrom=2026-09-01")));
+    await until(() => asked.length >= 8);
+    await pause(50);
+    assert.deepEqual(asked, ["2026-11-11..2026-11-18", ...SIX_GAPS.slice(0, 5), "2026-11-02..2026-11-10", "2026-11-19..2026-11-29"]);
+    assert.equal(wide.done, false, "the wide request waits for the narrow download");
+    narrow.release();
+    const answers = await Promise.all([daily, wide.promise]);
+    assert.deepEqual(answers.map((balance) => [balance.json().incomeMinor, balance.json().expenseMinor]),
       [[1_170_000, 1_170_000], [1_170_000, 1_170_000]]);
-    assert.equal(c.json().totalMinor, 1_170_000);
+    assert.equal(asked.length, 8);
+  } finally { await close(); }
+});
+
+test("days tried in the last half hour are not asked inside a wider request, and every member counts alike", async () => {
+  const { app, call, income, expense, sasha, zhenya, close } = await stand();
+  try {
+    for (const date of days("2026-08-25", "2026-11-30")) source.set(date, { RSD: 111 });
+    // Три конвертации скачали по восемь дней, загрузка 11–18 ноября не удалась.
+    for (const date of ["2026-09-10", "2026-09-25", "2026-10-10"]) {
+      const converted = await app.inject({ method: "GET", url: `/api/rates/convert?amount=100&from=EUR&to=RSD&date=${date}`, headers: sasha.headers });
+      assert.equal(converted.json().amount, 11_100);
+    }
+    failing = (span) => span === "2026-11-11..2026-11-18";
+    await ensureRates(app, "2026-11-18", "2026-11-18");
+    failing = () => false;
+    source.set("2026-11-18", { RSD: 117 });
+    await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
+    await expense(sasha, "2026-11-18T11:00:00.000Z", 10_000);
+    assert.equal(asked.length, 4);
+    // Саша открывает ноябрь с рядом с 1 сентября; источник с ответом медлит. Тем временем Женя смотрит 18 ноября.
+    const held = holdSource();
+    const month = call(sasha, "GET", balanceOf("2026-11-01", "2026-11-30", "&seriesFrom=2026-09-01"));
+    await until(() => asked.length >= 8);
+    const quick = watch(call(zhenya, "GET", balanceOf("2026-11-18", "2026-11-18")));
+    await until(() => quick.done);
+    held.release();
+    const [daily, wide] = await Promise.all([quick.promise, month]);
+    assert.deepEqual(asked.slice(4), ["2026-08-25..2026-09-02", "2026-09-11..2026-09-17", "2026-09-26..2026-10-02", "2026-10-11..2026-11-10",
+      "2026-11-19..2026-11-30"], "neither the three loaded pieces nor the failed one are asked again");
+    assert.deepEqual([daily, wide].map((balance) => balance.json().incomeMinor), [1_110_000, 1_110_000],
+      "both count 18 November by the rate before the failed days");
+    await ensureRates(app, "2026-11-18", "2026-11-18", Date.now() + 31 * MINUTE);
+    assert.deepEqual(asked.slice(9), ["2026-11-11..2026-11-18"], "after half an hour the failed days are asked again");
+    const later = await Promise.all([
+      call(zhenya, "GET", balanceOf("2026-11-18", "2026-11-18")),
+      call(sasha, "GET", balanceOf("2026-11-01", "2026-11-30", "&seriesFrom=2026-09-01"))
+    ]);
+    assert.deepEqual(later.map((balance) => balance.json().incomeMinor), [1_170_000, 1_170_000]);
+    assert.equal(asked.length, 10);
   } finally { await close(); }
 });
 
@@ -196,18 +311,83 @@ test("days a partial answer did not bring wait half an hour, not a second", asyn
   try {
     known(SINGLE_DAYS, { RSD: 111 });
     for (const date of SINGLE_DAYS) covered(date, date);
-    // Источник знает только один день первой дыры.
+    // Источник знает только один день второй дыры.
     source.set("2026-09-08", { RSD: 112 });
     await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
     const start = Date.now();
     await ensureRates(app, "2026-09-01", "2026-11-30", start);
-    assert.deepEqual(asked, ["2026-08-25..2026-11-29"]);
+    assert.deepEqual(asked, SIX_GAPS);
     await ensureRates(app, "2026-09-01", "2026-11-30", start + 1_000);
     const balance = await call(sasha, "GET", balanceOf("2026-11-01", "2026-11-30", "&seriesFrom=2026-09-01"));
     assert.equal(balance.json().incomeMinor, 1_110_000, "meanwhile the cached rate of 1 November counts");
-    assert.equal(asked.length, 1, "the rest of the merged window is not asked again");
+    assert.equal(asked.length, 6, "nothing is asked again within the half hour");
     await ensureRates(app, "2026-09-01", "2026-11-30", start + 30 * MINUTE);
-    assert.deepEqual(asked, ["2026-08-25..2026-11-29", "2026-09-09..2026-11-29"], "after half an hour only what the answer did not cover");
+    assert.deepEqual(asked.slice(6), ["2026-08-25..2026-08-31", "2026-09-02..2026-09-07", "2026-09-09..2026-09-14", ...SIX_GAPS.slice(2)],
+      "after half an hour exactly the days no answer has brought");
+  } finally { await close(); }
+});
+
+test("a day a daily source left out of its answer is not covered and is asked again after half an hour", async () => {
+  const { app, call, income, expense, sasha, close } = await stand();
+  try {
+    for (const date of days("2026-10-25", "2026-11-30")) if (date !== "2026-11-05") source.set(date, { RSD: date < "2026-11-05" ? 111 : 120 });
+    await income(sasha, "2026-11-05T10:00:00.000Z", 10_000);
+    await expense(sasha, "2026-11-05T11:00:00.000Z", 10_000);
+    const start = Date.now();
+    const first = await call(sasha, "GET", balanceOf("2026-11-01", "2026-11-30"));
+    assert.deepEqual(asked, ["2026-10-25..2026-11-30"]);
+    assert.equal(first.json().incomeMinor, 1_110_000, "meanwhile 5 November takes the rate of the 4th");
+    source.set("2026-11-05", { RSD: 117 });
+    await ensureRates(app, "2026-11-01", "2026-11-30", start + 31 * MINUTE);
+    assert.deepEqual(asked.slice(1), ["2026-11-05..2026-11-05"], "only the missing day is asked again");
+    const later = await call(sasha, "GET", balanceOf("2026-11-01", "2026-11-30"));
+    assert.deepEqual([later.json().incomeMinor, later.json().expenseMinor, later.json().missingCurrencies], [1_170_000, 1_170_000, []]);
+    assert.equal(asked.length, 2);
+  } finally { await close(); }
+});
+
+test("an answer without a day of the period, or in another base currency, brings nothing and covers nothing", async () => {
+  const { app, call, income, expense, sasha, close } = await stand();
+  try {
+    await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
+    await expense(sasha, "2026-11-18T11:00:00.000Z", 10_000);
+    // Совместимое зеркало отвечает на ноябрь одним днём, 10 декабря.
+    answer = () => ({ date: "2026-12-10", base: "EUR", rates: { RSD: 130 } });
+    const start = Date.now();
+    const first = await call(sasha, "GET", balanceOf("2026-11-01", "2026-11-30"));
+    assert.deepEqual(asked, ["2026-10-25..2026-11-30"]);
+    assert.deepEqual([first.json().incomeMinor, first.json().missingCurrencies], [0, ["EUR"]], "the day after the period is not kept");
+    // Покрыто ничего не было: через полчаса те же дни спрашиваются снова. Теперь источник отвечает в долларах.
+    answer = (from, to) => days(from, to).map((date) => ({ date, base: "USD", quote: "RSD", rate: 100 }));
+    await ensureRates(app, "2026-11-01", "2026-11-30", start + 31 * MINUTE);
+    assert.deepEqual(asked.slice(1), ["2026-10-25..2026-11-30"]);
+    const second = await call(sasha, "GET", balanceOf("2026-11-01", "2026-11-30"));
+    assert.deepEqual([second.json().incomeMinor, second.json().missingCurrencies], [0, ["EUR"]], "rates in another base are not kept");
+    assert.equal(asked.length, 2, "such an answer is a failed attempt: its days wait half an hour");
+    answer = null;
+    for (const date of days("2026-10-25", "2026-11-30")) source.set(date, { RSD: 117 });
+    await ensureRates(app, "2026-11-01", "2026-11-30", start + 62 * MINUTE);
+    assert.deepEqual(asked.slice(2), ["2026-10-25..2026-11-30"]);
+    assert.equal((await call(sasha, "GET", balanceOf("2026-11-01", "2026-11-30"))).json().incomeMinor, 1_170_000);
+    assert.equal(asked.length, 3);
+  } finally { await close(); }
+});
+
+test("rates of a download are not kept when its coverage cannot be written", async () => {
+  const { app, known, call, income, sasha, close } = await stand();
+  try {
+    known(["2026-10-20"], { RSD: 111 });
+    for (const date of days("2026-10-25", "2026-11-30")) source.set(date, { RSD: 117 });
+    await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
+    app.db.exec("CREATE TRIGGER coverage_fails BEFORE INSERT ON exchange_rate_coverage BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+    const start = Date.now();
+    const first = await call(sasha, "GET", balanceOf("2026-11-01", "2026-11-30"));
+    assert.deepEqual(asked, ["2026-10-25..2026-11-30"]);
+    assert.equal(first.json().incomeMinor, 1_110_000, "the downloaded rates went away with their coverage: the old rate counts");
+    app.db.exec("DROP TRIGGER coverage_fails");
+    await ensureRates(app, "2026-11-01", "2026-11-30", start + 31 * MINUTE);
+    assert.deepEqual(asked.slice(1), ["2026-10-25..2026-11-30"], "nothing was covered, so the days are asked again");
+    assert.equal((await call(sasha, "GET", balanceOf("2026-11-01", "2026-11-30"))).json().incomeMinor, 1_170_000);
   } finally { await close(); }
 });
 
@@ -258,20 +438,50 @@ test("an ordinary history is downloaded once and then read from the base", async
   } finally { await close(); }
 });
 
-test("weekends and holidays inside an answer are not asked again", async () => {
-  const { app, close } = await stand();
+/* Источник рабочих дней: курсы с 16 марта по 30 апреля 2026, кроме выходных и Пасхи (3 и 6 апреля). */
+function workdaysAroundEaster() {
+  for (const date of days("2026-03-16", "2026-04-30")) {
+    const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+    if (weekday !== 0 && weekday !== 6 && date !== "2026-04-03" && date !== "2026-04-06") source.set(date, { RSD: 117 });
+  }
+}
+
+test("a workday source covers the weekends and holidays inside its answer, a daily source does not", async () => {
+  const now = Date.parse("2026-05-04T10:00:00.000Z");
+  const mirror = await stand({ frankfurterUrl: "https://example.invalid/v1" });
   try {
-    // Источник только с рабочими днями и пятью днями без курса вокруг Пасхи 2026: со 2 по 7 апреля.
-    for (const date of days("2026-03-16", "2026-04-30")) {
-      const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
-      if (weekday !== 0 && weekday !== 6 && date !== "2026-04-03" && date !== "2026-04-06") source.set(date, { RSD: 117 });
-    }
-    const now = Date.parse("2026-05-04T10:00:00.000Z");
-    await ensureRates(app, "2026-03-23", "2026-04-30", now);
+    workdaysAroundEaster();
+    await ensureRates(mirror.app, "2026-03-23", "2026-04-30", now);
     assert.deepEqual(asked, ["2026-03-16..2026-04-30"]);
-    await ensureRates(app, "2026-03-23", "2026-04-30", now + 31 * MINUTE);
-    await ensureRates(app, "2026-04-02", "2026-04-07", now + 62 * MINUTE);
-    assert.equal(asked.length, 1);
+    await ensureRates(mirror.app, "2026-03-23", "2026-04-30", now + 31 * MINUTE);
+    await ensureRates(mirror.app, "2026-04-02", "2026-04-07", now + 62 * MINUTE);
+    assert.equal(asked.length, 1, "weekends and Easter lie between two days of the answer");
+  } finally { await mirror.close(); }
+  const daily = await stand();
+  try {
+    workdaysAroundEaster();
+    await ensureRates(daily.app, "2026-03-23", "2026-04-30", now);
+    await ensureRates(daily.app, "2026-03-23", "2026-04-30", now + 31 * MINUTE);
+    assert.deepEqual(asked, ["2026-03-16..2026-04-30", "2026-03-21..2026-03-22", "2026-03-28..2026-03-29", "2026-04-03..2026-04-06",
+      "2026-04-11..2026-04-12", "2026-04-18..2026-04-19", "2026-04-25..2026-04-26"], "a daily source has every day: what it left out is asked again");
+  } finally { await daily.close(); }
+});
+
+test("a workday source leaves the days after its last answered day uncovered until the next workday comes", async () => {
+  const { app, close } = await stand({ frankfurterUrl: "https://example.invalid/v1" });
+  try {
+    // Пятница, 11 декабря, — последний день с курсом: суббота и воскресенье ещё могут оказаться началом длинных выходных.
+    for (const date of ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"]) source.set(date, { RSD: 117 });
+    const monday = Date.parse("2026-12-14T09:00:00.000Z");
+    await ensureRates(app, "2026-12-13", "2026-12-13", monday);
+    assert.deepEqual(asked, ["2026-12-06..2026-12-13"]);
+    // Через полчаса снова спрашиваются воскресенье перед первым днём ответа и хвост; в понедельник курс уже есть.
+    source.set("2026-12-14", { RSD: 118 });
+    await ensureRates(app, "2026-12-13", "2026-12-14", monday + 30 * MINUTE);
+    assert.deepEqual(asked.slice(1), ["2026-12-06..2026-12-06", "2026-12-12..2026-12-14"]);
+    // Выходные легли между покрытой пятницей и пришедшим понедельником. Понедельник — сегодня, его спросят и завтра.
+    await ensureRates(app, "2026-12-13", "2026-12-14", monday + 25 * 60 * MINUTE);
+    assert.deepEqual(asked.slice(3), ["2026-12-06..2026-12-06", "2026-12-14..2026-12-14"]);
   } finally { await close(); }
 });
 
@@ -303,7 +513,7 @@ test("parallel requests of one period wait for the same download", async () => {
     await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
     const held = holdSource();
     const first = call(sasha, "GET", "/analytics/balance?from=2026-11-01&to=2026-11-30&currency=RSD&tz=Europe/Belgrade");
-    await held.asked;
+    await until(() => asked.length >= 1);
     const second = call(zhenya, "GET", "/analytics/balance?from=2026-11-01&to=2026-11-30&currency=RSD&tz=Europe/Belgrade");
     await pause(50);
     held.release();
@@ -375,8 +585,9 @@ test("access removed while rates load leaves the period unread", async () => {
     for (const path of ["/analytics/balance?from=2026-11-01&to=2026-11-30", "/analytics?from=2026-10-01&to=2026-10-31"]) {
       app.db.prepare("INSERT OR IGNORE INTO memberships(workspace_id,user_id,joined_at,added_by_user_id) VALUES (?,?,?,NULL)").run(workspaceId, zhenya.userId, created);
       const held = holdSource();
+      const seen = asked.length;
       const answer = call(zhenya, "GET", `${path}&currency=RSD&tz=Europe/Belgrade`);
-      await held.asked;
+      await until(() => asked.length > seen);
       app.db.prepare("DELETE FROM memberships WHERE workspace_id=? AND user_id=?").run(workspaceId, zhenya.userId);
       held.release();
       const settled = await answer;
