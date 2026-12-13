@@ -427,6 +427,24 @@ test("the server takes back its own moments and cursors at the edges of the supp
   }
 });
 
+test("both analytics agree on the last two days of the supported years", async () => {
+  const edge = member("Край");
+  // Записи в динарах, курсы не нужны; покрытие — чтобы расчёт не ходил к источнику.
+  coverRates(app, "9999-12-01", "9999-12-31");
+  for (const [occurredAt, amountMinor] of [["9999-12-29T12:00:00.000Z", 15_000], ["9999-12-31T23:59:59.999Z", 10_000]] as const) {
+    assert.equal((await call(edge, "POST", "/incomes", income({ amountMinor, occurredAt }))).statusCode, 201);
+    const expense = await call(edge, "POST", "/expenses", { id: randomUUID(), amountMinor, currency: "RSD", categoryId: "products", occurredAt });
+    assert.equal(expense.statusCode, 201, expense.body);
+  }
+  for (const [to, total, count] of [["9999-12-29", 15_000, 1], ["9999-12-30", 15_000, 1], ["9999-12-31", 25_000, 2]] as const) {
+    const spending = await call(edge, "GET", `/analytics?from=9999-12-29&to=${to}&currency=RSD&tz=UTC`);
+    const balance = await call(edge, "GET", `/analytics/balance?from=9999-12-29&to=${to}&currency=RSD&tz=UTC`);
+    assert.equal(balance.statusCode, 200, balance.body);
+    const { incomeMinor, incomeCount, expenseMinor, expenseCount } = balance.json();
+    assert.deepEqual([spending.json().totalMinor, expenseMinor, expenseCount, incomeMinor, incomeCount], [total, total, count, total, count], `to ${to}`);
+  }
+});
+
 test("null in a required field of an edit is refused and does not bring a deleted income back", async () => {
   const body = income({ categoryId: "gifts", note: "Премия" });
   assert.equal((await call(partner, "POST", "/incomes", body)).statusCode, 201);

@@ -185,13 +185,17 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
     if (!hasWorkspaceMembership(app, workspaceId, userId)) return sendWorkspaceNotFound(reply);
 
     const lower = `${shiftDay(seriesFrom, -1)}T00:00:00.000Z`;
-    const upper = `${shiftDay(to, 2)}T00:00:00.000Z`;
+    // Верхняя граница — двое суток после `to`, но не дальше поддерживаемых лет: дата 10000 года пишется с «+» и при
+    // сравнении строк оказалась бы раньше любой записи. У самого конца 9999 года верхней границы нет.
+    const after = shiftDay(to, 2);
+    const window = isCalendarDate(after) ? "occurred_at >= ? AND occurred_at < ?" : "occurred_at >= ?";
+    const bounds = isCalendarDate(after) ? [lower, `${after}T00:00:00.000Z`] : [lower];
     const expenses = app.db.prepare(`SELECT amount_minor,currency,occurred_at FROM expenses
-      WHERE workspace_id=? AND deleted_at IS NULL AND voided_at IS NULL AND occurred_at >= ? AND occurred_at < ?`)
-      .all(workspaceId, lower, upper) as Array<{ amount_minor: number; currency: string; occurred_at: string }>;
+      WHERE workspace_id=? AND deleted_at IS NULL AND voided_at IS NULL AND ${window}`)
+      .all(workspaceId, ...bounds) as Array<{ amount_minor: number; currency: string; occurred_at: string }>;
     const incomes = app.db.prepare(`SELECT amount_minor,currency,occurred_at,category_id FROM incomes
-      WHERE workspace_id=? AND deleted_at IS NULL AND occurred_at >= ? AND occurred_at < ?`)
-      .all(workspaceId, lower, upper) as Array<{ amount_minor: number; currency: string; occurred_at: string; category_id: string }>;
+      WHERE workspace_id=? AND deleted_at IS NULL AND ${window}`)
+      .all(workspaceId, ...bounds) as Array<{ amount_minor: number; currency: string; occurred_at: string; category_id: string }>;
     const lookup = buildRateLookup(app, [target, ...expenses.map((row) => row.currency), ...incomes.map((row) => row.currency)]);
     const targetDigits = minorDigits(target);
     const missing = new Set<string>();
