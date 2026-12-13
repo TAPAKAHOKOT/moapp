@@ -404,6 +404,37 @@ describe('«Итог» and the queue of the phone', () => {
     phone.unmount()
   }, 20_000)
 
+  it('keeps the app open when touching the storage itself throws, shows the phone’s own count and reads the queue again', async () => {
+    const home = await household()
+    await home.zhenya.income(100_00)
+    const phone = await openPhone()
+    await waitFor(async () => expect(await cached(home.sasha.userId, home.workspaceId)).toEqual([[100_00, null, false]]), WAIT)
+    expect(document.querySelector('.balance-card')).toBeNull()
+
+    // Пространство загружено, а дальше браузер не пускает в хранилище: само обращение к `indexedDB` бросает SecurityError.
+    const storage = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB')!
+    let touched = 0
+    Object.defineProperty(globalThis, 'indexedDB', { configurable: true, get: () => { touched++; throw new DOMException('The operation is insecure.', 'SecurityError') } })
+    try {
+      // «Аналитика» открывается: приложение на месте, «Итог» — расчёт телефона, сервер не спрошен.
+      const shown = await balanceRows()
+      expect(shown.rows()[0]).toBe('Пришло · Зарплата+100 RSD')
+      const first = touched
+      expect(first).toBeGreaterThan(0)
+      await elapse(1500)
+      expect(screen.getByRole('navigation', { name: 'Основная навигация' })).not.toBeNull()
+      expect(shown.rows()[0]).toBe('Пришло · Зарплата+100 RSD')
+      expect(balanceAnswers()).toEqual([])
+      // Очередь читают снова, как после обычного отказа чтения.
+      expect(touched).toBeGreaterThan(first)
+    } finally {
+      Object.defineProperty(globalThis, 'indexedDB', storage)
+    }
+    // Хранилище снова доступно: очередь прочитана, и сервер спрошен.
+    await waitFor(() => expect(balanceAnswers()).toEqual([100_00]), WAIT)
+    phone.unmount()
+  })
+
   it('forgets the queue and the server answers while it is off the screen, and reads the queue again before asking once it is back', async () => {
     const home = await household()
     const pay = await home.zhenya.income(100_00)

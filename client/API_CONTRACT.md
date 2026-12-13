@@ -379,28 +379,30 @@ block the list shows expenses.
 «Итог» (`balance`) asks `getBalance(workspaceId, {from,to,seriesFrom}, currency)`, which waits up to 5 s for the
 workspace's earlier sends like `getAnalytics`. A week or a month of the analytics period gives the whole calendar month
 up to today and six months of bars before it; own dates are taken as they are. Offline, or while the outbox of the
-workspace holds an operation the server has not confirmed yet (status `queued`), the card shows the same sums computed on
-the phone (`fallbackBalance` in `balance.ts`) and does not ask the server. It reads the outbox itself and hears of every
-change to it (`subscribeOutbox` in `workspace-offline.ts`) instead of the outbox counts the app refreshes from answers,
-so a slow send does not let the server total without the new record through; refusals waiting in «Не отправлено» and
-the `pending` marks of records do not hold it back. A failed read of the outbox is not an empty outbox: the outbox stays
-unknown, the card shows the phone's count and reads it again after a second, then less often (at most every 30 s). Only
-without IndexedDB at all there is no outbox to wait for. Every change of the outbox drops the server answers taken before it:
-once the outbox is empty the card asks the server again even when the records and the snapshot are the same, for
-example after «Сохранить мою версию» was accepted while the bootstrap with it is still on its way. Coming back to the
-foreground the card reads the outbox again. A card taken off the screen in the screen settings does not follow the
-outbox: what it read and the server answers it took stop counting, and when it is put back it reads the outbox first and
-only then asks the server. A change another tab of the app makes is not heard, only seen at that reread or with the next
-bootstrap. Where the phone has no count of its own (a period older than the expenses on the
-phone, a count without some day rate) it says «Посчитаем, когда записи уйдут на сервер» («Ждёт отправки» on the small
-card). The phone converts a record only by the rate of its day from the bootstrap's `rates.daily`, never by the latest `ratesToRsd`:
-every currency there has its own latest date, which may lie after the record's day. A record without its day rate is
-left out and its currency goes to `missingCurrencies`. Online such an incomplete count is not shown, the server counts;
-offline it is shown with «Не все суммы удалось перевести в GBP», naming the analytics currency (the small card says
-«Посчитано не всё»). An answer the server did not give within 15 s reads «Не удалось посчитать итог за этот период»
-with «Повторить». «Осталось» and its share of the income come from the whole `incomeMinor − expenseMinor`, divided
-once before formatting: 1 000,04 − 499,54 RSD reads 501, not 500. A month where more went out than came in reads
-«Осталось −8 000 RSD» with «в минус» in the warning colour (`--pending`). The analytics total and the other cards stay expense-only.
+workspace holds an operation the server has not confirmed yet (status `queued`), the card shows the same sums computed
+on the phone (`fallbackBalance` in `balance.ts`) and does not ask the server. It reads the outbox itself and hears of
+every change to it (`subscribeOutbox` in `workspace-offline.ts`) instead of the outbox counts the app refreshes from
+answers, so a slow send does not let the server total without the new record through; refusals waiting in «Не
+отправлено» and the `pending` marks of records do not hold it back. A failed read of the outbox is not an empty outbox:
+the outbox stays unknown, the card shows the phone's count and reads it again after a second, then less often (at most
+every 30 s). An exception when touching `indexedDB` itself (a `SecurityError`, say) is such a failed read too and does
+not bring the app down. Only without IndexedDB at all there is no outbox to wait for. Every change of the outbox drops
+the server answers taken before it: once the outbox is empty the card asks the server again even when the records and
+the snapshot are the same, for example after «Сохранить мою версию» was accepted while the bootstrap with it is still on
+its way. Coming back to the foreground the card reads the outbox again. A card taken off the screen in the screen
+settings does not follow the outbox: what it read and the server answers it took stop counting, and when it is put back
+it reads the outbox first and only then asks the server. A change another tab of the app makes is not heard, only seen
+at that reread or with the next bootstrap. Where the phone has no count of its own (a period older than the expenses on
+the phone, a count without some day rate) it says «Посчитаем, когда записи уйдут на сервер» («Ждёт отправки» on the
+small card). The phone converts a record only by the rate of its day from the bootstrap's `rates.daily`, never by the
+latest `ratesToRsd`: every currency there has its own latest date, which may lie after the record's day. A record
+without its day rate is left out and its currency goes to `missingCurrencies`. Online such an incomplete count is not
+shown, the server counts; offline it is shown with «Не все суммы удалось перевести в GBP», naming the analytics currency
+(the small card says «Посчитано не всё»). An answer the server did not give within 15 s reads «Не удалось посчитать итог
+за этот период» with «Повторить». «Осталось» and its share of the income come from the whole `incomeMinor −
+expenseMinor`, divided once before formatting: 1 000,04 − 499,54 RSD reads 501, not 500. A month where more went out
+than came in reads «Осталось −8 000 RSD» with «в минус» in the warning colour (`--pending`). The analytics total and the
+other cards stay expense-only.
 
 ## Income categories
 
