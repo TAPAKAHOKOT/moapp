@@ -41,22 +41,26 @@ export function ownServer(port, entry) {
 }
 
 /**
- * Отвечает ли по адресу base (и по localhost — так ходят request и fetch сценариев) именно этот запуск сервера: GET
- * /__stand отдаёт его id. Иначе — ошибка: на порту чужой сервер, и запросы с сессиями ему не уходят.
+ * Отвечает ли по адресу стенда (и по localhost — так ходят request и fetch сценариев) именно этот запуск сервера: GET
+ * /__stand отдаёт его id. Иначе — ошибка: на порту чужой сервер, и запросы с сессиями ему не уходят. Ответ — адреса в
+ * сети, по которым ответил этот запуск (у стенда на localhost — пусто): браузер к стенду с именем ходит только на них
+ * (standProxy).
  */
 export async function confirmRun(port, run, origin) {
   port = normalizePort(port)
   // Адрес стенда с именем проверяется по тем адресам, которые стенд за ним слушает (lanHosts): запрос по самому имени
   // ушёл бы на первый попавшийся адрес имени, обычно loopback, — а loopback проверен через localhost.
   const host = origin ? new URL(origin).hostname : 'localhost'
-  const lan = host === 'localhost' ? [] : isIP(host) ? [origin] : (await lanHosts(host)).map((address) => `http://${address}:${port}`)
-  for (const base of new Set([`http://localhost:${port}`, ...lan])) {
+  const lan = host === 'localhost' ? [] : isIP(host) ? [host] : await lanHosts(host)
+  const bases = isIP(host) ? [origin] : lan.map((address) => `http://${address}:${port}`)
+  for (const base of new Set([`http://localhost:${port}`, ...bases])) {
     let answer = null
     try { answer = await (await fetch(`${base}${STAND_PATH}`, { signal: AbortSignal.timeout(5000) })).json() } catch { answer = null }
     if (answer?.run !== run) {
       throw new Error(`по ${base} отвечает ${answer?.run ? `другой запуск стенда (${answer.run})` : 'не сервер стенда'}, а ждали запуск ${run}: на порту ${port} чужой сервер — к нему не обращаемся`)
     }
   }
+  return lan
 }
 
 /**
@@ -88,14 +92,17 @@ export async function lanStand(lan, port) {
 /**
  * WebKit Playwright на Mac не открывает адрес с именем `<имя Mac>.local`: запрос висит, пока не выйдет время, — даже к
  * серверу на всех адресах, — хотя curl, Node и Chromium то же имя открывают сразу. Поэтому к стенду с именем браузер
- * ходит через свой прокси на 127.0.0.1: тот пускает запросы только на адрес стенда и шлёт их на IPv4 имени в сети
- * (lanHosts) — туда же, куда придёт телефон. Адрес страницы, Origin и куки остаются с именем, как у телефона. Ответ —
- * { proxy, close }: proxy — для launch браузера; у стенда на localhost или IP прокси нет (proxy — undefined).
+ * ходит через свой прокси на 127.0.0.1: тот пускает запросы только на адрес стенда и шлёт их на IPv4 имени в сети —
+ * туда же, куда придёт телефон. Адрес страницы, Origin и куки остаются с именем, как у телефона. stand — запись стенда,
+ * проверенная reach: прокси шлёт на адрес, по которому ответил именно этот запуск (stand.lan), и имя заново не
+ * резолвит — оно могло с тех пор начать вести на другой адрес. Ответ — { proxy, close, address }: proxy — для launch
+ * браузера; у стенда на localhost или IP прокси нет (proxy — undefined).
  */
-export async function standProxy(origin) {
-  const target = new URL(origin)
-  if (target.hostname === 'localhost' || isIP(target.hostname)) return { proxy: undefined, close: async () => {} }
-  const [address] = await lanHosts(target.hostname)
+export async function standProxy(stand) {
+  const target = new URL(stand.origin)
+  if (target.hostname === 'localhost' || isIP(target.hostname)) return { proxy: undefined, close: async () => {}, address: null }
+  const [address] = stand.lan ?? []
+  if (!address) throw new Error(`стенд ${target.origin} не проверен: прокси ходит только на адрес, по которому ответил его запуск, — сначала reach(port)`)
   const server = createServer((incoming, outgoing) => {
     let url = null
     try { url = new URL(incoming.url) } catch { url = null }
@@ -115,17 +122,19 @@ export async function standProxy(origin) {
     server.once('error', fail)
     server.listen({ host: '127.0.0.1', port: 0 }, done)
   })
-  return { proxy: { server: `http://127.0.0.1:${server.address().port}` }, close: () => new Promise((done) => server.close(() => done())) }
+  return { proxy: { server: `http://127.0.0.1:${server.address().port}` }, close: () => new Promise((done) => server.close(() => done())), address }
 }
 
-// Подтверждённые по HTTP запуски: порт → id. Повторно по HTTP не проверяем, но живость процесса из записи — при каждом
-// запросе (liveStand): вышел сервер — запрос не уходит.
+// Подтверждённые по HTTP запуски: порт → { run, lan } — id и адреса в сети, по которым он ответил. Повторно по HTTP не
+// проверяем, но живость процесса из записи — при каждом запросе (liveStand): вышел сервер — запрос не уходит; другой
+// запуск на порту проверяется заново.
 const confirmed = new Map()
 
 /**
  * Куда уходят запросы к порту — только к своему серверу: к запущенному этим процессом (пока он жив) или к стенду из
  * записей порта, чей процесс — свой сервер и чей запуск подтвердил GET /__stand. Устаревшая запись — ошибка до любого
- * HTTP. Ответ — запись стенда (или свой сервер): run, origin, у стенда — kind и остальное.
+ * HTTP. Ответ — запись стенда (или свой сервер): run, origin, у стенда — kind, адреса в сети, по которым ответил этот
+ * запуск (lan), и остальное.
  */
 export async function reach(port) {
   port = normalizePort(port)
@@ -137,11 +146,12 @@ export async function reach(port) {
     return own
   }
   const stand = liveStand(port)
-  if (confirmed.get(port) !== stand.run) {
-    await confirmRun(port, stand.run, stand.origin)
-    confirmed.set(port, stand.run)
+  let known = confirmed.get(port)
+  if (known?.run !== stand.run) {
+    known = { run: stand.run, lan: await confirmRun(port, stand.run, stand.origin) }
+    confirmed.set(port, known)
   }
-  return stand
+  return { ...stand, lan: known.lan }
 }
 
 // Сервер принимает изменения только со своего адреса (APP_ORIGIN): у стенда для телефона это адрес Mac в сети. Он

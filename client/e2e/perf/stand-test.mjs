@@ -1,12 +1,14 @@
 // Стенд без настоящих процессов и сети: разбор аргументов stand.mjs, порт, «свой ли сервер» по подставленному выводу
 // ps, остановка по записям, замок посева, публикация набора «Целей и кошельков» с отказом на каждом шаге и отказ link
 // без HTTP при устаревшей записи. Системные вызовы — records.system и globalThis.fetch — подставляются; PERF_WORK —
-// временный.
+// временный. Настоящие здесь только прокси стенда на 127.0.0.1 и сценарий gw-places в дочернем node без браузеров:
+// он должен отказать на проверке стенда, до первого браузера.
 //   node --test client/e2e/perf/stand-test.mjs
 // Имя не *.test.mjs: vitest клиента собирает такие файлы и в e2e/.
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import * as fs from 'node:fs'
-import { request as httpRequest } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, beforeEach, test } from 'node:test'
@@ -17,6 +19,7 @@ const records = await import('./records.mjs')
 const common = await import('./common.mjs')
 const { parseStandArgs, normalizePort } = await import('./stand-args.mjs')
 const { runDemo } = await import('./gw.mjs')
+const { gwStand } = await import('../gw-stand.mjs')
 
 const { system, GW_SET_FILES } = records
 const realSystem = { ...system }
@@ -476,29 +479,121 @@ test('стенд с --lan по имени: чужой сервер на IPv4 и�
   assert.deepEqual(calls.map((call) => call.url), ['http://localhost:4667/__stand', 'http://192.0.2.10:4667/__stand'])
 })
 
-test('прокси стенда для браузера: только у стенда с именем и только на адрес стенда', async () => {
-  resolves({ [NAME]: MAC_ADDRESSES })
-  for (const origin of ['http://localhost:4608', 'http://192.0.2.10:4608']) {
-    const none = await common.standProxy(origin)
-    assert.equal(none.proxy, undefined, origin)
+// Запрос через прокси стенда, как его шлёт браузер: адрес целиком в строке запроса.
+const viaProxy = (proxy, url) => new Promise((done, fail) => {
+  const { hostname, port } = new URL(proxy.server)
+  const asking = httpRequest({ host: hostname, port, path: url, headers: { host: new URL(url).host } }, (answer) => {
+    let body = ''
+    answer.on('data', (chunk) => { body += chunk })
+    answer.on('end', () => done({ status: answer.statusCode, body }))
+  })
+  asking.on('error', fail)
+  asking.end()
+})
+
+test('прокси стенда для браузера: только у стенда с именем, только проверенного и только на адрес стенда', async () => {
+  const asked = resolves({ [NAME]: MAC_ADDRESSES })
+  for (const stand of [{ origin: 'http://localhost:4608', lan: [] }, { origin: 'http://192.0.2.10:4608', lan: ['192.0.2.10'] }]) {
+    const none = await common.standProxy(stand)
+    assert.equal(none.proxy, undefined, stand.origin)
     await none.close()
   }
-  const { proxy, close } = await common.standProxy(`http://${NAME}:4608`)
+  // Запись без адресов, по которым ответил запуск, — не проверенный стенд: прокси к нему нет.
+  await assert.rejects(common.standProxy({ origin: `http://${NAME}:4608` }), /стенд http:\/\/stand-mac\.local:4608 не проверен/)
+  const { proxy, close, address } = await common.standProxy({ origin: `http://${NAME}:4608`, lan: ['192.0.2.10'] })
   try {
-    const { hostname, port } = new URL(proxy.server)
-    assert.equal(hostname, '127.0.0.1')
+    assert.equal(new URL(proxy.server).hostname, '127.0.0.1')
+    assert.equal(address, '192.0.2.10')
     // Чужой адрес прокси не пускает дальше — отвечает сам, никуда не ходя.
-    const refused = await new Promise((done, fail) => {
-      const asking = httpRequest({ host: hostname, port, path: 'http://elsewhere.local:4608/api/session' }, (answer) => {
-        let body = ''
-        answer.on('data', (chunk) => { body += chunk })
-        answer.on('end', () => done({ status: answer.statusCode, body }))
-      })
-      asking.on('error', fail)
-      asking.end()
-    })
-    assert.deepEqual(refused, { status: 403, body: `прокси стенда ходит только на http://${NAME}:4608` })
+    assert.deepEqual(await viaProxy(proxy, 'http://elsewhere.local:4608/api/session'), { status: 403, body: `прокси стенда ходит только на http://${NAME}:4608` })
   } finally {
     await close()
+  }
+  assert.deepEqual(asked, [])
+})
+
+// Ревью круга 5, замечание 11: имя Mac могло с проверки начать вести на другой адрес (смена сети, чужая машина с тем же
+// именем). Прокси шлёт туда, где ответил проверенный запуск, и имя заново не резолвит.
+test('прокси стенда идёт на адрес, прошедший проверку запуска: имя заново не резолвится', async () => {
+  records.publishGwSet(generation('now'))
+  resolves({ [NAME]: MAC_ADDRESSES })
+  const run = 'run-proxy-1'
+  standRecords(4668, { pid: 327, run, kind: 'gw', origin: `http://${NAME}:4668`, workspaceId: 'ws-now' })
+  processes({ 327: { command: serverCommand(4668, run) } })
+  const calls = spyFetch((url) => json({ run: url.includes('/__stand') ? run : null }))
+  const stand = await common.reach(4668)
+  assert.deepEqual(stand.lan, ['192.0.2.10'])
+  assert.deepEqual(calls.map((call) => call.url), ['http://localhost:4668/__stand', 'http://192.0.2.10:4668/__stand'])
+  // Имя теперь ведёт на другой адрес: прокси о нём не спрашивает.
+  const asked = resolves({ [NAME]: [{ address: '198.51.100.7', family: 4 }] })
+  const route = await common.standProxy(stand)
+  await route.close()
+  assert.equal(route.address, '192.0.2.10')
+  // Повторная проверка того же запуска по HTTP не идёт и адресов не меняет.
+  assert.deepEqual((await common.reach(4668)).lan, ['192.0.2.10'])
+  assert.equal(calls.length, 2)
+  assert.deepEqual(asked, [])
+
+  // Запрос через прокси приходит на проверенный адрес — здесь сервер на 127.0.0.1 — с именем в Host, а резолвер молчит.
+  resolves({})
+  const seen = []
+  const server = createServer((incoming, outgoing) => {
+    seen.push(`${incoming.method} ${incoming.headers.host} ${incoming.url}`)
+    outgoing.end(JSON.stringify({ run: 'run-forward' }))
+  })
+  await new Promise((done) => server.listen({ host: '127.0.0.1', port: 0 }, done))
+  const port = server.address().port
+  const local = await common.standProxy({ origin: `http://${NAME}:${port}`, lan: ['127.0.0.1'] })
+  try {
+    assert.deepEqual(await viaProxy(local.proxy, `http://${NAME}:${port}/__stand?probe=1`), { status: 200, body: JSON.stringify({ run: 'run-forward' }) })
+    assert.deepEqual(seen, [`GET ${NAME}:${port} /__stand?probe=1`])
+  } finally {
+    await local.close()
+    await new Promise((done) => server.close(done))
+  }
+})
+
+// Ревью круга 5, замечание 12: стенд «Целей и кошельков» проверяется одной функцией до любого браузера.
+test('gwStand: стенд замеров, устаревший и поднятый до последнего seed --gw — отказ до любого HTTP; свой — одна проверенная запись', async () => {
+  records.publishGwSet(generation('now'))
+  const silent = spyFetch()
+  standRecords(4669, { pid: 328, run: 'run-perf', kind: 'perf' })
+  standRecords(4670, { pid: 329, run: 'run-gone', kind: 'gw', workspaceId: 'ws-now' })
+  standRecords(4671, { pid: 330, run: 'run-before', kind: 'gw', workspaceId: 'ws-before' })
+  processes({ 328: { command: serverCommand(4669, 'run-perf') }, 330: { command: serverCommand(4671, 'run-before') } })
+  await assert.rejects(gwStand(4669), /на 4669 стенд замеров, а не «Целей и кошельков»/)
+  await assert.rejects(gwStand(4670), /запись стенда на 4670 устарела: сервер \(pid 329\) не работает/)
+  await assert.rejects(gwStand(4671), /поднят до последнего seed --gw/)
+  await assert.rejects(gwStand(4699), /на 4699 нет стенда/)
+  assert.deepEqual(silent, [])
+
+  resolves({ [NAME]: MAC_ADDRESSES })
+  const run = 'run-gw-1'
+  standRecords(4672, { pid: 331, run, kind: 'gw', origin: `http://${NAME}:4672`, workspaceId: 'ws-now' })
+  processes({ 331: { command: serverCommand(4672, run) } })
+  const calls = spyFetch(() => json({ run }))
+  const stand = await gwStand('4672')
+  assert.deepEqual(
+    { port: stand.port, origin: stand.origin, lan: stand.lan, workspaceId: stand.workspaceId, set: stand.set.profile.workspaceId },
+    { port: 4672, origin: `http://${NAME}:4672`, lan: ['192.0.2.10'], workspaceId: 'ws-now', set: 'ws-now' },
+  )
+  assert.deepEqual(calls.map((call) => call.url), ['http://localhost:4672/__stand', 'http://192.0.2.10:4672/__stand'])
+})
+
+test('gw-places.mjs проверяет стенд до первого браузера, гостевого тоже: на устаревшем стенде выходит, браузер не запуская', () => {
+  records.publishGwSet(generation('now'))
+  // Процесса с таким pid не бывает (на macOS pid меньше 100 000); браузеров в пустой папке нет — запуск упал бы иначе.
+  standRecords(4673, { pid: 4_194_304, run: 'run-gone-places', kind: 'gw', workspaceId: 'ws-now' })
+  const noBrowsers = fs.mkdtempSync(join(tmpdir(), 'stand-test-browsers-'))
+  try {
+    const result = spawnSync(process.execPath, [join(records.HERE, '..', 'gw-places.mjs'), '--port=4673'], {
+      env: { ...process.env, PERF_WORK: WORK, PLAYWRIGHT_BROWSERS_PATH: noBrowsers }, encoding: 'utf8', timeout: 60_000,
+    })
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /запись стенда на 4673 устарела: сервер \(pid 4194304\) не работает; к порту не обращаемся/)
+    assert.doesNotMatch(result.stderr, /Executable doesn't exist|browserType\.launch/)
+    assert.equal(result.stdout, '')
+  } finally {
+    fs.rmSync(noBrowsers, { recursive: true, force: true })
   }
 })

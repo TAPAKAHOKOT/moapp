@@ -16,15 +16,18 @@
 //  5. Саша удаляет место с подтверждением — у Жени оно пропадает. Если других мест в «Доме» нет (чистый стенд), у Жени
 //     карточка снова ждёт пунктиром — её никто не ставил, — а у Саши стоит пустая 4.4: её поставили «＋».
 // Места и пространство заводятся свои, с меткой этого прогона; место в конце удаляется, места demo не трогаются.
+// Стенд проверяется до первого браузера, гостевого тоже (gwStand): свой живой сервер этого запуска, «Цели и кошельки»,
+// нынешний посев. Дальше — одна проверенная запись: адрес страницы, прокси, вход и запросы.
 import assert from 'node:assert/strict'
 import { chromium, devices, webkit } from 'playwright'
 import { guard, patchSettings, pinLocalState } from './common.mjs'
-import { GW_VIEWPORT, openGwStand } from './gw-stand.mjs'
-import { api, readStand, standProxy } from './perf/common.mjs'
+import { GW_VIEWPORT, gwStand, openGwStand } from './gw-stand.mjs'
+import { api, standProxy } from './perf/common.mjs'
 
 const port = Number(process.argv.find((arg) => arg.startsWith('--port='))?.slice(7) ?? 4608)
 const engine = process.argv.includes('chromium') ? 'chromium' : 'webkit'
 guard(240_000, 'gw-places')
+const stand = await gwStand(port)
 
 const plain = (text) => (text ?? '').replace(/[\u00a0\u202f]/g, ' ').replace(/\s+/g, ' ').trim()
 const tag = Date.now().toString(36).slice(-4)
@@ -47,15 +50,15 @@ async function backToForeground(page) {
 
 // Аналитика как у того, кто экран не настраивал и про «Деньги» не решал: карточка стоит сама, если в «Доме» есть места.
 async function openAnalytics(as, places) {
-  const stand = await openGwStand({ port, as, engine, setup: pinLocalState })
-  await patchSettings(stand.page, { analyticsBlocks: null })
-  await stand.page.reload()
-  await stand.page.waitForSelector('.app-shell .bottom-nav')
-  await stand.page.locator('.bottom-nav button:has-text("Аналитика")').click()
-  await stand.page.waitForSelector('.analytics-cards')
-  if (places) await standsFirst(stand.page)
-  else assert.equal(await stand.page.locator('.money-card').count(), 0, 'мест нет и карточку не ставили — аналитика как раньше')
-  return stand
+  const opened = await openGwStand({ stand, as, engine, setup: pinLocalState })
+  await patchSettings(opened.page, { analyticsBlocks: null })
+  await opened.page.reload()
+  await opened.page.waitForSelector('.app-shell .bottom-nav')
+  await opened.page.locator('.bottom-nav button:has-text("Аналитика")').click()
+  await opened.page.waitForSelector('.analytics-cards')
+  if (places) await standsFirst(opened.page)
+  else assert.equal(await opened.page.locator('.money-card').count(), 0, 'мест нет и карточку не ставили — аналитика как раньше')
+  return opened
 }
 
 // Карточка стоит на экране первой: «Итога» в каталоге ещё нет.
@@ -64,7 +67,7 @@ async function standsFirst(page) {
 }
 
 // Живые места «Дома» на сервере (вход Саши из посева); снимок пространства удалённых не отдаёт.
-const homePlaces = async () => ((await api(port, 'GET', `/api/workspaces/${readStand(port).workspaceId}/bootstrap`)).places ?? [])
+const homePlaces = async () => ((await api(port, 'GET', `/api/workspaces/${stand.workspaceId}/bootstrap`)).places ?? [])
   .filter((place) => !place.archivedAt).map((place) => place.name)
 
 // Ставим карточку, как человек: значок «Настроить экран», пунктирная «Деньги», «Готово».
@@ -96,13 +99,13 @@ const serverPlace = (page, placeId) => page.evaluate(async (placeId) => {
 
 // 1. Пустое пространство: новый человек, траты ещё не записаны.
 {
-  const route = await standProxy(readStand(port).origin)
+  const route = await standProxy(stand)
   const browser = await (engine === 'chromium' ? chromium : webkit).launch({ proxy: route.proxy })
   try {
     const context = await browser.newContext({ ...devices['iPhone 16 Plus'], viewport: GW_VIEWPORT, serviceWorkers: 'block' })
     context.setDefaultTimeout(15000)
     const page = await context.newPage()
-    await page.goto(readStand(port).origin)
+    await page.goto(stand.origin)
     await page.getByRole('button', { name: 'Создать пространство' }).click()
     const sheet = page.getByRole('dialog', { name: 'Создать пространство' })
     await sheet.getByLabel('Как вас называть').fill(`Гость ${tag}`)
