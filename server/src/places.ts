@@ -20,6 +20,7 @@ export type PlaceRow = {
   created_at: string;
   created_by_user_id: string | null;
   archived_at: string | null;
+  create_request: string;
 };
 
 export type PlaceAmountRow = {
@@ -95,13 +96,22 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     .get(workspaceId, id) as PlaceRow | undefined;
   const amountOf = (workspaceId: string, placeId: string, day: string) => app.db.prepare(`SELECT place_id,day,amount_minor,scale
     FROM place_amounts WHERE workspace_id=? AND place_id=? AND day=?`).get(workspaceId, placeId, day) as PlaceAmountRow | undefined;
+  const latestAmountOf = (workspaceId: string, placeId: string) => app.db.prepare(`SELECT place_id,day,amount_minor,scale
+    FROM place_amounts WHERE workspace_id=? AND place_id=? ORDER BY day DESC LIMIT 1`).get(workspaceId, placeId) as PlaceAmountRow | undefined;
   const writeAmount = (workspaceId: string, placeId: string, day: string, amountMinor: number, scale: number) => app.db.prepare(`INSERT INTO
     place_amounts(workspace_id,place_id,day,amount_minor,scale) VALUES (?,?,?,?,?)
     ON CONFLICT(workspace_id,place_id,day) DO UPDATE SET amount_minor=excluded.amount_minor,scale=excluded.scale`)
     .run(workspaceId, placeId, day, amountMinor, scale);
   const notFound = (reply: FastifyReply) => reply.code(404).send(jsonError("NOT_FOUND", "Place not found"));
 
-  // Место создаётся сразу с первой суммой одной транзакцией: места без суммы не бывает.
+  /*
+   * Место создаётся сразу с первой суммой одной транзакцией: места без суммы не бывает.
+   *
+   * Повтор узнаётся по отпечатку запроса создания (create_request): те же имя, валюта, сумма и тот же day — или,
+   * если day не прислан, тот же tz. Поэтому повтор после полуночи или после чьих-то новых сумм всё равно получает 200,
+   * а другой запрос с тем же id — 409, даже если случайно совпал с суммой, записанной позже. И то и другое отвечает
+   * местом как оно есть сейчас и его последней суммой. Удалённое место повтором не вернуть — 409.
+   */
   app.post(prefix, { preHandler: [app.requireWorkspaceMember, requireMutation], onSend: noStore }, async (request, reply) => {
     if (rejectsWorkspaceId(request.body)) return reply.code(400).send(jsonError("VALIDATION", "workspaceId is defined by the route"));
     const { workspaceId, userId } = workspaceContext(request);
@@ -114,6 +124,8 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     if (!currency) return reply.code(400).send(jsonError("VALIDATION", "currency must be an ISO 4217 code"));
     if (!isPlaceAmount(body.amountMinor)) return reply.code(400).send(jsonError("VALIDATION", "amountMinor must be a non-negative safe integer"));
     const amountMinor = body.amountMinor;
+    const createRequest = JSON.stringify([name, currency, amountMinor, body.day ?? null,
+      body.day === undefined && typeof body.tz === "string" ? body.tz : null]);
     const now = new Date();
     // Первая сумма ложится на сегодняшний день телефона; без day — на сегодня по поясу tz (или поясу по умолчанию).
     const day = body.day === undefined ? localDateKey(now, requestTimeZone(body.tz)) : body.day;
@@ -123,15 +135,13 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
       if (!hasWorkspaceMembership(app, workspaceId, userId)) return { member: false as const };
       const existing = byId(workspaceId, id);
       if (existing) {
-        const amount = amountOf(workspaceId, id, day);
-        const compatible = !existing.archived_at && existing.name === name && existing.currency === currency
-          && amount?.amount_minor === amountMinor;
-        return { member: true as const, existing, amount, compatible };
+        const compatible = !existing.archived_at && existing.create_request === createRequest;
+        return { member: true as const, existing, amount: latestAmountOf(workspaceId, id), compatible };
       }
       const { next } = app.db.prepare("SELECT COALESCE(MAX(sort_order)+1,0) next FROM places WHERE workspace_id=?")
         .get(workspaceId) as { next: number };
-      app.db.prepare(`INSERT INTO places(workspace_id,id,name,currency,kind,sort_order,version,created_at,created_by_user_id)
-        VALUES (?,?,?,?,'sum',?,1,?,?)`).run(workspaceId, id, name, currency, next, now.toISOString(), userId);
+      app.db.prepare(`INSERT INTO places(workspace_id,id,name,currency,kind,sort_order,version,created_at,created_by_user_id,create_request)
+        VALUES (?,?,?,?,'sum',?,1,?,?,?)`).run(workspaceId, id, name, currency, next, now.toISOString(), userId, createRequest);
       writeAmount(workspaceId, id, day, amountMinor, scale);
       return { member: true as const, place: byId(workspaceId, id)!, amount: amountOf(workspaceId, id, day)! };
     })();

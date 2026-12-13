@@ -481,8 +481,9 @@ type Place = { id: string; name: string; currency: string; kind: 'sum'; sortOrde
 type PlaceAmount = { placeId: string; day: string; amountMinor: number; scale: number } // scale = minor digits
 ```
 
-- `POST /api/workspaces/:workspaceId/places` with `{id,name,currency,amountMinor,day}` → `201 {place,amount}` (a compatible
-  retry with the same id → `200`, anything else → `409 IDEMPOTENCY_CONFLICT` with `details.current = {place,amount}`).
+- `POST /api/workspaces/:workspaceId/places` with `{id,name,currency,amountMinor,day}` → `201 {place,amount}` (a retry of
+  the same request → `200`, any other request with that id or a deleted place → `409 IDEMPOTENCY_CONFLICT` with
+  `details.current = {place,amount}`; both carry the place as it is now and its latest amount).
   The client sends today's phone day and keeps one id per open sheet, so a retry after a lost answer is harmless.
 - `PATCH /api/workspaces/:workspaceId/places/:placeId` with `{version,name?,sortOrder?}` → `Place`; a stale version →
   `409 VERSION_CONFLICT` with the current place.

@@ -389,9 +389,11 @@ invisible characters; two places may share a name.
 
 - `POST /api/workspaces/:workspaceId/places` accepts `{id?,name,currency,amountMinor,day?,tz?}` and creates the place
   together with its first amount in one transaction, returning `201 {place,amount}`. Without `day` the amount lands on
-  today in `tz` (or the default time zone). New places go to the end (`sortOrder`). A retry with the same UUID, name,
-  currency and the same amount on that day returns `200 {place,amount}`; anything else, a deleted place included,
-  returns `409 IDEMPOTENCY_CONFLICT` with `details.current = {place,amount}`.
+  today in `tz` (or the default time zone). New places go to the end (`sortOrder`). The place remembers the request
+  that created it: a retry of the same request — the same UUID, name, currency, amount and `day` (without `day`, the
+  same `tz`) — returns `200 {place,amount}` whenever it comes, after midnight or after newer amounts included. Any other
+  request with that UUID, or a retry for a deleted place, returns `409 IDEMPOTENCY_CONFLICT` with
+  `details.current = {place,amount}`. Both answer with the place as it is now and its latest amount.
 - `PATCH /api/workspaces/:workspaceId/places/:placeId` accepts `{version,name?,sortOrder?}` and returns the updated
   `Place`. A stale `version` returns `409 VERSION_CONFLICT` with the current place in `details.current`. The currency
   and kind of a place cannot change (`400 VALIDATION`).

@@ -788,6 +788,8 @@ export function openDatabase(path: string): Database.Database {
          * обновление за день заменяет строку. Удаление места — архив (archived_at), суммы остаются для истории.
          * kind переключает этап акций ('shares'); scale — число знаков после запятой у amount_minor (у фиата — как у
          * расходов этой валюты). Автор места при удалении осиротевшего пользователя обнуляется, место остаётся.
+         * create_request — отпечаток запроса, которым место создано: повтор того же POST узнаётся по нему, а не по
+         * сегодняшней дате и суммам, которые с тех пор могли поменяться.
          */
         else if (version === 19) db.exec(`
           CREATE TABLE places (
@@ -801,10 +803,11 @@ export function openDatabase(path: string): Database.Database {
             created_at TEXT NOT NULL,
             created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
             archived_at TEXT,
+            create_request TEXT NOT NULL,
             PRIMARY KEY(workspace_id, id)
           );
           CREATE TABLE place_amounts (
-            workspace_id TEXT NOT NULL,
+            workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
             place_id TEXT NOT NULL,
             day TEXT NOT NULL,
             amount_minor INTEGER NOT NULL CHECK(amount_minor >= 0),

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, test } from "node:test";
+import { after, mock, test } from "node:test";
 import { createSession, sessionCookieName } from "../src/auth.js";
 import { localDateKey } from "../src/calendar.js";
 import { seedWorkspaceCategories } from "../src/db.js";
@@ -21,11 +21,6 @@ const today = localDateKey(new Date(), timeZone);
 const shift = (day: string, days: number) => {
   const date = new Date(`${day}T12:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
-};
-const monthStart = (day: string, months = 0) => {
-  const date = new Date(`${day.slice(0, 7)}-01T12:00:00Z`);
-  date.setUTCMonth(date.getUTCMonth() + months);
   return date.toISOString().slice(0, 10);
 };
 
@@ -71,6 +66,18 @@ const bootstrap = async (person: Person = owner, workspace = workspaceId) => {
     rates: { daily?: Record<string, Record<string, number>> }
   };
 };
+/*
+ * Расчётный календарь некоторых тестов — фиксированный: часы подменены только на время запросов. Сессии созданы по
+ * настоящим часам и живут 30 дней от них, поэтому подменный момент берётся в прошлом — для сессии он внутри её срока.
+ */
+async function at(moment: string, run: (move: (next: string) => void) => Promise<void>) {
+  mock.timers.enable({ apis: ["Date"], now: new Date(moment) });
+  try {
+    await run((next) => mock.timers.setTime(new Date(next).getTime()));
+  } finally {
+    mock.timers.reset();
+  }
+}
 const amountsOf = (placeId: string) => app.db.prepare("SELECT day,amount_minor FROM place_amounts WHERE workspace_id=? AND place_id=? ORDER BY day")
   .all(workspaceId, placeId) as Array<{ day: string; amount_minor: number }>;
 
@@ -201,40 +208,86 @@ test("deleting archives the place for everyone, and deleting it again is harmles
   assert.equal((await api("DELETE", `/places/${randomUUID()}`, {})).statusCode, 404);
 });
 
-test("bootstrap gives places, 13 months of amounts with the last one before them, and rates for today and the 1st", async () => {
+test("bootstrap follows the calendar of each device: its window, the last amount before it, rates for its today and its 1st", async () => {
+  // Один и тот же момент: на Киритимати (UTC+14) уже 1 марта, на Паго-Паго (UTC−11) ещё 28 февраля.
+  const [ahead, behind] = ["Pacific/Kiritimati", "Pacific/Pago_Pago"];
+  const [account, stash] = [randomUUID(), randomUUID()];
+  const load = async (tz: string) => {
+    const response = await api("GET", `/bootstrap?tz=${encodeURIComponent(tz)}`);
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json() as Awaited<ReturnType<typeof bootstrap>>;
+  };
+  const amountsIn = (data: Awaited<ReturnType<typeof bootstrap>>, placeId: string) => data.placeAmounts
+    .filter((amount) => amount.placeId === placeId).map((amount) => [amount.day, amount.amountMinor]);
+  await at("2026-02-28T12:00:00Z", async () => {
+    // Франки и кроны есть только у мест: ни расходов, ни валюты пространства в них нет, курсы приходят ради мест.
+    assert.equal((await api("POST", "/places", { id: account, name: "Старый счёт", currency: "CHF", amountMinor: 10_000, day: "2024-06-10" })).statusCode, 201);
+    for (const [day, amountMinor] of [["2025-01-20", 20_000], ["2025-02-01", 30_000], ["2025-03-01", 40_000], ["2026-02-27", 50_000]] as const) {
+      assert.equal((await api("PUT", `/places/${account}/amounts/${day}`, { amountMinor })).statusCode, 200);
+    }
+    // У заначки одна запись, и та до окна обоих устройств.
+    assert.equal((await api("POST", "/places", { id: stash, name: "Заначка", currency: "SEK", amountMinor: 70_000, day: "2024-12-15" })).statusCode, 201);
+    const insertRate = app.db.prepare(`INSERT OR REPLACE INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at)
+      VALUES (?,'EUR',?,?,?)`);
+    for (const [day, rsd, chf, sek] of [["2026-01-30", 117, 0.93, 11.2], ["2026-02-27", 117.2, 0.94, 11.3], ["2026-03-01", 117.4, 0.95, 11.4]] as const) {
+      insertRate.run(day, "RSD", rsd, now);
+      insertRate.run(day, "CHF", chf, now);
+      insertRate.run(day, "SEK", sek, now);
+    }
+
+    // Киритимати: сегодня 1 марта, оно же 1-е число; окно — с 1 марта прошлого года.
+    const early = await load(ahead);
+    assert.deepEqual(amountsIn(early, account), [["2025-02-01", 30_000], ["2025-03-01", 40_000], ["2026-02-27", 50_000]],
+      "the window starts on the 1st, twelve months back, and only the last amount before it comes along");
+    assert.deepEqual(amountsIn(early, stash), [["2024-12-15", 70_000]], "a place with only an old amount still has it");
+    assert.deepEqual(Object.keys(early.rates.daily ?? {}), ["2026-03-01"]);
+    assert.equal(early.rates.daily?.["2026-03-01"]?.CHF, 117.4 / 0.95);
+    assert.equal(early.rates.daily?.["2026-03-01"]?.SEK, 117.4 / 11.4);
+
+    // Паго-Паго: сегодня 28 февраля, 1-е — 1 февраля; окно на месяц раньше.
+    const late = await load(behind);
+    assert.deepEqual(amountsIn(late, account), [["2025-01-20", 20_000], ["2025-02-01", 30_000], ["2025-03-01", 40_000], ["2026-02-27", 50_000]]);
+    assert.deepEqual(amountsIn(late, stash), [["2024-12-15", 70_000]]);
+    assert.deepEqual(Object.keys(late.rates.daily ?? {}).sort(), ["2026-02-01", "2026-02-28"]);
+    assert.equal(late.rates.daily?.["2026-02-28"]?.CHF, 117.2 / 0.94, "today: the last rate on or before it");
+    assert.equal(late.rates.daily?.["2026-02-01"]?.CHF, 117 / 0.93, "the 1st: the last rate on or before it");
+    assert.equal(late.rates.daily?.["2026-02-01"]?.SEK, 117 / 11.2);
+    assert.equal(late.rates.daily?.["2026-02-28"]?.RSD, 1);
+
+    const partnerView = await bootstrap(partner);
+    assert.ok(partnerView.places.some((item) => item.id === account), "the other member sees the same place on the next load");
+  });
+});
+
+test("a retry of the same create gets 200 after midnight and after newer amounts; another request with that id gets 409", async () => {
   const id = randomUUID();
-  const windowStart = monthStart(today, -12);
-  const old = shift(windowStart, -400);
-  const beforeWindow = shift(windowStart, -20);
-  assert.equal((await api("POST", "/places", { id, name: "Старый счёт", currency: "USD", amountMinor: 10_000, day: old })).statusCode, 201);
-  for (const [day, amountMinor] of [[beforeWindow, 20_000], [windowStart, 30_000], [shift(today, -1), 40_000]] as const) {
-    assert.equal((await api("PUT", `/places/${id}/amounts/${day}`, { amountMinor })).statusCode, 200);
-  }
-  const insertRate = app.db.prepare(`INSERT OR REPLACE INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at)
-    VALUES (?,'EUR',?,?,?)`);
-  const firstOfMonth = `${today.slice(0, 8)}01`;
-  const rateDayBeforeFirst = shift(firstOfMonth, -1);
-  for (const [day, rsd, usd] of [[shift(rateDayBeforeFirst, -10), 117, 1.1], [rateDayBeforeFirst, 117.2, 1.08], [today, 117.6, 1.05]] as const) {
-    insertRate.run(day, "RSD", rsd, now);
-    insertRate.run(day, "USD", usd, now);
-  }
+  const create = { id, name: "Карта", currency: "RSD", amountMinor: 10_000, tz: "UTC" };
+  await at("2026-03-01T23:59:59Z", async (move) => {
+    const created = await api("POST", "/places", create);
+    assert.equal(created.statusCode, 201, created.body);
+    assert.equal(created.json().amount.day, "2026-03-01");
 
-  const data = await bootstrap();
-  const place = data.places.find((item) => item.id === id);
-  assert.ok(place, "the live place is there");
-  assert.deepEqual(data.placeAmounts.filter((amount) => amount.placeId === id).map((amount) => [amount.day, amount.amountMinor]), [
-    [beforeWindow, 20_000],
-    [windowStart, 30_000],
-    [shift(today, -1), 40_000]
-  ], "only the last amount before the window comes along — an older one is not needed for any day on screen");
+    // Ответ потерялся, и телефон повторил тот же запрос уже после полуночи: это повтор, а не сумма на новый день.
+    move("2026-03-02T00:00:04Z");
+    const retry = await api("POST", "/places", create);
+    assert.equal(retry.statusCode, 200, retry.body);
+    assert.deepEqual(retry.json(), created.json());
+    assert.deepEqual(amountsOf(id), [{ day: "2026-03-01", amount_minor: 10_000 }]);
 
-  const daily = data.rates.daily ?? {};
-  assert.equal(daily[today]?.USD, 117.6 / 1.05, "today: the rate of today");
-  if (firstOfMonth !== today) assert.equal(daily[firstOfMonth]?.USD, 117.2 / 1.08, "the 1st: the last rate on or before it");
-  assert.equal(daily[today]?.RSD, 1);
+    // Второй участник записал новую сумму на другой день. Другой запрос с тем же id, случайно совпавший с ней, — не повтор.
+    assert.equal((await call(partner, "PUT", `/places/${id}/amounts/2026-03-02`, { amountMinor: 25_000 })).statusCode, 200);
+    const lookalike = await api("POST", "/places", { id, name: "Карта", currency: "RSD", amountMinor: 25_000, day: "2026-03-02" });
+    assert.equal(lookalike.statusCode, 409, lookalike.body);
+    assert.equal(lookalike.json().error.code, "IDEMPOTENCY_CONFLICT");
+    assert.deepEqual(lookalike.json().error.details.current.amount, { placeId: id, day: "2026-03-02", amountMinor: 25_000, scale: 2 },
+      "the conflict shows the place as it is now");
 
-  const partnerView = await bootstrap(partner);
-  assert.ok(partnerView.places.some((item) => item.id === id), "the other member sees the same place on the next load");
+    // А тот самый первый запрос остаётся повтором и после чужих сумм; ответ — место как оно есть сейчас.
+    const late = await api("POST", "/places", create);
+    assert.equal(late.statusCode, 200, late.body);
+    assert.deepEqual(late.json().amount, { placeId: id, day: "2026-03-02", amountMinor: 25_000, scale: 2 });
+    assert.deepEqual(amountsOf(id), [{ day: "2026-03-01", amount_minor: 10_000 }, { day: "2026-03-02", amount_minor: 25_000 }]);
+  });
 });
 
 test("places stay inside their workspace", async () => {

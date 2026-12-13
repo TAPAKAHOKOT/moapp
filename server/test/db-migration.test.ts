@@ -762,16 +762,30 @@ test("schema 19 adds places with their day amounts on top of schema 18, scoped t
     assert.deepEqual(db.prepare("SELECT version FROM schema_migrations WHERE version >= 17 ORDER BY version").pluck().all(), [17, 18, 19]);
     assert.deepEqual(["expenses", "incomes", "income_categories", "categories"].map(earlier), before, "schema 19 touches nothing of schema 18");
     const columns = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name);
-    assert.deepEqual(columns("places"), ["workspace_id", "id", "name", "currency", "kind", "sort_order", "version", "created_at", "created_by_user_id", "archived_at"]);
+    assert.deepEqual(columns("places"), ["workspace_id", "id", "name", "currency", "kind", "sort_order", "version", "created_at", "created_by_user_id", "archived_at", "create_request"]);
     assert.deepEqual(columns("place_amounts"), ["workspace_id", "place_id", "day", "amount_minor", "scale"]);
+    /* Каждая новая таблица ссылается на пространство напрямую; суммы — ещё и на своё место в том же пространстве. */
+    const keys = (table: string) => {
+      const rows = db.prepare(`PRAGMA foreign_key_list(${table})`).all() as Array<{ id: number; seq: number; table: string; from: string; to: string; on_delete: string }>;
+      const byKey = new Map<number, { table: string; columns: string[]; onDelete: string }>();
+      for (const row of [...rows].sort((left, right) => left.id - right.id || left.seq - right.seq)) {
+        const key = byKey.get(row.id) ?? { table: row.table, columns: [], onDelete: row.on_delete };
+        key.columns.push(`${row.from}>${row.to}`);
+        byKey.set(row.id, key);
+      }
+      return [...byKey.values()].map((key) => `${key.table}(${key.columns.join(",")}) ${key.onDelete}`).sort();
+    };
+    assert.deepEqual(keys("places"), ["users(created_by_user_id>id) SET NULL", "workspaces(workspace_id>id) CASCADE"]);
+    assert.deepEqual(keys("place_amounts"), ["places(workspace_id>workspace_id,place_id>id) CASCADE", "workspaces(workspace_id>id) CASCADE"]);
 
     const now = "2026-12-01T10:00:00.000Z";
     const memberId = randomUUID();
     db.prepare("INSERT INTO users(id,display_name,created_at,updated_at) VALUES (?,?,?,?)").run(memberId, "Member", now, now);
-    db.prepare("INSERT INTO places(workspace_id,id,name,currency,created_at,created_by_user_id) VALUES (?,?,?,?,?,?)")
-      .run(workspaceId, "cash", "Наличные", "EUR", now, memberId);
-    db.prepare("INSERT INTO places(workspace_id,id,name,currency,created_at,created_by_user_id) VALUES (?,?,?,?,?,?)")
-      .run(otherWorkspaceId, "cash", "Наличные", "EUR", now, ownerId);
+    const insertPlace = db.prepare("INSERT INTO places(workspace_id,id,name,currency,created_at,created_by_user_id,create_request) VALUES (?,?,?,?,?,?,?)");
+    assert.throws(() => db.prepare("INSERT INTO places(workspace_id,id,name,currency,created_at) VALUES (?,?,?,?,?)")
+      .run(workspaceId, "bare", "Карта", "EUR", now), /NOT NULL/, "a place always remembers the request that created it");
+    insertPlace.run(workspaceId, "cash", "Наличные", "EUR", now, memberId, '["Наличные","EUR",80000,"2026-12-01",null]');
+    insertPlace.run(otherWorkspaceId, "cash", "Наличные", "EUR", now, ownerId, '["Наличные","EUR",80000,"2026-12-01",null]');
     const place = db.prepare("SELECT kind,sort_order,version,archived_at FROM places WHERE workspace_id=? AND id='cash'").get(workspaceId);
     assert.deepEqual(place, { kind: "sum", sort_order: 0, version: 1, archived_at: null }, "a new place holds one sum and starts at version 1");
 
