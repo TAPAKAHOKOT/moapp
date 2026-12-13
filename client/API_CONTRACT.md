@@ -373,8 +373,9 @@ every currency there has its own latest date, which may lie after the record's d
 left out and its currency goes to `missingCurrencies`. Online such an incomplete count is not shown, the server counts;
 offline it is shown with «Не все суммы удалось перевести в GBP», naming the analytics currency (the small card says
 «Посчитано не всё»). An answer the server did not give within 15 s reads «Не удалось посчитать итог за этот период»
-with «Повторить». A month where more went out than came in reads «Осталось −8 000 RSD» with «в минус» in the warning
-colour (`--pending`). The analytics total and the other cards stay expense-only.
+with «Повторить». «Осталось» and its share of the income come from the whole `incomeMinor − expenseMinor`, divided
+once before formatting: 1 000,04 − 499,54 RSD reads 501, not 500. A month where more went out than came in reads
+«Осталось −8 000 RSD» with «в минус» in the warning colour (`--pending`). The analytics total and the other cards stay expense-only.
 
 ## Income categories
 

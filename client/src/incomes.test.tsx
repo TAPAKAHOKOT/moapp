@@ -822,4 +822,29 @@ describe('«Итог» in the analytics', () => {
     await waitFor(() => expect(plain(container.querySelector('.balance-row.net')?.textContent)).toMatch(/^Осталось93 000 RSD93% дохода$/))
     expect(get).toHaveBeenCalled()
   })
+
+  // Остаток ровно на границе округления: 500,50 и −500,50 RSD. Разность дробных сумм дала бы 500,4999… и 500.
+  const halves = [[1_000_04, 499_54, 'Осталось501 RSD50% дохода'], [499_54, 1_000_04, 'Осталось−501 RSDв минус']] as const
+
+  it('rounds what is left from whole minor units on the phone', () => {
+    const now = new Date().toISOString()
+    for (const [came, went, left] of halves) {
+      const { container, unmount } = view(bootstrapWith({ expenses: [spent('a', went, now)], incomes: [earned('pay', came, now)] }))
+      expect(plain(container.querySelector('.balance-row.net')?.textContent)).toBe(left)
+      unmount()
+    }
+  })
+
+  it('rounds what is left from whole minor units in the answer of the server', async () => {
+    const now = new Date()
+    vi.spyOn(workspaceApi, 'getAnalytics').mockResolvedValue(noSpending(localDateKey(now)))
+    const balance = vi.spyOn(workspaceApi, 'getBalance')
+    for (const [came, went, left] of halves) {
+      balance.mockImplementation(async (_workspaceId, period, currency) => ({ ...answer(period, currency, came), expenseMinor: went, expenseCount: 1 }))
+      // На телефоне сумма другая: остаток — из ответа сервера.
+      const { container, unmount } = render(<AnalyticsView {...online} bootstrap={bootstrapWith({ incomes: [earned('pay', 1_00, now.toISOString())] })}/>)
+      await waitFor(() => expect(plain(container.querySelector('.balance-row.net')?.textContent)).toBe(left))
+      unmount()
+    }
+  })
 })

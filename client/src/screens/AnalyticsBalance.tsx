@@ -134,9 +134,12 @@ export function BalanceCard({ data, local, failed = false, waits = false, queued
   const target = data.currency
   const income = data.incomeMinor / divisor
   const expense = data.expenseMinor / divisor
-  const net = income - expense
+  // Остаток вычитается в целых минимальных единицах и делится один раз: разность дробных сумм теряет точность на
+  // границе округления (1 000,04 − 499,54 = 500,4999… — показалось бы 500 вместо 501).
+  const netMinor = data.incomeMinor - data.expenseMinor
+  const net = netMinor / divisor
   const hasIncome = data.incomeCount > 0
-  const minus = hasIncome && net < 0
+  const minus = hasIncome && netMinor < 0
   const lower = caption.charAt(0).toLowerCase() + caption.slice(1)
   // Доходы телефон хранит все, а траты — за последний год. Итог периода старше года без сервера был бы «всё пришло,
   // ничего не ушло»: такой не показываем, а пока сервер считает, говорим об этом. Так же — неполный итог телефона,
@@ -152,7 +155,7 @@ export function BalanceCard({ data, local, failed = false, waits = false, queued
   if (small) return <div className="chart-card small balance-card">
     <h2>Итог</h2>
     {notOnPhone ? <p className="mini-empty">{!online ? 'Не загружено' : failed ? <>Не посчитано. {retry}</> : queued ? 'Ждёт отправки' : 'Считаем…'}</p> : <>{hasIncome
-      ? <><p className={`pace-value small${net > 0 ? ' income' : ''}`}>{net > 0 ? '+' : net < 0 ? '−' : ''}{formatCompactNumber(Math.abs(net))}</p><p className={`mini-empty${minus ? ' balance-minus' : ''}`}>{minus ? 'в минус' : 'осталось'} {lower}</p></>
+      ? <><p className={`pace-value small${netMinor > 0 ? ' income' : ''}`}>{netMinor > 0 ? '+' : netMinor < 0 ? '−' : ''}{formatCompactNumber(Math.abs(net))}</p><p className={`mini-empty${minus ? ' balance-minus' : ''}`}>{minus ? 'в минус' : 'осталось'} {lower}</p></>
       : <p className="mini-empty">{data.expenseCount ? `Доходов ${lower} нет` : 'Пока пусто'}</p>}{incomplete}</>}
   </div>
   const sources = data.incomeCategories.filter((item) => item.amountMinor > 0)
@@ -160,7 +163,7 @@ export function BalanceCard({ data, local, failed = false, waits = false, queued
   const top = Math.max(0, ...months.flatMap((month) => [month.incomeMinor, month.expenseMinor]))
   const filled = months.filter((month) => month.incomeMinor || month.expenseMinor).length
   const current = data.to.slice(0, 7)
-  const share = hasIncome && net > 0 ? Math.round(net / income * 100) : 0
+  const share = hasIncome && netMinor > 0 ? Math.round(netMinor * 100 / data.incomeMinor) : 0
   const bar = (value: number) => ({ height: `${value ? Math.max(4, value / top * 100) : 0}%` })
   // Имя и значок — из нынешнего списка категорий: переименованная категория не ждёт нового ответа сервера.
   const sourceName = (item: BalanceData['incomeCategories'][number]) => {
