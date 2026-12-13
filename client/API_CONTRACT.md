@@ -292,7 +292,19 @@ type SyncResult = {
 }
 ```
 
-The canonical response is `{workspaceId,results,serverTime}`. The server stores replay results by `(workspaceId, operationId)`. The client persists an operation before its first attempt and retains the same operation ID after an abort or lost response. Applied/unchanged results leave the outbox; conflicts retain the server's `current` expense. Batched error results are marked failed, while the single-operation submission path removes a terminal error. Sync is performed separately per workspace. The current helper rejects a mismatching response `workspaceId`, although its compatibility typing still permits that field to be omitted; the implemented server always includes it.
+The canonical response is `{workspaceId,results,serverTime}`. The server stores replay results by `(workspaceId, operationId)`. The client persists an operation before its first attempt and retains the same operation ID after an abort or lost response. Applied/unchanged results leave the outbox. A conflict stays in the outbox with status `conflict` and the server's `current` record: an `Expense`, or an `Income` for an income operation. An error result stays with status `failed`, its `error` and `errorCode`, on every path: the sync of the queue, a batch submission and the single-operation submission, which also throws `WorkspaceApiError(422, code)` to its caller. Conflicts and failures leave the outbox only through `retryOutboxIssue`, `discardOutboxIssues` or `forgetOutboxIssue` (a deletion the person took back with «Вернуть»). Sync is performed separately per workspace. The current helper rejects a mismatching response `workspaceId`, although its compatibility typing still permits that field to be omitted; the implemented server always includes it.
+
+`syncAllWorkspaces(userId, workspaces, activeWorkspaceId, signal?, onProgress?)` sends the queue of the active workspace
+first, then of every other workspace. `onProgress(workspaceId, accepted)` is called once per workspace after its queue was
+sent; `accepted` is `true` when the server applied at least one change (`applied` or `unchanged`). The app then reloads
+the bootstrap of the active workspace, so records written offline take their server versions, the author included.
+
+`getBootstrap(workspaceId)` waits up to 5 s for a send turn of the workspace that is in flight, fetches
+`/bootstrap?tz=`, and lays two things over the answer before caching it: the queued personal settings
+(`withMemberSettings`) and the records whose operations still wait in the outbox with status `queued`. Such a record
+keeps the local version from the cached bootstrap: a record written offline stays in the list until the server has it,
+a queued edit keeps the edited fields and a queued deletion keeps its tombstone. Records of operations that ended in
+`conflict` or `failed` take the server's version.
 
 ## Incomes
 
