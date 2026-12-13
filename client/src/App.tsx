@@ -629,19 +629,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
         return updateWorkspace(current,id,(runtime)=>({...runtime,bootstrap:value.data,source:value.offline?'cache':'network',offline:value.offline,status:'ready'}))
       })
       void flushSettings(userId)
-      // Сервер принял очередь телефона — записи, внесённые без сети, есть у него в своей версии: снимок берётся заново.
-      // Изменения, которые за это время снова легли в очередь, getBootstrap оставляет поверх ответа.
-      const reload=()=>void getBootstrap(id,controller.signal).then((fresh)=>{
-        if(controller.signal.aborted||fresh.offline)return
-        updateState((current)=>{
-          if(!current.session?.authenticated||current.session.user.id!==userId||current.session.currentSessionId!==sessionId||!current.runtimes[id]||current.runtimes[id].requestEpoch!==epoch)return current
-          return updateWorkspace(current,id,(runtime)=>({...runtime,bootstrap:fresh.data,source:'network',offline:false}))
-        })
-      }).catch(()=>{/* следующая загрузка возьмёт снимок сама */})
-      void syncAllWorkspaces(userId,workspaces,id,syncAbort.current.signal,(syncedId,accepted)=>{
-        void refreshWorkspaceStats(userId,syncedId)
-        if(accepted&&syncedId===id)reload()
-      }).catch((reason)=>{
+      void syncAllWorkspaces(userId,workspaces,id,syncAbort.current.signal,(syncedId)=>void refreshWorkspaceStats(userId,syncedId)).catch((reason)=>{
         if(reason instanceof DOMException&&reason.name==='AbortError')return
         if(reason instanceof ApiError&&(reason.status===401||reason.code==='SESSION_CONTEXT_CHANGED'))void refresh()
       })
