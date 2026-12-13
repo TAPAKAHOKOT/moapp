@@ -5,7 +5,7 @@ vi.mock('./workspace-offline', () => ({
 }))
 
 import { cacheBootstrap, queueMutation, queueMutations, readCachedBootstrap, readOutbox, removeMutation } from './workspace-offline'
-import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, discardOutboxIssues, flushSettings, getAnalytics, getBootstrap, getSession, getSessionContext, prepareRecovery, previewInvitation, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, SEND_WAIT_MS, sendTimeout, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, undoExpenseDeletion, undoExpenseDeletions, updateCategory, updateExpense } from './workspace-api'
+import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, discardOutboxIssues, flushSettings, getAnalytics, getBootstrap, getSession, getSessionContext, prepareRecovery, previewInvitation, putPlaceAmount, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, SEND_WAIT_MS, sendTimeout, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, undoExpenseDeletion, undoExpenseDeletions, updateCategory, updateExpense } from './workspace-api'
 import { queueMemberSettings, queuedAccountSettings, queuedMemberSettings } from './settings'
 import type { AuthenticatedSession, Expense, SyncResult, WorkspaceBootstrap, WorkspaceOutboxItem } from './types'
 
@@ -861,5 +861,86 @@ describe('order of changes sent to the server', () => {
 
     await expect(analytics).rejects.toMatchObject({ name: 'AbortError' })
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+/*
+ * Места меняются мимо очереди, поэтому снимок пространства их не ждёт. Ревью, блокер 3: снимок со вчерашними 100 RSD
+ * задержался, человек сохранил 444 — карточка показала 444, а пришедший следом снимок вернул 100 и на экран, и в кэш.
+ */
+describe('a workspace snapshot that started before a place change', () => {
+  const yesterday = { placeId: 'card', day: '2026-12-12', amountMinor: 10_000, scale: 2 }
+  const saved = { placeId: 'card', day: '2026-12-13', amountMinor: 44_400, scale: 2 }
+  const stale = { workspaceId: 'workspace-a', placeAmounts: [yesterday] } as unknown as WorkspaceBootstrap
+  const fresh = { workspaceId: 'workspace-a', placeAmounts: [yesterday, saved] } as unknown as WorkspaceBootstrap
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+  // Сервер, у которого первый снимок задерживается до нужного тесту момента; правки мест отвечают сразу.
+  const slowFirstSnapshot = () => {
+    const state = { snapshots: 0, answerFirst: (_value: WorkspaceBootstrap) => {} }
+    vi.stubGlobal('fetch', vi.fn((url: RequestInfo | URL) => {
+      if (!String(url).includes('/bootstrap')) return Promise.resolve(response(saved))
+      state.snapshots += 1
+      if (state.snapshots > 1) return Promise.resolve(response(fresh))
+      return new Promise<Response>((resolve) => { state.answerFirst = (value) => resolve(response(value)) })
+    }))
+    return state
+  }
+
+  beforeEach(() => {
+    vi.unstubAllGlobals(); vi.clearAllMocks(); vi.useRealTimers()
+    setSessionContext(session); allowWorkspaceMutations()
+    vi.mocked(cacheBootstrap).mockResolvedValue(undefined)
+  })
+  afterEach(() => { setSessionContext(null); vi.mocked(cacheBootstrap).mockReset(); vi.mocked(readCachedBootstrap).mockReset() })
+
+  it('is neither handed out nor cached: the snapshot is asked for again and carries the change', async () => {
+    const server = slowFirstSnapshot()
+    const loading = getBootstrap('workspace-a')
+    await settle()
+    await putPlaceAmount('workspace-a', 'card', '2026-12-13', 44_400)
+    server.answerFirst(stale)
+
+    await expect(loading).resolves.toEqual({ data: fresh, offline: false })
+    expect(server.snapshots).toBe(2)
+    expect(vi.mocked(cacheBootstrap).mock.calls.map((call) => call[2])).toEqual([fresh])
+  })
+
+  it('is asked for again when the change lands while it is being cached, and the fresh one is cached after it', async () => {
+    const server = slowFirstSnapshot()
+    let finishCaching = () => {}
+    vi.mocked(cacheBootstrap).mockImplementationOnce(() => new Promise<void>((resolve) => { finishCaching = resolve }))
+    const loading = getBootstrap('workspace-a')
+    await settle()
+    server.answerFirst(stale)
+    await settle()
+    await putPlaceAmount('workspace-a', 'card', '2026-12-13', 44_400)
+    finishCaching()
+
+    await expect(loading).resolves.toEqual({ data: fresh, offline: false })
+    expect(vi.mocked(cacheBootstrap).mock.calls.map((call) => call[2])).toEqual([stale, fresh])
+  })
+
+  it('does not fall back to the phone’s copy when a change landed meanwhile: the screen already has it', async () => {
+    vi.mocked(readCachedBootstrap).mockResolvedValue(stale)
+    let failSnapshot = () => {}
+    vi.stubGlobal('fetch', vi.fn((url: RequestInfo | URL) => String(url).includes('/bootstrap')
+      ? new Promise<Response>((resolve) => { failSnapshot = () => resolve(errorResponse(503, 'SERVICE_UNAVAILABLE')) })
+      : Promise.resolve(response(saved))))
+    const loading = getBootstrap('workspace-a')
+    await settle()
+    await putPlaceAmount('workspace-a', 'card', '2026-12-13', 44_400)
+    failSnapshot()
+
+    await expect(loading).rejects.toMatchObject({ status: 503 })
+    expect(readCachedBootstrap).not.toHaveBeenCalled()
+  })
+
+  it('still answers at once when nothing changed', async () => {
+    const server = slowFirstSnapshot()
+    const loading = getBootstrap('workspace-a')
+    await settle()
+    server.answerFirst(stale)
+    await expect(loading).resolves.toEqual({ data: stale, offline: false })
+    expect(server.snapshots).toBe(1)
   })
 })

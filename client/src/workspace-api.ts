@@ -232,28 +232,51 @@ export async function legacyClaim(pin: string, displayName: string, attemptToken
 }
 
 // Tenant-scoped domain API.  Workspace ID is deliberately the first argument.
+/*
+ * Правки, которые идут на сервер мимо очереди (места «Денег»), снимок пространства не ждёт, а они не ждут его. Снимок,
+ * начатый до такой правки, мог бы прийти позже её ответа и откатить её — и на экране, и в кэше телефона. Поэтому каждая
+ * такая правка, завершившись (успехом или ошибкой — ответ мог потеряться уже после записи), сдвигает счётчик своего
+ * пространства, а getBootstrap сверяет его перед записью в кэш и перед тем, как отдать снимок: сдвинулся — снимок
+ * устарел и запрашивается заново.
+ */
+const directChanges = new Map<string, number>()
+export const workspaceChangeCount = (workspaceId: string) => directChanges.get(workspaceId) ?? 0
+async function directChange<T>(workspaceId: string, send: () => Promise<T>): Promise<T> {
+  try { return await send() } finally { directChanges.set(workspaceId, workspaceChangeCount(workspaceId) + 1) }
+}
+const BOOTSTRAP_ATTEMPTS = 3
+
 export async function getBootstrap(workspaceId: string, signal?: AbortSignal): Promise<{ data: WorkspaceBootstrap; offline: boolean }> {
   const snapshot = context
+  const startChanges = workspaceChangeCount(workspaceId)
   try {
     // Снимок без изменения, которое ещё в пути, вытеснил бы его из списка до следующей загрузки.
     const sending = afterSends(workspaceId, signal)
     if (sending) await sending
-    // Курсы по дням и «сегодня» сервер считает по календарю телефона.
-    const answer = await request<WorkspaceBootstrap>(workspacePath(workspaceId, `/bootstrap?tz=${encodeURIComponent(appTimeZone())}`), { signal })
-    assertCurrentContext(snapshot)
-    if (answer.workspaceId !== workspaceId) throw new WorkspaceApiError(409, 'WORKSPACE_RESPONSE_MISMATCH', 'Ответ сервера относится к другому пространству')
-    // Неотправленные изменения настроек перекрывают ответ сервера, пока не уйдут.
-    const data = snapshot ? withMemberSettings(snapshot.user.id, answer) : answer
-    if (snapshot) {
-      await cacheBootstrap(snapshot.user.id, workspaceId, data)
+    for (let attempt = 1; ; attempt += 1) {
+      const changes = workspaceChangeCount(workspaceId)
+      const fresh = () => workspaceChangeCount(workspaceId) === changes
+      // Курсы по дням и «сегодня» сервер считает по календарю телефона.
+      const answer = await request<WorkspaceBootstrap>(workspacePath(workspaceId, `/bootstrap?tz=${encodeURIComponent(appTimeZone())}`), { signal })
       assertCurrentContext(snapshot)
+      if (answer.workspaceId !== workspaceId) throw new WorkspaceApiError(409, 'WORKSPACE_RESPONSE_MISMATCH', 'Ответ сервера относится к другому пространству')
+      // Неотправленные изменения настроек перекрывают ответ сервера, пока не уйдут.
+      const data = snapshot ? withMemberSettings(snapshot.user.id, answer) : answer
+      if (fresh() && snapshot) {
+        await cacheBootstrap(snapshot.user.id, workspaceId, data)
+        assertCurrentContext(snapshot)
+      }
+      if (fresh()) return { data, offline: false }
+      // Правка успела раньше: на экране и в кэше уже она. Снимок, который её не видел, не нужен — берём новый.
+      if (attempt === BOOTSTRAP_ATTEMPTS) throw new WorkspaceApiError(503, 'WORKSPACE_CHANGING', 'Данные пространства менялись во время загрузки. Повторите позже.')
     }
-    return { data, offline: false }
   } catch (error) {
     // These responses are authoritative access changes, not offline failures.
     // Falling back to a cached bootstrap here would keep a removed workspace
     // visible or let a stale tab render data for the wrong session.
     if (isAbortError(error) || isAuthoritativeWorkspaceError(error)) throw error
+    // Пока шла загрузка, правка мимо очереди уже легла на экран; копия в кэше могла её ещё не застать.
+    if (workspaceChangeCount(workspaceId) !== startChanges) throw error
     const cached = snapshot ? await readCachedBootstrap(snapshot.user.id, workspaceId) : undefined
     assertCurrentContext(snapshot)
     if (snapshot && cached?.workspaceId === workspaceId) return { data: withMemberSettings(snapshot.user.id, cached), offline: true }
@@ -304,19 +327,19 @@ const placePath = (workspaceId: string, placeId = '', suffix = '') => workspaceP
 export function createPlace(workspaceId: string, input: { id: string; name: string; currency: string; amountMinor: number; day: string }, signal?: AbortSignal) {
   assertMutationsAllowed()
   const { id, name, currency, amountMinor, day } = input
-  return request<{ place: Place; amount: PlaceAmount }>(placePath(workspaceId), { method: 'POST', body: JSON.stringify({ id, name, currency, amountMinor, day }), signal })
+  return directChange(workspaceId, () => request<{ place: Place; amount: PlaceAmount }>(placePath(workspaceId), { method: 'POST', body: JSON.stringify({ id, name, currency, amountMinor, day }), signal }))
 }
 export function updatePlace(workspaceId: string, placeId: string, update: { name?: string; sortOrder?: number; version: number }, signal?: AbortSignal) {
   assertMutationsAllowed()
-  return request<Place>(placePath(workspaceId, placeId), { method: 'PATCH', body: JSON.stringify(update), signal })
+  return directChange(workspaceId, () => request<Place>(placePath(workspaceId, placeId), { method: 'PATCH', body: JSON.stringify(update), signal }))
 }
 export function deletePlace(workspaceId: string, placeId: string, signal?: AbortSignal) {
   assertMutationsAllowed()
-  return request<Place>(placePath(workspaceId, placeId), { method: 'DELETE', body: JSON.stringify({}), signal })
+  return directChange(workspaceId, () => request<Place>(placePath(workspaceId, placeId), { method: 'DELETE', body: JSON.stringify({}), signal }))
 }
 export function putPlaceAmount(workspaceId: string, placeId: string, day: string, amountMinor: number, signal?: AbortSignal) {
   assertMutationsAllowed()
-  return request<PlaceAmount>(placePath(workspaceId, placeId, `/amounts/${encodeURIComponent(day)}`), { method: 'PUT', body: JSON.stringify({ amountMinor }), signal })
+  return directChange(workspaceId, () => request<PlaceAmount>(placePath(workspaceId, placeId, `/amounts/${encodeURIComponent(day)}`), { method: 'PUT', body: JSON.stringify({ amountMinor }), signal }))
 }
 // Аналитику сервер считает по тому, что уже получил, поэтому запрос ждёт, пока уйдут изменения, сделанные до него.
 export async function getAnalytics(workspaceId: string, from: string, to: string, currency: string, filter: { categoryId?: string; tagId?: string } = {}, signal?: AbortSignal) {
