@@ -6,8 +6,8 @@
 //   нет ни у Саши, ни у Жени; Саша записывает первый доход — «Итог» встаёт сам у Саши сразу, у Жени — когда она
 //   возвращается в приложение (visibilitychange, без перезагрузки), а в раскладку Жени ничего не пишется; Женя убирает
 //   его «−» — после перезагрузки он не возвращается, у Саши стоит; без сети Саша записывает доход, сеть вернулась —
-//   доход уходит и остаётся у Саши в «Истории» и «Итоге» после нового снимка пространства, а Женя видит его, вернувшись
-//   в приложение. Снимки: «Итог» месяца без доходов.
+//   сервер отвечает «принято» на саму операцию, у Саши в «Истории», в «Итоге» и в снимке на телефоне версия сервера, а
+//   Женя видит доход, вернувшись в приложение. Снимки: «Итог» месяца без доходов.
 // main — на данных demo:
 //   доход на «Расходе» (зелёная сумма с «+», после сохранения карточка снова «Расход»), удаление на его карточке и
 //   «Вернуть»; «История» → «Доходы»: смахнуть и удалить — строка сворачивается, «Вернуть» возвращает; где стоит сам
@@ -17,7 +17,8 @@
 //   Снимки в светлой и тёмной теме: «Доход» на «Расходе», «Вернуть» после удаления, «История» с чипом, «Итог»,
 //   «Категории».
 // Каждый сценарий пишет на стенд свои записи, поэтому повтор — с нового `up` (main — ещё и после `demo`).
-// Код выхода 1, если хоть одна проверка не прошла; необработанная ошибка страницы (pageerror) — тоже непройденная проверка.
+// Код выхода 1, если хоть одна проверка не прошла; необработанная ошибка страницы (pageerror) — тоже непройденная проверка,
+// и с самой первой загрузки: слушатель встаёт до неё.
 import { mkdirSync } from 'node:fs'
 import { openGwStand } from './gw-stand.mjs'
 import { guard, pinLocalState, sleep, touchDrag } from './common.mjs'
@@ -62,23 +63,37 @@ async function tab(page, label) {
   await sleep(700)
 }
 async function open(as, theme = 'light') {
-  const stand = await openGwStand({ port, as, theme, setup: pinLocalState })
   const operations = []
-  const sent = (request) => { try { return request.postDataJSON()?.operations ?? [] } catch { return [] /* не JSON — не наш запрос */ } }
-  // Что телефон отправил на сервер: id записи, сделанной через экран, берётся отсюда.
-  stand.page.on('request', (request) => {
-    if (request.method() === 'POST' && request.url().endsWith('/sync')) operations.push(...sent(request))
-  })
-  // Ответы по порядку прихода: после ответа на очередь телефон заново берёт снимок пространства.
   const answers = []
-  stand.page.on('response', (response) => {
-    const url = response.url()
-    if (url.includes('/bootstrap?')) answers.push({ kind: 'bootstrap', at: Date.now() })
-    else if (response.request().method() === 'POST' && url.endsWith('/sync')) answers.push({ kind: 'sync', at: Date.now(), ids: sent(response.request()).map((operation) => operation.operationId) })
-  })
-  stand.page.on('pageerror', (error) => check(`страница ${as} без необработанных ошибок`, false, error.message))
+  const sent = (request) => { try { return request.postDataJSON()?.operations ?? [] } catch { return [] /* не JSON — не наш запрос */ } }
+  // Слушатели встают на страницу до первой загрузки: ошибка и отправка очереди при самом открытии тоже видны.
+  const listen = (page) => {
+    page.on('pageerror', (error) => check(`страница ${as} без необработанных ошибок`, false, error.message))
+    // Что телефон отправил на сервер: id записи, сделанной через экран, берётся отсюда.
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/sync')) operations.push(...sent(request))
+    })
+    // Ответы сервера на отправку — с кодом и словом о каждой операции.
+    page.on('response', async (response) => {
+      if (response.request().method() !== 'POST' || !response.url().endsWith('/sync')) return
+      const body = await response.json().catch(() => null)
+      answers.push({ status: response.status(), ids: sent(response.request()).map((operation) => operation.operationId), results: body?.results ?? [] })
+    })
+  }
+  const stand = await openGwStand({ port, as, theme, setup: async (context) => { await pinLocalState(context); context.on('page', listen) } })
   await sleep(600)
   return { ...stand, operations, answers }
+}
+// Доход, каким его держит телефон: снимок пространства в IndexedDB — его приложение покажет и после перезапуска.
+async function phoneIncome(page, id) {
+  return page.evaluate(async ({ workspaceId, id }) => {
+    const userId = localStorage.getItem('moapp:v2:known-user')
+    const db = await new Promise((resolve, reject) => { const request = indexedDB.open('moapp-offline'); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error) })
+    try {
+      const cached = await new Promise((resolve, reject) => { const request = db.transaction('workspace-cache').objectStore('workspace-cache').get([userId, workspaceId]); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error) })
+      return cached?.data?.incomes?.find((item) => item.id === id) ?? null
+    } finally { db.close() }
+  }, { workspaceId, id })
 }
 // Телефон убрали и достали: приложение уходит в фон и возвращается на передний план без перезагрузки страницы.
 async function setVisibility(page, state) {
@@ -330,9 +345,9 @@ async function first() {
     check('«Итог» месяца без доходов: пришло «пока ничего», ушло — траты, «Осталось» нет', Boolean(quiet?.includes('Пришло пока ничего') && quiet.includes('Ушло −') && !quiet.includes('Осталось')), quiet)
     await shot(sasha.page, 'itog-empty-light')
 
-    // Без сети: доход ложится в очередь, сеть вернулась — он уходит. У Саши он остаётся в «Истории» и в «Итоге» и после
-    // нового снимка пространства, который телефон берёт, когда сервер принял очередь. Женя держит «Доходы» открытыми и
-    // убрала телефон; достала — доход у неё, без перезагрузки.
+    // Без сети: доход ложится в очередь, сеть вернулась — он уходит. Сервер принял именно эту операцию, и у Саши в
+    // «Истории», в «Итоге» и в снимке на телефоне — версия сервера, без пометки «ждёт отправки». Женя держит «Доходы»
+    // открытыми и убрала телефон; достала — доход у неё, без перезагрузки.
     await showIncomesInHistory(zhenya.page)
     await setVisibility(zhenya.page, 'hidden')
     await sasha.context.setOffline(true)
@@ -346,11 +361,18 @@ async function first() {
     await sasha.context.setOffline(false)
     const offlineOperation = await until('отправка дохода после возвращения сети', async () => sasha.operations.slice(offlineSent).find((item) => item.type === 'createIncome' && item.payload.amountMinor === 150000), 30_000)
     await until('доход без сети дошёл до сервера', () => serverIncome(offlineOperation.payload.id), 30_000)
-    const accepted = await until('ответ сервера на очередь Саши', async () => sasha.answers.find((item) => item.kind === 'sync' && item.ids.includes(offlineOperation.operationId)))
-    const fresh = await until('новый снимок пространства у Саши после ответа на очередь', async () => sasha.answers.find((item) => item.kind === 'bootstrap' && item.at > accepted.at)).catch(() => null)
-    check('сервер принял очередь — телефон Саши заново взял снимок пространства', Boolean(fresh))
-    await sleep(800)
-    check('у Саши доход, записанный без сети, остался в «Истории» после отправки и нового снимка', Boolean(await historyRow(sasha.page, offlineOperation.payload.id)))
+    // Засчитывается только ответ на саму операцию: успешный /sync со словом «принято» о ней. Снимок пространства тут
+    // ничего не доказывает — запись в списке держит и очередь телефона.
+    const accepted = await until('ответ сервера на очередь Саши', async () => sasha.answers.find((item) => item.ids.includes(offlineOperation.operationId) && item.status === 200))
+    const verdict = accepted.results.find((item) => item.operationId === offlineOperation.operationId)
+    check('сервер принял операцию дохода, записанного без сети: /sync 200, «applied»', verdict?.status === 'applied' || verdict?.status === 'unchanged', verdict?.status ?? 'нет слова об операции')
+    const onServer = await serverIncome(offlineOperation.payload.id)
+    const confirmed = await until('версия сервера на телефоне Саши', async () => {
+      const stored = await phoneIncome(sasha.page, offlineOperation.payload.id)
+      return stored && !stored.pending && stored.version === onServer.version ? stored : null
+    }).catch(() => null)
+    check('на телефоне Саши — версия сервера, без пометки «ждёт отправки»', Boolean(confirmed), JSON.stringify(await phoneIncome(sasha.page, offlineOperation.payload.id)))
+    check('у Саши доход, записанный без сети, остался в «Истории» после отправки', Boolean(await historyRow(sasha.page, offlineOperation.payload.id)))
     await showMonth(sasha.page, 0)
     const month = await balanceText(sasha.page)
     check('у Саши «Итог» месяца считает и доход, записанный без сети: пришло 211 500', Boolean(month?.includes('Пришло +211 500')), month)
