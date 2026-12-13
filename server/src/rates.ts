@@ -14,15 +14,33 @@ const isoDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 
 type FrankfurterRate = { date: string; base: string; quote: string; rate: number };
 
+const isEur = (base: unknown) => typeof base === "string" && base.toUpperCase() === "EUR";
+
+/*
+ * Ответ источника — массив v2 или, у совместимого зеркала, объект v1 на один день. Годен он только целиком: каждая
+ * строка — в базе EUR, с календарной датой и курсом, который конечное положительное число под непустым кодом валюты.
+ * Иначе ответ испорчен: ни курсов, ни покрытия, прежние курсы остаются, попытка неудачна. База проверяется первой,
+ * до курсов, — негодный курс не прячет строку в чужой базе.
+ */
 function parseRates(data: unknown): FrankfurterRate[] {
-  if (Array.isArray(data)) return data.filter((r): r is FrankfurterRate => {
-    const x = r as Partial<FrankfurterRate>;
-    return typeof x.date === "string" && typeof x.base === "string" && typeof x.quote === "string" && typeof x.rate === "number" && x.rate > 0;
-  });
-  // Tolerate the v1-shaped response if a compatible mirror is configured.
-  const x = data as { date?: string; base?: string; rates?: Record<string, number> };
-  if (x.date && x.base && x.rates) return Object.entries(x.rates).map(([quote, rate]) => ({ date: x.date!, base: x.base!, quote, rate }));
-  throw new Error("Unexpected Frankfurter response");
+  const rows: unknown[] = Array.isArray(data) ? data : v1Rows(data);
+  for (const row of rows) {
+    const x = (row ?? {}) as Partial<Record<keyof FrankfurterRate, unknown>>;
+    if (!isEur(x.base)) throw new Error("Frankfurter answered in another base currency");
+    if (!isCalendarDate(x.date) || typeof x.quote !== "string" || !x.quote.trim()
+      || typeof x.rate !== "number" || !Number.isFinite(x.rate) || x.rate <= 0) throw new Error("Frankfurter answered with a spoiled rate");
+  }
+  return rows as FrankfurterRate[];
+}
+
+/* Tolerate the v1-shaped response if a compatible mirror is configured: `{date, base, rates: {code: rate}}`. */
+function v1Rows(data: unknown): unknown[] {
+  const x = (data ?? {}) as { date?: unknown; base?: unknown; rates?: unknown };
+  if (!isCalendarDate(x.date) || typeof x.base !== "string" || !x.rates || typeof x.rates !== "object" || Array.isArray(x.rates)) {
+    throw new Error("Unexpected Frankfurter response");
+  }
+  if (!isEur(x.base)) throw new Error("Frankfurter answered in another base currency");
+  return Object.entries(x.rates).map(([quote, rate]) => ({ date: x.date, base: x.base, quote, rate }));
 }
 
 /*
@@ -89,7 +107,7 @@ function cover(db: FastifyInstance["db"], days: string[]): void {
 }
 
 /*
- * Курсы за период или, без него, последние опубликованные. Ответ в другой базовой валюте — неудача: не записывается
+ * Курсы за период или, без него, последние опубликованные. Испорченный ответ (parseRates) — неудача: не записывается
  * ничего. Даты вне запрошенного периода отбрасываются — ни в курсы, ни в покрытие. Загрузка периода записывает и его
  * покрытие, в одной транзакции с курсами: не записалось покрытие — не записались и курсы.
  */
@@ -100,8 +118,7 @@ export async function refreshRates(app: FastifyInstance, from?: string, to?: str
   const response = await fetch(`${app.config.frankfurterUrl}/rates?${query}`, { signal: AbortSignal.timeout(15_000) });
   if (!response.ok) throw new Error(`Frankfurter returned ${response.status}`);
   const answer = parseRates(await response.json());
-  if (answer.some((rate) => rate.base.toUpperCase() !== "EUR")) throw new Error("Frankfurter answered in another base currency");
-  const rates = answer.filter((rate) => isCalendarDate(rate.date) && (!from || rate.date >= from) && (!to || rate.date <= to));
+  const rates = answer.filter((rate) => (!from || rate.date >= from) && (!to || rate.date <= to));
   const dates = [...new Set(rates.map((rate) => rate.date))].sort();
   const now = new Date().toISOString();
   const save = app.db.transaction(() => {

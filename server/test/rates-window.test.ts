@@ -374,6 +374,35 @@ test("an answer without a day of the period, or in another base currency, brings
   } finally { await close(); }
 });
 
+test("a spoiled answer stores nothing, covers nothing and keeps the stored rate: a rate that is not a number, a row in another base", async () => {
+  const { app, known, covered, call, income, expense, sasha, close } = await stand();
+  try {
+    // 17 и 18 ноября лежат по 111 из старой базы; 18-е ещё не скачано.
+    known(["2026-11-17", "2026-11-18"], { RSD: 111 });
+    covered("2026-11-11", "2026-11-17");
+    await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
+    await expense(sasha, "2026-11-18T11:00:00.000Z", 10_000);
+    const start = Date.now();
+    // Совместимое зеркало отвечает объектом v1, где вместо курса строка.
+    answer = () => ({ date: "2026-11-18", base: "EUR", rates: { RSD: "N/A" } });
+    const first = await call(sasha, "GET", balanceOf("2026-11-18", "2026-11-18"));
+    assert.deepEqual(asked, ["2026-11-18..2026-11-18"]);
+    assert.deepEqual([first.json().incomeMinor, first.json().expenseMinor, first.json().missingCurrencies], [1_110_000, 1_110_000, []]);
+    // Через полчаса — массив v2: годная строка в евро и строка в долларах с нулевым курсом. Испорчен весь ответ.
+    answer = (from) => [{ date: from, base: "EUR", quote: "RSD", rate: 109 }, { date: from, base: "USD", quote: "RSD", rate: 0 }];
+    await ensureRates(app, "2026-11-18", "2026-11-18", start + 31 * MINUTE);
+    assert.deepEqual(asked.slice(1), ["2026-11-18..2026-11-18"], "nothing was covered, so the day is asked again");
+    assert.equal((await call(sasha, "GET", balanceOf("2026-11-18", "2026-11-18"))).json().incomeMinor, 1_110_000, "109 of a spoiled answer is not kept");
+    assert.equal(asked.length, 2, "a spoiled answer is a failed attempt: its day waits half an hour");
+    // Ещё через полчаса источник отвечает как надо.
+    answer = null;
+    source.set("2026-11-18", { RSD: 117 });
+    await ensureRates(app, "2026-11-18", "2026-11-18", start + 62 * MINUTE);
+    assert.deepEqual(asked.slice(2), ["2026-11-18..2026-11-18"]);
+    assert.equal((await call(sasha, "GET", balanceOf("2026-11-18", "2026-11-18"))).json().incomeMinor, 1_170_000);
+  } finally { await close(); }
+});
+
 test("rates of a download are not kept when its coverage cannot be written", async () => {
   const { app, known, call, income, sasha, close } = await stand();
   try {
