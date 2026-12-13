@@ -3102,9 +3102,10 @@ button.settings-row:disabled .settings-row-value {
   font-weight: 800;
 }
 
+/* Не все суммы вошли в итог — это предупреждение, а не подпись: цветом ожидания, как «Посчитано не всё» у маленькой. */
 .chart-card p.balance-note {
   margin-top: 10px;
-  color: var(--text-tertiary);
+  color: var(--pending);
 }
 
 /* «Повторить», когда сервер так и не посчитал итог, — как у строки «Не удалось обновить» над аналитикой. */
