@@ -705,6 +705,38 @@ test("bootstrap gives the day rates of the member's analytics currency with no r
   } finally { await close(); }
 });
 
+test("each day of bootstrap rates carries dinars, euros, dollars, the workspace, own analytics and loaded record currencies, nothing else", async () => {
+  const { app, workspaceId, known, call, sasha, zhenya, close } = await stand();
+  try {
+    // Дни записей — от настоящей даты: окно bootstrap — двенадцать месяцев до сегодняшнего дня.
+    const today = new Date().toISOString().slice(0, 10);
+    const ago = (count: number) => day(today, -count);
+    app.db.prepare("UPDATE workspaces SET currency='JPY' WHERE id=?").run(workspaceId);
+    known([ago(430)], { RSD: 117, USD: 1.05, JPY: 160, GBP: 0.87, CHF: 0.93, CAD: 1.5, AUD: 1.6, NZD: 1.8, SEK: 11 });
+    const record = async (path: string, currency: string, categoryId: string, date: string) => {
+      const answer = await call(sasha, "POST", path, { id: randomUUID(), amountMinor: 1_000, currency, categoryId, occurredAt: `${date}T10:00:00.000Z` });
+      assert.equal(answer.statusCode, 201, answer.body);
+    };
+    await record("/expenses", "CAD", "products", ago(3));
+    await record("/incomes", "AUD", "salary", ago(5));
+    // Расход в новозеландских долларах старше окна: в bootstrap его нет, нет и его валюты.
+    await record("/expenses", "NZD", "products", ago(400));
+    for (const [who, code] of [[sasha, "GBP"], [zhenya, "CHF"]] as const) {
+      const picked = await call(who, "PATCH", "/me/settings", { settings: { analyticsCurrency: code } });
+      assert.equal(picked.statusCode, 200, picked.body);
+    }
+    for (const [who, own] of [[sasha, "GBP"], [zhenya, "CHF"]] as const) {
+      const data = (await call(who, "GET", "/bootstrap?tz=Europe/Belgrade")).json();
+      assert.equal(data.olderExpenses, 1);
+      assert.deepEqual(Object.keys(data.rates.daily).sort(), [ago(5), ago(3)]);
+      for (const table of Object.values(data.rates.daily) as Array<Record<string, number>>) {
+        assert.deepEqual(Object.keys(table).sort(), ["AUD", "CAD", "EUR", "JPY", "RSD", "USD", own].sort(), `${own}: its own analytics currency, not the other one`);
+      }
+    }
+    assert.deepEqual(asked, []);
+  } finally { await close(); }
+});
+
 test("the same missing days are asked again only after exactly thirty minutes", async () => {
   const { app, close } = await stand();
   try {
