@@ -8,8 +8,9 @@
 //   без сети Саша записывает доход, сеть вернулась — Женя видит его после перезагрузки. Снимки: «Итог» месяца без доходов.
 // main — на данных demo:
 //   доход на «Расходе» (зелёная сумма с «+», после сохранения карточка снова «Расход»), удаление на его карточке и
-//   «Вернуть»; «История» → «Доходы»: смахнуть и удалить — строка сворачивается, «Вернуть» возвращает; «Итог» месяца
-//   в плюс и в минус («в минус» цветом --pending, без красного); «Настройки» → «Категории» → «Доходы».
+//   «Вернуть»; «История» → «Доходы»: смахнуть и удалить — строка сворачивается, «Вернуть» возвращает; правка из
+//   «Истории» и возврат туда с подсвеченной строкой; «Итог» месяца в плюс и в минус («в минус» цветом --pending, без
+//   красного); «Настройки» → «Категории» → «Доходы».
 //   Снимки в светлой и тёмной теме: «Доход» на «Расходе», «Вернуть» после удаления, «История» с чипом, «Итог»,
 //   «Категории».
 // Каждый сценарий пишет на стенд свои записи, поэтому повтор — с нового `up` (main — ещё и после `demo`).
@@ -319,6 +320,9 @@ async function first() {
   }
 }
 
+// Доход, записанный сценарием main: снимок «Вернуть» удаляет и возвращает его.
+let e2eIncome = null
+
 async function main() {
   const sasha = await open('Саша')
   try {
@@ -365,7 +369,30 @@ async function main() {
     await historyToast.toast.getByRole('button', { name: 'Вернуть' }).click()
     await sleep(800)
     check('«Вернуть» возвращает строку', Boolean(await historyRow(sasha.page, operation.payload.id)))
-    await until('возврат после смахивания на сервере', async () => { const income = await serverIncome(operation.payload.id); return income.deletedAt === null && income.version > back.version ? income : null })
+    const returned = await until('возврат после смахивания на сервере', async () => { const income = await serverIncome(operation.payload.id); return income.deletedAt === null && income.version > back.version ? income : null })
+
+    // Поправить: касание строки открывает доход на «Расходе», после сохранения — снова «История», строка подсвечена.
+    // Здесь всё нажимается щелчком по узлу. Строка — как в row-swipe.mjs: синтетические касания клика не порождают.
+    // Клавиши — потому что после настоящего щелчка клавиша ещё 0,13 с возвращается из нажатия: Playwright ждёт, пока
+    // она встанет, а на повторных попытках прокручивает её в поле зрения и со сдвигом вбок. Лента вкладок съезжает к
+    // «Истории», приложение принимает это за свайп, и правка перестаёт быть правкой «из Истории». На телефоне такой
+    // прокрутки нет.
+    const press = (name) => slot(sasha.page, ENTRY).getByRole('button', { name, exact: true }).first().evaluate((node) => node.click())
+    await slot(sasha.page, HISTORY).locator(`.history-expense[data-id="${operation.payload.id}"] .history-row`).evaluate((node) => node.click())
+    await sleep(900)
+    const editCard = await slot(sasha.page, ENTRY).locator('.entry-card:not(.aside)').innerText()
+    check('касание строки открывает сохранённый доход на «Расходе»', editCard.toLowerCase().includes('сохранённый доход'), editCard.replace(/\s+/g, ' ').slice(0, 60))
+    for (let index = 0; index < 4; index++) await press('Удалить цифру')
+    for (const key of '3000') await press(key)
+    await slot(sasha.page, ENTRY).getByRole('button', { name: /^Сохранить 13/ }).first().evaluate((node) => node.click())
+    const lit = await until('возврат в «Историю» с подсвеченной строкой', () => slot(sasha.page, HISTORY).evaluate((root, id) => {
+      const row = root.querySelector(`.history-day > .history-expense[data-id="${id}"]`)
+      return row && 'lit' in row.dataset && row.closest('.page-slot')?.getAttribute('aria-hidden') !== 'true' ? row.innerText.replace(/\s+/g, ' ') : null
+    }, operation.payload.id), 5000).catch(() => null)
+    check('после правки — «История» с подсвеченной строкой дохода', Boolean(lit), lit ?? 'строка не подсвечена')
+    const edited = await until('правка на сервере', async () => { const income = await serverIncome(operation.payload.id); return income.amountMinor === 1300000 ? income : null })
+    check('правка дохода дошла до сервера', edited.version > returned.version && edited.deletedAt === null, `версия ${returned.version} → ${edited.version}`)
+    e2eIncome = operation.payload.id
 
     // «Итог»: октябрь (44 000 осталось) и сентябрь (в минус на 8 000).
     await showMonth(sasha.page, 2)
@@ -408,7 +435,7 @@ async function mainShots(theme) {
     await showIncomesInHistory(page)
     await page.evaluate(() => document.querySelectorAll('.page-slot')[1].closest('.app-shell')?.scrollTo?.(0, 0))
     await shot(page, `history-incomes-${theme}`)
-    const target = (await api(port, 'GET', inWorkspace('/incomes?limit=50'), undefined, SASHA)).incomes.find((income) => income.amountMinor === 1250000)
+    const target = e2eIncome && await serverIncome(e2eIncome)
     if (target) {
       await swipeDelete(page, target.id)
       const toast = await undoToast(page)
