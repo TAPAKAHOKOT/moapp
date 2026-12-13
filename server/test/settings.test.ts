@@ -110,30 +110,41 @@ test("the screens of a profile keep their blocks and the analytics period, the s
   }
 });
 
-test("each list of a screen holds up to 24 blocks, and the 25th is refused", async () => {
-  const phone = person("Аня");
-  const ids = (letter: string, count: number) => Array.from({ length: count }, (_, index) => `${letter}${"x".repeat(index)}`);
-  for (const key of ["entryBlocks", "historyBlocks", "analyticsBlocks"]) {
-    for (const count of [13, 24]) {
-      const layout = { shown: ids("a", count), hidden: ids("b", count), small: [...ids("a", 12), ...ids("b", 12)] };
-      const saved = await saveAccount(phone, { [key]: layout });
-      assert.equal(saved.statusCode, 200, `${key} with ${count}: ${saved.body}`);
-      assert.deepEqual(saved.json().settings[key], layout);
-    }
-  }
+/*
+ * Раскладка экрана: в каждом списке — `shown`, `hidden`, `small` — до 24 блоков. Для каждого ключа и списка: 13 и 24
+ * блока сохраняются как есть, 25 — 400 с ключом в ошибке, а сохранённая раскладка остаётся. Остальные списки — по
+ * одному блоку; `small` — блоки из `shown` и `hidden`, иначе раскладка не годится по другой причине.
+ */
+const blockIds = (letter: string, count: number) => Array.from({ length: count }, (_, index) => `${letter}${"x".repeat(index)}`);
+function layoutWith(list: "shown" | "hidden" | "small", count: number) {
+  if (list === "shown") return { shown: blockIds("a", count), hidden: ["b"] };
+  if (list === "hidden") return { shown: ["a"], hidden: blockIds("b", count) };
+  const shown = blockIds("a", Math.min(count, 24));
+  const hidden = blockIds("b", Math.max(count - 24, 1));
+  return { shown, hidden, small: [...shown, ...hidden].slice(0, count) };
+}
 
-  for (const layout of [
-    { shown: ids("a", 25), hidden: [] },
-    { shown: [], hidden: ids("b", 25) },
-    { shown: ids("a", 24), hidden: ids("b", 1), small: [...ids("a", 24), "b"] }
-  ]) {
-    const refused = await saveAccount(phone, { analyticsBlocks: layout });
-    assert.equal(refused.statusCode, 400, JSON.stringify(layout));
-    assert.equal(refused.json().error.details.key, "analyticsBlocks");
+for (const key of ["entryBlocks", "historyBlocks", "analyticsBlocks"]) {
+  for (const list of ["shown", "hidden", "small"] as const) {
+    test(`${key}.${list} keeps 13 and 24 blocks and refuses the 25th`, async () => {
+      const phone = person("Аня");
+      for (const count of [13, 24]) {
+        const layout = layoutWith(list, count);
+        assert.equal(layout[list]?.length, count);
+        const saved = await saveAccount(phone, { [key]: layout });
+        assert.equal(saved.statusCode, 200, `${count}: ${saved.body}`);
+        assert.deepEqual(saved.json().settings[key], layout);
+      }
+      const tooMany = layoutWith(list, 25);
+      assert.equal(tooMany[list]?.length, 25);
+      const refused = await saveAccount(phone, { [key]: tooMany });
+      assert.equal(refused.statusCode, 400, refused.body);
+      assert.equal(refused.json().error.details.key, key);
+      const kept = (await session(device(phone.userId))).json().settings[key];
+      assert.deepEqual(kept, layoutWith(list, 24), "a refused layout leaves the saved one in place");
+    });
   }
-  const kept = (await session(device(phone.userId))).json().settings.analyticsBlocks;
-  assert.equal(kept.shown.length, 24, "a refused layout leaves the saved one in place");
-});
+}
 
 test("unknown keys and impossible values are refused, and null returns a setting to its default", async () => {
   const phone = person("Аня");
