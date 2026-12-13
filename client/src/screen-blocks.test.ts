@@ -179,10 +179,18 @@ describe('blocks that wait until they have something to show', () => {
     expect(toBlockLayout(hideBlock(blocks, 'trend'))).toEqual({
       shown: ['future', 'balance', 'categories', 'weekdays'], hidden: ['trend', 'pace', 'gone'], small: ['trend', 'future', 'gone'], waiting: ['future', 'balance'],
     })
+    // Среди убранных незнакомое имя тоже остаётся на своём месте, а не уходит в конец.
+    const removedFirst = screenBlocks(catalog, { shown: ['trend', 'categories', 'weekdays'], hidden: ['future', 'pace', 'gone'] }, [])
+    expect(toBlockLayout(removedFirst).hidden).toEqual(['future', 'pace', 'gone'])
     // Сервер хранит до 24 имён в списке: лишними становятся незнакомые, а не блоки этого экрана.
-    const crowded = screenBlocks(catalog, { shown: [...Array.from({ length: 23 }, (_, index) => `old${'x'.repeat(index)}`), 'trend'], hidden: [] })
+    const old = (count: number) => Array.from({ length: count }, (_, index) => `old${'x'.repeat(index)}`)
+    const crowded = screenBlocks(catalog, { shown: [...old(23), 'trend'], hidden: [] })
     const fitted = toBlockLayout(crowded).shown
     expect([fitted.length, fitted.filter((id) => !id.startsWith('old'))]).toEqual([24, ['trend', 'categories', 'weekdays']])
+    // И среди маленьких: 24 незнакомые маленькие карточки и только что уменьшенная «Динамика».
+    const smallOnes = screenBlocks(catalog, { shown: ['trend', ...old(12)], hidden: old(24).slice(12), small: old(24) }, [])
+    const resized = toBlockLayout(toggleSize(smallOnes, 'trend')).small ?? []
+    expect([resized.length, resized.includes('trend'), resized.filter((id) => id.startsWith('old')).length]).toEqual([24, true, 23])
   })
 })
 

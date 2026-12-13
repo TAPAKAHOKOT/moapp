@@ -13,7 +13,8 @@ import type { AccountSettings, BlockLayout, WorkspaceBootstrap } from './types'
  * видимость не решают: в пространстве без данных блок не появится, пока его не поставят «＋».
  *
  * Имена, которых этот клиент не знает (блоки более новой версии), на экран не попадают, но при сохранении остаются в
- * раскладке на своих местах и со своим размером. А убранный блок сервер не вернёт, даже если раскладка его не назвала.
+ * раскладке на своих местах и со своим размером. Блок, которого раскладка не назвала совсем, сервер и сам оставляет
+ * как был, а убранный не вернёт, пока его не поставят «＋».
  *
  * Подключить ждущий блок: поставить его в каталог экрана на его место (на это место он и встаёт сам) с
  * `optional: true` и условием `waitsFor(data, today)` по данным пространства, например первым в аналитике
@@ -219,8 +220,8 @@ export function reorderBlocks(blocks: Blocks, ids: string[]): Blocks {
 }
 
 /**
- * Порядок `shown` для сохранения: блоки экрана как стоят, а то, чего на экране нет, но что надо помнить (ждущий блок,
- * которому здесь нечего показать, и незнакомые имена), — сразу за тем блоком экрана, за которым оно стояло в раскладке.
+ * Порядок списка для сохранения: блоки экрана как стоят, а то, чего на экране нет, но что надо помнить (ждущий блок,
+ * которому здесь нечего показать, и незнакомые имена), — сразу за тем блоком, за которым оно стояло в раскладке.
  */
 function mergeOrder(saved: readonly string[], onScreen: readonly string[], keep: (id: string) => boolean): string[] {
   const visible = new Set(onScreen)
@@ -243,7 +244,8 @@ function fit(list: string[], unknown: (id: string) => boolean) {
 /**
  * Раскладка для аккаунта. Ждущий блок, про который человек не решал, сохраняется с местом в `shown` и в `waiting`,
  * если у него есть место (стоит на экране или стоял в раскладке), а иначе не сохраняется вовсе. Незнакомые имена
- * остаются, где были. Размер — только у блоков, которые есть в раскладке.
+ * остаются, где были, и среди стоящих, и среди убранных. Размер — только у блоков, которые есть в раскладке. Каждый
+ * список не длиннее, чем примет сервер, и лишними в нём становятся незнакомые имена.
  */
 export function toBlockLayout(blocks: Blocks): BlockLayout {
   const known = new Set(blocks.catalog.map((block) => block.id))
@@ -251,9 +253,9 @@ export function toBlockLayout(blocks: Blocks): BlockLayout {
   const waits = (id: string) => blocks.undecided.includes(id)
   const savedWaiting = new Set(blocks.saved.waiting ?? [])
   const shown = fit(mergeOrder(blocks.saved.shown, blocks.shown.map((block) => block.id), (id) => unknown(id) || waits(id)), unknown)
-  const hidden = fit([...blocks.hidden.filter((block) => !waits(block.id)).map((block) => block.id), ...blocks.saved.hidden.filter(unknown)], unknown)
+  const hidden = fit(mergeOrder(blocks.saved.hidden, blocks.hidden.filter((block) => !waits(block.id)).map((block) => block.id), unknown), unknown)
   const waiting = shown.filter((id) => unknown(id) ? savedWaiting.has(id) : waits(id))
-  const small = [...new Set([...blocks.small, ...(blocks.saved.small ?? []).filter(unknown)])].filter((id) => shown.includes(id) || hidden.includes(id))
+  const small = fit([...new Set([...blocks.small, ...(blocks.saved.small ?? []).filter(unknown)])].filter((id) => shown.includes(id) || hidden.includes(id)), unknown)
   return { shown, hidden, ...(small.length ? { small } : {}), ...(waiting.length ? { waiting } : {}) }
 }
 
