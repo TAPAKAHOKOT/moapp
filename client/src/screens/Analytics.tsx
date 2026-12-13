@@ -204,7 +204,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const balanceRange=useMemo(()=>balancePeriod(period,from,analyticsTo,today),[period,from,analyticsTo,today])
   const balanceSource=useMemo(()=>({expenses:bootstrap.expenses,incomes,incomeCategories:bootstrap.incomeCategories??NO_INCOME_CATEGORIES,currencies:bootstrap.currencies,rates:bootstrap.rates}),[bootstrap.expenses,incomes,bootstrap.incomeCategories,bootstrap.currencies,bootstrap.rates])
   const incomeRevision=useMemo(()=>balanceShown?expensesRevision(incomes):'',[balanceShown,incomes])
-  const balance=useBalance({workspaceId,online,shown:balanceShown,source:balanceSource,target,period:balanceRange,revision:`${expenseRevision}:${incomeRevision}`,timeZone})
+  const balance=useBalance({workspaceId,online,shown:balanceShown,source:balanceSource,target,period:balanceRange,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone})
   const balanceLabel=balanceCaption(balanceRange,today)
   const balanceCard=(small:boolean)=>balance&&<BalanceCard key="balance" data={balance.data} local={balance.local} onPhoneFrom={bootstrap.olderExpenses&&bootstrap.expensesSince?bootstrap.expensesSince:null} online={online} small={small} caption={balanceLabel} currencies={bootstrap.currencies} categories={bootstrap.incomeCategories??NO_INCOME_CATEGORIES} emptyText={balanceRange.kind==='range'?'В эти дни ещё нет записей':'В этом месяце ещё нет записей'}/>
   // Удержание любой карточки открывает настройку экрана.

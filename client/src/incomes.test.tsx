@@ -535,6 +535,31 @@ describe('«Итог» in the analytics', () => {
     expect([...container.querySelectorAll('.balance-sources span')].map((node) => node.textContent)).toEqual(['💰 ЗП', '💻 Подработка'])
   })
 
+  const noSpending = (today: string) => ({ currency: 'RSD', from: today, to: today, totalMinor: 0, expenseCount: 0, convertedCount: 0, rateDate: null, missingCurrencies: [], daily: [], categories: [], tags: [], weekdays: [], calendar: [] })
+  const answer = (period: { from: string; to: string; seriesFrom: string }, currency: string, incomeMinor: number) => ({ currency, timeZone: 'Europe/Belgrade', ...period, incomeMinor, incomeCount: 1, expenseMinor: 0, expenseCount: 0, missingCurrencies: [], months: [], incomeCategories: [] })
+  const online = { userId: 'user-a', workspaceId: 'workspace-a', theme: 'light' as const, online: true }
+
+  it('asks the server again for an open card when new rates or a fresh snapshot arrive', async () => {
+    const now = new Date()
+    const today = localDateKey(now)
+    const rates = (eur: number) => ({ base: 'RSD' as const, date: today, ratesToRsd: { RSD: 1, EUR: eur }, daily: { [today]: { RSD: 1, EUR: eur } } })
+    vi.spyOn(workspaceApi, 'getAnalytics').mockResolvedValue(noSpending(today))
+    const sums = [11_700_00, 11_900_00, 12_000_00]
+    const balance = vi.spyOn(workspaceApi, 'getBalance').mockImplementation(async (_workspaceId, period, currency) => answer(period, currency, sums[balance.mock.calls.length - 1]!))
+    const first = bootstrapWith({ incomes: [earned('pay', 100_00, now.toISOString(), { currency: 'EUR' })], rates: rates(117) })
+    const { container, rerender } = render(<AnalyticsView {...online} bootstrap={first}/>)
+    const came = () => plain(container.querySelector('.balance-row')?.textContent)
+    await waitFor(() => expect(came()).toBe('Пришло+11 700 RSD'))
+    // Курс дня сменился со 117 на 119: ответ по старому курсу больше не верен.
+    const second = { ...first, rates: rates(119) }
+    rerender(<AnalyticsView {...online} bootstrap={second}/>)
+    await waitFor(() => expect(came()).toBe('Пришло+11 900 RSD'))
+    // Свежий снимок с теми же курсами — тоже: в нём могли измениться записи старше года, которых на телефоне нет.
+    rerender(<AnalyticsView {...online} bootstrap={{ ...second, serverTime: new Date(now.getTime() + 60_000).toISOString() }}/>)
+    await waitFor(() => expect(came()).toBe('Пришло+12 000 RSD'))
+    expect(balance).toHaveBeenCalledTimes(3)
+  })
+
   it('asks the server when online and shows its answer', async () => {
     const now = new Date()
     const today = localDateKey(now)

@@ -1,23 +1,34 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getBalance } from '../workspace-api'
-import type { BalanceData, Currency, IncomeCategory } from '../types'
+import type { BalanceData, Currency, IncomeCategory, RateSnapshot } from '../types'
 import { BALANCE_MONTHS, fallbackBalance, monthName, shortMonth } from '../balance'
 import type { BalancePeriod, BalanceSource } from '../balance'
 import { formatAnalyticsAmount, formatCompactNumber } from '../format'
 
+// У каждого объекта курсов — свой номер: свежий снимок пространства всегда приносит новый объект.
+const ratesNumbers = new WeakMap<RateSnapshot, number>()
+let lastRatesNumber = 0
+const ratesNumber = (rates: RateSnapshot) => {
+  let number = ratesNumbers.get(rates)
+  if (number === undefined) { number = ++lastRatesNumber; ratesNumbers.set(rates, number) }
+  return number
+}
+
 /*
  * Карточка «Итог»: пришло, ушло, осталось — и шесть месяцев до этого парами столбиков. Пока сервер считает, показан
- * тот же расчёт по записям на телефоне; ответ сервера запоминается по ключу периода, как у остальной аналитики.
+ * тот же расчёт по записям на телефоне; ответ сервера запоминается по ключу периода, как у остальной аналитики. В ключе
+ * и снимок пространства (`snapshot` — время его ответа), и курсы: свежий снимок мог принести другие курсы и правки
+ * записей старше года, которых на телефоне нет, — ответ, полученный до него, тогда спрашивается заново.
  */
-export function useBalance({ workspaceId, online, shown, source, target, period, revision, timeZone }: {
+export function useBalance({ workspaceId, online, shown, source, target, period, revision, snapshot, timeZone }: {
   workspaceId: string; online: boolean; shown: boolean; source: BalanceSource; target: string
-  period: Pick<BalancePeriod, 'from' | 'to' | 'seriesFrom'>; revision: string; timeZone: string
+  period: Pick<BalancePeriod, 'from' | 'to' | 'seriesFrom'>; revision: string; snapshot: string; timeZone: string
 }): { data: BalanceData; local: boolean } | null {
   const { from, to, seriesFrom } = period
-  const fallback = useMemo(() => shown ? fallbackBalance(source, target, { from, to, seriesFrom }) : null, [shown, source, target, from, to, seriesFrom])
+  const fallback = useMemo(() => shown ? fallbackBalance(source, target, { from, to, seriesFrom }, timeZone) : null, [shown, source, target, from, to, seriesFrom, timeZone])
   // Запись, которая ещё едет на сервер, там пока не посчитана: до её отправки итог — с телефона.
   const settled = useMemo(() => !source.incomes.some((item) => item.pending) && !source.expenses.some((item) => item.pending), [source.incomes, source.expenses])
-  const key = `${revision}:${from}:${to}:${seriesFrom}:${target}:${timeZone}`
+  const key = `${ratesNumber(source.rates)}:${snapshot}:${revision}:${from}:${to}:${seriesFrom}:${target}:${timeZone}`
   const cache = useRef(new Map<string, BalanceData>())
   const [remote, setRemote] = useState<{ key: string; data: BalanceData } | null>(null)
   useEffect(() => {
