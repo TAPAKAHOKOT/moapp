@@ -202,6 +202,34 @@ test("a removed block stays removed when another device saves the screen without
   assert.deepEqual(fresh.json().settings.analyticsBlocks, { shown: ["trend"], hidden: [] }, "after a reset nothing is kept removed");
 });
 
+test("a block put with «＋» is not made waiting again by a device that has not heard of it, and a new block still waits", async () => {
+  const phone = person("Аня");
+  const tablet = device(phone.userId);
+  // Оба устройства получили «Итог» ждущим: в одном пространстве ему есть что показать, в другом нет.
+  assert.equal((await saveAccount(phone, { analyticsBlocks: { shown: ["balance", "trend", "categories"], hidden: ["pace"], waiting: ["balance"] } })).statusCode, 200);
+
+  // Автоматическое против явного: на телефоне человек ставит «Итог» «＋» — он приходит в `shown` и не среди ждущих.
+  const placed = await saveAccount(phone, { analyticsBlocks: { shown: ["balance", "trend", "categories"], hidden: ["pace"] } });
+  assert.deepEqual(placed.json().settings.analyticsBlocks, { shown: ["balance", "trend", "categories"], hidden: ["pace"] });
+
+  // Явное против автоматического: планшет, не знающий о «＋», делает маленькой «Динамику» и шлёт «Итог» по-прежнему ждущим.
+  // Порядок и размер — его, видимость «Итога» остаётся явной.
+  const stale = await saveAccount(tablet, { analyticsBlocks: { shown: ["trend", "balance", "categories"], hidden: ["pace"], small: ["trend"], waiting: ["balance"] } });
+  assert.equal(stale.statusCode, 200, stale.body);
+  assert.deepEqual(stale.json().settings.analyticsBlocks, { shown: ["trend", "balance", "categories"], hidden: ["pace"], small: ["trend"] });
+
+  // Блок, которого в сохранённой раскладке не было, приходит ждущим и ждущим остаётся; ждущий и дальше ждёт.
+  const fresh = await saveAccount(tablet, { analyticsBlocks: { shown: ["trend", "balance", "money", "categories"], hidden: ["pace"], small: ["trend"], waiting: ["balance", "money"] } });
+  assert.deepEqual(fresh.json().settings.analyticsBlocks, { shown: ["trend", "balance", "money", "categories"], hidden: ["pace"], small: ["trend"], waiting: ["money"] });
+  const moved = await saveAccount(phone, { analyticsBlocks: { shown: ["money", "trend", "balance", "categories"], hidden: ["pace"], small: ["trend"], waiting: ["balance", "money"] } });
+  assert.deepEqual(moved.json().settings.analyticsBlocks, { shown: ["money", "trend", "balance", "categories"], hidden: ["pace"], small: ["trend"], waiting: ["money"] });
+
+  // После сброса через `null` пометка «ждёт» снова принимается как пришла.
+  assert.equal((await saveAccount(phone, { analyticsBlocks: null })).statusCode, 200);
+  const reset = await saveAccount(tablet, { analyticsBlocks: { shown: ["balance", "trend"], hidden: [], waiting: ["balance"] } });
+  assert.deepEqual(reset.json().settings.analyticsBlocks, { shown: ["balance", "trend"], hidden: [], waiting: ["balance"] });
+});
+
 test("the old app moving another card keeps a card it does not know in its place and size", async () => {
   for (const waiting of [[], ["balance"]]) {
     const phone = person("Аня");

@@ -116,9 +116,12 @@ function mergeOrder(saved: readonly string[], present: readonly string[], keep: 
 /*
  * Сохранённая раскладка и пришедшая сливаются так. Блок, которого во входящей нет совсем (его не знает старая версия
  * приложения), остаётся как был: стоял — стоит сразу за тем, кто стоял перед ним и остался на экране, со своей пометкой
- * «ждёт» и размером; был убран — остаётся среди убранных на своём месте и со своим размером. Убранный блок возвращается
- * только явно — его присылают в `shown`, и не среди ждущих; экран, собранный до того, как блок убрали на другом
- * устройстве, присылает его ждущим, и он остаётся убранным вместе с размером. Остальное решает входящая раскладка.
+ * «ждёт» и размером; был убран — остаётся среди убранных на своём месте и со своим размером. Явные решения пометка
+ * «ждёт» не отменяет: убранный блок возвращается только явно — его присылают в `shown`, и не среди ждущих, — а экран,
+ * собранный до того, как блок убрали на другом устройстве, присылает его ждущим, и он остаётся убранным вместе с
+ * размером; блок, который стоит в `shown` и не ждёт (его поставили «＋»), ждущим снова не становится. Ждущим блок
+ * становится, только если его в сохранённой раскладке не было вовсе или экран сбросили через `null`. Место и размер
+ * остальных решает входящая раскладка.
  */
 function mergeLayouts(stored: BlockLayout | undefined, incoming: BlockLayout): BlockLayout {
   if (!stored) return incoming;
@@ -130,9 +133,10 @@ function mergeLayouts(stored: BlockLayout | undefined, incoming: BlockLayout): B
   const shown = mergeOrder(stored.shown, incoming.shown.filter((id) => !keptHidden.has(id)), absent);
   const hidden = mergeOrder(stored.hidden, incoming.hidden, (id) => keptHidden.has(id));
   const storedWaiting = new Set(stored.waiting);
+  const placed = new Set(stored.shown.filter((id) => !storedWaiting.has(id)));
   const small = [...(incoming.small ?? []).filter((id) => !storedWins(id)), ...(stored.small ?? []).filter(storedWins)]
     .filter((id) => shown.includes(id) || hidden.includes(id));
-  return layoutOf(shown, hidden, small, shown.filter((id) => (absent(id) ? storedWaiting.has(id) : waiting.has(id))));
+  return layoutOf(shown, hidden, small, shown.filter((id) => (absent(id) ? storedWaiting.has(id) : waiting.has(id) && !placed.has(id))));
 }
 
 /*
