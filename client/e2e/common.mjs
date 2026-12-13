@@ -62,15 +62,16 @@ export async function pinClock(context) {
 }
 
 // Первый запуск: node e2e/<script>.mjs 'http://localhost:5173/#/device/<token>' — ссылка из «Другие устройства».
+// statePath = null — только войти, ничего не сохраняя (gw-stand.mjs на стенде с --lan).
 export async function acceptDeviceLink(page, context, statePath, url) {
-  mkdirSync(dirname(statePath), { recursive: true })
+  if (statePath) mkdirSync(dirname(statePath), { recursive: true })
   await page.goto(url)
   const button = page.getByRole('button', { name: 'Подключить' })
   await button.waitFor({ state: 'visible', timeout: 15000 })
   await page.waitForFunction(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Подключить'); return b && !b.disabled }, null, { timeout: 15000 })
   await button.click()
   await page.waitForSelector('.app-shell', { timeout: 20000 })
-  await context.storageState({ path: statePath })
+  if (statePath) await context.storageState({ path: statePath })
 }
 
 export async function openApp(page) {
