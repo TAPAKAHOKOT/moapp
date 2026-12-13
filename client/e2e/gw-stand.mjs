@@ -4,26 +4,32 @@
 //   const { page, close } = await openGwStand({ port: 4601, as: 'Женя', theme: 'dark' })
 //   …
 //   await close()
-// Стенд поднимает `stand.mjs up <rev> --gw --port=N [--lan]`, адрес берётся из его записи. Без --lan вход — из
-// storageState посева (кука на localhost годится любому порту). С --lan у стенда адрес Mac в сети: сервер принимает
-// изменения только со своего Origin, а кука localhost туда не идёт, поэтому вход — по свежей одноразовой ссылке, как
-// у посева. Тема — prefers-color-scheme контекста; тема аккаунта, заданная явно, возвращается к «как в системе».
-// Сервис-воркер выключен, как в остальных сценариях. setup(context) вызывается до первой загрузки (pinClock и т. п.).
+// Стенд поднимает `stand.mjs up <rev> --gw --port=N [--lan]`, адрес берётся из его записи. До браузера — проверка, что
+// на порту живой свой сервер этого запуска и что стенд поднят с нынешнего посева; профиль и вход — из одного поколения
+// посева. Без --lan вход — из storageState посева (кука на localhost годится любому порту). С --lan у стенда адрес Mac
+// в сети: сервер принимает изменения только со своего Origin, а кука localhost туда не идёт, поэтому вход — по свежей
+// одноразовой ссылке, как у посева. Тема — prefers-color-scheme контекста; тема аккаунта, заданная явно, возвращается к
+// «как в системе». Сервис-воркер выключен, как в остальных сценариях. setup(context) вызывается до первой загрузки
+// (pinClock и т. п.).
 import { existsSync } from 'node:fs'
 import { chromium, devices, webkit } from 'playwright'
 import { acceptDeviceLink, patchSettings } from './common.mjs'
-import { api, gwStoragePath, readGwMember, readStand, staleGwMessage, staleGwStand } from './perf/common.mjs'
+import { api, gwSet, liveStand, normalizePort, reach, staleGwMessage } from './perf/common.mjs'
 
 export const GW_VIEWPORT = { width: 430, height: 932 }
 
 const shownTheme = (page) => page.evaluate(() => document.documentElement.dataset.theme)
 
 export async function openGwStand({ port = 4600, as, theme = 'light', engine = 'webkit', setup } = {}) {
-  const stand = readStand(port)
-  if (stand?.kind !== 'gw') throw new Error(`на ${port} нет стенда «Целей и кошельков»: node client/e2e/perf/stand.mjs up <rev> --gw --port=${port}`)
-  if (staleGwStand(stand)) throw new Error(staleGwMessage(port))
-  const member = readGwMember(as)
-  const storage = gwStoragePath(member.key, engine)
+  port = normalizePort(port)
+  const stand = liveStand(port, { kind: 'gw' })
+  if (stand.kind !== 'gw') throw new Error(`на ${port} стенд замеров, а не «Целей и кошельков»: node client/e2e/perf/stand.mjs up <rev> --gw --port=${port}`)
+  const set = gwSet()
+  if (stand.workspaceId !== set.profile.workspaceId) throw new Error(staleGwMessage(port))
+  const member = set.member(as)
+  const storage = set.storage(member.key, engine)
+  // По localhost и по адресу стенда (туда пойдёт браузер) отвечает именно этот запуск сервера.
+  await reach(port)
   const saved = new URL(stand.origin).hostname === 'localhost' && existsSync(storage)
   const stale = `вход посева не подходит стенду на ${port}: он поднят до последнего seed --gw — поднимите его заново (up … --gw)`
   const browser = engine === 'chromium' ? await chromium.launch() : await webkit.launch()

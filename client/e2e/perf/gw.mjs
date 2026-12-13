@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { HERE, readGwProfile, readStand, request, staleGwMessage, staleGwStand, standOrigin } from './common.mjs'
+import { HERE, gwSet, liveStand, normalizePort, request, staleGwMessage, standOrigin } from './common.mjs'
 import { GW_MEMBERS, GW_WORKSPACE, OBLIGATORY, REST_PER_WEEK, TZ, dateKey, gwExpenses, gwMonths, monthKey } from './gw-plan.mjs'
 
 // План — чистые функции от «сегодня» в gw-plan.mjs; части demo и сценарии берут его отсюда, как раньше.
@@ -188,16 +188,22 @@ function demoContext({ port, origin, profile, today, label }) {
  * Маршрут, которого нет, вне optional пропускает всю часть: так demo этапа идёт и на ревизии без этого этапа. Ответ —
  * true, если ни одна часть не упала.
  */
-export async function runDemo(port, { origin = standOrigin(port), today = new Date() } = {}) {
-  // Сначала — есть ли что дописывать: без частей demo к стенду не обращается вовсе (даже GET /api/session после часа
-  // простоя продлевает сессию — это запись в базу).
+export async function runDemo(port, { origin, today = new Date() } = {}) {
+  // Сначала — всё, что видно без сети: записи порта (живой свой сервер), вид стенда и посев, с которого он поднят. Так
+  // стенд старше последнего seed --gw узнаётся и тогда, когда частей нет.
+  port = normalizePort(port)
+  const stand = liveStand(port, { kind: 'gw' })
+  if (stand.kind !== 'gw') throw new Error(`на ${port} стенд замеров: demo дописывает только стенд «Целей и кошельков» (up <rev> --gw)`)
+  const { profile } = gwSet()
+  if (stand.workspaceId !== profile.workspaceId) throw new Error(staleGwMessage(port))
+  // Есть ли что дописывать: без частей demo к стенду не обращается вовсе (даже GET /api/session после часа простоя
+  // продлевает сессию — это запись в базу).
   const parts = existsSync(DEMO_DIR) ? readdirSync(DEMO_DIR).filter((name) => PART.test(name)).sort() : []
   if (!parts.length) {
     console.log(`demo: в ${DEMO_DIR} нет частей этапов — дописывать нечего, всё пропущено`)
     return true
   }
-  const profile = readGwProfile()
-  if (staleGwStand(readStand(port))) throw new Error(staleGwMessage(port))
+  origin ??= stand.origin
   for (const member of profile.members) {
     const session = await request(port, 'GET', '/api/session', { profile: member, origin })
     if (!session.json?.authenticated || !session.json.workspaces?.some((workspace) => workspace.id === profile.workspaceId)) {
