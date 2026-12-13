@@ -108,7 +108,7 @@ describe('rates of the balance', () => {
     expect(totals([earned('side', 13_00, '2026-11-04T10:00:00.000Z', { currency: 'USD' })], rates, 'RSD')).toEqual([1_269_78, 1, []])
   })
 
-  it('takes the rate of the day and never the latest one for an earlier day: without it the total is incomplete', () => {
+  it('takes only the rate of the day and never the latest one: without it the total is incomplete', () => {
     // В день дохода 1 EUR = 117 RSD = 0,8 GBP, последний курс — 0,9 GBP.
     const latest = { RSD: 1, EUR: 117, GBP: 117 / 0.9 }
     const pay = [earned('pay', 11_700_00, '2026-11-03T10:00:00.000Z')]
@@ -116,8 +116,12 @@ describe('rates of the balance', () => {
     expect(totals(pay, withoutPound, 'GBP')).toEqual([0, 1, ['RSD']])
     const withPound = { ...withoutPound, daily: { '2026-11-03': { RSD: 1, EUR: 117, GBP: 117 / 0.8 } } }
     expect(totals(pay, withPound, 'GBP')).toEqual([80_00, 1, []])
-    // День с последним курсом и позже сервер считает по последнему курсу: запись, внесённая после снимка, тоже.
-    expect(totals([earned('late', 11_700_00, '2026-11-21T10:00:00.000Z')], withoutPound, 'GBP')).toEqual([90_00, 1, []])
+    // Последний курс динара — на 20 ноября, а последний курс фунта (0,9) — на 21-е: у каждой валюты своя дата, и ко дню
+    // дохода 20-го курс фунта из последних не относится — итог неполный, а не 90 GBP. Так же с записью, внесённой после
+    // снимка: курса её дня в снимке нет.
+    const lastDay = { ...withoutPound, daily: { '2026-11-20': { RSD: 1, EUR: 117 } } }
+    expect(totals([earned('last', 11_700_00, '2026-11-20T10:00:00.000Z')], lastDay, 'GBP')).toEqual([0, 1, ['RSD']])
+    expect(totals([earned('late', 11_700_00, '2026-11-21T10:00:00.000Z')], lastDay, 'GBP')).toEqual([0, 1, ['RSD']])
   })
 })
 

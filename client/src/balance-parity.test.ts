@@ -131,33 +131,50 @@ describe('«Итог» on the phone and on the server', () => {
     expect([phoneBalance(data, period, 'RSD').incomeMinor, (await routeBalance(home, period, 'RSD')).incomeMinor]).toEqual([1_269_78, 1_269_78])
   })
 
-  it('counts a record written after the snapshot by the latest rate, as the server counts that day', async () => {
+  it('does not count a record written after the snapshot by a rate of another day, and counts like the server after a fresh one', async () => {
     const data = await snapshot(home)
     const late = await home.write('incomes', 13_00, 'USD', local(today, '00:05'), 'side-job') as Income
     const period = pick(balancePeriod('month', monthDateRange(today).from, today, today))
-    for (const currency of ['RSD', 'EUR', 'GBP']) {
-      expect(phoneBalance(data, period, currency, [{ ...late, pending: true }, ...data.incomes ?? []])).toEqual(await routeBalance(home, period, currency))
-    }
+    // Курса дня этой записи в прошлом снимке нет: телефон её не считает и говорит, что посчитал не всё (с сетью итог
+    // считает сервер). Последний курс к её дню не подставляется.
+    for (const currency of ['RSD', 'EUR', 'GBP']) expect(phoneBalance(data, period, currency, [late, ...data.incomes ?? []]).missingCurrencies).toEqual(['USD'])
+    const fresh = await snapshot(home)
+    for (const currency of ['RSD', 'EUR', 'GBP']) expect(phoneBalance(fresh, period, currency)).toEqual(await routeBalance(home, period, currency))
   })
 })
 
-describe('«Итог» without the day rate of its currency', () => {
-  it('is marked incomplete on the phone instead of using the latest rate', async () => {
+describe('«Итог» in the analytics currency of a member', () => {
+  it('finds the day rates of that currency in the snapshot and counts like the server', async () => {
     const flat = await member('Женя')
     await flat.write('incomes', 11_700_00, 'RSD', local(day(previous, 2)), 'salary')
     await flat.write('expenses', 1_170_00, 'RSD', local(day(previous, 5)), 'products')
     await flat.call('PATCH', '/me/settings', { settings: { analyticsCurrency: 'GBP' } })
     const data = await snapshot(flat)
+    const tables = Object.values(data.rates.daily ?? {})
+    expect(tables.length).toBeGreaterThan(0)
+    for (const table of tables) expect(table).toHaveProperty('GBP')
     const period = pick(balancePeriod('month', previous.from, previous.to, today))
     const phone = phoneBalance(data, period, 'GBP')
-    const answer = await routeBalance(flat, period, 'GBP')
-    // Курсы дня для валюты аналитики сервер пока в снимок не кладёт (задача его части). Пока их нет, телефон честно
-    // говорит, что посчитал не всё; когда появятся — итог совпадает с сервером.
-    if (Object.values(data.rates.daily ?? {}).every((table) => 'GBP' in table)) expect(phone).toEqual(answer)
-    else {
-      expect([phone.incomeMinor, phone.incomeCount, phone.expenseMinor, phone.expenseCount, phone.missingCurrencies]).toEqual([0, 1, 0, 1, ['RSD']])
-      // Сервер считает по курсу дня: 11 700 / 117,21 × 0,8 = 79,86 GBP, а не 89,84 по последнему курсу 0,9.
-      expect([answer.incomeMinor, answer.expenseMinor]).toEqual([79_86, 7_99])
-    }
+    expect(phone.missingCurrencies).toEqual([])
+    expect(phone).toEqual(await routeBalance(flat, period, 'GBP'))
+    // По курсу дня: 11 700 / 117,21 × 0,8 = 79,86 GBP, а не 89,84 по последнему курсу 0,9.
+    expect([phone.incomeMinor, phone.expenseMinor]).toEqual([79_86, 7_99])
+  })
+
+  it('is incomplete on the phone when the currency was switched after the snapshot, even where the latest rates have different days', async () => {
+    const flat = await member('Женя')
+    // Курс фунта есть и на завтра, а последний курс динара — сегодняшний: последние даты у валют разные, и последний
+    // курс фунта к сегодняшней записи не относится.
+    app.db.prepare(`INSERT INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at) VALUES (?,'EUR','GBP',1,?)`).run(shiftDateKey(today, 1), now)
+    await flat.write('incomes', 11_700_00, 'RSD', local(today, '00:05'), 'salary')
+    // Снимок взят при валюте аналитики RSD: курсов дня фунта в нём нет.
+    const data = await snapshot(flat)
+    expect(data.rates.date).toBe(today)
+    expect(Object.values(data.rates.daily ?? {}).some((table) => 'GBP' in table)).toBe(false)
+    const period = pick(balancePeriod('month', monthDateRange(today).from, today, today))
+    const phone = phoneBalance(data, period, 'GBP')
+    expect([phone.incomeMinor, phone.incomeCount, phone.missingCurrencies]).toEqual([0, 1, ['RSD']])
+    // Сервер считает по курсу дня записи: 11 700 / 117,35 × 0,9 = 89,73 GBP, а не 99,70 по завтрашнему курсу.
+    expect((await routeBalance(flat, period, 'GBP')).incomeMinor).toBe(89_73)
   })
 })

@@ -36,13 +36,13 @@ export function balanceMonths(seriesFrom: string, to: string) {
 /*
  * Курс валюты в день записи так, как его держит сервер: сколько единиц валюты дают за один евро. В снимке курсы дня —
  * к динару, но динар и евро в нём есть всегда, и курс к евро из них восстанавливается до последнего знака: курсы ЕЦБ —
- * короткие десятичные числа, а пятнадцати значащих цифр хватает, чтобы снять погрешность деления. Дни после последнего
- * курса сервер считает по последнему курсу — телефон тоже. Для более ранних дней последний курс не подставляется:
- * без курса дня запись не посчитана, и итог помечен неполным.
+ * короткие десятичные числа, а пятнадцати значащих цифр хватает, чтобы снять погрешность деления. Курс берётся только
+ * из таблицы дня: последний курс (`ratesToRsd`) у каждой валюты свой по дате и к дню записи может не относиться. Нет
+ * курса дня — запись не посчитана: с сетью итог считает сервер, без сети он помечен неполным.
  */
 function eurRate(rates: RateSnapshot, code: string, date: string): number | undefined {
   if (code === 'EUR') return 1
-  const rsdPer = (currency: string) => rates.daily?.[date]?.[currency] ?? (rates.date && date >= rates.date ? rates.ratesToRsd[currency] : undefined)
+  const rsdPer = (currency: string) => rates.daily?.[date]?.[currency]
   const rsdPerEur = rsdPer('EUR'), rsdPerUnit = code === 'RSD' ? 1 : rsdPer(code)
   if (!rsdPerEur || !rsdPerUnit) return undefined
   return code === 'RSD' ? rsdPerEur : Number((rsdPerEur / rsdPerUnit).toPrecision(15))
