@@ -535,7 +535,10 @@ test("repeated query parameters are a validation error, not a server error", asy
   for (const query of ["/incomes?currency=USD&currency=EUR", "/incomes?categoryId=salary&categoryId=gifts", "/incomes?limit=1&limit=2",
     "/incomes?cursor=a&cursor=b", "/incomes?from=2026-11-01&from=2026-11-02", "/analytics/balance?currency=RSD&currency=EUR",
     "/analytics/balance?from=2026-11-01&from=2026-11-02&to=2026-11-30", "/analytics/balance?tz=UTC&tz=Europe/Belgrade",
-    "/analytics/balance?seriesFrom=2026-10-01&seriesFrom=2026-09-01"]) {
+    "/analytics/balance?seriesFrom=2026-10-01&seriesFrom=2026-09-01",
+    // Пустое имя, повторённое перед известным параметром, — тоже повтор.
+    "/incomes?=a&=b&currency=RSD&currency=EUR", "/expenses?=a&=b&currency=RSD&currency=EUR",
+    "/analytics?=a&=b&currency=RSD&currency=EUR", "/analytics/balance?=a&=b&currency=RSD&currency=EUR"]) {
     const response = await api("GET", query);
     assert.equal(response.statusCode, 400, `${query}: ${response.body}`);
     assert.equal(response.json().error.code, "VALIDATION");

@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { normalizeCategoryName, parseEmoji } from "./categories.js";
 import { incomeCategoryNameKey } from "./db.js";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
-import { isCurrency, isTimestamp, isUuid, jsonError, repeatedQueryParam } from "./validation.js";
+import { isCurrency, isTimestamp, isUuid, jsonError, repeatedQueryError } from "./validation.js";
 
 /*
  * Доходы — отдельный учёт рядом с тратами: своя таблица, свой список категорий, свои маршруты. С расходами они
@@ -367,8 +367,8 @@ export async function registerIncomeRoutes(app: FastifyInstance): Promise<void> 
 
   app.get(prefix, { preHandler: app.requireWorkspaceMember, onSend: noStore }, async (request, reply) => {
     const { workspaceId } = workspaceContext(request);
-    const repeated = repeatedQueryParam(request.query);
-    if (repeated) return reply.code(400).send(jsonError("VALIDATION", `${repeated} must be given once`));
+    const repeated = repeatedQueryError(request.query);
+    if (repeated) return reply.code(400).send(jsonError("VALIDATION", repeated));
     const q = request.query as { from?: string; to?: string; categoryId?: string; currency?: string; cursor?: string; limit?: string; includeDeleted?: string };
     const limit = Number(q.limit ?? 50);
     if (!Number.isInteger(limit) || limit < 1) return reply.code(400).send(jsonError("VALIDATION", "limit must be a positive integer"));

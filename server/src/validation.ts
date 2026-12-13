@@ -71,10 +71,14 @@ export function normalizeEmoji(value: unknown): string | undefined {
   return SINGLE_EMOJI.test(`${emoji}️`) ? `${emoji}️` : undefined;
 }
 
-/* Повторённый параметр запроса Fastify собирает в массив, а маршруты ждут строку. Возвращает имя первого такого. */
-export function repeatedQueryParam(query: unknown): string | undefined {
+/*
+ * Повторённый параметр запроса Fastify собирает в массив, а маршруты ждут строку. Ответ — текст ошибки, а не имя
+ * параметра: имя бывает и пустым, и проверка `if (имя)` такой повтор пропустила бы.
+ */
+export function repeatedQueryError(query: unknown): string | undefined {
   if (!query || typeof query !== "object") return undefined;
-  return Object.entries(query).find(([, value]) => typeof value !== "string")?.[0];
+  const repeated = Object.entries(query).find(([, value]) => typeof value !== "string");
+  return repeated ? `Query parameter "${repeated[0]}" must be given once` : undefined;
 }
 
 export function jsonError(code: string, message: string, details?: unknown) {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
-import { isCurrency, isTimestamp, isUuid, jsonError, repeatedQueryParam } from "./validation.js";
+import { isCurrency, isTimestamp, isUuid, jsonError, repeatedQueryError } from "./validation.js";
 
 export type ExpenseRow = {
   workspace_id: string;
@@ -339,8 +339,8 @@ export async function registerExpenseRoutes(app: FastifyInstance): Promise<void>
 
   app.get(prefix, { preHandler: app.requireWorkspaceMember, onSend: noStore }, async (request, reply) => {
     const { workspaceId } = workspaceContext(request);
-    const repeated = repeatedQueryParam(request.query);
-    if (repeated) return reply.code(400).send(jsonError("VALIDATION", `${repeated} must be given once`));
+    const repeated = repeatedQueryError(request.query);
+    if (repeated) return reply.code(400).send(jsonError("VALIDATION", repeated));
     const q = request.query as { from?: string; to?: string; categoryId?: string; tagId?: string; currency?: string; cursor?: string; limit?: string; includeDeleted?: string };
     const limit = Number(q.limit ?? 50);
     if (!Number.isInteger(limit) || limit < 1) return reply.code(400).send(jsonError("VALIDATION", "limit must be a positive integer"));
