@@ -514,6 +514,28 @@ describe('reordering income categories in the app', () => {
   })
 })
 
+describe('an update of the app while an income is typed', () => {
+  it('asks to save or clear the draft of a record, not of an expense', async () => {
+    await household()
+    // Новая версия приложения уже ждёт: в шапке «Обновить».
+    const waiting = { postMessage: vi.fn() }
+    const registration = { waiting, active: {}, installing: null, addEventListener() {}, update: async () => {} }
+    Object.defineProperty(window.navigator, 'serviceWorker', { configurable: true, value: { controller: {}, ready: Promise.resolve(registration), getRegistration: async () => registration, addEventListener() {}, removeEventListener() {} } })
+    try {
+      const phone = await openPhone()
+      const update = await screen.findByRole('button', { name: 'Обновить' }, WAIT)
+      fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Что записываем' })).getByRole('radio', { name: 'Доход' }))
+      fireEvent.click(screen.getByRole('button', { name: '5' }))
+      fireEvent.click(update)
+      expect(await screen.findByText('Сначала сохраните или очистите черновик записи.')).not.toBeNull()
+      expect(waiting.postMessage).not.toHaveBeenCalled()
+      phone.unmount()
+    } finally {
+      delete (window.navigator as { serviceWorker?: unknown }).serviceWorker
+    }
+  })
+})
+
 describe('«История» while the snapshot is on its way', () => {
   it('keeps «Доходы» the same button when the records arrive, so a press on it stays about incomes', async () => {
     const home = await household()

@@ -858,7 +858,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     setIssuesOpen(false)
     setNotice('Проблемные изменения отменены. Загружаем серверную версию.')
   }
-  const activateUpdate=()=>{if(draftDirty){setError('Сначала сохраните или очистите черновик расхода.');return}monitor.current?.activateWaiting()}
+  const activateUpdate=()=>{if(draftDirty){setError('Сначала сохраните или очистите черновик записи.');return}monitor.current?.activateWaiting()}
   const onPagerScroll=()=>{
     const node=pager.current
     placeNavLens()
