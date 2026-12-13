@@ -33,13 +33,14 @@ function currencyList() {
 /*
  * Rates for every day that has an expense or an income, in the same "to RSD" shape as the latest snapshot. The client
  * converts history totals and its offline analytics by the rate of the purchase day, exactly like the server's
- * analytics, so both screens show one number in whatever analytics currency the person picks, offline too. Codes are
- * every currency of `currencies` (the analytics currency picker offers all of them), the workspace currency and the
- * record currencies; a currency without any stored rate is left out. Days are the client's calendar days (?tz=…), the
- * same ones the analytics endpoint groups by.
+ * analytics, so both screens show one number. Codes are only the currencies those sums need: the record currencies
+ * they convert from and the targets — the analytics currency of the member asking and the workspace currency, which
+ * is the target until the member picks another. Every other currency stays out to keep the answer small: one picked
+ * offline has no day rates until the next bootstrap. A currency without any stored rate is left out too. Days are the
+ * client's calendar days (?tz=…), the same ones the analytics endpoint groups by.
  */
-function dailyRates(app: FastifyInstance, records: Array<{ occurred_at: string; currency: string }>, timeZone: string, workspaceCurrency: string) {
-  const codes = new Set(["RSD", ...currencyList().map((currency) => currency.code), workspaceCurrency, ...records.map((row) => row.currency)]);
+function dailyRates(app: FastifyInstance, records: Array<{ occurred_at: string; currency: string }>, timeZone: string, targets: string[]) {
+  const codes = new Set(["RSD", ...targets, ...records.map((row) => row.currency)]);
   const lookup = buildRateLookup(app, codes);
   const daily: Record<string, Record<string, number>> = {};
   for (const date of new Set(records.map((row) => localDateKey(row.occurred_at, timeZone)))) {
@@ -95,6 +96,9 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     const incomeCategories = app.db.prepare(INCOME_CATEGORIES_ORDERED).all(workspaceId) as IncomeCategoryRow[];
     const incomes = app.db.prepare(`SELECT * FROM incomes WHERE workspace_id=? AND deleted_at IS NULL
       ORDER BY occurred_at DESC,id DESC`).all(workspaceId) as IncomeRow[];
+    // Свои настройки человека в этом пространстве; чужие сюда не попадают. Валюта аналитики — тоже своя у каждого.
+    const settings = readMemberSettings(app.db, workspaceId, userId);
+    const analyticsCurrency = typeof settings.analyticsCurrency === "string" && settings.analyticsCurrency ? settings.analyticsCurrency : workspace.currency;
     return {
       workspaceId,
       workspace,
@@ -106,12 +110,11 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
       incomeCategories: incomeCategories.map(incomeCategoryJson),
       incomes: incomes.map(incomeJson),
       currencies: currencyList(),
-      rates: { ...bootstrapRates(app.db), daily: dailyRates(app, [...expenses, ...incomes], timeZone, workspace.currency) },
+      rates: { ...bootstrapRates(app.db), daily: dailyRates(app, [...expenses, ...incomes], timeZone, [analyticsCurrency, workspace.currency]) },
       timeZone,
       // Итоги по умолчанию показываются в валюте пространства; поле оставлено под именем, которое знают старые кэши.
       defaultAnalyticsCurrency: workspace.currency,
-      // Свои настройки человека в этом пространстве; чужие сюда не попадают.
-      settings: readMemberSettings(app.db, workspaceId, userId),
+      settings,
       serverTime: new Date().toISOString()
     };
   });

@@ -4,6 +4,7 @@ import { after, test } from "node:test";
 import type { FastifyInstance } from "fastify";
 import { createSession, sessionCookieName } from "../src/auth.js";
 import { ensureRates, refreshRates } from "../src/rates.js";
+import { registerSettingsRoutes } from "../src/settings.js";
 import { registerTenantDomainRoutes } from "../src/tenant-domain.js";
 import type { AppConfig } from "../src/types.js";
 import { createUser } from "../src/users.js";
@@ -92,7 +93,7 @@ async function stand(overrides: Partial<AppConfig> = {}) {
   failing = () => false;
   answer = null;
   const config = testConfig(overrides);
-  const app: FastifyInstance = await buildTestApp({ config, plugins: [registerTenantDomainRoutes] });
+  const app: FastifyInstance = await buildTestApp({ config, plugins: [registerTenantDomainRoutes, registerSettingsRoutes] });
   const workspaceId = randomUUID();
   const enter = (name: string, owner: boolean): Member => {
     const user = createUser(app.db, name, created);
@@ -128,7 +129,7 @@ async function stand(overrides: Partial<AppConfig> = {}) {
   const covered = (from: string, to: string) => {
     app.db.prepare("INSERT INTO exchange_rate_coverage(from_date,to_date) VALUES (?,?)").run(from, to);
   };
-  const call = (who: Member, method: "GET" | "POST", path: string, payload?: unknown) =>
+  const call = (who: Member, method: "GET" | "POST" | "PATCH", path: string, payload?: unknown) =>
     app.inject({ method, url: `/api/workspaces/${workspaceId}${path}`, headers: who.headers, ...(payload === undefined ? {} : { payload }) });
   const income = async (who: Member, occurredAt: string, amountMinor: number) => {
     const answer = await call(who, "POST", "/incomes", { id: randomUUID(), amountMinor, currency: "EUR", categoryId: "salary", occurredAt });
@@ -549,19 +550,29 @@ test("a day before the first known rate takes the nearest later one in every ans
   } finally { await close(); }
 });
 
-test("bootstrap gives the day rates of a currency nobody records in, and the server's «Итог» in it counts by them", async () => {
-  const { known, covered, call, income, expense, sasha, close } = await stand();
+test("bootstrap gives the day rates of the member's analytics currency with no records in it, and of no other currency", async () => {
+  const { known, covered, call, income, expense, sasha, zhenya, close } = await stand();
   try {
-    // История уже скачана. Фунт меняется 10 ноября, а последний известный курс, 1 декабря, — третий.
-    known(days("2026-10-25", "2026-11-09"), { RSD: 117, GBP: 0.85 });
-    known(days("2026-11-10", "2026-11-30"), { RSD: 117, GBP: 0.87 });
-    known(["2026-12-01"], { RSD: 117, GBP: 0.9 });
+    // История уже скачана. Фунт меняется 10 ноября, а последний известный курс, 1 декабря, — третий. Доллар и франк
+    // тоже лежат в базе, но в этом пространстве ими не пишут и итогов в них не смотрят.
+    const others = { USD: 1.05, CHF: 0.93 };
+    known(days("2026-10-25", "2026-11-09"), { RSD: 117, GBP: 0.85, ...others });
+    known(days("2026-11-10", "2026-11-30"), { RSD: 117, GBP: 0.87, ...others });
+    known(["2026-12-01"], { RSD: 117, GBP: 0.9, ...others });
     covered("2026-10-25", "2026-12-01");
     await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
     await expense(sasha, "2026-11-18T11:00:00.000Z", 10_000);
+    // Саша смотрит итоги в фунтах, Женя — в валюте пространства, динарах.
+    const picked = await call(sasha, "PATCH", "/me/settings", { settings: { analyticsCurrency: "GBP" } });
+    assert.equal(picked.statusCode, 200, picked.body);
     const rates = (await call(sasha, "GET", "/bootstrap?tz=Europe/Belgrade")).json().rates;
+    assert.deepEqual(Object.keys(rates.daily["2026-11-18"]).sort(), ["EUR", "GBP", "RSD"],
+      "the record currency, her analytics currency and the workspace currency, nothing else");
     assert.equal(rates.daily["2026-11-18"].GBP, 117 / 0.87, "pounds have no records, yet their day rate is there");
     assert.equal(rates.ratesToRsd.GBP, 117 / 0.9);
+    assert.equal(rates.ratesToRsd.USD, 117 / 1.05, "the latest rates still carry every currency");
+    const hers = (await call(zhenya, "GET", "/bootstrap?tz=Europe/Belgrade")).json().rates;
+    assert.deepEqual(Object.keys(hers.daily["2026-11-18"]).sort(), ["EUR", "RSD"], "another member's analytics currency is not hers");
     const balance = await call(sasha, "GET", "/analytics/balance?from=2026-11-01&to=2026-11-30&currency=GBP&tz=Europe/Belgrade");
     assert.equal(balance.statusCode, 200, balance.body);
     // Так считает клиент без сети: по курсам дня из bootstrap.

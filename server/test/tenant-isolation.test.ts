@@ -76,7 +76,7 @@ test("workspace guards hide foreign tenants and scoped bootstrap never mixes row
   // Курсы по дням покупок: клиент считает историю и офлайн-аналитику так же, как сервер.
   const daily = own.json().rates.daily as Record<string, Record<string, number>>;
   assert.equal(Object.keys(daily).length, 1, "one expense day in this workspace");
-  assert.deepEqual(Object.values(daily)[0], { RSD: 1, EUR: 117 }, "USD has no rate in the fixture, so it is omitted");
+  assert.deepEqual(Object.values(daily)[0], { RSD: 1 }, "records and totals are in dinars here, so no other currency is needed");
 
   const foreign = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceB}/expenses`, headers: identityA.headers });
   assert.equal(foreign.statusCode, 404);
