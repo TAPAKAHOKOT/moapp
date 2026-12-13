@@ -13,8 +13,19 @@ export function normalizeCurrencyCode(value: unknown): string | undefined {
   return isCurrency(code) ? code : undefined;
 }
 
+const TIMESTAMP = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+/*
+ * Момент времени — строго ISO 8601 в профиле RFC 3339: дата, время с секундами, `Z` или смещение. Date.parse
+ * для этого не годится: «2026-11-31T10:00:00Z» он молча превращает в 1 декабря, а «0» считает 2000 годом.
+ * Все, кто пишет записи (клиент, очередь карт, Bybit, выписка Т-Банка), шлют вывод toISOString.
+ */
 export function isTimestamp(value: unknown): value is string {
-  return typeof value === "string" && !Number.isNaN(Date.parse(value));
+  if (typeof value !== "string") return false;
+  const match = TIMESTAMP.exec(value);
+  if (!match || !isCalendarDate(match[1])) return false;
+  const [hour, minute, second, offsetHour, offsetMinute] = match.slice(2).map((part) => Number(part ?? 0));
+  return hour! <= 23 && minute! <= 59 && second! <= 59 && offsetHour! <= 23 && offsetMinute! <= 59;
 }
 
 /**
@@ -58,6 +69,12 @@ export function normalizeEmoji(value: unknown): string | undefined {
   const emoji = value.trim();
   if (SINGLE_EMOJI.test(emoji)) return emoji;
   return SINGLE_EMOJI.test(`${emoji}️`) ? `${emoji}️` : undefined;
+}
+
+/* Повторённый параметр запроса Fastify собирает в массив, а маршруты ждут строку. Возвращает имя первого такого. */
+export function repeatedQueryParam(query: unknown): string | undefined {
+  if (!query || typeof query !== "object") return undefined;
+  return Object.entries(query).find(([, value]) => typeof value !== "string")?.[0];
 }
 
 export function jsonError(code: string, message: string, details?: unknown) {

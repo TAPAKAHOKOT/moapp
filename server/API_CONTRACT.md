@@ -35,7 +35,7 @@ A successful bodyless response is `204` with no JSON. Errors use one envelope:
 
 Validation errors are normally `400`; missing JSON content type is `415`. Protected-route authentication failures are `401`; the one-time claim also uses `401 INVALID_PIN`. `403 FORBIDDEN` covers exact-Origin rejection and insufficient owner permission. A missing workspace membership is deliberately indistinguishable from a missing workspace: `404 WORKSPACE_NOT_FOUND`. A missing object inside an accessible workspace is `404 NOT_FOUND`.
 
-Amounts are positive safe integers in currency minor units. Currency codes are ISO 4217. Timestamps are ISO 8601 instants; analytics filters use `YYYY-MM-DD` calendar dates in `Europe/Belgrade`. Client-created workspace, expense, sync-operation, and optional category IDs are UUIDs. Versioned mutations use integer optimistic-concurrency versions.
+Amounts are positive safe integers in currency minor units. Currency codes are ISO 4217. Timestamps are ISO 8601 instants in the RFC 3339 profile: `YYYY-MM-DDTHH:MM:SS`, optional fraction, then `Z` or `±HH:MM`, with a real calendar date and time (`2026-11-31T10:00:00Z`, `24:00`, a missing zone or `"0"` are `400 VALIDATION`, and in `/sync` an error of that operation only); a record's `occurredAt` is stored in UTC. Analytics filters use `YYYY-MM-DD` calendar dates in `Europe/Belgrade`. Repeating a query parameter on `GET /incomes` or `GET /analytics/balance` is `400 VALIDATION`. Client-created workspace, expense, sync-operation, and optional category IDs are UUIDs. Versioned mutations use integer optimistic-concurrency versions.
 
 `GET /api/health` returns `{status:'ok'|'degraded',database,time}`.
 
@@ -277,7 +277,7 @@ type Income = {
 - `GET /api/workspaces/:workspaceId/incomes?from=&to=&categoryId=&currency=&cursor=&limit=50&includeDeleted=false` returns `{incomes,nextCursor}`.
 - `GET /api/workspaces/:workspaceId/incomes/:id` returns one `Income`.
 - `POST /api/workspaces/:workspaceId/incomes` accepts complete `{id,amountMinor,currency,categoryId,occurredAt,note?}` and returns an `Income` with `201`; a compatible ID retry returns `200`, incompatible reuse `409 IDEMPOTENCY_CONFLICT`.
-- `PATCH /api/workspaces/:workspaceId/incomes/:id` accepts changed fields plus required `version`.
+- `PATCH /api/workspaces/:workspaceId/incomes/:id` accepts changed fields plus required `version`. An omitted field keeps its value; `null` is accepted only for `note`, and `null` in `amountMinor`, `currency`, `categoryId` or `occurredAt` is `400 VALIDATION` that changes nothing. A `PATCH` of a deleted income brings it back (the client's undo after a delete sends the whole record).
 - `DELETE /api/workspaces/:workspaceId/incomes/:id` requires JSON `{version}` and returns `204`; deletion is soft.
 
 `categoryId` must name an active income category of the workspace; a spending category, an unknown id or an archived income category returns `400 CATEGORY_INVALID` (an income may keep the archived category it already has). The author is the session member.

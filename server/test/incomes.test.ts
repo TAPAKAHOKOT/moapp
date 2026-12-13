@@ -336,3 +336,78 @@ test("the database itself keeps income category names unique, whatever the lette
     assert.ok(plan.some((step) => step.detail.includes(`${table}_author_idx`)), `${table}: ${JSON.stringify(plan)}`);
   }
 });
+
+const sync = (who: Member, operations: unknown[]) =>
+  app.inject({ method: "POST", url: `/api/workspaces/${who.workspaceId}/sync`, headers: who.headers, payload: { operations } });
+const operation = (type: string, payload: Record<string, unknown>) => ({ operationId: randomUUID(), type, payload });
+const outcomes = (response: { json(): { results: Array<{ status: string; error?: { code: string } }> } }) =>
+  response.json().results.map((item) => item.error?.code ?? item.status);
+
+test("an impossible moment is refused for incomes and expenses alike, one operation at a time in the queue", async () => {
+  for (const occurredAt of ["2026-11-31T10:00:00Z", "0", "2026-02-29T10:00:00.000Z", "2026-11-05T24:00:00Z", "2026-11-05T10:60:00Z",
+    "2026-11-05T10:00:00", "2026-11-05", "2026-11-05 10:00:00Z", "2026-11-05T10:00:00+25:00", "Thu, 05 Nov 2026 10:00:00 GMT"]) {
+    const asIncome = await api("POST", "/incomes", income({ occurredAt }));
+    assert.equal(asIncome.statusCode, 400, `${occurredAt}: ${asIncome.body}`);
+    assert.equal(asIncome.json().error.code, "VALIDATION");
+    const asExpense = await api("POST", "/expenses", { id: randomUUID(), amountMinor: 100, currency: "RSD", categoryId: "products", occurredAt });
+    assert.equal(asExpense.statusCode, 400, `${occurredAt}: ${asExpense.body}`);
+    assert.equal(asExpense.json().error.code, "VALIDATION");
+  }
+  // Смещение — тоже момент: хранится в UTC.
+  const shifted = await api("POST", "/incomes", income({ occurredAt: "2026-11-05T09:00:00+02:00" }));
+  assert.equal(shifted.statusCode, 201, shifted.body);
+  assert.equal(shifted.json().occurredAt, "2026-11-05T07:00:00.000Z");
+  const moved = await api("PATCH", `/incomes/${shifted.json().id}`, { occurredAt: "2026-11-31T10:00:00Z", version: 1 });
+  assert.equal(moved.statusCode, 400, moved.body);
+  assert.equal((await api("GET", `/incomes/${shifted.json().id}`)).json().occurredAt, "2026-11-05T07:00:00.000Z");
+  for (const path of ["/incomes", "/expenses"]) {
+    const page = await api("GET", `${path}?cursor=${encodeURIComponent(`2026-11-31T10:00:00.000Z|${randomUUID()}`)}`);
+    assert.equal(page.statusCode, 400, `${path}: ${page.body}`);
+  }
+
+  const good = income();
+  const synced = await api("POST", "/sync", { operations: [
+    operation("createIncome", income({ occurredAt: "2026-11-31T10:00:00Z" })),
+    operation("createExpense", { id: randomUUID(), amountMinor: 100, currency: "RSD", categoryId: "products", occurredAt: "2026-02-30T10:00:00Z" }),
+    operation("updateIncome", { id: shifted.json().id, occurredAt: "2026-11-05T25:00:00Z", version: 1 }),
+    operation("createIncome", good)
+  ] });
+  assert.equal(synced.statusCode, 200, synced.body);
+  assert.deepEqual(outcomes(synced), ["VALIDATION", "VALIDATION", "VALIDATION", "applied"]);
+  assert.equal((await api("GET", `/incomes/${good.id}`)).statusCode, 200, "the next correct operation is saved");
+});
+
+test("null in a required field of an edit is refused and does not bring a deleted income back", async () => {
+  const body = income({ categoryId: "gifts", note: "Премия" });
+  assert.equal((await call(partner, "POST", "/incomes", body)).statusCode, 201);
+  assert.equal((await api("DELETE", `/incomes/${body.id}`, { version: 1 })).statusCode, 204);
+  const stored = () => app.db.prepare("SELECT version,deleted_at FROM incomes WHERE workspace_id=? AND id=?").get(owner.workspaceId, body.id) as { version: number; deleted_at: string | null };
+  for (const field of ["amountMinor", "currency", "categoryId", "occurredAt"]) {
+    const response = await api("PATCH", `/incomes/${body.id}`, { [field]: null, version: 2 });
+    assert.equal(response.statusCode, 400, `${field}: ${response.body}`);
+    assert.equal(response.json().error.code, "VALIDATION");
+    const queued = await sync(owner, [operation("updateIncome", { id: body.id, [field]: null, version: 2 })]);
+    assert.deepEqual(outcomes(queued), ["VALIDATION"], field);
+    assert.equal(stored().version, 2, `${field}: the version stays`);
+    assert.ok(stored().deleted_at, `${field}: the income stays deleted`);
+  }
+  // «Отменить» после удаления присылает запись целиком — она возвращается, и заметку можно стереть.
+  const back = await api("PATCH", `/incomes/${body.id}`, { amountMinor: body.amountMinor, currency: "RSD", categoryId: "gifts", occurredAt: body.occurredAt, note: "Премия", version: 2 });
+  assert.equal(back.statusCode, 200, back.body);
+  assert.equal(back.json().deletedAt, null);
+  assert.equal(back.json().version, 3);
+  const cleared = await api("PATCH", `/incomes/${body.id}`, { note: null, version: 3 });
+  assert.equal(cleared.statusCode, 200, cleared.body);
+  assert.equal(cleared.json().note, null);
+});
+
+test("repeated query parameters are a validation error, not a server error", async () => {
+  for (const query of ["/incomes?currency=USD&currency=EUR", "/incomes?categoryId=salary&categoryId=gifts", "/incomes?limit=1&limit=2",
+    "/incomes?cursor=a&cursor=b", "/incomes?from=2026-11-01&from=2026-11-02", "/analytics/balance?currency=RSD&currency=EUR",
+    "/analytics/balance?from=2026-11-01&from=2026-11-02&to=2026-11-30", "/analytics/balance?tz=UTC&tz=Europe/Belgrade",
+    "/analytics/balance?seriesFrom=2026-10-01&seriesFrom=2026-09-01"]) {
+    const response = await api("GET", query);
+    assert.equal(response.statusCode, 400, `${query}: ${response.body}`);
+    assert.equal(response.json().error.code, "VALIDATION");
+  }
+});
