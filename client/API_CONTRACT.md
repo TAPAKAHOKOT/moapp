@@ -109,6 +109,8 @@ type WorkspaceBootstrap = {
   expenses: Expense[]
   categories: Category[]
   tags?: Tag[]
+  incomes?: Income[]                 // absent in caches written before incomes
+  incomeCategories?: IncomeCategory[] // absent in caches written before incomes
   currencies: Currency[]
   rates: { base: 'RSD'; date: string | null; ratesToRsd: Record<string, number> }
   defaultAnalyticsCurrency: string
@@ -117,7 +119,7 @@ type WorkspaceBootstrap = {
 }
 ```
 
-Bootstrap contains active expenses, both active and archived categories, and every tag. The client treats a missing `tags` array (older cached bootstraps) as empty. `ratesToRsd` is RSD per major unit of each source currency and always contains `RSD: 1`.
+Bootstrap contains active expenses, both active and archived categories, and every tag. It also holds every active income (incomes are few, so they have no twelve-month window) and both active and archived income categories. The client treats a missing `tags`, `incomes` or `incomeCategories` array (older cached bootstraps) as empty; without an open income category it offers no way to write an income (see «Incomes»). `ratesToRsd` is RSD per major unit of each source currency and always contains `RSD: 1`.
 
 The client rejects a bootstrap whose `workspaceId` differs from the requested workspace. IndexedDB bootstrap records use the compound key `(userId, workspaceId)`. Outbox records use `(userId, workspaceId, operationId)`, and their stored `userId`/`workspaceId` must match the requested storage scope. Offline fallback reads only the current authenticated user's cache for the requested workspace.
 
@@ -192,19 +194,22 @@ something to show it stands, otherwise it waits among the removed ones. The pers
 then for good and in every workspace. Moving it or other blocks and making it small are remembered — its place is kept
 in `shown` and the block is listed in `waiting` — but do not decide its visibility: in a workspace with nothing to show
 it does not appear until the person puts it there with «+», which puts it at its remembered place. A waiting block
-without a remembered place stands in its catalog place. The catalog has no waiting blocks yet.
+without a remembered place stands in its catalog place. The one waiting block is `balance` («Итог») in analytics: it
+waits for the first income that is not deleted, so it stands up by itself on every member's phone once anyone records
+the first income. Put there by «+» before that, it shows an empty view.
 
 | Screen | Blocks (default order) | Always there |
 |---|---|---|
 | «Расход» | `today`* and `usual`*, `keypad` and `tiles` (cannot be removed), `note`, `tags` | the amount and «Сохранить» |
 | «История» | `filters`, `total`, `day-totals` (stays by the dates) | the list, reminders, card review |
-| «Аналитика» (cards can be small) | `trend`, `pace`*, `categories`, `top`*, `tags`, `weekdays` (month only), `calendar`* | the total and the period switch |
+| «Аналитика» (cards can be small) | `balance`*, `trend`, `pace`*, `categories`, `top`*, `tags`, `weekdays` (month only), `calendar`* | the total and the period switch |
 
 \* Optional blocks, off until the person adds them. `today` shows what was spent today in the totals currency; `usual`
 offers up to four expenses repeated at least three times in the last 90 days (same category, amount, currency and tags),
 and a tap fills them into the form. `pace` projects the period at the current pace next to the whole previous period,
 `top` lists the five biggest expenses of the period under the current focus, and `calendar` tints each day of the
-period by its share of the busiest day.
+period by its share of the busiest day. `balance` («Итог») is the waiting block described above: what came in, what went
+out and what is left (see «Incomes»).
 
 Without the `filters` block the saved history filters do not apply (they return with the block). Without the `categories` or
 `tags` card the analytics focus on a category or tag does not apply.
@@ -212,7 +217,7 @@ Without the `filters` block the saved history filters do not apply (they return 
 A screen is arranged right on it, in the «Настройка экрана» mode. It opens from the «Настроить экран» icon in the header,
 by holding a block for half a second (the tiles or the note and tags on «Расход», the blocks above the history list or a
 day header, any analytics card), and from Settings → «Мои экраны», which picks a screen («История» and «Аналитика» wait
-for the first expense). The header becomes «Настройка экрана · Готово» and the parts that always stay are dimmed and
+for the first expense or income). The header becomes «Настройка экрана · Готово» and the parts that always stay are dimmed and
 inert. A standing block gets a frame with «−» in its left corner if it can be removed and ≡ in its right corner if it
 can move; removed blocks wait as dashed «+ name» that brings them back to their place. On «Расход» the keypad folds into
 a plate while the tiles and tags are laid out in place; analytics cards fold into plates with a size switch. A small
@@ -272,7 +277,7 @@ The offline write path uses `POST /api/workspaces/:workspaceId/sync` with at mos
 ```ts
 type SyncOperation = {
   operationId: string
-  type: 'createExpense' | 'updateExpense' | 'deleteExpense'
+  type: 'createExpense' | 'updateExpense' | 'deleteExpense' | 'createIncome' | 'updateIncome' | 'deleteIncome'
   payload: Record<string, unknown>
 }
 
@@ -280,13 +285,99 @@ type SyncResult = {
   operationId: string
   status: 'applied' | 'unchanged' | 'conflict' | 'error'
   expense?: Expense
-  current?: Expense
+  income?: Income // income operations answer with `income` instead of `expense`
+  current?: Expense | Income
   error?: { code: string; message: string }
   replayed?: boolean
 }
 ```
 
 The canonical response is `{workspaceId,results,serverTime}`. The server stores replay results by `(workspaceId, operationId)`. The client persists an operation before its first attempt and retains the same operation ID after an abort or lost response. Applied/unchanged results leave the outbox; conflicts retain the server's `current` expense. Batched error results are marked failed, while the single-operation submission path removes a terminal error. Sync is performed separately per workspace. The current helper rejects a mismatching response `workspaceId`, although its compatibility typing still permits that field to be omitted; the implemented server always includes it.
+
+## Incomes
+
+Incomes are a ledger of their own next to expenses: their own list in the bootstrap, their own categories and routes.
+They meet expenses only in «Итог» (`GET /analytics/balance`). The client model is the server one:
+
+```ts
+type Income = {
+  id: string
+  amountMinor: number
+  currency: string
+  categoryId: string // an income category, never a spending one
+  note: string | null
+  occurredAt: string
+  createdByUserId?: string | null // absent in old caches
+  createdAt: string
+  updatedAt: string
+  version: number
+  deletedAt: string | null
+  pending?: boolean // client-only: the change still waits in the outbox
+}
+```
+
+An income is an expense without tags, splitting, provider origin or voiding. The server routes are
+`GET/POST /api/workspaces/:workspaceId/incomes`, `GET/PATCH/DELETE /api/workspaces/:workspaceId/incomes/:id` with the same
+rules as the expense routes (see `server/API_CONTRACT.md`); a spending category, an unknown one or a hidden income
+category returns `400 CATEGORY_INVALID`.
+
+The client writes incomes only through the shared outbox, the same path as expenses: `buildExpenseOperation`,
+`submitExpenseOperation` and `submitExpenseOperations` accept `createIncome`, `updateIncome` and `deleteIncome` with an
+`Income`. Income payloads are the expense payloads without `tagIds`. They take their place in the same ordered send turn
+of the workspace, so an income saved offline goes out with the rest of the queue when the connection comes back, and
+the sync answer refines the record from `result.income`. Saving is the expense flow: the record joins
+`bootstrap.incomes` at once, the card flies away without a save notice, and a refusal puts it back.
+
+Deleting goes through `expense-removal.ts` (`removeExpense`/`removeExpenses` with `kind: 'income'`), which says
+«Доход удалён · Вернуть» at the tap. «Вернуть» is `undoIncomeDeletion` (one record) or `undoIncomeDeletions` (several):
+the same queued turn as `undoExpenseDeletion(s)`, sending `updateIncome` on top of the version the deletion answers
+with. `describeOutboxIssue` and «Не отправлено» describe income operations in income words.
+
+On «Расход» the blank card carries the «Расход · Доход» switch (a radio group) while at least one income category is
+open; a saved record shows «Сохранённый доход»/«Сохранённый расход» instead, and the card feed pages through records of
+the shown kind. After an income the blank card writes an expense again. A new income starts in the currency of the last
+income and does not change the remembered expense currency (`lastCurrency`). Income tiles are the open income categories
+in their shared order: all of them if four fit, otherwise the first three and «Ещё N». «Как обычно» in income mode
+offers up to four incomes that came at least twice in the last 183 days with the same category, amount and currency
+(`usualIncomes`).
+
+«История» shows the «Доходы» chip among its filters as soon as the workspace has an open income category or an income.
+It switches the list to incomes with filters of their own (period, category, currency, search); they live while the
+app is open and never go into `historyFilters`. Income rows carry «+» and the income colour. Without the `filters`
+block the list shows expenses.
+
+«Итог» (`balance`) asks `getBalance(workspaceId, {from,to,seriesFrom}, currency)`, which waits up to 5 s for the
+workspace's earlier sends like `getAnalytics`. A week or a month of the analytics period gives the whole calendar month
+up to today and six months of bars before it; own dates are taken as they are. Offline, or while an income or an
+expense is still queued, the card shows the same sums computed on the phone (`fallbackBalance` in `balance.ts`, rate of
+each record's day). A month where more went out than came in reads «Осталось −8 000 RSD» with «в минус» in the
+warning colour (`--pending`). The analytics total and the other cards stay expense-only.
+
+## Income categories
+
+```ts
+type IncomeCategory = {
+  id: string
+  name: string
+  color: string | null
+  emoji?: string | null
+  sortOrder: number // the order is shared by the workspace
+  createdAt: string
+  updatedAt: string
+  archivedAt: string | null
+  version: number
+}
+```
+
+- `listIncomeCategories(workspaceId)` → `GET /api/workspaces/:workspaceId/income-categories?includeArchived=true` → `{categories}`.
+- `createIncomeCategory(workspaceId, {id,name,color,emoji})` → `POST /income-categories` → `IncomeCategory`; the server puts it at the end, or brings back a hidden category with that name (`200` with another id).
+- `updateIncomeCategory(workspaceId, id, {name?,sortOrder?,color?,emoji?,archivedAt?,version})` → `PATCH /income-categories/:id` → `IncomeCategory`; an ISO `archivedAt` hides it, `null` brings it back.
+- `reorderIncomeCategories(workspaceId, ids)` → `PUT /income-categories/order` with every open income category once → `{categories}`.
+
+Income category changes are online requests, like spending categories. A name already used by an open income category
+returns `409 DUPLICATE` with `error.details.current`. Settings → «Категории» lists them at the bottom under «Доходы»,
+reorders them by the ≡ handle for everyone and keeps hidden ones under «Скрытые доходы» with «Вернуть»; the section is
+not shown for a cached bootstrap without income categories.
 
 ## Categories
 
