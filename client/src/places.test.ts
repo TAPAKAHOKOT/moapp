@@ -241,13 +241,23 @@ describe('words', () => {
 })
 
 describe('workspace data after the server answered', () => {
-  it('replaces a place by id or adds it last, and a day amount replaces the one of the same day', () => {
+  it('replaces a place by id or adds a created one last, and a day amount replaces the one of the same day', () => {
     const cash = place('cash', 'Наличные', 'EUR', 0)
-    expect(withPlace(undefined, cash)).toEqual([cash])
+    expect(withPlace(undefined, cash, { add: true })).toEqual([cash])
     expect(withPlace([cash], { ...cash, name: 'Кошелёк', version: 2 })).toEqual([{ ...cash, name: 'Кошелёк', version: 2 }])
     const amounts = [amount('cash', '2026-12-01', 10), amount('cash', '2026-12-13', 20)]
-    expect(withPlaceAmount(amounts, amount('cash', '2026-12-13', 25))).toEqual([amount('cash', '2026-12-01', 10), amount('cash', '2026-12-13', 25)])
-    expect(withPlaceAmount(undefined, amount('card', '2026-12-13', 5))).toEqual([amount('card', '2026-12-13', 5)])
+    expect(withPlaceAmount({ places: [cash], placeAmounts: amounts }, amount('cash', '2026-12-13', 25))).toEqual([amount('cash', '2026-12-01', 10), amount('cash', '2026-12-13', 25)])
+    expect(withPlaceAmount({ places: [cash] }, amount('cash', '2026-12-13', 5))).toEqual([amount('cash', '2026-12-13', 5)])
+  })
+
+  // Ревью круга 2, блокер 2: ответ, пришедший позже свежих данных, не откатывает их.
+  it('does not bring back a place deleted while the answer was on its way, nor replace a newer version with an older one', () => {
+    const cash = place('cash', 'Наличные', 'EUR', 0)
+    const renamed = { ...cash, name: 'Кошелёк', version: 3 }
+    expect(withPlace([], { ...cash, version: 2 })).toEqual([])
+    expect(withPlace([renamed], { ...cash, name: 'Копилка', version: 2 })).toEqual([renamed])
+    expect(withPlace([renamed], { ...cash, name: 'Копилка', version: 2 }, { add: true })).toEqual([renamed])
+    expect(withPlaceAmount({ places: [], placeAmounts: [] }, amount('cash', '2026-12-13', 25))).toEqual([])
   })
 
   it('takes a deleted place away together with its amounts', () => {

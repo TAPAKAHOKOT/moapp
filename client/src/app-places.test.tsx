@@ -273,3 +273,28 @@ describe('an expense and a setting confirmed before a late snapshot', () => {
     expect(bootstrapRequests()).toBe(1)
   })
 })
+
+// Ревью круга 2, блокер 7: шторку открыли до полуночи, сумму сохранили сразу после неё, проверка календаря ещё не прошла.
+describe('a save just after midnight', () => {
+  it('moves the app to the new day at once: the total, the sheet opened again and «Раньше» show the saved amount', async () => {
+    vi.setSystemTime(new Date('2026-12-12T22:59:49.000Z')) // 23:59:49 по Белграду
+    await seedPhone(snapshot())
+    await start()
+    await goTo('Аналитика')
+    await waitFor(() => expect(bootstrapRequests()).toBe(1))
+    expect(cardAmount()).toBe('100')
+    expect(plain(cardRow()?.querySelector('small')?.textContent)).toBe('сегодня')
+
+    vi.setSystemTime(new Date('2026-12-12T23:00:04.000Z')) // 00:00:04
+    await saveAmount('222')
+    expect(requests).toContain('PUT /places/card/amounts/2026-12-13')
+    expect(cardAmount()).toBe('222')
+    expect(plain(cardRow()?.querySelector('small')?.textContent)).toBe('сегодня')
+    expect(plain(document.querySelector('.analytics .money-total')?.textContent)).toBe('222 RSD')
+
+    fireEvent.click(cardRow()!)
+    const sheet = await screen.findByRole('dialog', { name: 'Карта' })
+    expect(plain((within(sheet).getByRole('textbox', { name: 'Сколько сейчас' }) as HTMLInputElement).value)).toBe('222')
+    expect([...sheet.querySelectorAll('.place-history-row')].map((line) => plain(line.textContent))).toEqual(['13 декабря222 RSD▲ 122', '12 декабря100 RSD'])
+  })
+})

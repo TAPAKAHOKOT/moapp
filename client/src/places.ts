@@ -242,15 +242,24 @@ export function totalCaption(currency: string) {
 }
 
 // ——— Данные пространства после ответа сервера: места меняются только при сети, поэтому кладём ровно то, что он вернул ———
+// Ответ ложится на данные, какими они стали к его приходу: пока он шёл, место могли удалить или поменять ещё раз.
 
-export function withPlace(places: readonly Place[] | undefined, place: Place): Place[] {
+/**
+ * Место из ответа сервера заменяет то же место, если оно не старше (по version). Отсутствующее место добавляется только
+ * при `add` (место создано): ответ на переименование не возвращает место, удалённое, пока он шёл.
+ */
+export function withPlace(places: readonly Place[] | undefined, place: Place, { add = false }: { add?: boolean } = {}): Place[] {
   const list = places ?? []
-  return list.some((item) => item.id === place.id) ? list.map((item) => (item.id === place.id ? place : item)) : [...list, place]
+  const known = list.find((item) => item.id === place.id)
+  if (!known) return add ? [...list, place] : [...list]
+  return known.version > place.version ? [...list] : list.map((item) => (item.id === place.id ? place : item))
 }
 
-/** Сумма дня заменяет прежнюю сумму того же дня: одна запись на место и день. */
-export function withPlaceAmount(amounts: readonly PlaceAmount[] | undefined, amount: PlaceAmount): PlaceAmount[] {
-  return [...(amounts ?? []).filter((item) => item.placeId !== amount.placeId || item.day !== amount.day), amount]
+/** Сумма дня заменяет прежнюю сумму того же дня: одна запись на место и день. Сумма места, которого уже нет, не ложится. */
+export function withPlaceAmount(data: { places?: Place[]; placeAmounts?: PlaceAmount[] }, amount: PlaceAmount): PlaceAmount[] {
+  const amounts = data.placeAmounts ?? []
+  if (!(data.places ?? []).some((place) => place.id === amount.placeId)) return [...amounts]
+  return [...amounts.filter((item) => item.placeId !== amount.placeId || item.day !== amount.day), amount]
 }
 
 /** Удалённое место уходит из карточки вместе со своими суммами. */
