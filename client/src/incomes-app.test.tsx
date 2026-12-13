@@ -221,6 +221,11 @@ async function balanceRows() {
 // Ответы сервера на «Итог», по порядку: сколько пришло.
 const balanceAnswers = () => net.calls.filter((call) => call.path.includes('/analytics/balance') && call.status === 200).map((call) => (JSON.parse(call.body) as { incomeMinor: number }).incomeMinor)
 
+// Время идёт по четверти секунды: между кусками React рисует то, что успело прийти, как на телефоне.
+async function elapse(ms: number) {
+  for (let left = ms; left > 0; left -= 250) await act(async () => { await new Promise((resolve) => setTimeout(resolve, Math.min(250, left))) })
+}
+
 // Категории доходов: в «Категориях» у каждой открытой — ручка, по порядку строк.
 async function openCategories() {
   nav('Настройки')
@@ -399,7 +404,7 @@ describe('«Итог» and the queue of the phone', () => {
 
     // «Итог» вернули: прежний ответ 200 он не берёт, а читает очередь и спрашивает сервер заново.
     await arrange('Вернуть «Итог»')
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, workspaceApi.SEND_WAIT_MS + 100)) })
+    await elapse(workspaceApi.SEND_WAIT_MS + 100)
     expect((await balanceRows()).rows()[0]).toBe('Пришло · Зарплата+1 005 RSD')
     expect(balanceAnswers().at(-1)).toBe(1_005_00)
     snapshot.release()
