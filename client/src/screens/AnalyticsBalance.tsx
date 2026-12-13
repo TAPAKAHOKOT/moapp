@@ -22,19 +22,20 @@ const ratesNumber = (rates: RateSnapshot) => {
  * тот же расчёт по записям на телефоне; ответ сервера запоминается по ключу периода, как у остальной аналитики. В ключе
  * и снимок пространства (`snapshot` — время его ответа), и курсы: свежий снимок мог принести другие курсы и правки
  * записей старше года, которых на телефоне нет, — ответ, полученный до него, тогда спрашивается заново.
- * `waits` — расчёт телефона неполный: в снимке нет курса дня какой-то валюты (например, валюту аналитики только что
- * сменили, а её курсы придут со следующим снимком). С сетью такой итог не показывается, его считает сервер — как итог
- * периода старше телефона, с тем же «Повторить»; без сети показан расчёт телефона с пометкой, что он неполный. Пока
- * запись едет на сервер, итог — с телефона, как и всегда.
+ * `waits` — расчёт телефона неполный: у записи нет курса её дня (например, валюту аналитики только что сменили, а её
+ * курсы придут со следующим снимком, или запись внесена в день, которого в снимке нет). С сетью такой итог не
+ * показывается, его считает сервер — как итог периода старше телефона, с тем же «Повторить»; без сети показан расчёт
+ * телефона с пометкой, что он неполный. Без сети карточка всегда показывает расчёт телефона, даже если ответ сервера
+ * успел прийти раньше. `queued` — в очереди телефона ждут отправки изменения: сервер их ещё не посчитал, поэтому до их
+ * отправки итог — с телефона, а там, где расчёта телефона нет, сказано, что итог посчитается после отправки.
  */
-export function useBalance({ workspaceId, online, shown, source, target, period, revision, snapshot, timeZone }: {
-  workspaceId: string; online: boolean; shown: boolean; source: BalanceSource; target: string
+export function useBalance({ workspaceId, online, queued, shown, source, target, period, revision, snapshot, timeZone }: {
+  workspaceId: string; online: boolean; queued: boolean; shown: boolean; source: BalanceSource; target: string
   period: Pick<BalancePeriod, 'from' | 'to' | 'seriesFrom'>; revision: string; snapshot: string; timeZone: string
-}): { data: BalanceData; local: boolean; failed: boolean; waits: boolean; retry: () => void } | null {
+}): { data: BalanceData; local: boolean; failed: boolean; waits: boolean; queued: boolean; retry: () => void } | null {
   const { from, to, seriesFrom } = period
   const fallback = useMemo(() => shown ? fallbackBalance(source, target, { from, to, seriesFrom }, timeZone) : null, [shown, source, target, from, to, seriesFrom, timeZone])
-  // Запись, которая ещё едет на сервер, там пока не посчитана: до её отправки итог — с телефона.
-  const settled = useMemo(() => !source.incomes.some((item) => item.pending) && !source.expenses.some((item) => item.pending), [source.incomes, source.expenses])
+  const settled = !queued
   const key = `${ratesNumber(source.rates)}:${snapshot}:${revision}:${from}:${to}:${seriesFrom}:${target}:${timeZone}`
   const cache = useRef(new Map<string, BalanceData>())
   const [remote, setRemote] = useState<{ key: string; data: BalanceData } | null>(null)
@@ -55,18 +56,19 @@ export function useBalance({ workspaceId, online, shown, source, target, period,
     return () => { clearTimeout(timer); controller.abort() }
   }, [workspaceId, shown, online, settled, key, from, to, seriesFrom, target, attempt])
   const retry = useCallback(() => { setFailure(null); setAttempt((value) => value + 1) }, [])
-  if (settled && remote?.key === key) return { data: remote.data, local: false, failed: false, waits: false, retry }
-  return fallback && { data: fallback, local: true, failed: online && settled && failure === key, waits: online && settled && fallback.missingCurrencies.length > 0, retry }
+  if (online && settled && remote?.key === key) return { data: remote.data, local: false, failed: false, waits: false, queued: false, retry }
+  return fallback && { data: fallback, local: true, failed: online && settled && failure === key, waits: online && fallback.missingCurrencies.length > 0, queued: online && !settled, retry }
 }
 
 /**
  * «Итог» на экране. `local` — посчитан на телефоне; траты старше `onPhoneFrom` лежат только на сервере, а `waits` —
- * расчёт телефона неполный и ждёт сервера (useBalance).
+ * расчёт телефона неполный и ждёт сервера, `queued` — сервер посчитает итог, когда уйдут изменения из очереди
+ * телефона (useBalance).
  * Месяц в минус — без красного: «Осталось −8 000 RSD» и подпись «в минус» цветом предупреждения. Без доходов за период
  * карточка, которую человек поставил сам, показывает, что ушло, а в строке «Пришло» — «пока ничего».
  */
-export function BalanceCard({ data, local, failed = false, waits = false, onRetry = () => {}, onPhoneFrom, online, small, caption, currencies, categories, emptyText }: {
-  data: BalanceData; local: boolean; failed?: boolean; waits?: boolean; onRetry?: () => void; onPhoneFrom: string | null; online: boolean; small: boolean; caption: string
+export function BalanceCard({ data, local, failed = false, waits = false, queued = false, onRetry = () => {}, onPhoneFrom, online, small, caption, currencies, categories, emptyText }: {
+  data: BalanceData; local: boolean; failed?: boolean; waits?: boolean; queued?: boolean; onRetry?: () => void; onPhoneFrom: string | null; online: boolean; small: boolean; caption: string
   currencies: Currency[]; categories: IncomeCategory[]; emptyText: string
 }) {
   const divisor = 10 ** (currencies.find((currency) => currency.code === data.currency)?.decimals ?? 2)
@@ -82,14 +84,15 @@ export function BalanceCard({ data, local, failed = false, waits = false, onRetr
   // пока есть сеть: его столбики и пометка о курсах тоже ждут сервера.
   const incompleteHere = local && waits
   const notOnPhone = incompleteHere || (local && Boolean(onPhoneFrom) && data.from < onPhoneFrom!)
-  // Сервер не ответил — вместо вечного «Считаем…» сказано, что итог не посчитан, и его можно спросить ещё раз.
+  // Сервер не ответил — вместо вечного «Считаем…» сказано, что итог не посчитан, и его можно спросить ещё раз. «Считаем…»
+  // — только пока запрос и правда идёт: пока изменения ждут в очереди телефона, его нет, и карточка говорит почему.
   const retry = <button type="button" className="text-button balance-retry" onClick={onRetry}>Повторить</button>
-  const waitText = !online ? 'Записи этого периода ещё не загружены на телефон — их можно подгрузить в конце «Истории»' : failed ? <>Не удалось посчитать итог за этот период. {retry}</> : 'Считаем…'
+  const waitText = !online ? 'Записи этого периода ещё не загружены на телефон — их можно подгрузить в конце «Истории»' : failed ? <>Не удалось посчитать итог за этот период. {retry}</> : queued ? 'Посчитаем, когда записи уйдут на сервер' : 'Считаем…'
   // Записи без курса в итог не вошли: маленькая карточка тоже говорит, что он неполный.
-  const incomplete = data.missingCurrencies.length > 0 && <p className="mini-empty balance-minus">нет курса: {data.missingCurrencies.join(', ')}</p>
+  const incomplete = data.missingCurrencies.length > 0 && <p className="mini-empty balance-minus">Посчитано не всё</p>
   if (small) return <div className="chart-card small balance-card">
     <h2>Итог</h2>
-    {notOnPhone ? <p className="mini-empty">{!online ? 'Не загружено' : failed ? <>Не посчитано. {retry}</> : 'Считаем…'}</p> : <>{hasIncome
+    {notOnPhone ? <p className="mini-empty">{!online ? 'Не загружено' : failed ? <>Не посчитано. {retry}</> : queued ? 'Ждёт отправки' : 'Считаем…'}</p> : <>{hasIncome
       ? <><p className={`pace-value small${net > 0 ? ' income' : ''}`}>{net > 0 ? '+' : net < 0 ? '−' : ''}{formatCompactNumber(Math.abs(net))}</p><p className={`mini-empty${minus ? ' balance-minus' : ''}`}>{minus ? 'в минус' : 'осталось'} {lower}</p></>
       : <p className="mini-empty">{data.expenseCount ? `Доходов ${lower} нет` : 'Пока пусто'}</p>}{incomplete}</>}
   </div>
@@ -123,6 +126,6 @@ export function BalanceCard({ data, local, failed = false, waits = false, onRetr
         <small aria-hidden="true">{shortMonth(month.month)}</small>
       </div>)}
     </div>}
-    {!notOnPhone && data.missingCurrencies.length > 0 && <p className="balance-note">Нет курса: {data.missingCurrencies.join(', ')} — эти записи не посчитаны</p>}
+    {!notOnPhone && data.missingCurrencies.length > 0 && <p className="balance-note">Не все суммы удалось перевести в {target}</p>}
   </div>
 }

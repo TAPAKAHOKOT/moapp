@@ -662,7 +662,8 @@ describe('«Итог» in the analytics', () => {
     const { container } = view(bootstrapWith({ incomes: [earned('pay', 30_000_00, now), earned('odd', 5_00, now, { currency: 'XXX' })] }), { shown: ['balance', 'trend'], hidden: [], small: ['balance'] })
     const card = container.querySelector('.chart-card.small.balance-card')!
     expect(card.querySelector('.pace-value')?.textContent).toMatch(/^\+30/)
-    expect(card.querySelector('.mini-empty.balance-minus')?.textContent).toBe('нет курса: XXX')
+    // Без названия валюты: курс динара есть, не хватает курса другой.
+    expect(card.querySelector('.mini-empty.balance-minus')?.textContent).toBe('Посчитано не всё')
   })
 
   it('takes the server total while online when the snapshot has no day rate of the analytics currency, and an incomplete one offline', async () => {
@@ -686,7 +687,7 @@ describe('«Итог» in the analytics', () => {
     // С сетью неполный итог телефона не показан: сервер не ответил — то же, что у периода старше телефона.
     await waitFor(() => expect(card().querySelector('.balance-empty')?.textContent).toBe('Не удалось посчитать итог за этот период. Повторить'))
     expect(card().querySelector('.balance-row')).toBeNull()
-    expect(card().textContent).not.toContain('Нет курса')
+    expect(card().textContent).not.toContain('Не все суммы')
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
     await waitFor(() => expect(balance).toHaveBeenCalledTimes(2))
     expect(card().querySelector('.balance-empty')?.textContent).toBe('Считаем…')
@@ -699,8 +700,48 @@ describe('«Итог» in the analytics', () => {
     const offline = view(bootstrap)
     const local = offline.container.querySelector('.balance-card')!
     expect(plain(local.querySelector('.balance-row')?.textContent)).toBe('Пришло+0 GBP')
-    expect(local.querySelector('.balance-note')?.textContent).toBe('Нет курса: RSD — эти записи не посчитаны')
+    // Говорится, во что не удалось перевести, а не валюта записи: курс динара в снимке есть.
+    expect(local.querySelector('.balance-note')?.textContent).toBe('Не все суммы удалось перевести в GBP')
     expect(local.textContent).not.toContain('Считаем')
+  })
+
+  it('switches to its own count when the network goes, without being opened again', async () => {
+    const now = new Date()
+    const today = localDateKey(now)
+    const bootstrap = bootstrapWith({
+      currencies: [...bootstrapWith().currencies, { code: 'GBP', name: 'Фунт', symbol: '£', decimals: 2 }],
+      incomes: [earned('pay', 11_700_00, now.toISOString())],
+      rates: { base: 'RSD', date: today, ratesToRsd: { RSD: 1, EUR: 117, GBP: 117 / 0.9 }, daily: { [today]: { RSD: 1, EUR: 117 } } },
+      settings: { analyticsCurrency: 'GBP' },
+    })
+    vi.spyOn(workspaceApi, 'getAnalytics').mockResolvedValue(noSpending(today))
+    vi.spyOn(workspaceApi, 'getBalance').mockImplementation(async (_workspaceId, period, currency) => answer(period, currency, 80_00))
+    const { container, rerender } = render(<AnalyticsView {...online} bootstrap={bootstrap}/>)
+    const card = () => container.querySelector('.balance-card')!
+    await waitFor(() => expect(plain(card().querySelector('.balance-row')?.textContent)).toBe('Пришло+80 GBP'))
+    // Сеть пропала: ответ сервера, полученный раньше, больше не показывается — итог считает телефон и говорит, что он неполный.
+    rerender(<AnalyticsView {...online} online={false} bootstrap={bootstrap}/>)
+    expect(plain(card().querySelector('.balance-row')?.textContent)).toBe('Пришло+0 GBP')
+    expect(card().querySelector('.balance-note')?.textContent).toBe('Не все суммы удалось перевести в GBP')
+  })
+
+  it('waits for the queue of the phone, not for marks on records, and says so where it has no count of its own', async () => {
+    const now = new Date()
+    const today = localDateKey(now)
+    vi.spyOn(workspaceApi, 'getAnalytics').mockResolvedValue(noSpending(today))
+    const balance = vi.spyOn(workspaceApi, 'getBalance').mockImplementation(async (_workspaceId, period, currency) => answer(period, currency, 100_000_00))
+    // Месяц старше трат на телефоне, а запись осталась с пометкой «ждёт отправки», хотя очередь уже пуста.
+    const bootstrap = bootstrapWith({ incomes: [earned('pay', 100_000_00, now.toISOString(), { pending: true })], olderExpenses: 3, expensesSince: shiftDateKey(today, 1) })
+    const { container, rerender } = render(<AnalyticsView {...online} queued bootstrap={bootstrap}/>)
+    const card = () => container.querySelector('.balance-card')!
+    // Пока изменения ждут в очереди, сервер их не посчитал: запроса нет, и карточка говорит почему.
+    expect(card().querySelector('.balance-empty')?.textContent).toBe('Посчитаем, когда записи уйдут на сервер')
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
+    expect(balance).not.toHaveBeenCalled()
+    // Очередь ушла — итог спрашивается, пометка на записи ему не мешает.
+    rerender(<AnalyticsView {...online} queued={false} bootstrap={bootstrap}/>)
+    await waitFor(() => expect(plain(card().querySelector('.balance-row')?.textContent)).toBe('Пришло+100 000 RSD'))
+    expect(balance).toHaveBeenCalledTimes(1)
   })
 
   it('asks the server when online and shows its answer', async () => {

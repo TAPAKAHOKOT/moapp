@@ -24,7 +24,7 @@ export type { AnalyticsPeriod }
 
 // Вкладка не размонтируется, пока открыто пространство, поэтому она не должна перерисовываться от чужих изменений
 // состояния приложения — только от своих данных и колбэков (все они стабильны у родителя).
-export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, bootstrap, setBootstrap = () => {}, theme, accent = 'sage', online, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), blocks, period: savedPeriod, range: savedRange, editing = false, onEditScreen = () => {}, onScreensChange = () => {} }: { userId: string; workspaceId: string; bootstrap: Bootstrap; setBootstrap?: React.Dispatch<React.SetStateAction<Bootstrap>>; theme: Theme; accent?: Accent; online: boolean; timeZone?: string
+export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, bootstrap, setBootstrap = () => {}, theme, accent = 'sage', online, queued = false, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), blocks, period: savedPeriod, range: savedRange, editing = false, onEditScreen = () => {}, onScreensChange = () => {} }: { userId: string; workspaceId: string; bootstrap: Bootstrap; setBootstrap?: React.Dispatch<React.SetStateAction<Bootstrap>>; theme: Theme; accent?: Accent; online: boolean; queued?: boolean; timeZone?: string
   /** Сегодняшний день по календарю телефона. Его ведёт приложение: мемоизированный экран сам после полуночи не
    *  перерисуется, и без этого «Текущая неделя» осталась бы вчерашней. */
   today?: string
@@ -204,9 +204,9 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const balanceRange=useMemo(()=>balancePeriod(period,from,analyticsTo,today),[period,from,analyticsTo,today])
   const balanceSource=useMemo(()=>({expenses:bootstrap.expenses,incomes,incomeCategories:bootstrap.incomeCategories??NO_INCOME_CATEGORIES,currencies:bootstrap.currencies,rates:bootstrap.rates}),[bootstrap.expenses,incomes,bootstrap.incomeCategories,bootstrap.currencies,bootstrap.rates])
   const incomeRevision=useMemo(()=>balanceShown?expensesRevision(incomes):'',[balanceShown,incomes])
-  const balance=useBalance({workspaceId,online,shown:balanceShown,source:balanceSource,target,period:balanceRange,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone})
+  const balance=useBalance({workspaceId,online,queued,shown:balanceShown,source:balanceSource,target,period:balanceRange,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone})
   const balanceLabel=balanceCaption(balanceRange,today)
-  const balanceCard=(small:boolean)=>balance&&<BalanceCard key="balance" data={balance.data} local={balance.local} failed={balance.failed} waits={balance.waits} onRetry={balance.retry} onPhoneFrom={bootstrap.olderExpenses&&bootstrap.expensesSince?bootstrap.expensesSince:null} online={online} small={small} caption={balanceLabel} currencies={bootstrap.currencies} categories={bootstrap.incomeCategories??NO_INCOME_CATEGORIES} emptyText={balanceRange.kind==='range'?'В эти дни ещё нет записей':'В этом месяце ещё нет записей'}/>
+  const balanceCard=(small:boolean)=>balance&&<BalanceCard key="balance" data={balance.data} local={balance.local} failed={balance.failed} waits={balance.waits} queued={balance.queued} onRetry={balance.retry} onPhoneFrom={bootstrap.olderExpenses&&bootstrap.expensesSince?bootstrap.expensesSince:null} online={online} small={small} caption={balanceLabel} currencies={bootstrap.currencies} categories={bootstrap.incomeCategories??NO_INCOME_CATEGORIES} emptyText={balanceRange.kind==='range'?'В эти дни ещё нет записей':'В этом месяце ещё нет записей'}/>
   // Удержание любой карточки открывает настройку экрана.
   const holdRef=useHold(!editing&&(anyExpenses||anyIncomes)?()=>onEditScreen('analytics','hold'):undefined,(target)=>Boolean(target.closest('.chart-card')))
   const sectionRef=useCallback((node:HTMLElement|null)=>{pageRef.current=node;holdRef(node)},[holdRef])
