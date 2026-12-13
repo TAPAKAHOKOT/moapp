@@ -7,10 +7,13 @@ import type { AccountSettings, BlockLayout, WorkspaceBootstrap } from './types'
  * трогал, видит блоки в исходном порядке — экраны как раньше.
  *
  * Ждущий блок (`waitsFor`) — новый блок, которому сначала нечего показать: «Итог» без доходов, «Деньги» без мест.
- * Пока человек про него не решал, блок ждёт пунктиром среди убранных и сам встаёт на своё место в каталоге, как только
- * в пространстве появилось, что показать. Решения человека — «＋», «−», перестановка самого блока, размер карточки —
- * сохраняются в раскладке как у любого блока; до тех пор блок в раскладку не попадает. Поэтому раскладка, сохранённая
- * до появления данных или в другом пространстве, не прячет его навсегда, а убранный больше сам не встаёт.
+ * Стоит ли он на экране, решают данные пространства: есть что показать — стоит, нечего — ждёт пунктиром среди
+ * убранных. Человек решает это сам только «＋» и «−», и тогда насовсем и во всех пространствах: раскладка одна на
+ * аккаунт. Перестановка и размер карточки запоминаются (место — в `shown`, а сам блок числится в `waiting`), но
+ * видимость не решают: в пространстве без данных блок не появится, пока его не поставят «＋».
+ *
+ * Имена, которых этот клиент не знает (блоки более новой версии), на экран не попадают, но при сохранении остаются в
+ * раскладке на своих местах и со своим размером. А убранный блок сервер не вернёт, даже если раскладка его не назвала.
  *
  * Подключить ждущий блок: поставить его в каталог экрана на его место (на это место он и встаёт сам) с
  * `optional: true` и условием `waitsFor(data, today)` по данным пространства, например первым в аналитике
@@ -94,12 +97,16 @@ const catalogOf = (screen: BlockScreen | BlockCatalog): BlockCatalog => typeof s
 
 /**
  * `small` — какие карточки человек сделал маленькими; размер помнится и у убранной карточки. `undecided` — ждущие
- * блоки, про которые человек ещё не решал: такой стоит в `shown`, если ему есть что показать, иначе ждёт в `hidden`,
- * и в раскладку не сохраняется ни там, ни там.
+ * блоки, видимость которых решают данные: такой стоит в `shown`, если ему есть что показать, иначе ждёт в `hidden`.
+ * `saved` — раскладка, из которой собран экран: в ней места ждущих блоков, которые сейчас ждут, и всё, чего этот
+ * клиент не знает; при сохранении это не теряется.
  */
-export type Blocks = { catalog: BlockCatalog; shown: BlockInfo[]; hidden: BlockInfo[]; small: string[]; undecided: string[] }
+export type Blocks = { catalog: BlockCatalog; shown: BlockInfo[]; hidden: BlockInfo[]; small: string[]; undecided: string[]; saved: BlockLayout }
 
 const NONE: readonly string[] = Object.freeze([])
+const NO_LAYOUT: BlockLayout = Object.freeze({ shown: [], hidden: [] }) as BlockLayout
+/** Столько блоков сервер принимает в одном списке раскладки. */
+const MAX_LAYOUT_BLOCKS = 24
 
 /** Поставить блок на его место по умолчанию: сразу за ближайшим, кто стоит перед ним в каталоге. */
 function placeAtDefault(catalog: BlockCatalog, list: BlockInfo[], block: BlockInfo) {
@@ -107,6 +114,17 @@ function placeAtDefault(catalog: BlockCatalog, list: BlockInfo[], block: BlockIn
   let at = 0
   list.forEach((item, index) => { if (catalog.indexOf(item) < rank) at = index + 1 })
   return [...list.slice(0, at), block, ...list.slice(at)]
+}
+
+/** Поставить ждущий блок на его место из раскладки: сразу за тем, кто стоял перед ним там и стоит на экране сейчас. */
+function placeAtSaved(blocks: Blocks, block: BlockInfo) {
+  let anchor = -1
+  for (const id of blocks.saved.shown) {
+    if (id === block.id) break
+    const index = blocks.shown.findIndex((item) => item.id === id)
+    if (index >= 0) anchor = index
+  }
+  return [...blocks.shown.slice(0, anchor + 1), block, ...blocks.shown.slice(anchor + 1)]
 }
 
 /** Ждущие блоки экрана, которым есть что показать в этом пространстве. Пустой ответ — всегда один и тот же массив. */
@@ -118,12 +136,14 @@ export function readyBlocks(screen: BlockScreen | BlockCatalog, data: WorkspaceB
 /**
  * Блоки экрана у этого человека. Незнакомые имена пропускаются. Блок, о котором сохранённая раскладка ещё не знает
  * (появился в приложении позже), встаёт на своё место по умолчанию, а новый необязательный — ждёт среди убранных.
- * Ждущий блок, про который человек не решал, встаёт на своё место, если он среди готовых (`ready`), а иначе ждёт.
+ * Ждущий блок, про который человек не решал (его нет в раскладке или он в `waiting`), стоит на экране, если он среди
+ * готовых (`ready`): на своём месте из раскладки или, если места нет, на месте по умолчанию. Иначе он ждёт.
  * Неубираемый блок в списке убранных (раскладка другой версии приложения) всё равно стоит на экране.
  */
 export function screenBlocks(screen: BlockScreen | BlockCatalog, saved?: BlockLayout, ready: readonly string[] = NONE): Blocks {
   const catalog = catalogOf(screen)
   const byId = new Map(catalog.map((block) => [block.id, block]))
+  const waiting = new Set(saved?.waiting ?? [])
   const taken = new Set<string>()
   const pick = (ids: string[] = []) => ids.flatMap((id) => {
     const block = byId.get(id)
@@ -131,21 +151,29 @@ export function screenBlocks(screen: BlockScreen | BlockCatalog, saved?: BlockLa
     taken.add(id)
     return [block]
   })
-  let shown = pick(saved?.shown)
+  const undecided = new Set<string>()
+  const parked = new Set<string>()
+  let shown = pick(saved?.shown).filter((block) => {
+    if (!block.waitsFor || !waiting.has(block.id)) return true
+    undecided.add(block.id)
+    if (ready.includes(block.id)) return true
+    parked.add(block.id)
+    return false
+  })
   const hidden = pick(saved?.hidden).filter((block) => {
     if (!block.fixed) return true
     shown = placeAtDefault(catalog, shown, block)
     return false
   })
-  const undecided: string[] = []
   for (const block of catalog) {
+    if (parked.has(block.id)) { hidden.push(block); continue }
     if (taken.has(block.id)) continue
-    if (block.waitsFor) undecided.push(block.id)
+    if (block.waitsFor) undecided.add(block.id)
     if (block.waitsFor ? !ready.includes(block.id) : block.optional) hidden.push(block)
     else shown = placeAtDefault(catalog, shown, block)
   }
   const small = [...new Set(saved?.small ?? [])].filter((id) => byId.get(id)?.resizable)
-  return { catalog, shown, hidden, small, undecided }
+  return { catalog, shown, hidden, small, undecided: catalog.filter((block) => undecided.has(block.id)).map((block) => block.id), saved: saved ?? NO_LAYOUT }
 }
 
 export const blocksOf = (screen: BlockScreen, settings?: AccountSettings) => screenBlocks(screen, settings?.[SCREENS[screen].setting])
@@ -156,63 +184,77 @@ export const isSmall = (blocks: Blocks, id: string) => blocks.small.includes(id)
 
 const decided = (blocks: Blocks, id: string) => blocks.undecided.includes(id) ? blocks.undecided.filter((item) => item !== id) : blocks.undecided
 
-/**
- * Нетронутый ждущий блок стоит там, куда его ставит каталог, поэтому в раскладку его можно не сохранять: из неё он
- * встанет на то же место. Если перестановка или уход соседа сдвинули его с этого места, это уже решение человека: блок
- * остаётся, где стоит, и с этих пор сохраняется в раскладке. Нетронутыми остаются как можно больше блоков.
- */
-function settle(blocks: Blocks): Blocks {
-  const open = blocks.catalog.filter((block) => blocks.undecided.includes(block.id) && blocks.shown.includes(block))
-  if (!open.length) return blocks
-  const rebuilds = (kept: BlockInfo[]) => kept
-    .reduce((list, block) => placeAtDefault(blocks.catalog, list, block), blocks.shown.filter((block) => !kept.includes(block)))
-    .every((block, index) => block === blocks.shown[index])
-  // Наборы от больших к меньшим; пустой подходит всегда.
-  const kept = Array.from({ length: 2 ** open.length }, (_, mask) => open.filter((_, bit) => mask & (2 ** bit)))
-    .sort((left, right) => right.length - left.length)
-    .find(rebuilds)!
-  const moved = open.filter((block) => !kept.includes(block)).map((block) => block.id)
-  return moved.length ? { ...blocks, undecided: blocks.undecided.filter((id) => !moved.includes(id)) } : blocks
-}
-
-/** Убрать с экрана: первым в списке убранных. Неубираемый блок остаётся на месте. */
+/** Убрать с экрана: первым в списке убранных. Ждущий блок с этих пор убран насовсем. Неубираемый остаётся на месте. */
 export function hideBlock(blocks: Blocks, id: string): Blocks {
   const block = blocks.shown.find((item) => item.id === id)
   return block && !block.fixed
-    ? settle({ ...blocks, shown: blocks.shown.filter((item) => item !== block), hidden: [block, ...blocks.hidden], undecided: decided(blocks, id) })
+    ? { ...blocks, shown: blocks.shown.filter((item) => item !== block), hidden: [block, ...blocks.hidden], undecided: decided(blocks, id) }
     : blocks
 }
 
-/** Вернуть на экран — на его место по умолчанию, рядом с теми, кто стоял там же. */
+/**
+ * Вернуть на экран — на его место по умолчанию, рядом с теми, кто стоял там же. Ждущий блок, у которого есть место в
+ * раскладке, встаёт на него. С этих пор он стоит насовсем, есть ему что показать или нет.
+ */
 export function showBlock(blocks: Blocks, id: string): Blocks {
   const block = blocks.hidden.find((item) => item.id === id)
-  return block
-    ? settle({ ...blocks, shown: placeAtDefault(blocks.catalog, blocks.shown, block), hidden: blocks.hidden.filter((item) => item !== block), undecided: decided(blocks, id) })
-    : blocks
+  if (!block) return blocks
+  const shown = blocks.undecided.includes(id) && blocks.saved.shown.includes(id) ? placeAtSaved(blocks, block) : placeAtDefault(blocks.catalog, blocks.shown, block)
+  return { ...blocks, shown, hidden: blocks.hidden.filter((item) => item !== block), undecided: decided(blocks, id) }
 }
 
 export const toggleBlock = (blocks: Blocks, id: string) => isShown(blocks, id) ? hideBlock(blocks, id) : showBlock(blocks, id)
 
-/** Размер карточки на экране — решение про неё: ждущая карточка с этих пор сохраняется в раскладке. */
+/** Размер карточки. У ждущей он запоминается, но видимость не решает. */
 export const toggleSize = (blocks: Blocks, id: string): Blocks => ({
   ...blocks,
   small: isSmall(blocks, id) ? blocks.small.filter((item) => item !== id) : [...blocks.small, id],
-  undecided: isShown(blocks, id) ? decided(blocks, id) : blocks.undecided,
 })
 
+/** Переставить блоки на экране. Место ждущего блока запоминается, но видимость он не получает. */
 export function reorderBlocks(blocks: Blocks, ids: string[]): Blocks {
   const rank = new Map(ids.map((id, index) => [id, index]))
   const last = blocks.shown.length
-  return settle({ ...blocks, shown: [...blocks.shown].sort((left, right) => (rank.get(left.id) ?? last) - (rank.get(right.id) ?? last)) })
+  return { ...blocks, shown: [...blocks.shown].sort((left, right) => (rank.get(left.id) ?? last) - (rank.get(right.id) ?? last)) }
 }
 
-/** Раскладка для аккаунта. Ждущие блоки, про которые человек не решал, в неё не попадают; размер — только у сохранённых. */
+/**
+ * Порядок `shown` для сохранения: блоки экрана как стоят, а то, чего на экране нет, но что надо помнить (ждущий блок,
+ * которому здесь нечего показать, и незнакомые имена), — сразу за тем блоком экрана, за которым оно стояло в раскладке.
+ */
+function mergeOrder(saved: readonly string[], onScreen: readonly string[], keep: (id: string) => boolean): string[] {
+  const visible = new Set(onScreen)
+  const after = new Map<string | null, string[]>()
+  let anchor: string | null = null
+  for (const id of saved) {
+    if (visible.has(id)) { anchor = id; continue }
+    if (keep(id)) after.set(anchor, [...(after.get(anchor) ?? []), id])
+  }
+  return [...(after.get(null) ?? []), ...onScreen.flatMap((id) => [id, ...(after.get(id) ?? [])])]
+}
+
+/** Список не длиннее, чем примет сервер: лишними считаются незнакомые имена, с конца. */
+function fit(list: string[], unknown: (id: string) => boolean) {
+  const result = [...list]
+  for (let index = result.length - 1; result.length > MAX_LAYOUT_BLOCKS && index >= 0; index -= 1) if (unknown(result[index]!)) result.splice(index, 1)
+  return result
+}
+
+/**
+ * Раскладка для аккаунта. Ждущий блок, про который человек не решал, сохраняется с местом в `shown` и в `waiting`,
+ * если у него есть место (стоит на экране или стоял в раскладке), а иначе не сохраняется вовсе. Незнакомые имена
+ * остаются, где были. Размер — только у блоков, которые есть в раскладке.
+ */
 export function toBlockLayout(blocks: Blocks): BlockLayout {
-  const saved = (list: BlockInfo[]) => list.filter((block) => !blocks.undecided.includes(block.id)).map((block) => block.id)
-  const shown = saved(blocks.shown)
-  const hidden = saved(blocks.hidden)
-  const small = blocks.small.filter((id) => shown.includes(id) || hidden.includes(id))
-  return { shown, hidden, ...(small.length ? { small } : {}) }
+  const known = new Set(blocks.catalog.map((block) => block.id))
+  const unknown = (id: string) => !known.has(id)
+  const waits = (id: string) => blocks.undecided.includes(id)
+  const savedWaiting = new Set(blocks.saved.waiting ?? [])
+  const shown = fit(mergeOrder(blocks.saved.shown, blocks.shown.map((block) => block.id), (id) => unknown(id) || waits(id)), unknown)
+  const hidden = fit([...blocks.hidden.filter((block) => !waits(block.id)).map((block) => block.id), ...blocks.saved.hidden.filter(unknown)], unknown)
+  const waiting = shown.filter((id) => unknown(id) ? savedWaiting.has(id) : waits(id))
+  const small = [...new Set([...blocks.small, ...(blocks.saved.small ?? []).filter(unknown)])].filter((id) => shown.includes(id) || hidden.includes(id))
+  return { shown, hidden, ...(small.length ? { small } : {}), ...(waiting.length ? { waiting } : {}) }
 }
 
 /** Сколько блоков человек убрал со всех экранов — значение строки «Мои экраны». Не поставленные новые блоки не в счёт. */

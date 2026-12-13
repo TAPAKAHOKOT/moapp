@@ -84,14 +84,14 @@ const home = workspace('home', {
 const trip = workspace('trip')
 
 describe('blocks that wait until they have something to show', () => {
-  it('wait among the removed ones, marked apart, and stay out of the saved layout until the person decides', () => {
+  it('wait among the removed ones, marked apart, and stay out of the saved layout until they have a place on the screen', () => {
     const blocks = screenBlocks(catalog)
     expect([ids(blocks.shown), ids(blocks.hidden), blocks.undecided]).toEqual([['trend', 'categories', 'weekdays'], ['balance', 'money', 'pace'], ['balance', 'money']])
     // Новый необязательный «Темп» сохраняется среди убранных, как раньше, а ждущие — нет.
     expect(toBlockLayout(blocks)).toEqual({ shown: ['trend', 'categories', 'weekdays'], hidden: ['pace'] })
     // Размер ждущей карточки без места на экране не сохраняется: сервер принимает размер только у блоков раскладки.
     expect(toBlockLayout(toggleSize(blocks, 'balance'))).toEqual({ shown: ['trend', 'categories', 'weekdays'], hidden: ['pace'] })
-    // «＋» на пунктире — решение: блок встаёт на своё место и сохраняется.
+    // «＋» на пунктире — решение: блок встаёт на своё место и стоит насовсем, уже не среди ждущих.
     expect(toBlockLayout(showBlock(blocks, 'money'))).toEqual({ shown: ['money', 'trend', 'categories', 'weekdays'], hidden: ['pace'] })
   })
 
@@ -110,47 +110,79 @@ describe('blocks that wait until they have something to show', () => {
 
   it('never come back by themselves once removed, only by «＋»', () => {
     const removed = toBlockLayout(hideBlock(screenBlocks(catalog, undefined, ['balance', 'money']), 'balance'))
-    expect(removed).toEqual({ shown: ['trend', 'categories', 'weekdays'], hidden: ['balance', 'pace'] })
+    expect(removed).toEqual({ shown: ['money', 'trend', 'categories', 'weekdays'], hidden: ['balance', 'pace'], waiting: ['money'] })
     const later = screenBlocks(catalog, removed, ['balance', 'money'])
     expect([ids(later.shown), ids(later.hidden), later.undecided]).toEqual([['money', 'trend', 'categories', 'weekdays'], ['balance', 'pace'], ['money']])
-    expect(toBlockLayout(showBlock(later, 'balance'))).toEqual({ shown: ['balance', 'trend', 'categories', 'weekdays'], hidden: ['pace'] })
+    expect(toBlockLayout(showBlock(later, 'balance'))).toEqual({ shown: ['balance', 'money', 'trend', 'categories', 'weekdays'], hidden: ['pace'], waiting: ['money'] })
   })
 
   it('follow each workspace of the account: stand where there is something to show and wait where there is nothing', () => {
     expect(readyBlocks(catalog, home, today)).toEqual(['balance', 'money'])
     expect(readyBlocks(catalog, home, '2027-02-16')).toEqual(['balance'])
     expect(readyBlocks(catalog, trip, today)).toEqual([])
-    expect(readyBlocks(catalog, trip, today)).toBe(readyBlocks('analytics', home, today))
+    expect(readyBlocks('analytics', home, today)).toEqual([])
     const atHome = (layout?: BlockLayout) => screenBlocks(catalog, layout, readyBlocks(catalog, home, today))
     const onTrip = (layout?: BlockLayout) => screenBlocks(catalog, layout, readyBlocks(catalog, trip, today))
     expect(ids(atHome().shown)).toEqual(['balance', 'money', 'trend', 'categories', 'weekdays'])
     expect(ids(onTrip().shown)).toEqual(['trend', 'categories', 'weekdays'])
 
-    // Раскладка, сохранённая там, где показывать нечего, не прячет блоки там, где есть что.
-    const fromTrip = toBlockLayout(reorderBlocks(onTrip(), ['weekdays', 'trend', 'categories']))
-    expect(ids(atHome(fromTrip).shown)).toEqual(['balance', 'money', 'weekdays', 'trend', 'categories'])
-    // Перестановка других карточек там, где блоки стоят, не ставит их туда, где показывать нечего.
-    const fromHome = toBlockLayout(reorderBlocks(atHome(), ['balance', 'money', 'categories', 'trend', 'weekdays']))
-    expect(fromHome).toEqual({ shown: ['categories', 'trend', 'weekdays'], hidden: ['pace'] })
-    expect([ids(onTrip(fromHome).shown), onTrip(fromHome).undecided]).toEqual([['categories', 'trend', 'weekdays'], ['balance', 'money']])
-    // Убранный в одном пространстве убран во всех.
-    const withoutMoney = toBlockLayout(hideBlock(atHome(), 'money'))
-    expect([ids(atHome(withoutMoney).shown), atHome(withoutMoney).undecided]).toEqual([['balance', 'trend', 'categories', 'weekdays'], ['balance']])
-    expect([ids(onTrip(withoutMoney).hidden), onTrip(withoutMoney).undecided]).toEqual([['money', 'pace', 'balance'], ['balance']])
+    // Дома «Итог», «Деньги» и «Динамика» стоят сами; «Динамику» подняли наверх. В «Поездке», где ни доходов, ни мест,
+    // ни «Итога», ни «Денег» от этого не появилось: место запомнено, видимость — нет.
+    const fromHome = toBlockLayout(reorderBlocks(atHome(), ['trend', 'balance', 'money', 'categories', 'weekdays']))
+    expect(fromHome).toEqual({ shown: ['trend', 'balance', 'money', 'categories', 'weekdays'], hidden: ['pace'], waiting: ['balance', 'money'] })
+    expect([ids(onTrip(fromHome).shown), onTrip(fromHome).undecided]).toEqual([['trend', 'categories', 'weekdays'], ['balance', 'money']])
+    expect(ids(atHome(fromHome).shown)).toEqual(['trend', 'balance', 'money', 'categories', 'weekdays'])
+    // Перестановка в «Поездке» не теряет их мест: они едут за «Динамикой», за которой стояли.
+    const fromTrip = toBlockLayout(reorderBlocks(onTrip(fromHome), ['categories', 'trend', 'weekdays']))
+    expect(fromTrip).toEqual({ shown: ['categories', 'trend', 'balance', 'money', 'weekdays'], hidden: ['pace'], waiting: ['balance', 'money'] })
+    expect(ids(atHome(fromTrip).shown)).toEqual(['categories', 'trend', 'balance', 'money', 'weekdays'])
+    // Раскладка, сохранённая там, где показывать нечего и мест ещё нет, не прячет блоки там, где есть что.
+    const untouched = toBlockLayout(reorderBlocks(onTrip(), ['weekdays', 'trend', 'categories']))
+    expect(untouched).toEqual({ shown: ['weekdays', 'trend', 'categories'], hidden: ['pace'] })
+    expect(ids(atHome(untouched).shown)).toEqual(['balance', 'money', 'weekdays', 'trend', 'categories'])
+
+    // Переставленный «Итог» убрали — он убран во всех пространствах, а «Деньги» по-прежнему решают данные.
+    const withoutBalance = toBlockLayout(hideBlock(reorderBlocks(atHome(fromHome), ['trend', 'money', 'categories', 'balance', 'weekdays']), 'balance'))
+    expect(withoutBalance).toEqual({ shown: ['trend', 'money', 'categories', 'weekdays'], hidden: ['balance', 'pace'], waiting: ['money'] })
+    expect([ids(atHome(withoutBalance).shown), atHome(withoutBalance).undecided]).toEqual([['trend', 'money', 'categories', 'weekdays'], ['money']])
+    expect([ids(onTrip(withoutBalance).shown), onTrip(withoutBalance).undecided]).toEqual([['trend', 'categories', 'weekdays'], ['money']])
   })
 
-  it('are saved where the person moved or resized them, and keep their spot when a neighbour leaves', () => {
+  it('keep their place and size where there is nothing to show, without standing there, until «＋» puts them there', () => {
     const atHome = screenBlocks(catalog, undefined, ['balance', 'money'])
-    // «Деньги» унесли вниз: они сохраняются там, а нетронутый «Итог» по-прежнему не сохраняется.
+    // «Деньги» унесли вниз: место запомнено, но там, где показывать нечего, они не стоят.
     const moved = toBlockLayout(reorderBlocks(atHome, ['balance', 'trend', 'categories', 'money', 'weekdays']))
-    expect(moved).toEqual({ shown: ['trend', 'categories', 'money', 'weekdays'], hidden: ['pace'] })
+    expect(moved).toEqual({ shown: ['balance', 'trend', 'categories', 'money', 'weekdays'], hidden: ['pace'], waiting: ['balance', 'money'] })
     expect(ids(screenBlocks(catalog, moved, ['balance', 'money']).shown)).toEqual(['balance', 'trend', 'categories', 'money', 'weekdays'])
-    expect(ids(screenBlocks(catalog, moved, []).shown)).toEqual(['trend', 'categories', 'money', 'weekdays'])
-    // Маленький «Итог» — тоже решение: и блок, и размер сохраняются.
-    expect(toBlockLayout(toggleSize(atHome, 'balance'))).toEqual({ shown: ['balance', 'trend', 'categories', 'weekdays'], hidden: ['pace'], small: ['balance'] })
+    const trip = screenBlocks(catalog, moved, [])
+    expect([ids(trip.shown), ids(trip.hidden)]).toEqual([['trend', 'categories', 'weekdays'], ['pace', 'balance', 'money']])
+    // Маленький «Итог»: размер запомнен, а стоит он по-прежнему только там, где есть что показать.
+    const small = toBlockLayout(toggleSize(atHome, 'balance'))
+    expect(small).toEqual({ shown: ['balance', 'money', 'trend', 'categories', 'weekdays'], hidden: ['pace'], small: ['balance'], waiting: ['balance', 'money'] })
+    expect([ids(screenBlocks(catalog, small, []).shown), isSmall(screenBlocks(catalog, small, ['balance']), 'balance')]).toEqual([['trend', 'categories', 'weekdays'], true])
+    // «＋» в пространстве без данных ставит блок на запомненное место — и с этих пор насовсем.
+    const placed = showBlock(trip, 'money')
+    expect([ids(placed.shown), placed.undecided]).toEqual([['trend', 'categories', 'money', 'weekdays'], ['balance']])
+    expect(toBlockLayout(placed)).toEqual({ shown: ['balance', 'trend', 'categories', 'money', 'weekdays'], hidden: ['pace'], waiting: ['balance'] })
     // «Итог» стоит вторым, «Деньги» сразу за ним. Убрали «Итог» — «Деньги» не прыгают наверх, а остаются на месте.
     const second = screenBlocks(catalog, { shown: ['trend', 'balance', 'categories', 'weekdays'], hidden: ['pace'] }, ['balance', 'money'])
-    expect(toBlockLayout(hideBlock(second, 'balance'))).toEqual({ shown: ['trend', 'money', 'categories', 'weekdays'], hidden: ['balance', 'pace'] })
+    expect(toBlockLayout(hideBlock(second, 'balance'))).toEqual({ shown: ['trend', 'money', 'categories', 'weekdays'], hidden: ['balance', 'pace'], waiting: ['money'] })
+  })
+
+  it('leave names this app does not know where they were, with their size, and only skip them on the screen', () => {
+    const saved: BlockLayout = { shown: ['future', 'trend', 'balance', 'categories', 'weekdays'], hidden: ['pace', 'gone'], small: ['future', 'gone', 'trend'], waiting: ['future', 'balance'] }
+    const blocks = screenBlocks(catalog, saved, [])
+    expect([ids(blocks.shown), blocks.small]).toEqual([['trend', 'categories', 'weekdays'], ['trend']])
+    expect(toBlockLayout(reorderBlocks(blocks, ['categories', 'trend', 'weekdays']))).toEqual({
+      shown: ['future', 'categories', 'trend', 'balance', 'weekdays'], hidden: ['pace', 'gone'], small: ['trend', 'future', 'gone'], waiting: ['future', 'balance'],
+    })
+    expect(toBlockLayout(hideBlock(blocks, 'trend'))).toEqual({
+      shown: ['future', 'balance', 'categories', 'weekdays'], hidden: ['trend', 'pace', 'gone'], small: ['trend', 'future', 'gone'], waiting: ['future', 'balance'],
+    })
+    // Сервер хранит до 24 имён в списке: лишними становятся незнакомые, а не блоки этого экрана.
+    const crowded = screenBlocks(catalog, { shown: [...Array.from({ length: 23 }, (_, index) => `old${'x'.repeat(index)}`), 'trend'], hidden: [] })
+    const fitted = toBlockLayout(crowded).shown
+    expect([fitted.length, fitted.filter((id) => !id.startsWith('old'))]).toEqual([24, ['trend', 'categories', 'weekdays']])
   })
 })
 

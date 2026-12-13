@@ -161,23 +161,29 @@ removed on logout. The accent is applied as `data-accent` on the root (tokens in
 
 ### Screens made of blocks
 
-`entryBlocks`, `historyBlocks` and `analyticsBlocks` are `{shown: string[], hidden: string[], small?: string[]}`: the
-blocks on the screen in order, the blocks the person removed, and the cards made small (half width, two in a row; a
-removed card keeps its size). Each list holds at most 24 lowercase ids with dashes, `shown` and `hidden` never share an
-id, and `small` only names ids from them. The catalog lives in the client (`screen-blocks.ts`), so the server accepts any
-well-formed id and an id unknown to the client is skipped. A block in neither list — added to the app later — stands in
-its default place, and a new optional block waits among the removed ones. A block that cannot be removed stays on the
-screen even if a layout lists it as removed. A removed block comes back to its default place. The layout is one for all
-workspaces.
+`entryBlocks`, `historyBlocks` and `analyticsBlocks` are `{shown: string[], hidden: string[], small?: string[],
+waiting?: string[]}`: the blocks on the screen in order, the blocks the person removed, the cards made small (half
+width, two in a row; a removed card keeps its size) and the waiting blocks of `shown` (below). Each list holds at most
+24 lowercase ids with dashes, `shown` and `hidden` never share an id, `small` only names ids from them and `waiting`
+only ids from `shown`; an empty `small` or `waiting` is left out. The catalog lives in the client (`screen-blocks.ts`),
+so the server accepts any well-formed id. An id unknown to the client is not drawn, but a save keeps it where it was,
+with its size and its mark in `waiting`; if a list would grow past 24, unknown ids give way first. A block in neither
+list — added to the app later — stands in its default place, and a new optional block waits among the removed ones. A
+block that cannot be removed stays on the screen even if a layout lists it as removed. A removed block comes back to
+its default place. The layout is one for all workspaces.
+
+The server never brings a removed block back by itself: an id the stored layout has in `hidden` stays there, with its
+size, when the incoming layout leaves it out or sends it in `waiting`. Only a layout that sends it in `shown` outside
+`waiting` (the «+» of a newer screen) returns it. So a phone with an older app that does not know the block, or a
+screen built before the block was removed on another device, cannot return it. `null` still resets the whole screen.
 
 A waiting block is an optional block that has nothing to show at first (`waitsFor` in the catalog: a condition on the
-workspace's bootstrap and today's date). Until the person decides about it, it stays out of both lists: in a workspace
-with nothing to show it waits among the removed ones, and once there is something it stands in its catalog place by
-itself. «+», «−», moving the block itself or making it small is a decision and saves it like any other block; moving
-other blocks is not, and a waiting block that a move or a removed neighbour shifted from its catalog place stays where
-it is and is saved there. So a removed waiting block never comes back by itself, and a layout saved before the data
-appeared, or in another workspace of the account, neither hides it nor puts it where there is nothing to show. The
-catalog has no waiting blocks yet.
+workspace's bootstrap and today's date). Whether it stands on the screen is decided by the workspace's data: with
+something to show it stands, otherwise it waits among the removed ones. The person decides only with «+» and «−», and
+then for good and in every workspace. Moving it or other blocks and making it small are remembered — its place is kept
+in `shown` and the block is listed in `waiting` — but do not decide its visibility: in a workspace with nothing to show
+it does not appear until the person puts it there with «+», which puts it at its remembered place. A waiting block
+without a remembered place stands in its catalog place. The catalog has no waiting blocks yet.
 
 | Screen | Blocks (default order) | Always there |
 |---|---|---|
