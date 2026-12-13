@@ -217,7 +217,7 @@ type Expense = {
 - `GET /api/workspaces/:workspaceId/expenses?from=&to=&categoryId=&tagId=&currency=&cursor=&limit=50&includeDeleted=false` returns `{expenses,nextCursor}`. `limit` is capped at 200 and `nextCursor` is `string | null`.
 - `GET /api/workspaces/:workspaceId/expenses/:id` returns one `Expense`.
 - `POST /api/workspaces/:workspaceId/expenses` accepts complete `{id,amountMinor,currency,categoryId,occurredAt,note?,tagIds?}` and returns an `Expense` with `201`. A compatible ID retry returns the existing expense with `200`; incompatible reuse returns `409 IDEMPOTENCY_CONFLICT` with `details.current`.
-- `PATCH /api/workspaces/:workspaceId/expenses/:id` accepts changed fields plus required `version` and returns the updated `Expense`.
+- `PATCH /api/workspaces/:workspaceId/expenses/:id` accepts changed fields plus required `version` and returns the updated `Expense`. An omitted field keeps its value; `null` is accepted only for `note`, and `null` in `amountMinor`, `currency`, `categoryId` or `occurredAt` is `400 VALIDATION` that changes nothing (`updateExpense` in `/sync` answers the same error for that operation). A `PATCH` of a deleted expense brings it back: the client's undo after a delete sends the whole record.
 - `DELETE /api/workspaces/:workspaceId/expenses/:id` requires JSON `{version}` and returns `204`; deletion is soft.
 - `POST /api/workspaces/:workspaceId/expenses/:id/split` accepts `{version,parts}` and returns `{expenses}`.
 

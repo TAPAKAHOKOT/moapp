@@ -186,6 +186,10 @@ export function updateExpense(
   const current = readExpense(app, workspaceId, id);
   if (!current) return { error: "Expense not found", code: "NOT_FOUND" };
   if (current.version !== input.version) return { error: "Expense was changed", code: "VERSION_CONFLICT", current: expenseJson(current) };
+  // Пропущенное поле остаётся прежним, а `null` у обязательного — ошибка, а не «оставить как было»: иначе такая
+  // правка проходила бы и заодно возвращала удалённую запись. Как у доходов.
+  const nulled = (["amountMinor", "currency", "categoryId", "occurredAt"] as const).find((key) => input[key] === null);
+  if (nulled) return { error: `${nulled} cannot be null`, code: "VALIDATION" };
   const merged: ExpenseInput = {
     id,
     amountMinor: input.amountMinor ?? current.amount_minor,

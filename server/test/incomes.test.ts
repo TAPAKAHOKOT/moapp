@@ -415,6 +415,31 @@ test("null in a required field of an edit is refused and does not bring a delete
   assert.equal(cleared.json().note, null);
 });
 
+test("null in a required field of an expense edit is refused and does not bring a deleted expense back", async () => {
+  const body = { id: randomUUID(), amountMinor: 120_000, currency: "RSD", categoryId: "eating-out", occurredAt: "2026-11-06T12:00:00.000Z", note: "Ужин", tagIds: [] };
+  assert.equal((await call(partner, "POST", "/expenses", body)).statusCode, 201);
+  assert.equal((await api("DELETE", `/expenses/${body.id}`, { version: 1 })).statusCode, 204);
+  const stored = () => app.db.prepare("SELECT version,deleted_at FROM expenses WHERE workspace_id=? AND id=?").get(owner.workspaceId, body.id) as { version: number; deleted_at: string | null };
+  for (const field of ["amountMinor", "currency", "categoryId", "occurredAt"]) {
+    const response = await api("PATCH", `/expenses/${body.id}`, { [field]: null, version: 2 });
+    assert.equal(response.statusCode, 400, `${field}: ${response.body}`);
+    assert.equal(response.json().error.code, "VALIDATION");
+    const queued = await sync(owner, [operation("updateExpense", { id: body.id, [field]: null, version: 2 })]);
+    assert.deepEqual(outcomes(queued), ["VALIDATION"], field);
+    assert.equal(stored().version, 2, `${field}: the version stays`);
+    assert.ok(stored().deleted_at, `${field}: the expense stays deleted`);
+  }
+  // «Отменить» после удаления присылает запись целиком, как клиентская очередь: расход возвращается с автором.
+  const back = await sync(owner, [operation("updateExpense", { ...body, version: 2 })]);
+  assert.deepEqual(outcomes(back), ["applied"]);
+  const restored = back.json().results[0].expense;
+  assert.deepEqual([restored.amountMinor, restored.categoryId, restored.note, restored.deletedAt, restored.version, restored.createdByUserId],
+    [120_000, "eating-out", "Ужин", null, 3, partner.userId]);
+  const cleared = await api("PATCH", `/expenses/${body.id}`, { note: null, version: 3 });
+  assert.equal(cleared.statusCode, 200, cleared.body);
+  assert.equal(cleared.json().note, null);
+});
+
 test("an income deleted and brought back through the queue keeps what it was and who wrote it", async () => {
   const body = income({ amountMinor: 50_000, currency: "EUR", categoryId: "gifts", note: "Премия", occurredAt: "2026-11-06T09:00:00.000Z" });
   const written = await sync(partner, [operation("createIncome", body), operation("deleteIncome", { id: body.id, version: 1 })]);
