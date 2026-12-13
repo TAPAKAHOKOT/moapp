@@ -54,10 +54,18 @@ Check, in this order:
 
 Output format (Markdown), most severe first:
 
-- **блокер** — wrong numbers, data loss, broken sync, crash, spec rule missing;
+- **блокер** — in ordinary use: wrong numbers, data loss, broken sync, crash,
+  spec rule missing; or any regression against the current `main`;
 - **важно** — visible mismatch with the mockup or spec, missing test for a rule;
 - **мелочь** — wording, small style issues.
 
 For each finding: file:line, what is wrong, how it fails (concrete input →
-wrong result), suggested fix. Then a list «Проверено и верно» — what you
-checked and found correct. If nothing is wrong in a category, say so.
+wrong result), suggested fix, and two marks: (a) a regression against the
+current `main`, (b) a wrong or lost amount or record for the user, or (c)
+neither; and whether it happens in ordinary use (one or two phones, normal
+network, the usual offline flow) or only through a rare coincidence (a lost
+server answer together with a simultaneous edit by the other member, reordered
+answers, a session change mid-save, broken storage). Rare coincidences are not
+блокер or важно unless they are a regression: list them briefly at the end
+under «Редкие совпадения». Then a list «Проверено и верно» — what you checked
+and found correct. If nothing is wrong in a category, say so.
