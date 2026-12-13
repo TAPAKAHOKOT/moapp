@@ -33,14 +33,13 @@ function currencyList() {
 /*
  * Rates for every day that has an expense or an income, in the same "to RSD" shape as the latest snapshot. The client
  * converts history totals and its offline analytics by the rate of the purchase day, exactly like the server's
- * analytics, so both screens show one number. Codes are only the currencies those sums need: the record currencies
- * they convert from and the targets — the analytics currency of the member asking and the workspace currency, which
- * is the target until the member picks another. Every other currency stays out to keep the answer small: one picked
- * offline has no day rates until the next bootstrap. A currency without any stored rate is left out too. Days are the
- * client's calendar days (?tz=…), the same ones the analytics endpoint groups by.
+ * analytics, so both screens show one number. Codes are RSD, EUR and USD, the workspace currency, the analytics
+ * currency of the member asking and the record currencies. Every other currency stays out to keep the answer small:
+ * one picked offline has no day rates until the next bootstrap. A currency without any stored rate is left out too.
+ * Days are the client's calendar days (?tz=…), the same ones the analytics endpoint groups by.
  */
 function dailyRates(app: FastifyInstance, records: Array<{ occurred_at: string; currency: string }>, timeZone: string, targets: string[]) {
-  const codes = new Set(["RSD", ...targets, ...records.map((row) => row.currency)]);
+  const codes = new Set(["RSD", "EUR", "USD", ...targets, ...records.map((row) => row.currency)]);
   const lookup = buildRateLookup(app, codes);
   const daily: Record<string, Record<string, number>> = {};
   for (const date of new Set(records.map((row) => localDateKey(row.occurred_at, timeZone)))) {
