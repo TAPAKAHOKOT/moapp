@@ -378,8 +378,10 @@ so a slow send does not let the server total without the new record through; ref
 the `pending` marks of records do not hold it back. Every change of the outbox drops the server answers taken before it:
 once the outbox is empty the card asks the server again even when the records and the snapshot are the same, for
 example after «Сохранить мою версию» was accepted while the bootstrap with it is still on its way. Coming back to the
-foreground the card reads the outbox again. A change another tab of the app makes is not heard, only seen at that
-reread or with the next bootstrap. Where the phone has no count of its own (a period older than the expenses on the
+foreground the card reads the outbox again. A card taken off the screen in the screen settings does not follow the
+outbox: what it read and the server answers it took stop counting, and when it is put back it reads the outbox first and
+only then asks the server. A change another tab of the app makes is not heard, only seen at that reread or with the next
+bootstrap. Where the phone has no count of its own (a period older than the expenses on the
 phone, a count without some day rate) it says «Посчитаем, когда записи уйдут на сервер» («Ждёт отправки» on the small
 card). The phone converts a record only by the rate of its day from the bootstrap's `rates.daily`, never by the latest `ratesToRsd`:
 every currency there has its own latest date, which may lie after the record's day. A record without its day rate is

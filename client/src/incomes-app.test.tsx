@@ -361,6 +361,51 @@ describe('«Итог» and the queue of the phone', () => {
     expect(card.rows()[0]).toBe('Пришло · Зарплата+1 005 RSD')
     phone.unmount()
   }, 20_000)
+
+  it('forgets the queue and the server answers while it is off the screen, and reads the queue again before asking once it is back', async () => {
+    const home = await household()
+    const pay = await home.zhenya.income(100_00)
+    let phone = await openPhone()
+    expect(await historyIncomes()).toEqual(['Зарплата+100,00 RSD'])
+    goOnline(false)
+    await openIncome(/Зарплата/)
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    save('Сохранить 1 005 RSD')
+    await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([['updateIncome', 'queued', 1_005_00]]), WAIT)
+    await home.zhenya.call('PATCH', `/incomes/${pay.id}`, { amountMinor: 200_00, version: 1 })
+    phone = await restart(phone)
+    await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([['updateIncome', 'conflict', 1_005_00]]), WAIT)
+    await balanceRows()
+    await waitFor(() => expect(balanceAnswers().at(-1)).toBe(200_00), WAIT)
+    // Настройка экрана: «−» убирает «Итог», пунктир возвращает.
+    const arrange = async (action: string) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Настроить экран' }))
+      fireEvent.click(await screen.findByRole('button', { name: action }, WAIT))
+      fireEvent.click(screen.getByRole('button', { name: 'Готово' }))
+    }
+    await arrange('Убрать «Итог»')
+    await waitFor(() => expect(shownSlot().querySelector('.balance-card')).toBeNull(), WAIT)
+
+    // Пока «Итога» нет, Саша сохраняет свою версию: сервер принимает 1 005, а снимок с ней задержан.
+    const snapshot = holdAnswer(isBootstrap)
+    fireEvent.click(await screen.findByRole('button', { name: 'Не отправлено: 1. Открыть список' }, WAIT))
+    const sheet = await screen.findByRole('dialog', { name: 'Не отправлено' }, WAIT)
+    fireEvent.click(await within(sheet).findByRole('button', { name: 'Сохранить мою версию' }, WAIT))
+    await waitFor(async () => expect(await home.zhenya.call('GET', `/incomes/${pay.id}`)).toMatchObject({ amountMinor: 1_005_00, version: 3 }), WAIT)
+    await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([]), WAIT)
+    await snapshot.arrived
+    const open = screen.queryByRole('dialog', { name: 'Не отправлено' })
+    if (open) fireEvent.click(within(open).getAllByRole('button', { name: 'Закрыть' })[0]!)
+
+    // «Итог» вернули: прежний ответ 200 он не берёт, а читает очередь и спрашивает сервер заново.
+    await arrange('Вернуть «Итог»')
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, workspaceApi.SEND_WAIT_MS + 100)) })
+    expect((await balanceRows()).rows()[0]).toBe('Пришло · Зарплата+1 005 RSD')
+    expect(balanceAnswers().at(-1)).toBe(1_005_00)
+    snapshot.release()
+    await waitFor(async () => expect(await cached(home.sasha.userId, home.workspaceId)).toEqual([[1_005_00, null, false]]), WAIT)
+    phone.unmount()
+  }, 20_000)
 })
 
 describe('an income written on the phone goes through the queue like an expense in main', () => {

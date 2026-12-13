@@ -28,6 +28,9 @@ const ratesNumber = (rates: RateSnapshot) => {
  * (повтор отказанной правки принят, изменение ушло), даже если записи и снимок на телефоне всё те же. Пока приложение
  * было в фоне, перемена могла пройти мимо этой вкладки (её сделала другая вкладка — известное ограничение): при
  * возврате на передний план очередь перечитывается, и перемену видно по ней самой.
+ * Убранная с экрана карточка за очередью не следит. Всё, что она знала, перестаёт быть верным: очередь снова неизвестна,
+ * а `version` растёт, и ответы сервера, полученные до этого, не берутся. Вернувшаяся карточка сначала читает очередь и
+ * только потом спрашивает сервер.
  */
 export function useQueuedChanges(userId: string, workspaceId: string, enabled: boolean): { queued: boolean | null; version: number } {
   const scope = `${userId}:${workspaceId}`
@@ -64,6 +67,8 @@ export function useQueuedChanges(userId: string, workspaceId: string, enabled: b
       document.removeEventListener('visibilitychange', back)
       window.removeEventListener('focus', back)
       window.removeEventListener('pageshow', back)
+      // Карточку убрали (или сменилось пространство): перемены очереди дальше идут мимо неё.
+      setState((previous) => ({ scope: previous.scope, queued: null, version: previous.version + 1 }))
     }
   }, [userId, workspaceId, scope, enabled])
   return { queued: enabled && state.scope === scope ? state.queued : null, version: state.version }
