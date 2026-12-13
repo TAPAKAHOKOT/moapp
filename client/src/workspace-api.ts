@@ -3,9 +3,9 @@ import { appTimeZone } from './utils'
 import { dropMemberSettings, queueAccountSettings, queueMemberSettings, queuedAccountSettings, queuedMemberSettings, settleAccountSettings, settleMemberSettings, withMemberSettings, workspacesWithQueuedSettings } from './settings'
 import type { SettingsPatch } from './settings'
 import type {
-  AccountSettings, AnalyticsData, AuthenticatedSession, BybitCardStatus, BybitRegion, CardTransaction, Category, DeviceLinkMetadata, DeviceLinkPreview, DeviceSession, Expense, InvitationMetadata,
+  AccountSettings, AnalyticsData, AuthenticatedSession, BalanceData, BybitCardStatus, BybitRegion, CardTransaction, Category, DeviceLinkMetadata, DeviceLinkPreview, DeviceSession, Expense, InvitationMetadata,
   InvitationPreview, MemberSettings, Participant, RecoveryPrepareResponse, RecoveryPreview, SessionState, SyncResult, UserProfile, WorkspaceBootstrap,
-  Tag, ExpenseSplitPart, TbankStatementResult, WorkspaceMod, WorkspaceOutboxItem, WorkspaceSummary,
+  Tag, ExpenseSplitPart, Income, IncomeCategory, RecordKind, TbankStatementResult, WorkspaceMod, WorkspaceOutboxItem, WorkspaceSummary,
 } from './types'
 
 type ErrorEnvelope = { error?: { code?: string; message?: string; details?: unknown }; message?: string }
@@ -303,6 +303,32 @@ export async function getAnalytics(workspaceId: string, from: string, to: string
   if (sending) await sending
   return request<AnalyticsData>(workspacePath(workspaceId, `/analytics?${query}`), { signal })
 }
+/** Пришло и ушло за период `from`…`to` и по месяцам с `seriesFrom`: дни считаются по календарю телефона. Как и
+ *  аналитика, запрос ждёт, пока уйдут изменения, сделанные до него. */
+export async function getBalance(workspaceId: string, period: { from: string; to: string; seriesFrom: string }, currency: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ from: period.from, to: period.to, seriesFrom: period.seriesFrom, currency, tz: appTimeZone() })
+  const sending = afterSends(workspaceId, signal)
+  if (sending) await sending
+  return request<BalanceData>(workspacePath(workspaceId, `/analytics/balance?${query}`), { signal })
+}
+
+/* Категории доходов: свой список, отдельный от трат, с общим порядком. Скрытая категория остаётся у старых записей. */
+export function listIncomeCategories(workspaceId: string, signal?: AbortSignal) { return request<{ categories: IncomeCategory[] }>(workspacePath(workspaceId, '/income-categories?includeArchived=true'), { signal }) }
+export function createIncomeCategory(workspaceId: string, category: Pick<IncomeCategory, 'id' | 'name' | 'color'> & { emoji?: string | null }, signal?: AbortSignal) {
+  assertMutationsAllowed()
+  const { id, name, color, emoji } = category
+  return request<IncomeCategory>(workspacePath(workspaceId, '/income-categories'), { method: 'POST', body: JSON.stringify({ id, name, color, emoji: emoji ?? null }), signal })
+}
+export function updateIncomeCategory(workspaceId: string, categoryId: string, update: Partial<IncomeCategory> & Pick<IncomeCategory, 'version'>, signal?: AbortSignal) {
+  assertMutationsAllowed()
+  const { name, sortOrder, color, emoji, archivedAt, version } = update
+  return request<IncomeCategory>(workspacePath(workspaceId, `/income-categories/${encodeURIComponent(categoryId)}`), { method: 'PATCH', body: JSON.stringify({ name, sortOrder, color, emoji, archivedAt, version }), signal })
+}
+/** Новый порядок всех видимых категорий доходов, общий для пространства. */
+export function reorderIncomeCategories(workspaceId: string, ids: string[], signal?: AbortSignal) {
+  assertMutationsAllowed()
+  return request<{ categories: IncomeCategory[] }>(workspacePath(workspaceId, '/income-categories/order'), { method: 'PUT', body: JSON.stringify({ ids }), signal })
+}
 
 /*
  * Моды пространства: каталог целиком, у добавленных — их состояние. Добавить и убрать мод может любой участник;
@@ -381,9 +407,15 @@ export function uploadTbankStatement(workspaceId: string, csv: string, signal?: 
   return request<TbankStatementResult>(workspacePath(workspaceId, '/integrations/tbank/statement'), { method: 'POST', body: JSON.stringify({ csv, timeZone: appTimeZone() }), signal })
 }
 
-export function buildExpenseOperation(userId: string, workspaceId: string, type: WorkspaceOutboxItem['type'], expense: Expense, operationId: string, createdAt: string): WorkspaceOutboxItem {
-  const common = { id: expense.id, amountMinor: expense.amountMinor, currency: expense.currency, categoryId: expense.categoryId, note: expense.note, occurredAt: expense.occurredAt, tagIds: expense.tagIds ?? [] }
-  const payload = type === 'createExpense' ? common : type === 'updateExpense' ? { ...common, version: Math.max(1, expense.version - 1) } : { id: expense.id, version: expense.version }
+export const isIncomeOperation = (type: WorkspaceOutboxItem['type']) => type === 'createIncome' || type === 'updateIncome' || type === 'deleteIncome'
+const isCreateOperation = (type: WorkspaceOutboxItem['type']) => type === 'createExpense' || type === 'createIncome'
+const isUpdateOperation = (type: WorkspaceOutboxItem['type']) => type === 'updateExpense' || type === 'updateIncome'
+
+/** Операция очереди для расхода или дохода: у дохода нет тегов, остальное устроено одинаково. */
+export function buildExpenseOperation(userId: string, workspaceId: string, type: WorkspaceOutboxItem['type'], record: Expense | Income, operationId: string, createdAt: string): WorkspaceOutboxItem {
+  const fields = { id: record.id, amountMinor: record.amountMinor, currency: record.currency, categoryId: record.categoryId, note: record.note, occurredAt: record.occurredAt }
+  const common = isIncomeOperation(type) ? fields : { ...fields, tagIds: (record as Expense).tagIds ?? [] }
+  const payload = isCreateOperation(type) ? common : isUpdateOperation(type) ? { ...common, version: Math.max(1, record.version - 1) } : { id: record.id, version: record.version }
   return { userId, workspaceId, operationId, type, payload, createdAt, status: 'queued' }
 }
 
@@ -502,11 +534,11 @@ function claimedTurn<T>(operationIds: readonly string[], workspaceId: string, wo
   return inSendTurn(workspaceId, work).finally(() => { for (const id of operationIds) claimed.delete(id) })
 }
 
-export function submitExpenseOperation(userId: string, workspaceId: string, type: WorkspaceOutboxItem['type'], expense: Expense, operationId: string = crypto.randomUUID(), signal?: AbortSignal): Promise<SyncResult | null> {
+export function submitExpenseOperation(userId: string, workspaceId: string, type: WorkspaceOutboxItem['type'], expense: Expense | Income, operationId: string = crypto.randomUUID(), signal?: AbortSignal): Promise<SyncResult | null> {
   return claimedTurn([operationId], workspaceId, (ready) => submitExpenseOperationInTurn(userId, workspaceId, type, expense, operationId, ready, signal))
 }
 
-async function submitExpenseOperationInTurn(userId: string, workspaceId: string, type: WorkspaceOutboxItem['type'], expense: Expense, operationId: string, ready: Promise<void>, signal?: AbortSignal): Promise<SyncResult | null> {
+async function submitExpenseOperationInTurn(userId: string, workspaceId: string, type: WorkspaceOutboxItem['type'], expense: Expense | Income, operationId: string, ready: Promise<void>, signal?: AbortSignal): Promise<SyncResult | null> {
   const snapshot = captureMutationContext(userId)
   const item = buildExpenseOperation(userId, workspaceId, type, expense, operationId, new Date().toISOString())
   await queueMutation(userId, workspaceId, item)
@@ -530,7 +562,7 @@ async function submitExpenseOperationInTurn(userId: string, workspaceId: string,
 }
 
 /** Batch convenience for UI actions; every item remains independently scoped and retryable. */
-export function submitExpenseOperations(userId: string, workspaceId: string, type: WorkspaceOutboxItem['type'], expenses: Expense[], signal?: AbortSignal): Promise<(SyncResult | null)[]> {
+export function submitExpenseOperations(userId: string, workspaceId: string, type: WorkspaceOutboxItem['type'], expenses: Array<Expense | Income>, signal?: AbortSignal): Promise<(SyncResult | null)[]> {
   const createdAt = new Date().toISOString()
   const items = expenses.map((expense) => buildExpenseOperation(userId, workspaceId, type, expense, crypto.randomUUID(), createdAt))
   return claimedTurn(items.map((item) => item.operationId), workspaceId, (ready) => submitExpenseOperationsInTurn(userId, workspaceId, items, ready, signal))
@@ -566,7 +598,7 @@ export async function forgetOutboxIssue(userId: string, workspaceId: string, ope
 export const changeStillQueued = (error: unknown) => error instanceof WorkspaceApiError && error.status !== 422
 
 /** Чем кончилось «Вернуть»: возврат ушёл на сервер (или ждёт связи в очереди) либо сервер запись так и не удалил. */
-export type UndoDeletion = { restored: Expense; result: SyncResult | null } | { kept: Expense }
+export type UndoDeletion<T extends Expense | Income = Expense> = { restored: T; result: SyncResult | null } | { kept: T }
 
 /**
  * «Вернуть» — такое же изменение, как остальные: место в очереди отправки и запись в очереди телефона оно получает в
@@ -578,7 +610,16 @@ export type UndoDeletion = { restored: Expense; result: SyncResult | null } | { 
  * версии сервера. Ответа нет (обрыв связи, удаление ждёт в очереди) — возврат ждёт за ним и уйдёт следом.
  */
 export function undoExpenseDeletion(userId: string, workspaceId: string, deletion: Promise<SyncResult | null>, deleteOperationId: string, original: Expense, updatedAt: string): Promise<UndoDeletion> {
-  return undoDeletions(userId, workspaceId, deletion.then((answer) => [answer]), [deleteOperationId], [original], updatedAt).then(([outcome]) => {
+  return undoOneDeletion(userId, workspaceId, deletion, deleteOperationId, original, updatedAt, 'expense')
+}
+
+/** «Вернуть» для дохода — тот же ход, только возврат уходит операцией дохода (updateIncome). */
+export function undoIncomeDeletion(userId: string, workspaceId: string, deletion: Promise<SyncResult | null>, deleteOperationId: string, original: Income, updatedAt: string): Promise<UndoDeletion<Income>> {
+  return undoOneDeletion(userId, workspaceId, deletion, deleteOperationId, original, updatedAt, 'income')
+}
+
+function undoOneDeletion<T extends Expense | Income>(userId: string, workspaceId: string, deletion: Promise<SyncResult | null>, deleteOperationId: string, original: T, updatedAt: string, kind: RecordKind): Promise<UndoDeletion<T>> {
+  return undoDeletions(userId, workspaceId, deletion.then((answer) => [answer]), [deleteOperationId], [original], updatedAt, kind).then(([outcome]) => {
     // Отказ вернуть одну запись — ошибка, как у любого изменения: экран скажет, почему запись снова удалена.
     if (outcome && 'result' in outcome && outcome.result?.status === 'error') {
       const code = outcome.result.error?.code ?? 'SYNC_ERROR'
@@ -590,21 +631,27 @@ export function undoExpenseDeletion(userId: string, workspaceId: string, deletio
 
 /** То же для удаления нескольких записей разом: каждая решается по своему ответу, возвраты уходят одной пачкой. */
 export function undoExpenseDeletions(userId: string, workspaceId: string, deletion: Promise<(SyncResult | null)[]>, originals: Expense[], updatedAt: string): Promise<UndoDeletion[]> {
-  return undoDeletions(userId, workspaceId, deletion, [], originals, updatedAt)
+  return undoDeletions(userId, workspaceId, deletion, [], originals, updatedAt, 'expense')
 }
 
-const revivedAfter = (original: Expense, deletedVersion: number, updatedAt: string): Expense => ({ ...original, deletedAt: null, version: deletedVersion + 1, updatedAt })
+/** То же для нескольких доходов. */
+export function undoIncomeDeletions(userId: string, workspaceId: string, deletion: Promise<(SyncResult | null)[]>, originals: Income[], updatedAt: string): Promise<UndoDeletion<Income>[]> {
+  return undoDeletions(userId, workspaceId, deletion, [], originals, updatedAt, 'income')
+}
 
-function undoDeletions(userId: string, workspaceId: string, deletion: Promise<(SyncResult | null)[]>, deleteOperationIds: readonly string[], originals: Expense[], updatedAt: string): Promise<UndoDeletion[]> {
+const revivedAfter = <T extends Expense | Income>(original: T, deletedVersion: number, updatedAt: string): T => ({ ...original, deletedAt: null, version: deletedVersion + 1, updatedAt })
+
+function undoDeletions<T extends Expense | Income>(userId: string, workspaceId: string, deletion: Promise<(SyncResult | null)[]>, deleteOperationIds: readonly string[], originals: T[], updatedAt: string, kind: RecordKind): Promise<UndoDeletion<T>[]> {
   const createdAt = new Date().toISOString()
+  const update = kind === 'income' ? 'updateIncome' : 'updateExpense'
   // Пока ответа нет, возврат ложится поверх версии, которую удаление сделает на сервере.
-  const items = originals.map((original) => buildExpenseOperation(userId, workspaceId, 'updateExpense', revivedAfter(original, original.version + 1, updatedAt), crypto.randomUUID(), createdAt))
+  const items = originals.map((original) => buildExpenseOperation(userId, workspaceId, update, revivedAfter(original, original.version + 1, updatedAt), crypto.randomUUID(), createdAt))
   // Отказ удаления разбирает ход возврата; если ход оборвётся раньше, он не должен всплыть необработанным.
   deletion.catch(() => {})
-  return claimedTurn(items.map((item) => item.operationId), workspaceId, (ready) => undoDeletionsInTurn(userId, workspaceId, deletion, deleteOperationIds, originals, items, updatedAt, ready))
+  return claimedTurn(items.map((item) => item.operationId), workspaceId, (ready) => undoDeletionsInTurn(userId, workspaceId, deletion, deleteOperationIds, originals, items, updatedAt, kind, ready))
 }
 
-async function undoDeletionsInTurn(userId: string, workspaceId: string, deletion: Promise<(SyncResult | null)[]>, deleteOperationIds: readonly string[], originals: Expense[], provisional: WorkspaceOutboxItem[], updatedAt: string, ready: Promise<void>): Promise<UndoDeletion[]> {
+async function undoDeletionsInTurn<T extends Expense | Income>(userId: string, workspaceId: string, deletion: Promise<(SyncResult | null)[]>, deleteOperationIds: readonly string[], originals: T[], provisional: WorkspaceOutboxItem[], updatedAt: string, kind: RecordKind, ready: Promise<void>): Promise<UndoDeletion<T>[]> {
   const snapshot = captureMutationContext(userId)
   await queueMutations(userId, workspaceId, provisional)
   assertCurrentContext(snapshot)
@@ -621,18 +668,18 @@ async function undoDeletionsInTurn(userId: string, workspaceId: string, deletion
   }
   assertCurrentContext(snapshot)
   const offline = typeof navigator !== 'undefined' && !navigator.onLine
-  const plans = await Promise.all(originals.map(async (original, index): Promise<UndoDeletion | { item: WorkspaceOutboxItem; restored: Expense }> => {
+  const plans = await Promise.all(originals.map(async (original, index): Promise<UndoDeletion<T> | { item: WorkspaceOutboxItem; restored: T }> => {
     const answer = answers[index] ?? null
     const item = provisional[index]!
     if (answer && answer.status !== 'applied' && answer.status !== 'unchanged') {
       await Promise.all([drop(item), forgetOutboxIssue(userId, workspaceId, answer.operationId).catch(() => {})])
-      return { kept: answer.status === 'conflict' ? answer.current ?? original : original }
+      return { kept: answer.status === 'conflict' ? (answer.current as T | undefined) ?? original : original }
     }
-    const deletedVersion = answer?.expense?.version ?? original.version + 1
+    const deletedVersion = (kind === 'income' ? answer?.income : answer?.expense)?.version ?? original.version + 1
     const restored = revivedAfter(original, deletedVersion, updatedAt)
     if (deletedVersion === original.version + 1) return { item, restored }
     // Сервер ответил другой версией удалённой записи — возврат ложится поверх неё, под тем же operationId.
-    const rebased = buildExpenseOperation(userId, workspaceId, 'updateExpense', restored, item.operationId, item.createdAt)
+    const rebased = buildExpenseOperation(userId, workspaceId, item.type, restored, item.operationId, item.createdAt)
     await queueMutation(userId, workspaceId, rebased)
     return { item: rebased, restored }
   }))
@@ -651,8 +698,12 @@ async function undoDeletionsInTurn(userId: string, workspaceId: string, deletion
   return plans.map((plan) => 'item' in plan ? { restored: { ...plan.restored, pending: offline }, result: results.get(plan.item.operationId) ?? null } : plan)
 }
 
-export function describeOutboxIssue(item: Pick<WorkspaceOutboxItem, 'status' | 'error' | 'errorCode'>): string {
-  if (item.status === 'conflict') return item.errorCode === 'IDEMPOTENCY_CONFLICT' ? 'Такой расход уже есть на сервере с другими данными.' : 'Этот расход уже изменили с другого устройства.'
+export function describeOutboxIssue(item: Pick<WorkspaceOutboxItem, 'status' | 'error' | 'errorCode'> & { type?: WorkspaceOutboxItem['type'] }): string {
+  const income = item.type !== undefined && isIncomeOperation(item.type)
+  if (item.status === 'conflict') return item.errorCode === 'IDEMPOTENCY_CONFLICT'
+    ? income ? 'Такой доход уже есть на сервере с другими данными.' : 'Такой расход уже есть на сервере с другими данными.'
+    : income ? 'Этот доход уже изменили с другого устройства.' : 'Этот расход уже изменили с другого устройства.'
+  if (income && item.errorCode === 'CATEGORY_INVALID') return 'Категория дохода недоступна или скрыта.'
   return localizeServerError(422, item.errorCode ?? '', item.error ?? '')
 }
 
@@ -671,8 +722,8 @@ async function retryOutboxIssueInTurn(userId: string, workspaceId: string, opera
   assertCurrentContext(snapshot)
   if (!issue) throw new WorkspaceApiError(404, 'NOT_FOUND', 'Это изменение уже обработано')
   const current = issue.current
-  const type = issue.type === 'createExpense' && current ? 'updateExpense' : issue.type
-  const payload = type === 'createExpense' ? { ...issue.payload } : { ...issue.payload, version: current ? current.version : issue.payload.version }
+  const type = issue.type === 'createExpense' && current ? 'updateExpense' : issue.type === 'createIncome' && current ? 'updateIncome' : issue.type
+  const payload = isCreateOperation(type) ? { ...issue.payload } : { ...issue.payload, version: current ? current.version : issue.payload.version }
   const item: WorkspaceOutboxItem = { userId, workspaceId, operationId: fresh, type, payload, createdAt: new Date().toISOString(), status: 'queued' }
   await queueMutation(userId, workspaceId, item)
   await removeMutation(userId, workspaceId, issue.operationId)

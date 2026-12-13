@@ -47,8 +47,43 @@ export type Expense = {
   /** Set when the provider (Bybit Card, a T-Bank statement) declined or reversed the operation this expense came from. */
   voidedAt?: string | null
   voidReason?: ExpenseVoidReason | null
+  /** Кто записал. У записей, сделанных до появления поля, — null; старый сервер поле не присылает. */
+  createdByUserId?: string | null
   pending?: boolean
 }
+
+/** Доход: тот же контракт, что у расхода, но без тегов, частей и отмены банком. Категории — свои, отдельные от трат. */
+export type Income = {
+  id: string
+  amountMinor: number
+  currency: string
+  categoryId: string
+  note: string | null
+  occurredAt: string
+  /** Кто записал. Старый кэш поля не знает. */
+  createdByUserId?: string | null
+  createdAt: string
+  updatedAt: string
+  version: number
+  deletedAt: string | null
+  pending?: boolean
+}
+
+/** Категория дохода: список общий для пространства, порядок — тоже общий (`sortOrder`). */
+export type IncomeCategory = {
+  id: string
+  name: string
+  color: string | null
+  emoji?: string | null
+  sortOrder: number
+  createdAt: string
+  updatedAt: string
+  archivedAt: string | null
+  version: number
+}
+
+/** Что записывает карточка «Расхода»: трату или поступление. */
+export type RecordKind = 'expense' | 'income'
 
 /** Часть разделённого платежа: без `note`/`tagIds` она наследует их у исходной записи. */
 export type ExpenseSplitPart = {
@@ -142,7 +177,8 @@ export type SyncResult = {
   operationId: string
   status: 'applied' | 'unchanged' | 'conflict' | 'error'
   expense?: Expense
-  current?: Expense
+  income?: Income
+  current?: Expense | Income
   error?: { code: string; message: string }
   replayed?: boolean
 }
@@ -162,6 +198,22 @@ export type AnalyticsData = {
   tags?: { tagId: string | null; name: string | null; color: string | null; amountMinor: number; count: number }[]
   weekdays: { weekday: number; amountMinor: number; count: number }[]
   calendar: { date: string; amountMinor: number; count: number }[]
+}
+
+/** Пришло и ушло за период и по месяцам ряда (`seriesFrom`…`to`), в одной валюте по курсу дня каждой записи. */
+export type BalanceData = {
+  currency: string
+  timeZone: string
+  from: string
+  to: string
+  seriesFrom: string
+  incomeMinor: number
+  incomeCount: number
+  expenseMinor: number
+  expenseCount: number
+  missingCurrencies: string[]
+  months: { month: string; incomeMinor: number; expenseMinor: number }[]
+  incomeCategories: { categoryId: string; name: string; color: string | null; emoji?: string | null; amountMinor: number; count: number }[]
 }
 
 export type UserProfile = {
@@ -302,6 +354,9 @@ export type WorkspaceBootstrap = {
   timeZone?: string
   categories: Category[]
   tags?: Tag[]
+  /** Все доходы пространства: их немного, окна, как у расходов, нет. Кэш до появления доходов поля не знает. */
+  incomes?: Income[]
+  incomeCategories?: IncomeCategory[]
   currencies: Currency[]
   rates: RateSnapshot
   defaultAnalyticsCurrency: string
@@ -314,13 +369,13 @@ export type WorkspaceOutboxItem = {
   userId: string
   workspaceId: string
   operationId: string
-  type: 'createExpense' | 'updateExpense' | 'deleteExpense'
+  type: 'createExpense' | 'updateExpense' | 'deleteExpense' | 'createIncome' | 'updateIncome' | 'deleteIncome'
   payload: Record<string, unknown>
   createdAt: string
   status?: 'queued' | 'conflict' | 'failed'
   error?: string
   errorCode?: string
-  current?: Expense
+  current?: Expense | Income
 }
 
 export type OutboxStats = { total: number; conflicts: number; failed: number }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
-import { WorkspaceApiError as ApiError, allowWorkspaceMutations, describeOutboxIssue, isLinkInvalid, legacyClaim, prepareInitialOrManualRecovery, prepareRecovery, previewDeviceLink, previewInvitation, previewRecovery } from '../workspace-api'
+import { WorkspaceApiError as ApiError, allowWorkspaceMutations, describeOutboxIssue, isIncomeOperation, isLinkInvalid, legacyClaim, prepareInitialOrManualRecovery, prepareRecovery, previewDeviceLink, previewInvitation, previewRecovery } from '../workspace-api'
 import { readOutbox } from '../workspace-offline'
 import { AccessFlowError, acceptDeviceWithProbe, acceptInvitationWithProbe, createIdentityWithProbe, generateAttemptToken } from '../access-flow'
 import { completeRecoverySafely, completeRotationSafely } from '../recovery-flow'
@@ -13,31 +13,40 @@ import type { Bootstrap } from '../format'
 export function outboxActionLabel(type: WorkspaceOutboxItem['type']) {
   if(type==='createExpense')return 'Добавление расхода'
   if(type==='updateExpense')return 'Изменение расхода'
+  if(type==='createIncome')return 'Добавление дохода'
+  if(type==='updateIncome')return 'Изменение дохода'
+  if(type==='deleteIncome')return 'Удаление дохода'
   return 'Удаление расхода'
 }
 
 export type IssueSummary = { amount: string | null; category: string; when: string; note: string }
 
-export function describeExpenseLike(source: Partial<Pick<Expense, 'amountMinor' | 'currency' | 'categoryId' | 'note' | 'occurredAt'>>, bootstrap: Bootstrap): IssueSummary {
+type RecordFields = Partial<Pick<Expense, 'amountMinor' | 'currency' | 'categoryId' | 'note' | 'occurredAt'>>
+
+/** Сводка записи для очереди: категория ищется в своём списке — у доходов он отдельный. */
+export function describeExpenseLike(source: RecordFields, bootstrap: Bootstrap, income = false): IssueSummary {
+  const categories: ReadonlyArray<{ id: string; name: string }> = income ? bootstrap.incomeCategories ?? [] : bootstrap.categories
   return {
     amount: source.amountMinor !== undefined && source.currency ? money(source.amountMinor, source.currency, bootstrap.currencies) : null,
-    category: bootstrap.categories.find((category) => category.id === source.categoryId)?.name ?? 'Категория не найдена',
+    category: categories.find((category) => category.id === source.categoryId)?.name ?? 'Категория не найдена',
     when: source.occurredAt ? formatEntryDate(isoToLocalInput(source.occurredAt)) : '',
     note: source.note ?? '',
   }
 }
 
-// Удаление несёт только id и версию, поэтому детали берём из локальной копии расхода или серверной версии.
+// Удаление несёт только id и версию, поэтому детали берём из локальной копии записи или серверной версии.
 export function summarizeOutboxItem(item: WorkspaceOutboxItem, bootstrap: Bootstrap): IssueSummary {
-  const payload = item.payload as Partial<Pick<Expense, 'id' | 'amountMinor' | 'currency' | 'categoryId' | 'note' | 'occurredAt'>>
-  if (payload.amountMinor !== undefined) return describeExpenseLike(payload, bootstrap)
-  const source = bootstrap.expenses.find((expense) => expense.id === payload.id) ?? item.current
-  return source ? describeExpenseLike(source, bootstrap) : { amount: null, category: '', when: '', note: '' }
+  const income = isIncomeOperation(item.type)
+  const payload = item.payload as RecordFields & { id?: string }
+  if (payload.amountMinor !== undefined) return describeExpenseLike(payload, bootstrap, income)
+  const records: ReadonlyArray<RecordFields & { id: string }> = income ? bootstrap.incomes ?? [] : bootstrap.expenses
+  const source = records.find((record) => record.id === payload.id) ?? item.current
+  return source ? describeExpenseLike(source, bootstrap, income) : { amount: null, category: '', when: '', note: '' }
 }
 
 export function retryLabel(item: WorkspaceOutboxItem) {
   if (item.status !== 'conflict') return 'Отправить ещё раз'
-  return item.type === 'deleteExpense' ? 'Удалить всё равно' : 'Сохранить мою версию'
+  return item.type === 'deleteExpense' || item.type === 'deleteIncome' ? 'Удалить всё равно' : 'Сохранить мою версию'
 }
 
 export const isOutboxIssue = (item: WorkspaceOutboxItem) => item.status === 'conflict' || item.status === 'failed'
@@ -63,14 +72,14 @@ export function SyncIssuesSheet({ userId, workspaceId, bootstrap, online, onClos
     finally{await reload();setBusy(null)}
   }
   const discardOne=async(item:WorkspaceOutboxItem)=>{
-    if(!await confirm({title:'Отменить это изменение?',message:'Ваша версия расхода удалится, останется та, что на сервере.',confirmLabel:'Отменить изменение',danger:true}))return
+    if(!await confirm({title:'Отменить это изменение?',message:`Ваша версия ${isIncomeOperation(item.type)?'дохода':'расхода'} удалится, останется та, что на сервере.`,confirmLabel:'Отменить изменение',danger:true}))return
     setBusy(item.operationId);setError('');setNotice('')
     try{await onDiscard([item.operationId]);setNotice('Изменение отменено, показана версия с сервера.')}
     catch(reason){setError(reason instanceof Error?reason.message:'Не удалось отменить изменение')}
     finally{await reload();setBusy(null)}
   }
   const discardAll=async()=>{
-    if(!await confirm({title:'Отменить все проблемные изменения?',message:'Ваши версии этих расходов удалятся, останутся те, что на сервере.',confirmLabel:'Отменить изменения',danger:true}))return
+    if(!await confirm({title:'Отменить все проблемные изменения?',message:`Ваши версии этих ${items.some((item)=>isIncomeOperation(item.type))?'записей':'расходов'} удалятся, останутся те, что на сервере.`,confirmLabel:'Отменить изменения',danger:true}))return
     setBusy('all');setError('');setNotice('')
     try{await onDiscard()}
     catch(reason){setError(reason instanceof Error?reason.message:'Не удалось очистить проблемные изменения');await reload();setBusy(null)}
@@ -81,13 +90,14 @@ export function SyncIssuesSheet({ userId, workspaceId, bootstrap, online, onClos
     {loading&&<p className="management-state" role="status">Проверяем очередь…</p>}
     <div className="sync-issue-list">{items.map((item)=>{
       const summary=summarizeOutboxItem(item,bootstrap)
-      const server=item.current&&item.type!=='createExpense'?describeExpenseLike(item.current,bootstrap):null
+      const income=isIncomeOperation(item.type)
+      const server=item.current&&item.type!=='createExpense'&&item.type!=='createIncome'?describeExpenseLike(item.current,bootstrap,income):null
       const itemBusy=busy===item.operationId
       return <div key={item.operationId} className="sync-issue">
         <div className="sync-issue-head"><b>{outboxActionLabel(item.type)}</b><small>{new Date(item.createdAt).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'})}</small></div>
         {summary.amount&&<div className="sync-issue-expense"><strong>{summary.amount}</strong><span>{summary.category}{summary.when?` · ${summary.when}`:''}{summary.note?` · ${summary.note}`:''}</span></div>}
         <p className="sync-issue-reason">{describeOutboxIssue(item)}</p>
-        {server&&<p className="sync-issue-server">На сервере сейчас: {item.current?.deletedAt?'расход удалён':`${server.amount ?? '—'} · ${server.category}${server.when?` · ${server.when}`:''}`}</p>}
+        {server&&<p className="sync-issue-server">На сервере сейчас: {item.current?.deletedAt?(income?'доход удалён':'расход удалён'):`${server.amount ?? '—'} · ${server.category}${server.when?` · ${server.when}`:''}`}</p>}
         <div className="sync-issue-actions"><button type="button" className="primary" disabled={!online||busy!==null} onClick={()=>void retry(item)}>{itemBusy?'Отправляем…':retryLabel(item)}</button><button type="button" className="sheet-cancel" disabled={!online||busy!==null} onClick={()=>void discardOne(item)}>Отменить</button></div>
       </div>})}</div>
     {!loading&&!items.length&&!error&&<p className="management-state" role="status">Проблемных изменений уже нет.</p>}
