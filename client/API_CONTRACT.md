@@ -170,6 +170,15 @@ its default place, and a new optional block waits among the removed ones. A bloc
 screen even if a layout lists it as removed. A removed block comes back to its default place. The layout is one for all
 workspaces.
 
+A waiting block is an optional block that has nothing to show at first (`waitsFor` in the catalog: a condition on the
+workspace's bootstrap and today's date). Until the person decides about it, it stays out of both lists: in a workspace
+with nothing to show it waits among the removed ones, and once there is something it stands in its catalog place by
+itself. «+», «−», moving the block itself or making it small is a decision and saves it like any other block; moving
+other blocks is not, and a waiting block that a move or a removed neighbour shifted from its catalog place stays where
+it is and is saved there. So a removed waiting block never comes back by itself, and a layout saved before the data
+appeared, or in another workspace of the account, neither hides it nor puts it where there is nothing to show. The
+catalog has no waiting blocks yet.
+
 | Screen | Blocks (default order) | Always there |
 |---|---|---|
 | «Расход» | `today`* and `usual`*, `keypad` and `tiles` (cannot be removed), `note`, `tags` | the amount and «Сохранить» |

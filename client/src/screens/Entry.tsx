@@ -14,7 +14,7 @@ import { historyTotals } from '../history'
 import type { Bootstrap } from '../format'
 import { ExtrasRow, NoteSheet, TAG_COLORS, createTagOrReuse, tagStyle } from '../tags'
 import { categoryLayout, moveToMore, moveToShown, reorderGroup, tagLayout, toScreenOrder } from '../screen-order'
-import { hideBlock, isShown, reorderBlocks, screenBlocks, showBlock, toBlockLayout } from '../screen-blocks'
+import { hideBlock, isShown, readyBlocks, reorderBlocks, screenBlocks, showBlock, toBlockLayout } from '../screen-blocks'
 import type { BlockScreen, Blocks } from '../screen-blocks'
 
 export const EMPTY_FORM = { amount: '', currency: 'RSD', note: '', occurredAt: '', tagIds: [] as string[], categoryId: '' }
@@ -921,7 +921,9 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   const tags = bootstrap.tags ?? NO_TAGS
   // Блоки «Расхода» в порядке человека; заметку и теги можно убрать. Уже записанные у расхода заметка и теги от этого
   // не теряются.
-  const entryBlocks = screenBlocks('entry', blocks)
+  // Ждущий блок встаёт сам, когда ему есть что показать в этом пространстве (screen-blocks.ts).
+  const entryReady = useMemo(() => readyBlocks('entry', bootstrap, today), [bootstrap, today])
+  const entryBlocks = screenBlocks('entry', blocks, entryReady)
   const { head, tail } = entryUnits(entryBlocks.shown.map((block) => block.id))
   // Плитки и теги раскладываются прямо на экране, в настройке; раскладка у каждого своя и живёт в аккаунте.
   const saveOrder = (patch: { categoryOrder: ScreenOrder } | { tagOrder: ScreenOrder }) => {

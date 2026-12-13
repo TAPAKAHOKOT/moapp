@@ -12,7 +12,7 @@ import { CategoryMark, ChevronIcon, CurrencySheet, DragList, EditBlock, GlideSlo
 import type { Theme } from '../ui'
 import { formatAnalyticsAmount, formatCompactNumber, formatDateRange, formatWeekRange, money, pluralRu } from '../format'
 import type { Bootstrap } from '../format'
-import { hideBlock, isShown, isSmall, reorderBlocks, screenBlocks, showBlock, toBlockLayout, toggleSize } from '../screen-blocks'
+import { hideBlock, isShown, isSmall, readyBlocks, reorderBlocks, screenBlocks, showBlock, toBlockLayout, toggleSize } from '../screen-blocks'
 import type { BlockScreen, Blocks } from '../screen-blocks'
 import { CalendarSheet } from './History'
 
@@ -59,7 +59,9 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     setRange(next)
     onScreensChange({ analyticsRange: next })
   }
-  const analyticsBlocks = useMemo(() => screenBlocks('analytics', blocks), [blocks])
+  // Ждущая карточка встаёт сама, когда ей есть что показать в этом пространстве (screen-blocks.ts).
+  const readyCards = useMemo(() => readyBlocks('analytics', bootstrap, today), [bootstrap, today])
+  const analyticsBlocks = useMemo(() => screenBlocks('analytics', blocks, readyCards), [blocks, readyCards])
   const pageRef = useRef<HTMLElement | null>(null)
   // Свёрнутые карточки стоят сразу под шапкой, поэтому настройка открывается с начала страницы.
   useEffect(() => {

@@ -12,7 +12,7 @@ import { formatAnalyticsAmount, formatDateRange, formatHistoryDate, money, plura
 import type { Bootstrap } from '../format'
 import { sortTags } from '../tags'
 import { categoryLayout, inOrder } from '../screen-order'
-import { blockInfo, isShown, reorderBlocks, screenBlocks, toBlockLayout, toggleBlock } from '../screen-blocks'
+import { blockInfo, isShown, readyBlocks, reorderBlocks, screenBlocks, toBlockLayout, toggleBlock } from '../screen-blocks'
 import type { BlockScreen } from '../screen-blocks'
 
 // Календарь для фильтра истории: первый тап — начало, второй — конец; один день — два тапа по одной дате.
@@ -434,7 +434,8 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   const restRef = useRef<HTMLDivElement>(null)
   // Блоки «Истории» у каждого свои. Без блока фильтров фильтры не действуют: иначе убранный блок молча прятал бы
   // расходы. Сами фильтры не теряются и вернутся вместе с блоком.
-  const historyBlocks = useMemo(() => screenBlocks('history', blocks), [blocks])
+  const historyReady = useMemo(() => readyBlocks('history', bootstrap, today), [bootstrap, today])
+  const historyBlocks = useMemo(() => screenBlocks('history', blocks, historyReady), [blocks, historyReady])
   const showFilters = isShown(historyBlocks, 'filters')
   const showTotal = isShown(historyBlocks, 'total')
   const showDayTotals = isShown(historyBlocks, 'day-totals')
