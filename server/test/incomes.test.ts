@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
 import { createSession, sessionCookieName } from "../src/auth.js";
+import { registerCardQueueRoutes } from "../src/card-queue.js";
 import { seedWorkspaceCategories, seedWorkspaceIncomeCategories } from "../src/db.js";
 import { registerTenantDomainRoutes } from "../src/tenant-domain.js";
 import { createUser } from "../src/users.js";
@@ -9,7 +10,7 @@ import { createWorkspace } from "../src/workspaces.js";
 import { buildTestApp, testConfig } from "./test-app.js";
 
 const config = testConfig();
-const app = await buildTestApp({ config, plugins: [registerTenantDomainRoutes] });
+const app = await buildTestApp({ config, plugins: [registerTenantDomainRoutes, registerCardQueueRoutes] });
 const now = "2026-09-01T10:00:00.000Z";
 
 type Member = { userId: string; workspaceId: string; headers: Record<string, string> };
@@ -47,16 +48,29 @@ const call = (who: Member, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", 
   app.inject({ method, url: `/api/workspaces/${who.workspaceId}${path}`, headers: who.headers, ...(payload === undefined ? {} : { payload }) });
 const api = (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, payload?: unknown) => call(owner, method, path, payload);
 
-/* Курсы с запасом вокруг всех дат теста: аналитика не ходит в сеть, когда кэш покрывает период. */
-function seedRates(rates: Record<string, Record<string, number>>): void {
+const days = (from: string, to: string) => {
+  const list: string[] = [];
+  for (let day = Date.parse(`${from}T12:00:00Z`); day <= Date.parse(`${to}T12:00:00Z`); day += 86_400_000) list.push(new Date(day).toISOString().slice(0, 10));
+  return list;
+};
+
+/*
+ * Курсы на каждый день с запасом вокруг всех дат теста: аналитика ходит в сеть только за днями, которых в кэше нет.
+ * Евро везде по 117 динаров, кроме июня 2026: там курс меняется посреди месяца.
+ */
+function seedRates(dates: string[], quotes: Record<string, number>): void {
   const insert = app.db.prepare(`INSERT INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at)
     VALUES (?, 'EUR', ?, ?, ?) ON CONFLICT(rate_date,base_currency,quote_currency) DO UPDATE SET rate=excluded.rate`);
-  for (const [date, quotes] of Object.entries(rates)) {
-    for (const [quote, rate] of Object.entries(quotes)) insert.run(date, quote, rate, now);
-    insert.run(date, "EUR", 1, now);
-  }
+  app.db.transaction(() => {
+    for (const date of dates) {
+      for (const [quote, rate] of Object.entries(quotes)) insert.run(date, quote, rate, now);
+      insert.run(date, "EUR", 1, now);
+    }
+  })();
 }
-seedRates({ "2025-01-01": { RSD: 117, USD: 1.1 }, "2026-10-15": { RSD: 117, USD: 1.1 }, "2027-12-31": { RSD: 117, USD: 1.1 } });
+seedRates(days("2024-12-01", "2027-12-31"), { RSD: 117, USD: 1.1 });
+seedRates(days("2026-06-01", "2026-06-14"), { RSD: 116, USD: 1.1 });
+seedRates(days("2026-06-15", "2026-06-30"), { RSD: 119, USD: 1.1 });
 
 const income = (fields: Record<string, unknown> = {}) => ({
   id: randomUUID(), amountMinor: 25_000_000, currency: "RSD", categoryId: "salary", occurredAt: "2026-11-05T09:00:00.000Z", note: "Аванс", ...fields
@@ -330,10 +344,10 @@ test("the database itself keeps income category names unique, whatever the lette
   const insert = app.db.prepare(`INSERT INTO income_categories(workspace_id,id,name,name_key,sort_order,created_at,updated_at) VALUES (?,?,?,?,9,?,?)`);
   assert.throws(() => insert.run(owner.workspaceId, randomUUID(), "ЗАРПЛАТА", "зарплата", now, now), /UNIQUE/);
   assert.equal(app.db.prepare("SELECT name_key FROM income_categories WHERE workspace_id=? AND id='salary'").pluck().get(owner.workspaceId), "зарплата");
-  // Удаление профиля находит его записи по индексу, а не просмотром всех трат и доходов.
+  // Удаление профиля находит его записи поиском по индексу, а не просмотром всех трат и доходов.
   for (const table of ["expenses", "incomes"]) {
     const plan = app.db.prepare(`EXPLAIN QUERY PLAN SELECT 1 FROM ${table} WHERE created_by_user_id=?`).all("someone") as Array<{ detail: string }>;
-    assert.ok(plan.some((step) => step.detail.includes(`${table}_author_idx`)), `${table}: ${JSON.stringify(plan)}`);
+    assert.ok(plan.some((step) => /^SEARCH \w+ USING (COVERING )?INDEX \w+ \(created_by_user_id=\?\)/.test(step.detail)), `${table}: ${JSON.stringify(plan)}`);
   }
 });
 
@@ -401,6 +415,97 @@ test("null in a required field of an edit is refused and does not bring a delete
   assert.equal(cleared.json().note, null);
 });
 
+test("an income deleted and brought back through the queue keeps what it was and who wrote it", async () => {
+  const body = income({ amountMinor: 50_000, currency: "EUR", categoryId: "gifts", note: "Премия", occurredAt: "2026-11-06T09:00:00.000Z" });
+  const written = await sync(partner, [operation("createIncome", body), operation("deleteIncome", { id: body.id, version: 1 })]);
+  assert.deepEqual(outcomes(written), ["applied", "applied"]);
+  const restored = await sync(owner, [operation("updateIncome", {
+    id: body.id, amountMinor: 50_000, currency: "EUR", categoryId: "gifts", occurredAt: body.occurredAt, note: "Премия", version: 2
+  })]);
+  assert.deepEqual(outcomes(restored), ["applied"]);
+  const back = restored.json().results[0].income;
+  assert.deepEqual([back.amountMinor, back.currency, back.categoryId, back.note, back.occurredAt, back.deletedAt, back.version],
+    [50_000, "EUR", "gifts", "Премия", "2026-11-06T09:00:00.000Z", null, 3]);
+  assert.equal(back.createdByUserId, partner.userId, "the one who brought it back does not become its author");
+  const seen = (await call(partner, "GET", "/bootstrap?tz=Europe/Belgrade")).json().incomes.find((item: { id: string }) => item.id === body.id);
+  assert.equal(seen?.version, 3);
+});
+
+test("two members see each other's incomes: one writes offline, the other edits", async () => {
+  const body = income({ amountMinor: 3_000_000, categoryId: "side-job", note: "Перевод", occurredAt: "2026-11-07T09:00:00.000Z" });
+  assert.deepEqual(outcomes(await sync(partner, [operation("createIncome", body)])), ["applied"]);
+  const seenByOwner = (await api("GET", "/bootstrap?tz=Europe/Belgrade")).json().incomes.find((item: { id: string }) => item.id === body.id);
+  assert.deepEqual([seenByOwner?.amountMinor, seenByOwner?.createdByUserId, seenByOwner?.version], [3_000_000, partner.userId, 1]);
+  const edited = await api("PATCH", `/incomes/${body.id}`, { amountMinor: 3_200_000, note: "Перевод и чаевые", version: 1 });
+  assert.equal(edited.statusCode, 200, edited.body);
+  const seenByPartner = (await call(partner, "GET", "/bootstrap?tz=Europe/Belgrade")).json().incomes.find((item: { id: string }) => item.id === body.id);
+  assert.deepEqual([seenByPartner?.amountMinor, seenByPartner?.note, seenByPartner?.version, seenByPartner?.createdByUserId],
+    [3_200_000, "Перевод и чаевые", 2, partner.userId]);
+  const stale = await sync(partner, [operation("updateIncome", { id: body.id, amountMinor: 1, version: 1 })]);
+  assert.deepEqual(outcomes(stale), ["VERSION_CONFLICT"]);
+  assert.equal(stale.json().results[0].current.amountMinor, 3_200_000, "the conflict brings the other member's edit");
+});
+
+test("pages of incomes with the same moment neither repeat nor skip one", async () => {
+  const workspace = member("Курсор");
+  const sameMoment = "2026-11-08T09:00:00.000Z";
+  const written = [
+    ...Array.from({ length: 5 }, () => income({ amountMinor: 100, occurredAt: sameMoment })),
+    income({ amountMinor: 100, occurredAt: "2026-11-09T09:00:00.000Z" }),
+    income({ amountMinor: 100, occurredAt: "2026-11-07T09:00:00.000Z" })
+  ];
+  for (const body of written) assert.equal((await call(workspace, "POST", "/incomes", body)).statusCode, 201);
+  const seen: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = await call(workspace, "GET", `/incomes?limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+    assert.equal(page.statusCode, 200, page.body);
+    assert.ok(page.json().incomes.length <= 2);
+    seen.push(...page.json().incomes.map((item: { id: string }) => item.id));
+    cursor = page.json().nextCursor;
+  } while (cursor);
+  const expected = [...written].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || b.id.localeCompare(a.id)).map((item) => item.id);
+  assert.deepEqual(seen, expected);
+});
+
+test("a card payment keeps the author who sorted it, even after another member splits it", async () => {
+  const transactionId = randomUUID();
+  app.db.prepare(`INSERT INTO card_transactions
+    (id,workspace_id,source,connection_id,external_key,side,trade_status,provider_status,amount_minor,currency,merchant_name,occurred_at,review_status,raw_json,created_at,updated_at)
+    VALUES (?,?,'tbank',NULL,?,'debit','1','1',300000,'RSD','Магазин','2026-11-10T10:00:00.000Z','pending','{}',?,?)`)
+    .run(transactionId, owner.workspaceId, `author-test#${transactionId}`, now, now);
+  const sorted = await call(partner, "POST", `/integrations/card-queue/transactions/${transactionId}/classify`, { categoryId: "products" });
+  assert.equal(sorted.statusCode, 200, sorted.body);
+  const expenseId = app.db.prepare("SELECT expense_id FROM card_transactions WHERE workspace_id=? AND id=?").pluck().get(owner.workspaceId, transactionId) as string;
+  const split = await api("POST", `/expenses/${expenseId}/split`, { version: 1, parts: [{ amountMinor: 100_000 }, { amountMinor: 200_000, categoryId: "other" }] });
+  assert.equal(split.statusCode, 200, split.body);
+  const parts = split.json().expenses as Array<{ id: string; createdByUserId: string | null }>;
+  assert.deepEqual(parts.map((part) => part.createdByUserId), [partner.userId, partner.userId], "not the member who split it");
+  const links = app.db.prepare(`SELECT source_transaction_id FROM expenses WHERE workspace_id=? AND id IN (${parts.map(() => "?").join(",")})`)
+    .pluck().all(owner.workspaceId, ...parts.map((part) => part.id));
+  assert.deepEqual(links, [transactionId, transactionId], "both parts stay tied to the card payment");
+});
+
+test("bringing a hidden category back by name and retrying after a lost answer ends as for spending categories", async () => {
+  const workspace = member("Подарки");
+  assert.equal((await call(workspace, "DELETE", "/income-categories/gifts", { version: 1 })).statusCode, 204);
+  const request = { id: randomUUID(), name: "Подарки", color: "#79a9d1" };
+  const first = await call(workspace, "POST", "/income-categories", request);
+  assert.equal(first.statusCode, 200, first.body);
+  assert.equal(first.json().id, "gifts");
+  // Ответ потерялся, и тот же запрос ушёл ещё раз: имя уже занято вернувшейся категорией, она и приходит в ответе.
+  const retry = await call(workspace, "POST", "/income-categories", request);
+  assert.equal(retry.statusCode, 409, retry.body);
+  assert.equal(retry.json().error.code, "DUPLICATE");
+  assert.deepEqual([retry.json().error.details.current.id, retry.json().error.details.current.archivedAt], ["gifts", null]);
+  const spendingHidden = await call(workspace, "DELETE", "/categories/entertainment", { version: 1 });
+  assert.equal(spendingHidden.statusCode, 204, spendingHidden.body);
+  const spending = { id: randomUUID(), name: "Развлечения", placement: "additional", sortOrder: 1, color: "#79a9d1" };
+  assert.equal((await call(workspace, "POST", "/categories", spending)).statusCode, 200);
+  const spendingRetry = await call(workspace, "POST", "/categories", spending);
+  assert.deepEqual([spendingRetry.statusCode, spendingRetry.json().error.code], [409, "DUPLICATE"], "spending categories answer the same");
+});
+
 test("repeated query parameters are a validation error, not a server error", async () => {
   for (const query of ["/incomes?currency=USD&currency=EUR", "/incomes?categoryId=salary&categoryId=gifts", "/incomes?limit=1&limit=2",
     "/incomes?cursor=a&cursor=b", "/incomes?from=2026-11-01&from=2026-11-02", "/analytics/balance?currency=RSD&currency=EUR",
@@ -410,4 +515,22 @@ test("repeated query parameters are a validation error, not a server error", asy
     assert.equal(response.statusCode, 400, `${query}: ${response.body}`);
     assert.equal(response.json().error.code, "VALIDATION");
   }
+});
+
+test("each record is converted by the rate of its own day", async () => {
+  const workspace = member("Курс по дням");
+  const post = (path: string, payload: unknown) => call(workspace, "POST", path, payload);
+  // В июне 2026 евро стоит 116 динаров до 14-го и 119 с 15-го.
+  await post("/incomes", income({ amountMinor: 10_000, currency: "EUR", occurredAt: "2026-06-05T09:00:00.000Z" }));
+  await post("/incomes", income({ amountMinor: 10_000, currency: "EUR", occurredAt: "2026-06-20T09:00:00.000Z" }));
+  await post("/expenses", { id: randomUUID(), amountMinor: 1_000, currency: "EUR", categoryId: "products", occurredAt: "2026-06-06T09:00:00.000Z" });
+  await post("/expenses", { id: randomUUID(), amountMinor: 1_000, currency: "EUR", categoryId: "products", occurredAt: "2026-06-21T09:00:00.000Z" });
+  const balance = (await call(workspace, "GET", "/analytics/balance?from=2026-06-01&to=2026-06-30&currency=RSD&tz=Europe/Belgrade")).json();
+  assert.equal(balance.incomeMinor, 1_160_000 + 1_190_000);
+  assert.equal(balance.expenseMinor, 116_000 + 119_000);
+  const analytics = (await call(workspace, "GET", "/analytics?from=2026-06-01&to=2026-06-30&currency=RSD&tz=Europe/Belgrade")).json();
+  assert.deepEqual(analytics.daily.map((item: { date: string; amountMinor: number }) => [item.date, item.amountMinor]),
+    [["2026-06-06", 116_000], ["2026-06-21", 119_000]]);
+  const daily = (await call(workspace, "GET", "/bootstrap?tz=Europe/Belgrade")).json().rates.daily;
+  assert.deepEqual([daily["2026-06-05"]?.EUR, daily["2026-06-20"]?.EUR], [116, 119]);
 });
