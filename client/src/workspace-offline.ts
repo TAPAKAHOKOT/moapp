@@ -65,6 +65,23 @@ function transaction<T>(stores: string | string[], mode: IDBTransactionMode, act
   return track(operation, mode === 'readwrite')
 }
 
+/*
+ * Кто следит за очередью телефона, слышит о каждой её перемене, как только она легла в IndexedDB: операция встала в
+ * очередь, ушла из неё или стала отказом. «Итог» так узнаёт, что сервер ещё не всё посчитал, не дожидаясь статистики
+ * очереди, которую приложение обновляет по ответу сервера. `workspaceId: null` — очередь всего профиля.
+ */
+type OutboxListener = (userId: string, workspaceId: string | null) => void
+const outboxListeners = new Set<OutboxListener>()
+
+export function subscribeOutbox(listener: OutboxListener): () => void {
+  outboxListeners.add(listener)
+  return () => { outboxListeners.delete(listener) }
+}
+
+function outboxChanged(userId: string, workspaceId: string | null) {
+  for (const listener of [...outboxListeners]) listener(userId, workspaceId)
+}
+
 function workspaceKey(userId: string, workspaceId: string) { return [userId, workspaceId] }
 function mutationKey(userId: string, workspaceId: string, operationId: string) { return [userId, workspaceId, operationId] }
 
@@ -89,6 +106,7 @@ export async function readCachedBootstrap(userId: string, workspaceId: string): 
 export async function queueMutation(userId: string, workspaceId: string, item: WorkspaceOutboxItem): Promise<void> {
   if (item.userId !== userId || item.workspaceId !== workspaceId) throw new Error('Outbox item does not match its storage scope')
   await transaction('workspace-outbox', 'readwrite', (tx) => tx.objectStore('workspace-outbox').put(item))
+  outboxChanged(userId, workspaceId)
 }
 
 export async function queueMutations(userId: string, workspaceId: string, items: WorkspaceOutboxItem[]): Promise<void> {
@@ -97,6 +115,7 @@ export async function queueMutations(userId: string, workspaceId: string, items:
     const store = tx.objectStore('workspace-outbox')
     for (const item of items) store.put(item)
   })
+  outboxChanged(userId, workspaceId)
 }
 
 export async function readOutbox(userId: string, workspaceId: string): Promise<WorkspaceOutboxItem[]> {
@@ -113,6 +132,7 @@ export async function readOutbox(userId: string, workspaceId: string): Promise<W
 
 export async function removeMutation(userId: string, workspaceId: string, operationId: string): Promise<void> {
   await transaction('workspace-outbox', 'readwrite', (tx) => tx.objectStore('workspace-outbox').delete(mutationKey(userId, workspaceId, operationId)))
+  outboxChanged(userId, workspaceId)
 }
 
 export async function outboxStats(userId: string, workspaceId: string): Promise<OutboxStats> {
@@ -140,6 +160,7 @@ export function clearWorkspaceOfflineData(userId: string, workspaceId: string): 
         tx.onabort = () => reject(tx.error)
       })
     } finally { db.close() }
+    outboxChanged(userId, workspaceId)
   })()
   return track(operation, true)
 }
@@ -162,6 +183,7 @@ export function clearUserOfflineData(userId: string): Promise<void> {
         tx.onabort = () => reject(tx.error)
       })
     } finally { db.close() }
+    outboxChanged(userId, null)
   })()
   return track(operation, true)
 }
@@ -201,6 +223,7 @@ export function migrateLegacyOfflineData(userId: string, legacyWorkspaceId: stri
             tx.onabort = () => reject(tx.error)
           })
         } finally { db.close() }
+        outboxChanged(userId, legacyWorkspaceId)
       }
       if (typeof localStorage !== 'undefined') {
         for (const [legacy, scoped] of legacyPreferenceKeys(userId, legacyWorkspaceId)) {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getBalance } from '../workspace-api'
+import { readOutbox, subscribeOutbox } from '../workspace-offline'
 import type { BalanceData, Currency, IncomeCategory, RateSnapshot } from '../types'
 import { BALANCE_MONTHS, fallbackBalance, monthName, shortMonth } from '../balance'
 import type { BalancePeriod, BalanceSource } from '../balance'
@@ -18,6 +19,33 @@ const ratesNumber = (rates: RateSnapshot) => {
 }
 
 /*
+ * Есть ли в очереди телефона изменения пространства, которые сервер ещё не подтвердил. Читается сама очередь: операция
+ * встаёт в неё раньше, чем уходит на сервер, и покидает её (или становится отказом в «Не отправлено»), когда пришёл
+ * ответ. Статистика очереди у приложения обновляется только по ответу сервера и при медленной отправке отстаёт.
+ * `null` — очередь ещё не прочитана. Без хранилища очереди нет: читать нечего, и ждать некого.
+ */
+export function useQueuedChanges(userId: string, workspaceId: string, enabled: boolean): boolean | null {
+  const scope = `${userId}:${workspaceId}`
+  const [state, setState] = useState<{ scope: string; queued: boolean } | null>(null)
+  useEffect(() => {
+    if (!enabled) return
+    let alive = true
+    let reads = 0
+    const read = () => {
+      const number = ++reads
+      readOutbox(userId, workspaceId)
+        .then((items) => items.some((item) => !item.status || item.status === 'queued'), () => false)
+        // Ответ более раннего чтения, пришедший позже, уже не верен: очередь с тех пор менялась.
+        .then((queued) => { if (alive && number === reads) setState({ scope, queued }) })
+    }
+    read()
+    const stop = subscribeOutbox((changedUser, changedWorkspace) => { if (changedUser === userId && (changedWorkspace === null || changedWorkspace === workspaceId)) read() })
+    return () => { alive = false; stop() }
+  }, [userId, workspaceId, scope, enabled])
+  return enabled && state?.scope === scope ? state.queued : null
+}
+
+/*
  * Карточка «Итог»: пришло, ушло, осталось — и шесть месяцев до этого парами столбиков. Пока сервер считает, показан
  * тот же расчёт по записям на телефоне; ответ сервера запоминается по ключу периода, как у остальной аналитики. В ключе
  * и снимок пространства (`snapshot` — время его ответа), и курсы: свежий снимок мог принести другие курсы и правки
@@ -26,16 +54,18 @@ const ratesNumber = (rates: RateSnapshot) => {
  * курсы придут со следующим снимком, или запись внесена в день, которого в снимке нет). С сетью такой итог не
  * показывается, его считает сервер — как итог периода старше телефона, с тем же «Повторить»; без сети показан расчёт
  * телефона с пометкой, что он неполный. Без сети карточка всегда показывает расчёт телефона, даже если ответ сервера
- * успел прийти раньше. `queued` — в очереди телефона ждут отправки изменения: сервер их ещё не посчитал, поэтому до их
- * отправки итог — с телефона, а там, где расчёта телефона нет, сказано, что итог посчитается после отправки.
+ * успел прийти раньше. Пока в очереди телефона есть изменения, которые сервер ещё не подтвердил (useQueuedChanges),
+ * ответ сервера не берётся и не спрашивается: в нём их ещё нет. Итог тогда — с телефона, а там, где расчёта телефона
+ * нет, сказано, что итог посчитается после отправки (`queued`).
  */
-export function useBalance({ workspaceId, online, queued, shown, source, target, period, revision, snapshot, timeZone }: {
-  workspaceId: string; online: boolean; queued: boolean; shown: boolean; source: BalanceSource; target: string
+export function useBalance({ userId, workspaceId, online, shown, source, target, period, revision, snapshot, timeZone }: {
+  userId: string; workspaceId: string; online: boolean; shown: boolean; source: BalanceSource; target: string
   period: Pick<BalancePeriod, 'from' | 'to' | 'seriesFrom'>; revision: string; snapshot: string; timeZone: string
 }): { data: BalanceData; local: boolean; failed: boolean; waits: boolean; queued: boolean; retry: () => void } | null {
   const { from, to, seriesFrom } = period
   const fallback = useMemo(() => shown ? fallbackBalance(source, target, { from, to, seriesFrom }, timeZone) : null, [shown, source, target, from, to, seriesFrom, timeZone])
-  const settled = !queued
+  const queue = useQueuedChanges(userId, workspaceId, shown)
+  const settled = queue === false
   const key = `${ratesNumber(source.rates)}:${snapshot}:${revision}:${from}:${to}:${seriesFrom}:${target}:${timeZone}`
   const cache = useRef(new Map<string, BalanceData>())
   const [remote, setRemote] = useState<{ key: string; data: BalanceData } | null>(null)
@@ -57,7 +87,7 @@ export function useBalance({ workspaceId, online, queued, shown, source, target,
   }, [workspaceId, shown, online, settled, key, from, to, seriesFrom, target, attempt])
   const retry = useCallback(() => { setFailure(null); setAttempt((value) => value + 1) }, [])
   if (online && settled && remote?.key === key) return { data: remote.data, local: false, failed: false, waits: false, queued: false, retry }
-  return fallback && { data: fallback, local: true, failed: online && settled && failure === key, waits: online && fallback.missingCurrencies.length > 0, queued: online && !settled, retry }
+  return fallback && { data: fallback, local: true, failed: online && settled && failure === key, waits: online && fallback.missingCurrencies.length > 0, queued: online && queue === true, retry }
 }
 
 /**

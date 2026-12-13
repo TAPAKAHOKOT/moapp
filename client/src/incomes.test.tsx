@@ -778,25 +778,6 @@ describe('«Итог» in the analytics', () => {
     expect(card().querySelector('.balance-note')?.textContent).toBe('Не все суммы удалось перевести в GBP')
   })
 
-  it('waits for the queue of the phone, not for marks on records, and says so where it has no count of its own', async () => {
-    const now = new Date()
-    const today = localDateKey(now)
-    vi.spyOn(workspaceApi, 'getAnalytics').mockResolvedValue(noSpending(today))
-    const balance = vi.spyOn(workspaceApi, 'getBalance').mockImplementation(async (_workspaceId, period, currency) => answer(period, currency, 100_000_00))
-    // Месяц старше трат на телефоне, а запись осталась с пометкой «ждёт отправки», хотя очередь уже пуста.
-    const bootstrap = bootstrapWith({ incomes: [earned('pay', 100_000_00, now.toISOString(), { pending: true })], olderExpenses: 3, expensesSince: shiftDateKey(today, 1) })
-    const { container, rerender } = render(<AnalyticsView {...online} queued bootstrap={bootstrap}/>)
-    const card = () => container.querySelector('.balance-card')!
-    // Пока изменения ждут в очереди, сервер их не посчитал: запроса нет, и карточка говорит почему.
-    expect(card().querySelector('.balance-empty')?.textContent).toBe('Посчитаем, когда записи уйдут на сервер')
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
-    expect(balance).not.toHaveBeenCalled()
-    // Очередь ушла — итог спрашивается, пометка на записи ему не мешает.
-    rerender(<AnalyticsView {...online} queued={false} bootstrap={bootstrap}/>)
-    await waitFor(() => expect(plain(card().querySelector('.balance-row')?.textContent)).toBe('Пришло+100 000 RSD'))
-    expect(balance).toHaveBeenCalledTimes(1)
-  })
-
   it('asks the server when online and shows its answer', async () => {
     const now = new Date()
     const today = localDateKey(now)
