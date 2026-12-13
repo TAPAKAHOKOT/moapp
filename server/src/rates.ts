@@ -190,7 +190,7 @@ export const RATE_RETRY_MS = 30 * 60_000;
 /* Одновременно к источнику идут не больше четырёх загрузок, остальные ждут своей очереди. */
 const MAX_DOWNLOADS = 4;
 
-/* Попытка загрузки: какие дни, когда начата и, пока ждёт очереди или идёт, её обещание. */
+/* Попытка загрузки: какие дни, когда пошла к источнику и, пока ждёт очереди или идёт, её обещание. */
 type Attempt = Span & { at: number; download?: Promise<void> };
 type Downloads = { attempts: Attempt[]; running: number; queue: Array<() => void> };
 const downloadsOf = new WeakMap<FastifyInstance, Downloads>();
@@ -237,19 +237,23 @@ function uncoveredRates(app: FastifyInstance, from: string, to: string): Span[] 
  * дня или ближайшего перед ним, поэтому период запроса — [from − 7, to]. Каждый недостающий кусок качается отдельно.
  * Дни, которые пробовали в последние полчаса или качают сейчас, заново не спрашиваются ни при каких условиях. Запрос
  * ждёт все загрузки, которые касаются его периода, — и свои, и начатые до него, — поэтому параллельные запросы
- * считают по одним курсам.
+ * считают по одним курсам. Полчаса попытки отсчитываются от её обращения к источнику: пока кусок ждёт места в очереди,
+ * его защищает сама загрузка, а время ставится, когда место получено. `now` — момент вызова или часы.
  */
-export async function ensureRates(app: FastifyInstance, from: string, to: string, now = Date.now()): Promise<void> {
+export async function ensureRates(app: FastifyInstance, from: string, to: string, now: number | (() => number) = Date.now): Promise<void> {
+  const clock = typeof now === "number" ? () => now : now;
   const state = downloads(app);
-  state.attempts = state.attempts.filter((attempt) => attempt.download || now - attempt.at < RATE_RETRY_MS);
+  const time = clock();
+  state.attempts = state.attempts.filter((attempt) => attempt.download || time - attempt.at < RATE_RETRY_MS);
   const period = { from: shiftDate(from, -7), to };
   const waits = state.attempts.flatMap((attempt) => (attempt.download && overlaps(attempt, period) ? [attempt.download] : []));
   const missing = state.attempts.reduce(without, uncoveredRates(app, period.from, period.to));
   for (const piece of missing) {
-    const attempt: Attempt = { ...piece, at: now };
+    const attempt: Attempt = { ...piece, at: time };
     attempt.download = (async () => {
       await take(state);
-      try { await refreshRates(app, piece.from, piece.to, isoDay(now)); }
+      attempt.at = clock();
+      try { await refreshRates(app, piece.from, piece.to, isoDay(attempt.at)); }
       catch (error) { app.log.warn({ err: error }, "Could not refresh rates; using cache"); }
       finally { release(state); }
     })().finally(() => { delete attempt.download; });

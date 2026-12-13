@@ -225,6 +225,33 @@ test("each missing piece is its own download, and no more than four go at once",
   } finally { await close(); }
 });
 
+test("a piece that waited its turn counts its half hour from its own call to the source", async () => {
+  const { app, known, covered, close } = await stand();
+  try {
+    known(SINGLE_DAYS, { RSD: 111 });
+    for (const date of SINGLE_DAYS) covered(date, date);
+    for (const date of days("2026-08-25", "2026-10-14")) source.set(date, { RSD: 117 });
+    // Пять кусков: четыре придержаны у источника, пятый ждёт места. На пятый источник отвечает пусто.
+    const fifth = "2026-10-16..2026-10-31";
+    const start = Date.now();
+    let time = start;
+    const held = holdSource((span) => span !== fifth);
+    const request = ensureRates(app, "2026-09-01", "2026-10-31", () => time);
+    await until(() => asked.length >= 4);
+    await pause(50);
+    assert.deepEqual(asked, SIX_GAPS.slice(0, 4));
+    // Место освободилось через десять минут: только тогда пятый кусок идёт к источнику.
+    time = start + 10 * MINUTE;
+    held.release();
+    await request;
+    assert.deepEqual(asked.slice(4), [fifth]);
+    for (const at of [30 * MINUTE, 40 * MINUTE - 1]) await ensureRates(app, "2026-09-01", "2026-10-31", start + at);
+    assert.equal(asked.length, 5, "its half hour started when it reached the source, not when it was queued");
+    await ensureRates(app, "2026-09-01", "2026-10-31", start + 40 * MINUTE);
+    assert.deepEqual(asked.slice(5), [fifth], "exactly thirty minutes after its own call");
+  } finally { await close(); }
+});
+
 test("four missing pieces all go at once, each on its own", async () => {
   const { app, covered, close } = await stand();
   try {
