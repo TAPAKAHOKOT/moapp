@@ -68,20 +68,20 @@ const isCovered = (db: FastifyInstance["db"], date: string) =>
 
 /*
  * Какие дни загрузка куска [from, to] покрыла — то есть что источник действительно отдал (`dates` — пришедшие даты
- * куска по возрастанию). У ежедневного источника это ровно пришедшие даты. У источника рабочих дней ещё и дни между
- * двумя соседними известными датами — его выходные и праздники. Известные даты — пришедшие и, если их уже покрыла
- * прежняя загрузка, дни сразу до и после куска: иначе выходные на стыке двух загрузок не покрылись бы никогда. Без
- * единой пришедшей даты не покрыто ничего, а дни после последней известной даты остаются непокрытыми: их ещё могут
- * опубликовать. Сегодняшний и следующие дни не покрываются никогда: курс дня источник уточняет до его конца («rates
- * update throughout the day»).
+ * куска по возрастанию). У ежедневного источника это ровно пришедшие даты. У источника рабочих дней — все дни между
+ * первой и последней известной датой, его выходные и праздники. Известные даты — пришедшие и, если их уже покрыла
+ * прежняя загрузка, дни сразу до и после куска: иначе выходные на стыке двух загрузок не покрылись бы никогда. Поэтому
+ * пустой ответ, когда покрыты оба соседа, закрывает весь кусок между ними, а с одним соседом или без них не покрывает
+ * ничего. Дни после последней известной даты остаются непокрытыми: их ещё могут опубликовать. Сегодняшний и следующие
+ * дни не покрываются никогда: курс дня источник уточняет до его конца («rates update throughout the day»).
  */
 function coveredDays(db: FastifyInstance["db"], from: string, to: string, dates: string[], today: string, source: RateSource): string[] {
   // Конец ограничен вчерашним днём ещё до перебора: сегодняшний и следующие дни всё равно не покрываются.
   const yesterday = shiftDate(today, -1);
-  if (source === "daily" || !dates.length) return dates.filter((date) => date <= yesterday);
-  const first = isCovered(db, shiftDate(from, -1)) ? from : dates[0]!;
-  const last = to < LAST_DAY && isCovered(db, shiftDate(to, 1)) ? to : dates.at(-1)!;
-  return daysFrom(first, last < yesterday ? last : yesterday);
+  if (source === "daily") return dates.filter((date) => date <= yesterday);
+  const first = isCovered(db, shiftDate(from, -1)) ? from : dates[0];
+  const last = to < LAST_DAY && isCovered(db, shiftDate(to, 1)) ? to : dates.at(-1);
+  return first && last ? daysFrom(first, last < yesterday ? last : yesterday) : [];
 }
 
 /* Отрезки покрытия не пересекаются и не стыкуются: новый сливается с соседями. */
@@ -126,7 +126,8 @@ export async function refreshRates(app: FastifyInstance, from?: string, to?: str
       VALUES (?,?,?,?,?) ON CONFLICT(rate_date,base_currency,quote_currency) DO UPDATE SET rate=excluded.rate,fetched_at=excluded.fetched_at`);
     for (const rate of rates) stmt.run(rate.date, "EUR", rate.quote.toUpperCase(), rate.rate, now);
     for (const date of dates) stmt.run(date, "EUR", "EUR", 1, now);
-    if (from && to) cover(app.db, coveredDays(app.db, from, to, dates, today, rateSource(app.config.frankfurterUrl)));
+    // Ответ одними посторонними датами не покрывает ничего: дни куска не пришли, и пустым ответом он не был.
+    if (from && to && (dates.length || !answer.length)) cover(app.db, coveredDays(app.db, from, to, dates, today, rateSource(app.config.frankfurterUrl)));
   });
   save();
   return { fetched: rates.length, dates };
