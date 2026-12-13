@@ -237,6 +237,8 @@ export async function getBootstrap(workspaceId: string, signal?: AbortSignal): P
   // Слово сервера о записях, сказанное, пока идёт запрос: снимок мог собраться раньше, чем сервер принял изменение.
   const heard: SettledRecords[] = []
   const stopHearing = snapshot ? subscribeSettledRecords((settled) => { if (settled.userId === snapshot.user.id && settled.workspaceId === workspaceId) heard.push(settled) }) : () => {}
+  const startedNow = () => started.get(workspaceId) ?? 0
+  let seen = startedNow()
   try {
     // Снимок без изменения, которое ещё в пути, вытеснил бы его из списка до следующей загрузки.
     const sending = afterSends(workspaceId, signal)
@@ -248,17 +250,26 @@ export async function getBootstrap(workspaceId: string, signal?: AbortSignal): P
     if (!snapshot) return { data: answer, offline: false }
     // Записи, которые сервер подтвердил после начала запроса, сливаются с ответом по версии; поверх ложатся изменения,
     // которые ещё ждут в очереди. Очередь читается после каждого слова сервера: слово приходит, когда она уже
-    // обновлена, а прочитанная раньше могла ещё держать отказанное изменение.
+    // обновлена, а прочитанная раньше могла ещё держать отказанное изменение. Изменение, которое телефон начал, пока
+    // шёл снимок, могло ещё не лечь ни в очередь, ни в кэш: его ход ждут, как отправку перед запросом (не дольше), и
+    // оно ложится сверху — подтверждённым или ждущим в очереди. Иначе снимок, пришедший следом, убрал бы его с экрана.
     let base = withMemberSettings(snapshot.user.id, answer)
     for (;;) {
       base = withConfirmed(base, heard.splice(0))
+      if (startedNow() !== seen) {
+        seen = startedNow()
+        const turn = afterSends(workspaceId, signal)
+        if (turn) await turn
+        assertCurrentContext(snapshot)
+        continue
+      }
       const data = await withQueuedRecords(snapshot.user.id, workspaceId, base)
       assertCurrentContext(snapshot)
-      if (heard.length) continue
+      if (heard.length || startedNow() !== seen) continue
       await cacheBootstrap(snapshot.user.id, workspaceId, data)
       assertCurrentContext(snapshot)
       // Подтверждённое, пока снимок записывался, ложится и в него: иначе снимок, записанный последним, его бы стёр.
-      if (!heard.length) return { data, offline: false }
+      if (!heard.length && startedNow() === seen) return { data, offline: false }
     }
   } catch (error) {
     // These responses are authoritative access changes, not offline failures.
@@ -502,6 +513,9 @@ const sendTails = new Map<string, Promise<void>>()
 // Изменения, чей ход ещё впереди: их отправит свой ход, а не чужой и не общая отправка очереди. При каждом — какую
 // запись оно меняет: ответ на более раннее изменение этой записи её на экране не трогает.
 const claimed = new Map<string, { workspaceId: string; recordId?: string }>()
+// Сколько изменений каждого пространства телефон начал отправлять. Снимок пространства по нему видит изменение, начатое,
+// пока он шёл: экран уже показал его, а в очереди и в кэше его ещё может не быть.
+const started = new Map<string, number>()
 
 // Ответа на отправку ждут не дольше этого: на iPhone запрос бывает и висит без ответа при живой сети. Оборванная
 // отправка — то же, что обрыв связи: изменение остаётся в очереди телефона под тем же operationId, повтор безопасен.
@@ -695,6 +709,7 @@ async function sendWithBacklog(userId: string, workspaceId: string, own: Workspa
 
 function claimedTurn<T>(claims: ReadonlyArray<{ operationId: string; recordId?: string }>, workspaceId: string, work: (ready: Promise<void>) => Promise<T>): Promise<T> {
   for (const { operationId, recordId } of claims) claimed.set(operationId, { workspaceId, recordId })
+  started.set(workspaceId, (started.get(workspaceId) ?? 0) + 1)
   return inSendTurn(workspaceId, work).finally(() => { for (const { operationId } of claims) claimed.delete(operationId) })
 }
 
