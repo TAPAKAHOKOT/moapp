@@ -362,10 +362,13 @@ workspace holds an operation the server has not confirmed yet (status `queued`),
 the phone (`fallbackBalance` in `balance.ts`) and does not ask the server. It reads the outbox itself and hears of every
 change to it (`subscribeOutbox` in `workspace-offline.ts`) instead of the outbox counts the app refreshes from answers,
 so a slow send does not let the server total without the new record through; refusals waiting in «Не отправлено» and
-the `pending` marks of records do not hold it back. Where the phone has no count of its own (a period older than the
-expenses on the phone, a count without some day rate) it says «Посчитаем, когда записи уйдут на сервер» («Ждёт
-отправки» on the small card). The phone
-converts a record only by the rate of its day from the bootstrap's `rates.daily`, never by the latest `ratesToRsd`:
+the `pending` marks of records do not hold it back. Every change of the outbox drops the server answers taken before it:
+once the outbox is empty the card asks the server again even when the records and the snapshot are the same, for
+example after «Сохранить мою версию» was accepted while the bootstrap with it is still on its way. Coming back to the
+foreground the card reads the outbox again. A change another tab of the app makes is not heard, only seen at that
+reread or with the next bootstrap. Where the phone has no count of its own (a period older than the expenses on the
+phone, a count without some day rate) it says «Посчитаем, когда записи уйдут на сервер» («Ждёт отправки» on the small
+card). The phone converts a record only by the rate of its day from the bootstrap's `rates.daily`, never by the latest `ratesToRsd`:
 every currency there has its own latest date, which may lie after the record's day. A record without its day rate is
 left out and its currency goes to `missingCurrencies`. Online such an incomplete count is not shown, the server counts;
 offline it is shown with «Не все суммы удалось перевести в GBP», naming the analytics currency (the small card says

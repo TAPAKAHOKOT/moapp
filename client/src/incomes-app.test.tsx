@@ -305,6 +305,44 @@ describe('«Итог» and the queue of the phone', () => {
     expect(waiting.rows()[0]).toBe('Пришло · Зарплата+105 RSD')
     phone.unmount()
   }, 20_000)
+
+  it('asks the server again once «Сохранить мою версию» went through, while the snapshot with it is still on its way', async () => {
+    const home = await household()
+    const pay = await home.zhenya.income(100_00)
+    let phone = await openPhone()
+    expect(await historyIncomes()).toEqual(['Зарплата+100,00 RSD'])
+    // Саша без сети поднимает сумму до 1 005, а Женя тем временем — до 200.
+    goOnline(false)
+    await openIncome(/Зарплата/)
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    save('Сохранить 1 005 RSD')
+    await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([['updateIncome', 'queued', 1_005_00]]), WAIT)
+    await home.zhenya.call('PATCH', `/incomes/${pay.id}`, { amountMinor: 200_00, version: 1 })
+    // С сетью правка Саши уходит в «Не отправлено», а «Итог» берёт у сервера 200.
+    phone = await restart(phone)
+    await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([['updateIncome', 'conflict', 1_005_00]]), WAIT)
+    const card = await balanceRows()
+    await waitFor(() => expect(balanceAnswers().at(-1)).toBe(200_00), WAIT)
+    expect(card.rows()[0]).toBe('Пришло · Зарплата+200 RSD')
+
+    // Саша сохраняет свою версию: сервер принимает 1 005, а снимок после этого задержан.
+    const snapshot = holdAnswer(isBootstrap)
+    fireEvent.click(await screen.findByRole('button', { name: 'Не отправлено: 1. Открыть список' }, WAIT))
+    const sheet = await screen.findByRole('dialog', { name: 'Не отправлено' }, WAIT)
+    fireEvent.click(await within(sheet).findByRole('button', { name: 'Сохранить мою версию' }, WAIT))
+    await waitFor(async () => expect(await home.zhenya.call('GET', `/incomes/${pay.id}`)).toMatchObject({ amountMinor: 1_005_00, version: 3 }), WAIT)
+    await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([]), WAIT)
+    await snapshot.arrived
+    // Очередь опустела: прежний ответ 200 карточка не берёт и спрашивает сервер заново, хотя записи и снимок на телефоне
+    // всё те же.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, workspaceApi.SEND_WAIT_MS + 100)) })
+    expect(card.rows()[0]).toBe('Пришло · Зарплата+1 005 RSD')
+    expect(balanceAnswers().at(-1)).toBe(1_005_00)
+    snapshot.release()
+    await waitFor(async () => expect(await cached(home.sasha.userId, home.workspaceId)).toEqual([[1_005_00, null, false]]), WAIT)
+    expect(card.rows()[0]).toBe('Пришло · Зарплата+1 005 RSD')
+    phone.unmount()
+  }, 20_000)
 })
 
 describe('an income written on the phone goes through the queue like an expense in main', () => {

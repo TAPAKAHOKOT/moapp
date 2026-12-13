@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getBalance } from '../workspace-api'
 import { readOutbox, subscribeOutbox } from '../workspace-offline'
-import type { BalanceData, Currency, IncomeCategory, RateSnapshot } from '../types'
+import type { BalanceData, Currency, IncomeCategory, RateSnapshot, WorkspaceOutboxItem } from '../types'
 import { BALANCE_MONTHS, fallbackBalance, monthName, shortMonth } from '../balance'
 import type { BalancePeriod, BalanceSource } from '../balance'
 import { formatAnalyticsAmount, formatCompactNumber } from '../format'
@@ -19,30 +19,54 @@ const ratesNumber = (rates: RateSnapshot) => {
 }
 
 /*
- * Есть ли в очереди телефона изменения пространства, которые сервер ещё не подтвердил. Читается сама очередь: операция
- * встаёт в неё раньше, чем уходит на сервер, и покидает её (или становится отказом в «Не отправлено»), когда пришёл
- * ответ. Статистика очереди у приложения обновляется только по ответу сервера и при медленной отправке отстаёт.
- * `null` — очередь ещё не прочитана. Без хранилища очереди нет: читать нечего, и ждать некого.
+ * Очередь телефона для «Итога». `queued` — есть ли в ней изменения пространства, которые сервер ещё не подтвердил.
+ * Читается сама очередь: операция встаёт в неё раньше, чем уходит на сервер, и покидает её (или становится отказом в
+ * «Не отправлено»), когда пришёл ответ. Статистика очереди у приложения обновляется только по ответу сервера и при
+ * медленной отправке отстаёт. `null` — очередь ещё не прочитана или с последнего чтения менялась. Без хранилища очереди
+ * нет: читать нечего, и ждать некого.
+ * `version` растёт с каждой переменой очереди. Ответ сервера, полученный до неё, может не знать, чем она кончилась
+ * (повтор отказанной правки принят, изменение ушло), даже если записи и снимок на телефоне всё те же. Пока приложение
+ * было в фоне, перемена могла пройти мимо этой вкладки (её сделала другая вкладка — известное ограничение): при
+ * возврате на передний план очередь перечитывается, и перемену видно по ней самой.
  */
-export function useQueuedChanges(userId: string, workspaceId: string, enabled: boolean): boolean | null {
+export function useQueuedChanges(userId: string, workspaceId: string, enabled: boolean): { queued: boolean | null; version: number } {
   const scope = `${userId}:${workspaceId}`
-  const [state, setState] = useState<{ scope: string; queued: boolean } | null>(null)
+  const [state, setState] = useState<{ scope: string; queued: boolean | null; version: number }>({ scope: '', queued: null, version: 0 })
   useEffect(() => {
     if (!enabled) return
     let alive = true
     let reads = 0
-    const read = () => {
+    // Что лежало в очереди при последнем чтении: операции и их состояние.
+    let seen: string | null = null
+    const read = (changed: boolean) => {
       const number = ++reads
-      readOutbox(userId, workspaceId)
-        .then((items) => items.some((item) => !item.status || item.status === 'queued'), () => false)
+      // О перемене сказано: пока очередь не прочитана заново, неизвестно, ждёт ли в ней что-нибудь.
+      if (changed) setState((previous) => ({ scope, queued: null, version: previous.version + 1 }))
+      readOutbox(userId, workspaceId).catch((): WorkspaceOutboxItem[] => []).then((items) => {
         // Ответ более раннего чтения, пришедший позже, уже не верен: очередь с тех пор менялась.
-        .then((queued) => { if (alive && number === reads) setState({ scope, queued }) })
+        if (!alive || number !== reads) return
+        const contents = items.map((item) => `${item.operationId}:${item.status ?? 'queued'}`).sort().join(' ')
+        const moved = !changed && seen !== null && contents !== seen
+        seen = contents
+        const queued = items.some((item) => !item.status || item.status === 'queued')
+        setState((previous) => ({ scope, queued, version: previous.version + (moved ? 1 : 0) }))
+      })
     }
-    read()
-    const stop = subscribeOutbox((changedUser, changedWorkspace) => { if (changedUser === userId && (changedWorkspace === null || changedWorkspace === workspaceId)) read() })
-    return () => { alive = false; stop() }
+    read(false)
+    const stop = subscribeOutbox((changedUser, changedWorkspace) => { if (changedUser === userId && (changedWorkspace === null || changedWorkspace === workspaceId)) read(true) })
+    const back = () => { if (document.visibilityState === 'visible') read(false) }
+    document.addEventListener('visibilitychange', back)
+    window.addEventListener('focus', back)
+    window.addEventListener('pageshow', back)
+    return () => {
+      alive = false
+      stop()
+      document.removeEventListener('visibilitychange', back)
+      window.removeEventListener('focus', back)
+      window.removeEventListener('pageshow', back)
+    }
   }, [userId, workspaceId, scope, enabled])
-  return enabled && state?.scope === scope ? state.queued : null
+  return { queued: enabled && state.scope === scope ? state.queued : null, version: state.version }
 }
 
 /*
@@ -56,7 +80,9 @@ export function useQueuedChanges(userId: string, workspaceId: string, enabled: b
  * телефона с пометкой, что он неполный. Без сети карточка всегда показывает расчёт телефона, даже если ответ сервера
  * успел прийти раньше. Пока в очереди телефона есть изменения, которые сервер ещё не подтвердил (useQueuedChanges),
  * ответ сервера не берётся и не спрашивается: в нём их ещё нет. Итог тогда — с телефона, а там, где расчёта телефона
- * нет, сказано, что итог посчитается после отправки (`queued`).
+ * нет, сказано, что итог посчитается после отправки (`queued`). Ответ, полученный до перемены очереди, не берётся и
+ * после неё: когда очередь опустела, итог спрашивается заново, даже если записи и снимок те же — повтор отказанной
+ * правки уже принят, а снимок с ним ещё в пути.
  */
 export function useBalance({ userId, workspaceId, online, shown, source, target, period, revision, snapshot, timeZone }: {
   userId: string; workspaceId: string; online: boolean; shown: boolean; source: BalanceSource; target: string
@@ -64,27 +90,30 @@ export function useBalance({ userId, workspaceId, online, shown, source, target,
 }): { data: BalanceData; local: boolean; failed: boolean; waits: boolean; queued: boolean; retry: () => void } | null {
   const { from, to, seriesFrom } = period
   const fallback = useMemo(() => shown ? fallbackBalance(source, target, { from, to, seriesFrom }, timeZone) : null, [shown, source, target, from, to, seriesFrom, timeZone])
-  const queue = useQueuedChanges(userId, workspaceId, shown)
+  const { queued: queue, version: queueVersion } = useQueuedChanges(userId, workspaceId, shown)
   const settled = queue === false
-  const key = `${ratesNumber(source.rates)}:${snapshot}:${revision}:${from}:${to}:${seriesFrom}:${target}:${timeZone}`
-  const cache = useRef(new Map<string, BalanceData>())
+  const key = `${queueVersion}:${ratesNumber(source.rates)}:${snapshot}:${revision}:${from}:${to}:${seriesFrom}:${target}:${timeZone}`
+  // Ответы сервера по ключу — только с последней перемены очереди: прежние не годятся ни для какого периода.
+  const cache = useRef({ version: queueVersion, answers: new Map<string, BalanceData>() })
   const [remote, setRemote] = useState<{ key: string; data: BalanceData } | null>(null)
   // Ключ запроса, который не удался: ошибка относится только к нему, другой период спрашивается как обычно.
   const [failure, setFailure] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (!shown || !online || !settled) return
-    const cached = cache.current.get(key)
+    if (cache.current.version !== queueVersion) cache.current = { version: queueVersion, answers: new Map() }
+    const answers = cache.current.answers
+    const cached = answers.get(key)
     if (cached) { setRemote({ key, data: cached }); return }
     const controller = new AbortController()
     const timer = setTimeout(() => { controller.abort(); setFailure(key) }, BALANCE_WAIT_MS)
     getBalance(workspaceId, { from, to, seriesFrom }, target, controller.signal).then((data) => {
-      cache.current.set(key, data)
-      if (cache.current.size > 24) cache.current.delete(cache.current.keys().next().value!)
+      answers.set(key, data)
+      if (answers.size > 24) answers.delete(answers.keys().next().value!)
       setRemote({ key, data })
     }).catch(() => { if (!controller.signal.aborted) setFailure(key) }).finally(() => clearTimeout(timer))
     return () => { clearTimeout(timer); controller.abort() }
-  }, [workspaceId, shown, online, settled, key, from, to, seriesFrom, target, attempt])
+  }, [workspaceId, shown, online, settled, key, from, to, seriesFrom, target, attempt, queueVersion])
   const retry = useCallback(() => { setFailure(null); setAttempt((value) => value + 1) }, [])
   if (online && settled && remote?.key === key) return { data: remote.data, local: false, failed: false, waits: false, queued: false, retry }
   return fallback && { data: fallback, local: true, failed: online && settled && failure === key, waits: online && fallback.missingCurrencies.length > 0, queued: online && queue === true, retry }
