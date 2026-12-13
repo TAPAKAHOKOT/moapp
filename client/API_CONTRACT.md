@@ -365,10 +365,11 @@ saved with an open category of its kind or with the one it already has (the serv
 while the draft's category is hidden the button asks to choose a category. After an income the blank card writes an
 expense again. A new income starts in the currency of the last income and does not change the remembered expense
 currency (`lastCurrency`). Only an untouched blank card follows the currency of its kind: a currency picked by hand on
-the blank card stays through the switch even when nothing else is typed. Income tiles are the open income categories in
-their shared order: all of them if four fit, otherwise the first three and «Ещё N». «Как обычно» in income mode offers
-up to four incomes that came at least twice in the last 183 days with the same category, amount and currency
-(`usualIncomes`).
+the blank card stays through the switch even when nothing else is typed. A change of the workspace currency drops that
+choice on a blank expense card, as in `main`: an untouched card takes the new currency, one with a typed amount keeps
+its own. Income tiles are the open income categories in their shared order: all of them if four fit, otherwise the first
+three and «Ещё N». «Как обычно» in income mode offers up to four incomes that came at least twice in the last 183 days
+with the same category, amount and currency (`usualIncomes`).
 
 «История» shows the «Доходы» chip among its filters as soon as the workspace has an open income category or an income.
 It switches the list to incomes with filters of their own (period, category, currency, search); they live while the

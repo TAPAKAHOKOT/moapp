@@ -581,8 +581,14 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   }
   // Пустая новая форма следует за этой валютой без перезахода: сменили валюту пространства в настройках или выбрали
   // валюту на другом устройстве, переключили расход на доход. Набранная сумма, валюта, выбранная руками, и сохранённая
-  // запись остаются как есть.
+  // запись остаются как есть. Но смена валюты пространства, как в `main`, сбрасывает и ручной выбор на пустой карточке
+  // расхода: нетронутая карточка берёт новую валюту, а с набранной суммой остаётся в своей.
+  const seenUsual = useRef(usual)
   useEffect(() => {
+    if (seenUsual.current !== usual) {
+      seenUsual.current = usual
+      if (blankKind === 'expense') currencyChosen.current = false
+    }
     const preferred = defaultCurrency()
     if (current || currencyChosen.current || formHasContent(formRef.current) || formRef.current.currency === preferred) return
     const next = { ...formRef.current, currency: preferred }

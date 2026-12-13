@@ -565,6 +565,32 @@ describe('the currency picked by hand on the blank card', () => {
     await waitFor(async () => expect((await home.zhenya.call('GET', '/expenses') as { expenses: Array<{ amountMinor: number; currency: string }> }).expenses.map((item) => [item.amountMinor, item.currency])).toContainEqual([9_00, 'EUR']), WAIT)
     phone.unmount()
   })
+
+  it('gives way on the blank expense card to a new workspace currency, as in main, and the next expenses go in it', async () => {
+    const home = await household()
+    const phone = await openPhone()
+    // На пустой карточке расхода EUR выбран руками, суммы нет.
+    await pickCurrency('EUR')
+    expect(currency()).toBe('EUR')
+    // Саша — владелец «Дома»: в настройках меняет валюту пространства с RSD на USD.
+    nav('Настройки')
+    fireEvent.click(await screen.findByRole('button', { name: /^Валюта/ }, WAIT))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Валюта' }, WAIT)).getByRole('button', { name: /^USD/ }))
+    await screen.findByText('Новые расходы — в USD', undefined, WAIT)
+
+    // Две траты подряд — обе уходят в новой валюте пространства.
+    nav('Расход')
+    for (const digit of ['9', '7']) {
+      fireEvent.click(await screen.findByRole('button', { name: digit }, WAIT))
+      pickMore('Прочее')
+      fireEvent.click(screen.getByRole('button', { name: /^Сохранить / }))
+      await waitFor(() => expect(screen.queryByRole('button', { name: /^Сохранить / })).toBeNull(), WAIT)
+    }
+    const expenses = async () => (await home.zhenya.call('GET', '/expenses') as { expenses: Array<{ amountMinor: number; currency: string }> }).expenses.map((item) => [item.amountMinor, item.currency]).sort((a, b) => Number(a[0]) - Number(b[0]))
+    await waitFor(async () => expect(await expenses()).toHaveLength(2), WAIT)
+    expect(await expenses()).toEqual([[7_00, 'USD'], [9_00, 'USD']])
+    phone.unmount()
+  })
 })
 
 describe('reordering income categories in the app', () => {
