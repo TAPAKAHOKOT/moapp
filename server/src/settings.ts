@@ -72,17 +72,19 @@ function screenOrder(value: unknown) {
  * Какие блоки стоят на экране и в каком порядке (`shown`), какие человек убрал (`hidden`) и какие карточки сделал
  * маленькими (`small`, по две в ряд; размер помнится и у убранной). Каталог блоков знает клиент (screen-blocks.ts),
  * поэтому незнакомое имя блока — не ошибка: так настройки переживают и старую, и более новую версию приложения.
+ * В каждом списке до 24 блоков — с запасом над каталогом самого длинного экрана, «Аналитики».
  */
 const BLOCK_ID = /^[a-z][a-z-]{0,29}$/;
+const MAX_SCREEN_BLOCKS = 24;
 
 function blockLayout(value: unknown) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
   const input = value as Record<string, unknown>;
   if (Object.keys(input).some((key) => key !== "shown" && key !== "hidden" && key !== "small")) return undefined;
   const block = (item: string) => BLOCK_ID.test(item);
-  const shown = idList(input.shown, block, 12);
-  const hidden = idList(input.hidden, block, 12);
-  const small = input.small === undefined ? [] : idList(input.small, block, 12);
+  const shown = idList(input.shown, block, MAX_SCREEN_BLOCKS);
+  const hidden = idList(input.hidden, block, MAX_SCREEN_BLOCKS);
+  const small = input.small === undefined ? [] : idList(input.small, block, MAX_SCREEN_BLOCKS);
   if (!shown || !hidden || !small || shown.some((id) => hidden.includes(id))) return undefined;
   if (small.some((id) => !shown.includes(id) && !hidden.includes(id))) return undefined;
   return small.length ? { shown, hidden, small } : { shown, hidden };

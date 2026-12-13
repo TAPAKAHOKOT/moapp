@@ -99,7 +99,7 @@ test("the screens of a profile keep their blocks and the analytics period, the s
     { entryBlocks: { shown: ["note"], hidden: ["note"] } },
     { entryBlocks: { shown: ["note"] } },
     { historyBlocks: { shown: ["Filters"], hidden: [] } },
-    { analyticsBlocks: { shown: Array.from({ length: 13 }, (_, index) => `b${"x".repeat(index)}`), hidden: [] } },
+    { analyticsBlocks: { shown: Array.from({ length: 25 }, (_, index) => `b${"x".repeat(index)}`), hidden: [] } },
     { analyticsBlocks: ["trend"] },
     { analyticsBlocks: { shown: ["trend"], hidden: [], small: ["categories"] } },
     { analyticsBlocks: { shown: ["trend"], hidden: [], small: "trend" } }
@@ -108,6 +108,31 @@ test("the screens of a profile keep their blocks and the analytics period, the s
     assert.equal(refused.statusCode, 400, JSON.stringify(settings));
     assert.equal(refused.json().error.details.key, Object.keys(settings)[0]);
   }
+});
+
+test("each list of a screen holds up to 24 blocks, and the 25th is refused", async () => {
+  const phone = person("Аня");
+  const ids = (letter: string, count: number) => Array.from({ length: count }, (_, index) => `${letter}${"x".repeat(index)}`);
+  for (const key of ["entryBlocks", "historyBlocks", "analyticsBlocks"]) {
+    for (const count of [13, 24]) {
+      const layout = { shown: ids("a", count), hidden: ids("b", count), small: [...ids("a", 12), ...ids("b", 12)] };
+      const saved = await saveAccount(phone, { [key]: layout });
+      assert.equal(saved.statusCode, 200, `${key} with ${count}: ${saved.body}`);
+      assert.deepEqual(saved.json().settings[key], layout);
+    }
+  }
+
+  for (const layout of [
+    { shown: ids("a", 25), hidden: [] },
+    { shown: [], hidden: ids("b", 25) },
+    { shown: ids("a", 24), hidden: ids("b", 1), small: [...ids("a", 24), "b"] }
+  ]) {
+    const refused = await saveAccount(phone, { analyticsBlocks: layout });
+    assert.equal(refused.statusCode, 400, JSON.stringify(layout));
+    assert.equal(refused.json().error.details.key, "analyticsBlocks");
+  }
+  const kept = (await session(device(phone.userId))).json().settings.analyticsBlocks;
+  assert.equal(kept.shown.length, 24, "a refused layout leaves the saved one in place");
 });
 
 test("unknown keys and impossible values are refused, and null returns a setting to its default", async () => {

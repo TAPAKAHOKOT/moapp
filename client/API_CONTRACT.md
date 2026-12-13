@@ -163,7 +163,7 @@ removed on logout. The accent is applied as `data-accent` on the root (tokens in
 
 `entryBlocks`, `historyBlocks` and `analyticsBlocks` are `{shown: string[], hidden: string[], small?: string[]}`: the
 blocks on the screen in order, the blocks the person removed, and the cards made small (half width, two in a row; a
-removed card keeps its size). Each list holds at most 12 lowercase ids with dashes, `shown` and `hidden` never share an
+removed card keeps its size). Each list holds at most 24 lowercase ids with dashes, `shown` and `hidden` never share an
 id, and `small` only names ids from them. The catalog lives in the client (`screen-blocks.ts`), so the server accepts any
 well-formed id and an id unknown to the client is skipped. A block in neither list — added to the app later — stands in
 its default place, and a new optional block waits among the removed ones. A block that cannot be removed stays on the
