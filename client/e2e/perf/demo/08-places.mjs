@@ -2,6 +2,12 @@
 // Даты — от сегодняшнего дня стенда; будущих дней нет. Суммы на конец каждого из 12 прошлых месяцев растут вместе
 // примерно на 30 000 RSD в месяц; у Т-Банка ещё 15-го и 25-го прошлого месяца и 6-го этого — как в «Раньше» на 4.2.
 // История пишется через PUT /places/:id/amounts/:day на прошлые дни: в интерфейсе прошлые суммы не вносят.
+// Повторный demo. Пока первая запись окна та же (обычно — в том же месяце), запрос создания тот же: сервер отвечает 200,
+// суммы переписываются. Когда она другая (другой месяц), место уже есть с другой первой суммой — 409 с ним самим:
+// переписывается вся новая история, первая запись окна тоже.
+// Место, которое на стенде удалили, demo не возвращает — пропускает со строкой в выводе. Суммы прошлых прогонов на дни,
+// которых в новой истории нет (прежние «последние» дни), остаются: удалять сумму дня API не умеет. Такие дни demo
+// называет в выводе; вид свежего стенда — down, up и demo.
 export const title = 'Места «Денег» (этап 08)'
 
 // Курсы стенда (perf/server.mjs) примерно такие: рубль ≈ 1,22 RSD, евро ≈ 117 RSD. Ими делится общий рост по местам.
@@ -40,7 +46,7 @@ export default async function places(ctx) {
   ]
   const total = PLACES.reduce((sum, place) => sum + place.amount * APPROX_RSD[place.currency], 0)
   const ends = Array.from({ length: 12 }, (_, index) => monthEnd(monthOf(today, index - 12)))
-  let written = 0
+  const written = new Map()
   for (const place of PLACES) {
     const id = ctx.uuid(`place:${place.key}`)
     const call = place.by === 'zhenya' ? ctx.zhenya : ctx.sasha
@@ -58,16 +64,28 @@ export default async function places(ctx) {
     history.push([last, place.amount])
     for (const [day] of history) if (day >= today) throw new Error(`${place.name}: день ${day} не в прошлом (сегодня ${today})`)
     const [first, ...rest] = history
+    let existing = null
     try {
       await call('POST', '/places', { id, name: place.name, currency: place.currency, amountMinor: minor(first[1]), day: first[0] })
     } catch (error) {
-      // Повторный demo на стенде, поднятом в другой день: место уже есть, его суммы перепишут PUT ниже.
       if (error.status !== 409 || error.body?.error?.code !== 'IDEMPOTENCY_CONFLICT') throw error
-      ctx.log(`${place.name}: уже есть, обновляю суммы`)
+      existing = error.body.error.details?.current?.place
+      if (!existing) throw error
     }
-    for (const [day, amount] of rest) await call('PUT', `/places/${id}/amounts/${day}`, { amountMinor: minor(amount) })
-    written += history.length
-    ctx.log(`${place.name}: ${history.length} сумм с ${first[0]}, последняя ${last}`)
+    if (existing?.archivedAt) {
+      ctx.log(`${place.name}: на стенде удалено — пропускаю, demo его не возвращает`)
+      continue
+    }
+    // Место создано прошлым прогоном в другой день: первая запись окна у него своя, её тоже переписываем.
+    const writes = existing ? history : rest
+    for (const [day, amount] of writes) await call('PUT', `/places/${id}/amounts/${day}`, { amountMinor: minor(amount) })
+    written.set(id, { name: place.name, days: new Set(history.map(([day]) => day)) })
+    ctx.log(`${place.name}: ${history.length} сумм с ${first[0]}, последняя ${last}${existing ? ' — место уже было, история переписана' : ''}`)
   }
-  ctx.log(`мест ${PLACES.length}, сумм ${written}`)
+  const shown = await ctx.sasha('GET', `/bootstrap?tz=${encodeURIComponent(ctx.tz)}`)
+  for (const [id, { name, days }] of written) {
+    const other = shown.placeAmounts.filter((amount) => amount.placeId === id && !days.has(amount.day)).map((amount) => amount.day)
+    if (other.length) ctx.log(`${name}: на стенде есть и суммы за ${other.join(', ')} — прошлый прогон или правка; удалить сумму дня API не умеет, вид свежего стенда — down, up и demo`)
+  }
+  ctx.log(`мест ${written.size}, сумм ${[...written.values()].reduce((sum, place) => sum + place.days.size, 0)}`)
 }
