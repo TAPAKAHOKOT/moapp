@@ -6,7 +6,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { HERE, readGwProfile, request, standOrigin } from './common.mjs'
-import { GW_MEMBERS, GW_WORKSPACE, OBLIGATORY, TZ, dateKey, gwExpenses, gwMonths, monthKey } from './gw-plan.mjs'
+import { GW_MEMBERS, GW_WORKSPACE, OBLIGATORY, REST_PER_WEEK, TZ, dateKey, gwExpenses, gwMonths, monthKey } from './gw-plan.mjs'
 
 // План — чистые функции от «сегодня» в gw-plan.mjs; части demo и сценарии берут его отсюда, как раньше.
 export {
@@ -70,23 +70,62 @@ export async function seedGw(port, today = new Date()) {
 }
 
 /**
- * Сверка с примером тем же расчётом, что у «Аналитики»: траты каждого закончившегося месяца — его `spent`, то есть
- * осталось = доходы − траты повторяет ряд LEFT, когда этап 01 допишет доходы. Ответ — строки для печати.
+ * Сверка посева с сервером, а не с планом. Каждый закончившийся месяц в «Аналитике» — его `spent`: осталось = доходы −
+ * траты повторит ряд LEFT, когда этап 01 допишет доходы. Идущий месяц — по самим записям: обязательные на своих днях,
+ * чьи дни наступили; остальные — по вчера, и каждая прошедшая неделя от 1-го ≈ REST_PER_WEEK × её дни / 7; в будущем
+ * ничего; записей столько, сколько посеяно. Ответ — строки для печати.
  */
 export async function checkGw(port, profile, today = new Date(), origin = standOrigin(port)) {
-  const owner = profile.members[0]
+  const get = async (path) => {
+    const response = await request(port, 'GET', `/api/workspaces/${profile.workspaceId}${path}`, { profile: profile.members[0], origin })
+    if (!response.ok) throw new Error(`GET ${path} → ${response.status} ${response.text}`)
+    return response.json
+  }
+  const months = gwMonths(today)
+  const current = months.at(-1)
+  const date = today.getDate()
+  const boot = await get(`/bootstrap?tz=${encodeURIComponent(TZ)}`)
+  const planned = gwExpenses(today).length
+  if (boot.expenses.length !== planned || boot.olderExpenses) throw new Error(`в базе ${boot.expenses.length} трат за 13 месяцев и ${boot.olderExpenses} старше, посеяно ${planned}`)
+  const names = new Map(boot.categories.map((category) => [category.id, category.name]))
+  const records = boot.expenses.map((expense) => ({ name: names.get(expense.categoryId), amount: expense.amountMinor / 100, at: new Date(expense.occurredAt) }))
+  const now = new Date()
+  const future = records.find((record) => record.at > now)
+  if (future) throw new Error(`трата в будущем: ${future.name} ${future.at.toISOString()}`)
+
+  const running = records.filter((record) => monthKey(record.at) === current.key)
+  for (const item of OBLIGATORY) {
+    const found = running.filter((record) => record.name === item.name).map((record) => `${dateKey(record.at)} ${money(record.amount)}`)
+    const expected = item.day <= date ? [`${current.key}-${pad(item.day)} ${money(item.amount)}`] : []
+    if (found.join() !== expected.join()) throw new Error(`${current.key}: ${item.name} — ${found.join(', ') || 'нет'} вместо ${expected.join() || 'ничего'}`)
+  }
+  const rest = running.filter((record) => !OBLIGATORY.some((item) => item.name === record.name))
+  const late = rest.find((record) => record.at.getDate() >= date)
+  if (late) throw new Error(`${current.key}: остальная трата за ${dateKey(late.at)}, а они идут по вчера`)
+  const weeks = []
+  for (let from = 1; from < date; from += 7) {
+    const to = Math.min(from + 6, date - 1)
+    const spent = rest.filter((record) => record.at.getDate() >= from && record.at.getDate() <= to).reduce((sum, record) => sum + record.amount, 0)
+    const expected = REST_PER_WEEK * (to - from + 1) / 7
+    if (Math.abs(spent - expected) > 10) throw new Error(`${current.key}, ${from}–${to}: остальных ${money(spent)} вместо ≈ ${money(Math.round(expected))}`)
+    weeks.push(`${from}–${to}: ${money(spent)}`)
+  }
+
   const lines = []
-  for (const month of gwMonths(today)) {
+  for (const month of months) {
     const to = month.finished ? `${month.key}-${pad(month.days)}` : dateKey(today)
     const query = new URLSearchParams({ from: `${month.key}-01`, to, currency: GW_WORKSPACE.currency, tz: TZ })
-    const response = await request(port, 'GET', `/api/workspaces/${profile.workspaceId}/analytics?${query}`, { profile: owner, origin })
-    if (!response.ok) throw new Error(`аналитика ${month.key} → ${response.status} ${response.text}`)
-    const spent = response.json.totalMinor / 100
-    if (month.finished && spent !== month.spent) throw new Error(`траты ${month.key}: в «Аналитике» ${money(spent)} вместо ${money(month.spent)}`)
-    const count = plural(response.json.expenseCount, ['запись', 'записи', 'записей'])
-    lines.push(month.finished
-      ? `${month.key}  траты ${money(spent).padStart(8)}  доходы ${money(month.income).padStart(8)}  осталось ${money(month.left).padStart(7)}  (${count})`
-      : `${month.key}  траты ${money(spent).padStart(8)}  — идёт, по вчера (${count})`)
+    const analytics = await get(`/analytics?${query}`)
+    const spent = analytics.totalMinor / 100
+    const expected = month.finished ? month.spent : running.reduce((sum, record) => sum + record.amount, 0)
+    if (spent !== expected) throw new Error(`траты ${month.key}: в «Аналитике» ${money(spent)} вместо ${money(expected)}`)
+    const count = plural(analytics.expenseCount, ['запись', 'записи', 'записей'])
+    if (month.finished) {
+      lines.push(`${month.key}  траты ${money(spent).padStart(8)}  доходы ${money(month.income).padStart(8)}  осталось ${money(month.left).padStart(7)}  (${count})`)
+    } else {
+      const obligatory = spent - rest.reduce((sum, record) => sum + record.amount, 0)
+      lines.push(`${month.key}  траты ${money(spent).padStart(8)}  — идёт: обязательные ${money(obligatory)}, остальные по неделям ${weeks.join(' · ') || 'ещё не начались'} (${count})`)
+    }
   }
   return lines
 }
