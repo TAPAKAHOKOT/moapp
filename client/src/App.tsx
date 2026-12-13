@@ -1,6 +1,6 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { appTimeZone, localDateKey, localInputToIso, workspaceCurrency } from './utils'
-import { WorkspaceApiError as ApiError, allowWorkspaceMutations, blockWorkspaceMutations, discardOutboxIssues, flushSettings, getBootstrap, getCardQueueStatus, getSession, listExpenses, listMods, logoutExpected, prepareInitialOrManualRecovery, probeServer, retryOutboxIssue, saveAccountSettings, setSessionContext, syncAllWorkspaces } from './workspace-api'
+import { WorkspaceApiError as ApiError, allowWorkspaceMutations, blockWorkspaceMutations, discardOutboxIssues, flushSettings, getBootstrap, getCardQueueStatus, getSession, listExpenses, listMods, logoutExpected, prepareInitialOrManualRecovery, probeServer, retryOutboxIssue, saveAccountSettings, setSessionContext, subscribeSettledRecords, syncAllWorkspaces, withSettledRecords } from './workspace-api'
 import { cacheBootstrap, cacheProfile, migrateLegacyOfflineData, outboxStats, readCachedProfile, waitForWorkspaceOfflineWrites } from './workspace-offline'
 import { patchSettings, sameButHistoryFilters } from './settings'
 import type { SettingsPatch } from './settings'
@@ -629,19 +629,8 @@ export default function App({ capability = null }: { capability?: CapabilityInte
         return updateWorkspace(current,id,(runtime)=>({...runtime,bootstrap:value.data,source:value.offline?'cache':'network',offline:value.offline,status:'ready'}))
       })
       void flushSettings(userId)
-      // Сервер принял очередь телефона — записи, внесённые без сети, есть у него в своей версии: снимок берётся заново.
-      // Изменения, которые за это время снова легли в очередь, getBootstrap оставляет поверх ответа.
-      const reload=()=>void getBootstrap(id,controller.signal).then((fresh)=>{
-        if(controller.signal.aborted||fresh.offline)return
-        updateState((current)=>{
-          if(!current.session?.authenticated||current.session.user.id!==userId||current.session.currentSessionId!==sessionId||!current.runtimes[id]||current.runtimes[id].requestEpoch!==epoch)return current
-          return updateWorkspace(current,id,(runtime)=>({...runtime,bootstrap:fresh.data,source:'network',offline:false}))
-        })
-      }).catch(()=>{/* следующая загрузка возьмёт снимок сама */})
-      void syncAllWorkspaces(userId,workspaces,id,syncAbort.current.signal,(syncedId,accepted)=>{
-        void refreshWorkspaceStats(userId,syncedId)
-        if(accepted&&syncedId===id)reload()
-      }).catch((reason)=>{
+      // Ответы на отправленное ложатся в записи сами (subscribeSettledRecords ниже): снимок заново не берётся.
+      void syncAllWorkspaces(userId,workspaces,id,syncAbort.current.signal,(syncedId)=>{void refreshWorkspaceStats(userId,syncedId)}).catch((reason)=>{
         if(reason instanceof DOMException&&reason.name==='AbortError')return
         if(reason instanceof ApiError&&(reason.status===401||reason.code==='SESSION_CONTEXT_CHANGED'))void refresh()
       })
@@ -675,6 +664,20 @@ export default function App({ capability = null }: { capability?: CapabilityInte
       })
     }
   },[auth?.currentSessionId,auth?.user.id,updateState,workspaceId])
+  // Слово сервера об отправленных записях (workspace-api): запись становится серверной или уходит — на экране и в кэше,
+  // в любом пространстве профиля. Пока лента едет назад в «Историю», перерисовка ждёт, когда она встанет, как и ответ
+  // на саму правку.
+  useEffect(()=>subscribeSettledRecords((settled)=>{
+    const apply=()=>updateState((value)=>{
+      const runtime=value.runtimes[settled.workspaceId]
+      if(!value.session?.authenticated||value.session.user.id!==settled.userId||!runtime?.bootstrap)return value
+      const next=withSettledRecords(runtime.bootstrap,settled)
+      if(next===runtime.bootstrap)return value
+      void cacheBootstrap(settled.userId,settled.workspaceId,next).catch(()=>{})
+      return updateWorkspace(value,settled.workspaceId,(current)=>({...current,bootstrap:next}))
+    })
+    if(slideWaiters.current.length)slideWaiters.current.push(apply);else apply()
+  }),[updateState])
 
   const refreshPending=useCallback(()=>{
     const current=stateRef.current

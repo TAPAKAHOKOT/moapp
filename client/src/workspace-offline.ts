@@ -86,6 +86,20 @@ export async function readCachedBootstrap(userId: string, workspaceId: string): 
   return row?.data
 }
 
+/** Меняет сохранённый снимок одной транзакцией: запись снимка целиком, начатая в это время, не ляжет посередине. */
+export async function patchCachedBootstrap(userId: string, workspaceId: string, patch: (data: WorkspaceBootstrap) => WorkspaceBootstrap): Promise<void> {
+  await transaction('workspace-cache', 'readwrite', (tx) => {
+    const store = tx.objectStore('workspace-cache')
+    const read = store.get(workspaceKey(userId, workspaceId)) as IDBRequest<CachedWorkspace | undefined>
+    read.onsuccess = () => {
+      const row = read.result
+      if (!row || row.data.workspaceId !== workspaceId) return
+      const data = patch(row.data)
+      if (data !== row.data) store.put({ ...row, data, cachedAt: new Date().toISOString() } satisfies CachedWorkspace)
+    }
+  })
+}
+
 export async function queueMutation(userId: string, workspaceId: string, item: WorkspaceOutboxItem): Promise<void> {
   if (item.userId !== userId || item.workspaceId !== workspaceId) throw new Error('Outbox item does not match its storage scope')
   await transaction('workspace-outbox', 'readwrite', (tx) => tx.objectStore('workspace-outbox').put(item))
