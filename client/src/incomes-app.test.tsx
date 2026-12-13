@@ -106,6 +106,7 @@ const holdAnswer = (match: (call: Call) => boolean) => holdOnce(match, false)
 
 const isSync = (call: Call) => call.method === 'POST' && call.path.endsWith('/sync')
 const isOrder = (call: Call) => call.method === 'PUT' && call.path.endsWith('/income-categories/order')
+const isBootstrap = (call: Call) => call.method === 'GET' && call.path.includes('/bootstrap')
 
 // Пространство «Дом»: Саша — владелец, Женя — участница. У Саши может быть ещё своя «Дача». Ссылки доступа обоим уже
 // сохранены: приложение их не просит. Открывается «Дом».
@@ -407,6 +408,41 @@ describe('reordering income categories in the app', () => {
     await switchWorkspace('Дом')
     await waitFor(() => expect(document.querySelector('.workspace-name-button')?.textContent).toBe('Дом'), WAIT)
     expect((await openCategories()).names()).toEqual(first)
+    phone.unmount()
+  })
+})
+
+describe('«История» while the snapshot is on its way', () => {
+  it('keeps «Доходы» the same button when the records arrive, so a press on it stays about incomes', async () => {
+    const home = await household()
+    // Первый запуск: записей ещё нет, и снимок без них остаётся на телефоне.
+    let phone = await openPhone()
+    await waitFor(async () => expect(await cached(home.sasha.userId, home.workspaceId)).toEqual([]), WAIT)
+    phone.unmount()
+    // Тем временем Женя записала доход. Следующий запуск открывается с телефона, а свежий снимок задержан.
+    await home.zhenya.income(100_00)
+    const snapshot = holdAnswer(isBootstrap)
+    phone = await openPhone()
+    await snapshot.arrived
+    nav('История')
+    const chip = await screen.findByRole('button', { name: 'Показывать доходы' }, WAIT)
+    expect(screen.queryByRole('button', { name: 'Период истории' })).toBeNull()
+    // Пока снимок не пришёл, нажатие на «Доходы» открывает доходы.
+    fireEvent.click(chip)
+    expect(chip.getAttribute('aria-pressed')).toBe('true')
+
+    // Снимок пришёл, с записями встала вся строка фильтров. Тот же узел — по-прежнему «Доходы», и они открыты.
+    snapshot.release()
+    const period = await screen.findByRole('button', { name: 'Период истории' }, WAIT)
+    expect(period).not.toBe(chip)
+    expect(chip.isConnected).toBe(true)
+    expect(chip.getAttribute('aria-label')).toBe('Показывать доходы')
+    expect(chip.getAttribute('aria-pressed')).toBe('true')
+    await waitFor(() => expect([...shownSlot().querySelectorAll('.history-row')].map((row) => plain(row.textContent))).toEqual(['Зарплата+100,00 RSD']), WAIT)
+    // Нажатие на него же возвращает расходы, а выбор периода не открывается.
+    fireEvent.click(chip)
+    expect(chip.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByRole('dialog')).toBeNull()
     phone.unmount()
   })
 })

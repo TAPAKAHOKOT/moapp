@@ -947,7 +947,10 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     ? (filters.from && filters.to ? formatDateRange(filters.from, filters.to) : 'Даты')
     : HISTORY_PERIOD_LABELS[filters.period]
   const countLabel = expenses.length !== activeExpenses.length ? `${expenses.length} из ${activeExpenses.length} записей` : `${expenses.length} ${pluralRu(expenses.length, ['запись', 'записи', 'записей'])}`
-  const incomeChip = knowsIncomes && <button type="button" className={`filter-chip kind-chip${showingIncomes ? ' active' : ''}`} aria-pressed={showingIncomes} aria-label="Показывать доходы" onClick={toggleIncomes}><span>Доходы</span></button>
+  // У чипов строки — свои ключи. Пока записей нет, в строке один «Доходы»; когда записи пришли, перед ним встают
+  // «Период» и «Категория». Без ключей React отдал бы кнопку «Доходов» «Периоду», и нажатие, совпавшее с приходом
+  // записей, открыло бы выбор периода.
+  const incomeChip = knowsIncomes && <button key="incomes" type="button" className={`filter-chip kind-chip${showingIncomes ? ' active' : ''}`} aria-pressed={showingIncomes} aria-label="Показывать доходы" onClick={toggleIncomes}><span>Доходы</span></button>
   // Пока записей нет совсем, фильтровать и складывать нечего: над пустым списком стоит один чип «Доходы» — у доходов
   // свой список, и это видно с первого дня. Фильтр, оставшийся с прошлого раза, панель показывает целиком, со «Сбросить».
   const bare = !activeExpenses.length && !hasIncomes && !filtersActive
@@ -955,12 +958,12 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   // они стоят на своих местах в рамке с «−», а убранные — пунктирными заготовками.
   const chips = <div className={`history-chips${chipsMore ? ' more' : ''}`}>
     <div className="history-chip-strip" ref={chipStrip}>
-    <button type="button" className={`filter-chip${filters.period !== 'all' ? ' active' : ''}`} aria-label="Период истории" aria-haspopup="dialog" aria-expanded={periodOpen} onClick={() => setPeriodOpen(true)}><span>{periodLabel}</span><ChevronIcon/></button>
-    <MultiSelect label="Категория истории" title="Категории" placeholder="Категория" allLabel="Все категории" values={filters.categoryIds} onChange={(values) => updateFilters({ categoryIds: values })} count={(n) => `${n} ${pluralRu(n, ['категория', 'категории', 'категорий'])}`} options={categoryOptions.map((category) => ({ value: category.id, label: category.emoji ? `${category.emoji} ${category.name}` : category.name, ...(category.archivedAt ? { hint: 'скрыта' } : {}) }))}/>
+    <button key="period" type="button" className={`filter-chip${filters.period !== 'all' ? ' active' : ''}`} aria-label="Период истории" aria-haspopup="dialog" aria-expanded={periodOpen} onClick={() => setPeriodOpen(true)}><span>{periodLabel}</span><ChevronIcon/></button>
+    <MultiSelect key="category" label="Категория истории" title="Категории" placeholder="Категория" allLabel="Все категории" values={filters.categoryIds} onChange={(values) => updateFilters({ categoryIds: values })} count={(n) => `${n} ${pluralRu(n, ['категория', 'категории', 'категорий'])}`} options={categoryOptions.map((category) => ({ value: category.id, label: category.emoji ? `${category.emoji} ${category.name}` : category.name, ...(category.archivedAt ? { hint: 'скрыта' } : {}) }))}/>
     {/* «Доходы» — сразу за категориями: валюта и теги за ним меняются вместе со списком, а сам чип стоит на месте. */}
     {incomeChip}
-    {(currencyOptions.length > 1 || filters.currencies.length > 0) && <MultiSelect label="Валюта истории" title="Валюты" placeholder="Валюта" allLabel="Все валюты" values={filters.currencies} onChange={(values) => updateFilters({ currencies: values })} count={(n) => `${n} ${pluralRu(n, ['валюта', 'валюты', 'валют'])}`} options={currencyOptions.map((currency) => ({ value: currency.code, label: currency.code, hint: currency.name }))}/>}
-    {(tagOptions.length > 0 || filters.tagIds.length > 0) && <MultiSelect label="Тег истории" title="Теги" placeholder="Тег" allLabel="Все теги" values={filters.tagIds} onChange={(values) => updateFilters({ tagIds: values })} count={(n) => `${n} ${pluralRu(n, ['тег', 'тега', 'тегов'])}`} options={tagOptions.map((tag) => ({ value: tag.id, label: tag.name }))}/>}
+    {(currencyOptions.length > 1 || filters.currencies.length > 0) && <MultiSelect key="currency" label="Валюта истории" title="Валюты" placeholder="Валюта" allLabel="Все валюты" values={filters.currencies} onChange={(values) => updateFilters({ currencies: values })} count={(n) => `${n} ${pluralRu(n, ['валюта', 'валюты', 'валют'])}`} options={currencyOptions.map((currency) => ({ value: currency.code, label: currency.code, hint: currency.name }))}/>}
+    {(tagOptions.length > 0 || filters.tagIds.length > 0) && <MultiSelect key="tag" label="Тег истории" title="Теги" placeholder="Тег" allLabel="Все теги" values={filters.tagIds} onChange={(values) => updateFilters({ tagIds: values })} count={(n) => `${n} ${pluralRu(n, ['тег', 'тега', 'тегов'])}`} options={tagOptions.map((tag) => ({ value: tag.id, label: tag.name }))}/>}
     </div>
     <button type="button" className={`filter-chip chip-icon${searchOpen || filters.query ? ' active' : ''}`} aria-label="Поиск" aria-pressed={searchOpen} onClick={() => { if (searchOpen) updateFilters({ query: '' }); else focusSearch.current = true; setSearchOpen((value) => !value) }}><SearchIcon/></button>
   </div>
