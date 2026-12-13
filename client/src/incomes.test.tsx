@@ -168,11 +168,11 @@ describe('usual incomes', () => {
 function EntryHarness({ initial, onChange, openId = null, blocks }: { initial: WorkspaceBootstrap; onChange?: (next: WorkspaceBootstrap) => void; openId?: string | null; blocks?: BlockLayout }) {
   const [bootstrap, setBootstrap] = useState(initial)
   const [currentId, setCurrentId] = useState<string | null>(openId)
-  outside = { setBootstrap }
+  outside = { setBootstrap, currentId }
   useEffect(() => { onChange?.(bootstrap) }, [bootstrap, onChange])
   return <EntryView userId="user-a" workspaceId="workspace-a" workspace={bootstrap.workspace} bootstrap={bootstrap} setBootstrap={setBootstrap} currentId={currentId} setCurrentId={setCurrentId} refreshPending={vi.fn()} onDraftDirtyChange={vi.fn()} active blocks={blocks}/>
 }
-let outside: { setBootstrap: React.Dispatch<React.SetStateAction<WorkspaceBootstrap>> }
+let outside: { setBootstrap: React.Dispatch<React.SetStateAction<WorkspaceBootstrap>>; currentId: string | null }
 
 const checkedKind = () => within(screen.getByRole('radiogroup', { name: 'Что записываем' })).getAllByRole('radio').find((node) => node.getAttribute('aria-checked') === 'true')?.textContent
 
@@ -244,7 +244,7 @@ describe('the kind of the entry card', () => {
   it('keeps an open income an income when it is deleted elsewhere, and still lets the person switch', async () => {
     const submit = vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(null)
     const now = new Date().toISOString()
-    render(<EntryHarness initial={bootstrapWith({ expenses: [spent('a', 500_00, now)], incomes: [earned('pay', 1_000_00, now)] })} openId="pay"/>)
+    const { container } = render(<EntryHarness initial={bootstrapWith({ expenses: [spent('a', 500_00, now)], incomes: [earned('pay', 1_000_00, now)] })} openId="pay"/>)
     fireEvent.click(screen.getByRole('button', { name: '7' }))
     act(() => outside.setBootstrap((data) => ({ ...data, incomes: (data.incomes ?? []).map((item) => ({ ...item, deletedAt: now })) })))
     // Карточка стала новой записью того же вида: правленный доход не уходит расходом с категорией дохода.
@@ -253,6 +253,11 @@ describe('the kind of the entry card', () => {
     await waitFor(() => expect(submit).toHaveBeenCalled())
     expect(submit.mock.calls[0]?.[2]).toBe('createIncome')
     expect(submit.mock.calls[0]?.[3]).toEqual(expect.objectContaining({ categoryId: 'salary', amountMinor: 1_000_700 }))
+    // После сохранения карточка — обычная пустая: id исчезнувшей записи отпущен, и записывает она снова расход.
+    await waitFor(() => expect(outside.currentId).toBeNull())
+    expect(checkedKind()).toBe('Расход')
+    expect(container.querySelector('.entry-card:not(.aside) .amount-value')?.classList.contains('income')).toBe(false)
+    expect(screen.getByRole('button', { name: 'Продукты' })).not.toBeNull()
   })
 
   it('lets the switch decide again after the open record vanished', () => {

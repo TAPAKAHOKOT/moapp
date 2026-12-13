@@ -2632,6 +2632,24 @@ describe('the queue of the phone after connecting', () => {
   })
 })
 
+describe('the first expense from an empty «История»', () => {
+  afterEach(() => { workspaceApi.allowWorkspaceMutations(); workspaceApi.setSessionContext(null) })
+
+  it('opens the card on «Расход» even after the person picked «Доход» on it', async () => {
+    const at = '2026-08-01T00:00:00.000Z'
+    const salary = { id: 'salary', name: 'Зарплата', color: '#3b7a4c', emoji: '💼', sortOrder: 0, createdAt: at, updatedAt: at, archivedAt: null, version: 1 }
+    await renderSignedInApp({ bootstrap: expenseBootstrap({ incomeCategories: [salary], incomes: [] }) })
+    const kinds = await screen.findByRole('radiogroup', { name: 'Что записываем' })
+    fireEvent.click(within(kinds).getByRole('radio', { name: 'Доход' }))
+    expect(within(kinds).getByRole('radio', { name: 'Доход' }).getAttribute('aria-checked')).toBe('true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'История' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Добавить первый расход' }))
+    await waitFor(() => expect(within(kinds).getByRole('radio', { name: 'Расход' }).getAttribute('aria-checked')).toBe('true'))
+    expect(screen.getByRole('button', { name: 'Продукты' })).not.toBeNull()
+  })
+})
+
 describe('appearance in the account', () => {
   afterEach(() => {
     workspaceApi.allowWorkspaceMutations(); workspaceApi.setSessionContext(null)

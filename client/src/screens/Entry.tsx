@@ -324,7 +324,7 @@ const subscribeOnline = (notify: () => void) => {
 }
 const readOnline = () => navigator.onLine
 
-export const EntryView = memo(function EntryView({ userId, workspaceId, workspace, bootstrap, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), setBootstrap, currentId, setCurrentId, refreshPending, onDraftDirtyChange, onEditSaved = () => null, onEditKept = () => {}, onNotice, active, newExpenseRequest = 0, blocks, editing = false, onEditScreen = () => {}, onScreensChange = () => {} }: {
+export const EntryView = memo(function EntryView({ userId, workspaceId, workspace, bootstrap, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), setBootstrap, currentId, setCurrentId, refreshPending, onDraftDirtyChange, onEditSaved = () => null, onEditKept = () => {}, onNotice, active, newExpenseRequest = 0, expenseRequest = 0, blocks, editing = false, onEditScreen = () => {}, onScreensChange = () => {} }: {
   userId: string
   workspaceId: string
   workspace: WorkspaceSummary
@@ -338,6 +338,8 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   onNotice?: Notify
   /** Счётчик просьб «к новому расходу» извне (повторный тап по вкладке «Расход»): каждое увеличение — один переезд к пустой карточке. */
   newExpenseRequest?: number
+  /** Счётчик просьб записать именно расход («Добавить первый расход» в «Истории»): пустая карточка встаёт на расход. */
+  expenseRequest?: number
   /** Пояс и сегодняшний день по календарю телефона для «Сегодня». Их ведёт приложение, вместе: мемоизированный экран
    *  сам после полуночи не перерисуется, и «Сегодня» показывало бы вчерашние траты, а день и пояс из разных мест
    *  после смены пояса до минуты расходились бы. */
@@ -648,7 +650,13 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       draft.current = next
       synced.current = { id: '', form: next }
       setForm(next)
-      if (submittedKind === 'income') setBlankKind('expense')
+      setBlankKind('expense')
+      // Открытая запись исчезла (её удалили в «Истории» или с другого телефона), и карточка сохранила новую запись её
+      // вида. Дальше карточка — обычная пустая: вид больше не держится за исчезнувшую запись, а её id отпускается, когда
+      // карточка доехала, — смена записи посреди полёта оборвала бы его.
+      const vanished = currentId
+      if (vanished) setKindChosenFor(vanished)
+      const letGo = () => { if (vanished && currentIdRef.current === vanished) setCurrentId(null) }
       // Карточка уезжает молча; экранному диктору о сохранении говорит скрытая строка.
       const saved = SAVED[submittedKind]
       setAnnouncement((said) => said === saved ? `${saved}\u00a0` : saved)
@@ -657,7 +665,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
         const lower: LowerPreviewState = { key: `flight:${record.id}`, categoryId: submittedForm.categoryId, tagIds: submittedForm.tagIds, note: submittedForm.note, saveLabel: save.label, canSave: true, editing: false, record: submittedKind }
         // Запись прошлого полёта, если он ещё не закончился, ложится в список первой.
         arrive()
-        arrival.current = insert
+        arrival.current = () => { insert(); letGo() }
         lastFade.current = 1
         previewScroll.current = lowerLiveRef.current?.querySelector('.tag-strip')?.scrollLeft ?? null
         setSwipePreview(lower)
@@ -665,7 +673,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
         // подпись сменила бы минуту в первом же кадре.
         const shownDate = trackRef.current?.querySelector('.entry-card:not(.aside) .date-chip span')?.textContent
         setFlight({ face: { kind: 'new', title: submittedKind === 'income' ? 'Новый доход' : 'Новый расход', date: formatEntryDate(submittedForm.occurredAt) || shownDate || <NowLabel/>, amount: submittedForm.amount, currency: submittedForm.currency, record: submittedKind, switchable: canEarn }, lower })
-      } else insert()
+      } else { insert(); letGo() }
       // Без движения карточки сохранение видно только по опустевшей форме, поэтому о нём говорит уведомление.
       const notice = firstExpenseNotice() ?? (reduced ? saved : null)
       if (notice) notify(notice)
@@ -893,6 +901,16 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     handledRequest.current = newExpenseRequest
     void startNewRef.current()
   }, [newExpenseRequest])
+  // «Добавить первый расход» просит расход, даже если на пустой карточке до этого выбрали доход: она переключается,
+  // как от переключателя, и набранное остаётся.
+  const switchKindRef = useRef(switchKind)
+  switchKindRef.current = switchKind
+  const handledExpenseRequest = useRef(expenseRequest)
+  useEffect(() => {
+    if (expenseRequest === handledExpenseRequest.current) return
+    handledExpenseRequest.current = expenseRequest
+    switchKindRef.current('expense')
+  }, [expenseRequest])
 
   const swipeStartAt = (clientX: number, clientY: number, touchId: number | null = null) => {
     // Пока лента доезжает до соседа, новый жест перехватывать нельзя: подмена карточки дёрнет её из-под пальца.

@@ -186,6 +186,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   const slideWaiters=useRef<(()=>void)[]>([])
   // Повторный тап по активной вкладке «Расход» на сохранённой записи — тот же переезд к пустой карточке, что и «Новый» в её углу.
   const [newExpenseRequest,setNewExpenseRequest]=useState(0)
+  const [expenseRequest,setExpenseRequest]=useState(0)
   const [createOpen,setCreateOpen]=useState(false)
   const [switchOpen,setSwitchOpen]=useState(false)
   const [issuesOpen,setIssuesOpen]=useState(false)
@@ -777,18 +778,20 @@ export default function App({ capability = null }: { capability?: CapabilityInte
 
   const confirmDraftDiscard=async()=>!draftDirty||confirm({title:'Отбросить изменения?',message:'Несохранённая сумма, категория, дата и заметка будут потеряны.',confirmLabel:'Отбросить',danger:true})
   const openCreate=async()=>{if(await confirmDraftDiscard()){setSwitchOpen(false);setCreateOpen(true)}}
-  const openExpense=async(id:string|null,fromHistory=false)=>{
+  const openExpense=async(id:string|null,fromHistory=false,asExpense=false)=>{
     // Та же запись — форма остаётся, какой была, и несохранённая правка в ней по-прежнему несохранённая.
     if(id!==currentId){if(!await confirmDraftDiscard())return;setDraftDirty(false)}
     editFromHistory.current=fromHistory?id:null
     blankEntryAfterSlide.current=null
     setCurrentId(id)
+    if(asExpense)setExpenseRequest((value)=>value+1)
     setTab('entry')
   }
   // История мемоизирована и получает неизменные колбэки; актуальное замыкание берётся из рефа.
   const openExpenseRef=useRef(openExpense);openExpenseRef.current=openExpense
   const editExpense=useCallback((id:string)=>void openExpenseRef.current(id,true),[])
-  const createNewExpense=useCallback(()=>void openExpenseRef.current(null),[])
+  // «Добавить первый расход» в пустой «Истории» открывает именно расход.
+  const createNewExpense=useCallback(()=>void openExpenseRef.current(null,false,true),[])
   // Ушли с «Расхода» или перешли там к другой записи — правка уже не «из Истории», и «Сохранить» оставит на месте.
   useEffect(()=>{if(tab!=='entry'||currentId!==editFromHistory.current)editFromHistory.current=null},[tab,currentId])
   // «Сохранить» на правке, открытой из «Истории»: лента едет обратно, страница «Истории» стоит, где стояла, а строку
@@ -935,7 +938,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
       ?<><div className="screen-edit-title"><b>Настройка экрана</b><small>Видно только вам</small></div><button type="button" ref={editDoneRef} className="screen-edit-done" onClick={stopEditing}>Готово</button></>
       :<><button type="button" className="workspace-name-button" onClick={()=>setSwitchOpen(true)}><span>{workspace.name}</span><ChevronIcon/></button><div className="workspace-header-actions">{updateWaiting&&<button type="button" className="update-button" onClick={activateUpdate}>Обновить</button>}{syncPill}{arrangeable&&<button type="button" className="screen-edit-open" aria-label="Настроить экран" onClick={()=>{tap(4);startEditing(tab as BlockScreen)}}><ArrangeIcon/></button>}</div></>}</header>
     <main className="pager" ref={pager} onScroll={onPagerScroll} onPointerDown={()=>{stopPagerAnimation();pagerTarget.current=null}} onTouchStart={()=>{stopPagerAnimation();pagerTarget.current=null}}>
-      <div className="page-slot" inert={tab!=='entry'} aria-hidden={tab!=='entry'}>{mountedTabs.includes('entry')&&<EntryView userId={auth.user.id} workspaceId={workspaceId} workspace={workspace} bootstrap={sharedBootstrap} timeZone={timeZone} today={today} setBootstrap={setWorkspaceData} currentId={currentId} setCurrentId={setCurrentId} refreshPending={refreshPending} onDraftDirtyChange={setDraftDirty} onEditSaved={editSaved} onEditKept={editKept} onNotice={setNotice} active={tab==='entry'} newExpenseRequest={newExpenseRequest} blocks={auth.settings?.entryBlocks} editing={editingScreen==='entry'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
+      <div className="page-slot" inert={tab!=='entry'} aria-hidden={tab!=='entry'}>{mountedTabs.includes('entry')&&<EntryView userId={auth.user.id} workspaceId={workspaceId} workspace={workspace} bootstrap={sharedBootstrap} timeZone={timeZone} today={today} setBootstrap={setWorkspaceData} currentId={currentId} setCurrentId={setCurrentId} refreshPending={refreshPending} onDraftDirtyChange={setDraftDirty} onEditSaved={editSaved} onEditKept={editKept} onNotice={setNotice} active={tab==='entry'} newExpenseRequest={newExpenseRequest} expenseRequest={expenseRequest} blocks={auth.settings?.entryBlocks} editing={editingScreen==='entry'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
       <div className="page-slot" inert={tab!=='history'} aria-hidden={tab!=='history'}>{mountedTabs.includes('history')&&<HistoryView userId={auth.user.id} workspaceId={workspaceId} bootstrap={bootstrap} setBootstrap={setWorkspaceData} edit={editExpense} light={historyLight} createNew={createNewExpense} refreshPending={refreshPending} inbox={historyInbox} reminder={historyReminder} timeZone={timeZone} today={today} older={historyOlder} blocks={auth.settings?.historyBlocks} editing={editingScreen==='history'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
       <div className="page-slot" inert={tab!=='analytics'} aria-hidden={tab!=='analytics'}>{mountedTabs.includes('analytics')&&<AnalyticsView userId={auth.user.id} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} theme={theme} accent={appearance.accent} online={serverAvailable} timeZone={timeZone} today={today} blocks={auth.settings?.analyticsBlocks} period={auth.settings?.analyticsPeriod} range={auth.settings?.analyticsRange} editing={editingScreen==='analytics'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
       <div className="page-slot" inert={tab!=='settings'} aria-hidden={tab!=='settings'}>{mountedTabs.includes('settings')&&<SettingsView user={auth} workspace={workspace} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} pendingCount={stats.total} refreshPending={refreshPending} onLogout={logout} appearance={appearance} onAppearanceChange={changeAccountSettings} onEditScreen={startEditing} onSession={settingsSession} online={serverAvailable} mods={mods} onOpenMods={openMods} loadOlderExpenses={loadOlderExpenses}/>}</div>
