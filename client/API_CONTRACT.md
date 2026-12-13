@@ -344,7 +344,9 @@ with. `describeOutboxIssue` and «Не отправлено» describe income op
 
 On «Расход» the blank card carries the «Расход · Доход» switch (a radio group) while at least one income category is
 open; a saved record shows «Сохранённый доход»/«Сохранённый расход» instead, and the card feed pages through records of
-the shown kind. After an income the blank card writes an expense again. A new income starts in the currency of the last
+the shown kind. The switch keeps the typed amount, currency, date and note and drops the chosen category, and so does a
+draft that comes back on a blank card of the other kind: a category is chosen again, since the starter lists of both
+kinds share the id `other`. After an income the blank card writes an expense again. A new income starts in the currency of the last
 income and does not change the remembered expense currency (`lastCurrency`). Income tiles are the open income categories
 in their shared order: all of them if four fit, otherwise the first three and «Ещё N». «Как обычно» in income mode
 offers up to four incomes that came at least twice in the last 183 days with the same category, amount and currency

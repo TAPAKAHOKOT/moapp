@@ -172,11 +172,11 @@ describe('usual incomes', () => {
 function EntryHarness({ initial, onChange, openId = null, blocks }: { initial: WorkspaceBootstrap; onChange?: (next: WorkspaceBootstrap) => void; openId?: string | null; blocks?: BlockLayout }) {
   const [bootstrap, setBootstrap] = useState(initial)
   const [currentId, setCurrentId] = useState<string | null>(openId)
-  outside = { setBootstrap, currentId }
+  outside = { setBootstrap, currentId, setCurrentId }
   useEffect(() => { onChange?.(bootstrap) }, [bootstrap, onChange])
   return <EntryView userId="user-a" workspaceId="workspace-a" workspace={bootstrap.workspace} bootstrap={bootstrap} setBootstrap={setBootstrap} currentId={currentId} setCurrentId={setCurrentId} refreshPending={vi.fn()} onDraftDirtyChange={vi.fn()} active blocks={blocks}/>
 }
-let outside: { setBootstrap: React.Dispatch<React.SetStateAction<WorkspaceBootstrap>>; currentId: string | null }
+let outside: { setBootstrap: React.Dispatch<React.SetStateAction<WorkspaceBootstrap>>; currentId: string | null; setCurrentId: (id: string | null) => void }
 
 const checkedKind = () => within(screen.getByRole('radiogroup', { name: 'Что записываем' })).getAllByRole('radio').find((node) => node.getAttribute('aria-checked') === 'true')?.textContent
 
@@ -301,6 +301,61 @@ describe('the kind of the entry card', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Как обычно: 210/ }))
     expect(plain(container.querySelector('.entry-card:not(.aside) .amount-value')?.textContent)).toBe('+210 000')
     expect(screen.getByRole('button', { name: /^Сохранить 210/ })).not.toBeNull()
+  })
+
+  // Стартовые «Прочее» трат и «Другое» доходов приходят с одним и тем же id `other`; здесь обе переименованы.
+  const transport = { ...bootstrapWith().categories[0]!, id: 'other', name: 'Транспорт', sortOrder: 1 }
+  const debt: IncomeCategory = { ...freelance, id: 'other', name: 'Возврат долга', emoji: '🤝', sortOrder: 2 }
+  const starters = (overrides: Partial<WorkspaceBootstrap> = {}) => bootstrapWith({ categories: [...bootstrapWith().categories, transport], incomeCategories: [salary, freelance, debt], ...overrides })
+  const pressed = (name: string) => screen.getByRole('button', { name: new RegExp(name) }).getAttribute('aria-pressed')
+
+  it('makes the person choose the category again after «Расход · Доход», keeping the amount, currency and note', async () => {
+    const submit = vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(null)
+    const { container } = render(<EntryHarness initial={starters()}/>)
+    fireEvent.click(screen.getByRole('button', { name: '9' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Транспорт' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить заметку' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Заметка' }), { target: { value: 'за такси' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Готово' }))
+    expect(screen.getByRole('button', { name: 'Сохранить 9 RSD' })).not.toBeNull()
+
+    // «Возврат долга» никто не выбирал: id у него тот же, что у «Транспорта», но это категория другого вида.
+    fireEvent.click(screen.getByRole('radio', { name: 'Доход' }))
+    expect(['Зарплата', 'Подработка', 'Возврат долга'].map(pressed)).toEqual(['false', 'false', 'false'])
+    const choose = screen.getByRole('button', { name: 'Выберите категорию' })
+    expect(choose.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(choose)
+    expect(plain(container.querySelector('.entry-card:not(.aside) .amount-value')?.textContent)).toBe('+9')
+    expect(screen.getByRole('button', { name: 'Заметка: за такси' })).not.toBeNull()
+    // Обратно к расходу — тоже без категории.
+    fireEvent.click(screen.getByRole('radio', { name: 'Расход' }))
+    expect(pressed('Транспорт')).toBe('false')
+    expect(screen.getByRole('button', { name: 'Выберите категорию' })).not.toBeNull()
+
+    // Выбранная самим человеком категория дохода сохраняется, а сумма, валюта и заметка — те, что набраны.
+    fireEvent.click(screen.getByRole('radio', { name: 'Доход' }))
+    fireEvent.click(screen.getByRole('button', { name: /Возврат долга/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 9 RSD' }))
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
+    expect(submit.mock.calls[0]?.[2]).toBe('createIncome')
+    expect(submit.mock.calls[0]?.[3]).toEqual(expect.objectContaining({ amountMinor: 9_00, currency: 'RSD', categoryId: 'other', note: 'за такси' }))
+  })
+
+  it('brings no category of an expense draft to the blank income card', async () => {
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockRejectedValue(new workspaceApi.WorkspaceApiError(422, 'CATEGORY_INVALID', 'Категория недоступна'))
+    render(<EntryHarness initial={starters({ incomes: [earned('pay', 1_000_00, new Date(Date.now() - 3_600_000).toISOString())] })}/>)
+    // Отказанный расход вернулся на пустую карточку черновиком.
+    fireEvent.click(screen.getByRole('button', { name: '9' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Транспорт' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 9 RSD' }))
+    await waitFor(() => expect(pressed('Транспорт')).toBe('true'))
+    // Открыли доход, а с него «Новый» — к пустой карточке дохода.
+    act(() => outside.setCurrentId('pay'))
+    expect(screen.getByText('Сохранённый доход')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Новый доход' }))
+    await waitFor(() => expect(checkedKind()).toBe('Доход'))
+    expect(pressed('Возврат долга')).toBe('false')
+    expect(screen.getByRole('button', { name: 'Выберите категорию' }).hasAttribute('disabled')).toBe(true)
   })
 })
 

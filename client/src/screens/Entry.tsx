@@ -439,8 +439,9 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   }
   const placeTrack = (node: HTMLElement, dx: number) => { node.style.transform = `translateX(${dx}px)`; offset.current = dx }
   useEffect(() => () => stopTrack(), [])
-  // Черновик несохранённого нового расхода, чтобы свайп по истории не стирал набранное.
+  // Черновик несохранённого нового расхода, чтобы свайп по истории не стирал набранное, и вид, в котором его набрали.
   const draft = useRef(EMPTY_FORM)
+  const draftKind = useRef<RecordKind>('expense')
   const synced = useRef<{ id: string; form: typeof EMPTY_FORM }>({ id: '', form: EMPTY_FORM })
   const formRef = useRef(form)
   formRef.current = form
@@ -559,11 +560,12 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   const defaultCurrencyFor = (recordKind: RecordKind) => recordKind === 'income' ? incomeCurrency || usual : lastCurrency || usual
   const defaultCurrency = () => defaultCurrencyFor(kind)
   const blankForm = () => ({ ...EMPTY_FORM, currency: defaultCurrency() })
-  // Черновик другого вида (набрали расход, а пришли к пустому доходу) теряет чужую категорию и теги.
-  const fitForm = (value: typeof EMPTY_FORM, recordKind: RecordKind): typeof EMPTY_FORM => {
-    const categories: ReadonlyArray<{ id: string; archivedAt: string | null }> = recordKind === 'income' ? incomeCategories : bootstrap.categories
-    const categoryId = categories.some((category) => category.id === value.categoryId && !category.archivedAt) ? value.categoryId : ''
-    const tagIds = recordKind === 'income' && value.tagIds.length ? [] : value.tagIds
+  // Черновик другого вида (набрали расход, а пришли к пустому доходу или переключили «Расход · Доход») теряет чужую
+  // категорию и теги. Чужая — по виду, а не по id: у стартовых списков трат и доходов есть одна и та же `other`.
+  const fitForm = (value: typeof EMPTY_FORM, from: RecordKind, to: RecordKind): typeof EMPTY_FORM => {
+    const categories: ReadonlyArray<{ id: string; archivedAt: string | null }> = to === 'income' ? incomeCategories : bootstrap.categories
+    const categoryId = from === to && categories.some((category) => category.id === value.categoryId && !category.archivedAt) ? value.categoryId : ''
+    const tagIds = to === 'income' && value.tagIds.length ? [] : value.tagIds
     return categoryId === value.categoryId && tagIds === value.tagIds ? value : { ...value, categoryId, tagIds }
   }
   // Пустая новая форма следует за этой валютой без перезахода: сменили валюту пространства в настройках или выбрали
@@ -576,7 +578,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     setForm(next)
   }, [usual, lastCurrency, incomeCurrency, kind]) // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
-    const base = current ? inputFromExpense(current, bootstrap.currencies) : formHasContent(draft.current) ? fitForm(draft.current, kind) : blankForm()
+    const base = current ? inputFromExpense(current, bootstrap.currencies) : formHasContent(draft.current) ? fitForm(draft.current, draftKind.current, kind) : blankForm()
     // Свежую версию записи подхватываем, только пока пользователь не начал править её сам.
     const sameRecord = synced.current.id === (currentId || '')
     if (sameRecord && JSON.stringify(form) !== JSON.stringify(synced.current.form)) return
@@ -719,6 +721,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
         if (!currentIdRef.current && !formHasContent(formRef.current)) {
           // Отказанный новый доход возвращается в форму доходом.
           draft.current = submittedForm
+          draftKind.current = submittedKind
           synced.current = { id: '', form: submittedForm }
           setForm(submittedForm)
           setBlankKind(submittedKind)
@@ -749,12 +752,13 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     setCategorySheet(false)
   }
 
-  // Переключатель на пустой карточке: сумма, валюта, дата и заметка остаются, категории у доходов свои, тегов нет.
+  // Переключатель на пустой карточке: сумма, валюта, дата и заметка остаются, категорию выбирают заново — у доходов
+  // свои, тегов нет.
   const switchKind = (next: RecordKind) => {
     if (current || next === kind) return
     if (currentId) setKindChosenFor(currentId)
     setBlankKind(next)
-    setForm((value) => fitForm(value, next))
+    setForm((value) => fitForm(value, kind, next))
     setCategorySheet(false)
   }
 
@@ -848,7 +852,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       draft.current = { ...EMPTY_FORM, currency: form.currency }
     }
     const target = direction === 'older' ? olderNeighbour : newerNeighbour ?? null
-    if (!current && !discarded) draft.current = form
+    if (!current && !discarded) { draft.current = form; draftKind.current = kind }
     const span = (trackRef.current?.clientWidth ?? 320) + CARD_GAP
     const destination = direction === 'older' ? span : -span
     const reduced = prefersReducedMotion()
@@ -1089,7 +1093,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     const neighbour = direction === 'older' ? olderNeighbour : newerNeighbour
     if (direction === 'older' && !neighbour) return null
     if (neighbour) return { key: neighbour.id, categoryId: neighbour.categoryId, tagIds: (neighbour as { tagIds?: string[] }).tagIds ?? [], note: neighbour.note ?? '', saveLabel: 'Сохранить', canSave: false, editing: true, record: kind }
-    const blank = fitForm(draft.current, kind)
+    const blank = fitForm(draft.current, draftKind.current, kind)
     const blankSave = saveButtonLabel({ amount: blank.amount, currency: blank.currency, categoryId: blank.categoryId || null, editing: false, dirty: true, currencies: bootstrap.currencies })
     return { key: 'blank', categoryId: blank.categoryId || null, tagIds: blank.tagIds, note: blank.note, saveLabel: blankSave.label, canSave: blankSave.canSave, editing: false, record: kind }
   }
