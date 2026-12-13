@@ -7,7 +7,7 @@ vi.mock('./workspace-offline', () => ({
 import { cacheBootstrap, queueMutation, queueMutations, readCachedBootstrap, readOutbox, removeMutation } from './workspace-offline'
 import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, discardOutboxIssues, flushSettings, getAnalytics, getBootstrap, getSession, getSessionContext, prepareRecovery, previewInvitation, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, SEND_WAIT_MS, sendTimeout, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, undoExpenseDeletion, undoExpenseDeletions, updateCategory, updateExpense } from './workspace-api'
 import { queueMemberSettings, queuedAccountSettings, queuedMemberSettings } from './settings'
-import type { AuthenticatedSession, Expense, SyncResult, WorkspaceBootstrap, WorkspaceOutboxItem } from './types'
+import type { AuthenticatedSession, Expense, Income, SyncResult, WorkspaceBootstrap, WorkspaceOutboxItem } from './types'
 
 const session: AuthenticatedSession = {
   authenticated: true, user: { id: 'user-a', displayName: 'A', recoveryConfigured: false, recoveryGeneration: 0 }, currentSessionId: 'session-a',
@@ -523,7 +523,7 @@ describe('order of changes sent to the server', () => {
     vi.mocked(readOutbox).mockResolvedValue([])
     setSessionContext(session); allowWorkspaceMutations(); vi.stubGlobal('navigator', { onLine: true })
   })
-  afterEach(() => { for (const mock of [queueMutation, queueMutations, removeMutation, readOutbox]) vi.mocked(mock).mockReset() })
+  afterEach(() => { for (const mock of [queueMutation, queueMutations, removeMutation, readOutbox, cacheBootstrap, readCachedBootstrap]) vi.mocked(mock).mockReset() })
 
   // Очередь телефона в памяти: что в неё положили, то из неё и читается.
   const memoryOutbox = () => {
@@ -846,6 +846,91 @@ describe('order of changes sent to the server', () => {
       expect(outcomes).toMatchObject([{ restored: { id: expense.id, version: 3, deletedAt: null }, result: { status: 'applied' } }, { kept: current }])
       expect(fetchMock.mock.calls.map(([, init]) => sent(init).map(({ type, payload }) => [type, payload.version]))).toEqual([[['deleteExpense', 1], ['deleteExpense', 2]], [['updateExpense', 2]]])
       expect(outbox.size).toBe(0)
+    })
+  })
+
+  describe('records written without the network', () => {
+    const workspace = { id: 'workspace-a', name: 'A', role: 'owner' as const, version: 1, joinedAt: '2026-01-01T00:00:00.000Z' }
+    const income: Income = { id: 'income-a', amountMinor: 5_00, currency: 'RSD', categoryId: 'salary', note: null, occurredAt: '2026-01-03T09:00:00.000Z', createdAt: '2026-01-03T09:00:00.000Z', updatedAt: '2026-01-03T09:00:00.000Z', version: 1, deletedAt: null }
+    // Снимок пространства на телефоне: что в него положили, то из него и читается.
+    const memoryCache = (initial: WorkspaceBootstrap) => {
+      const cache = { data: initial }
+      vi.mocked(cacheBootstrap).mockImplementation(async (_userId, _workspaceId, data) => { cache.data = data })
+      vi.mocked(readCachedBootstrap).mockImplementation(async () => cache.data)
+      return cache
+    }
+    const shown = (records: Array<Expense | Income> | undefined) => (records ?? []).map((item) => [item.id, item.amountMinor, item.deletedAt, item.pending])
+
+    it('keeps an expense and an income written offline in the list and the cache after connecting, then takes their server versions', async () => {
+      const outbox = memoryOutbox()
+      const old = { ...expense, id: 'expense-old' }
+      const lunch: Expense = { ...expense, id: 'expense-offline', amountMinor: 450_00, occurredAt: '2026-01-03T12:00:00.000Z', pending: true }
+      const pay: Income = { ...income, pending: true }
+      const cache = memoryCache({ workspaceId: 'workspace-a', expenses: [lunch, old], incomes: [pay] } as WorkspaceBootstrap)
+      vi.stubGlobal('navigator', { onLine: false })
+      await expect(submitExpenseOperation('user-a', 'workspace-a', 'createExpense', lunch)).resolves.toBeNull()
+      await expect(submitExpenseOperation('user-a', 'workspace-a', 'createIncome', pay)).resolves.toBeNull()
+      expect(outbox.size).toBe(2)
+
+      // Сервер узнаёт о записях, только когда очередь ушла.
+      const server = { expenses: [old] as Expense[], incomes: [] as Income[] }
+      vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (String(url).includes('/bootstrap')) return response({ workspaceId: 'workspace-a', expenses: server.expenses, incomes: server.incomes })
+        return response({ workspaceId: 'workspace-a', serverTime: '2026-01-03T13:00:00.000Z', results: sent(init).map((operation) => {
+          if (operation.type === 'createIncome') { const stored = { ...income, createdByUserId: 'user-a' }; server.incomes = [stored, ...server.incomes]; return { operationId: operation.operationId, status: 'applied', income: stored } }
+          const stored = { ...lunch, pending: undefined, createdByUserId: 'user-a' }; server.expenses = [stored, ...server.expenses]
+          return { operationId: operation.operationId, status: 'applied', expense: stored }
+        }) })
+      }))
+      vi.stubGlobal('navigator', { onLine: true })
+
+      // Связь вернулась: снимок приходит раньше, чем уходит очередь, — записи остаются у автора, ждущими.
+      const first = await getBootstrap('workspace-a')
+      expect(shown(first.data.expenses)).toEqual([['expense-offline', 450_00, null, true], ['expense-old', 100, null, undefined]])
+      expect(shown(first.data.incomes)).toEqual([['income-a', 5_00, null, true]])
+      expect(cache.data).toBe(first.data)
+
+      const accepted: Array<[string, boolean]> = []
+      await syncAllWorkspaces('user-a', [workspace], 'workspace-a', undefined, (id, ok) => accepted.push([id, ok]))
+      expect(accepted).toEqual([['workspace-a', true]])
+      expect(outbox.size).toBe(0)
+
+      // Снимок после отправки — уже версии сервера, без пометки «ждёт отправки».
+      const second = await getBootstrap('workspace-a')
+      expect(shown(second.data.expenses)).toEqual([['expense-offline', 450_00, null, undefined], ['expense-old', 100, null, undefined]])
+      expect(shown(second.data.incomes)).toEqual([['income-a', 5_00, null, undefined]])
+      expect(cache.data).toBe(second.data)
+    })
+
+    it('keeps queued edits and deletions over a fresh snapshot, but not the changes the server refused', async () => {
+      const outbox = memoryOutbox()
+      const edited = { ...expense, id: 'expense-edited', amountMinor: 999_00, version: 2, pending: true }
+      const removed = { ...expense, id: 'expense-removed', version: 2, deletedAt: '2026-01-03T10:00:00.000Z', pending: true }
+      const refused = { ...expense, id: 'expense-refused', amountMinor: 1, version: 2 }
+      const earned = { ...income, amountMinor: 7_00, version: 2, pending: true }
+      memoryCache({ workspaceId: 'workspace-a', expenses: [edited, removed, refused], incomes: [earned] } as WorkspaceBootstrap)
+      const queued = (operationId: string, type: WorkspaceOutboxItem['type'], record: Expense | Income, status?: WorkspaceOutboxItem['status']) => {
+        outbox.set(operationId, { ...buildExpenseOperation('user-a', 'workspace-a', type, record, operationId, '2026-01-03T10:00:00.000Z'), ...(status ? { status } : {}) })
+      }
+      queued('edit', 'updateExpense', edited)
+      queued('remove', 'deleteExpense', { ...removed, version: 1 })
+      queued('refused', 'updateExpense', refused, 'conflict')
+      queued('earn', 'updateIncome', earned)
+      vi.stubGlobal('fetch', vi.fn(async () => response({
+        workspaceId: 'workspace-a',
+        expenses: [{ ...expense, id: 'expense-new' }, { ...edited, amountMinor: 100, version: 1, pending: undefined }, { ...removed, version: 1, deletedAt: null, pending: undefined }, { ...refused, amountMinor: 300_00, version: 3 }],
+        incomes: [{ ...income }],
+      })))
+
+      const { data } = await getBootstrap('workspace-a')
+      expect(shown(data.expenses)).toEqual([
+        ['expense-new', 100, null, undefined],
+        ['expense-edited', 999_00, null, true],
+        ['expense-removed', 100, '2026-01-03T10:00:00.000Z', true],
+        // Отказанная правка ждёт в «Не отправлено», а в списке — версия сервера.
+        ['expense-refused', 300_00, null, undefined],
+      ])
+      expect(shown(data.incomes)).toEqual([['income-a', 7_00, null, true]])
     })
   })
 

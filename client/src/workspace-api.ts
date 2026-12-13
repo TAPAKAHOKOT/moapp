@@ -242,9 +242,10 @@ export async function getBootstrap(workspaceId: string, signal?: AbortSignal): P
     const answer = await request<WorkspaceBootstrap>(workspacePath(workspaceId, `/bootstrap?tz=${encodeURIComponent(appTimeZone())}`), { signal })
     assertCurrentContext(snapshot)
     if (answer.workspaceId !== workspaceId) throw new WorkspaceApiError(409, 'WORKSPACE_RESPONSE_MISMATCH', 'Ответ сервера относится к другому пространству')
-    // Неотправленные изменения настроек перекрывают ответ сервера, пока не уйдут.
-    const data = snapshot ? withMemberSettings(snapshot.user.id, answer) : answer
+    // Неотправленные изменения настроек и записей перекрывают ответ сервера, пока не уйдут.
+    const data = snapshot ? await withQueuedRecords(snapshot.user.id, workspaceId, withMemberSettings(snapshot.user.id, answer)) : answer
     if (snapshot) {
+      assertCurrentContext(snapshot)
       await cacheBootstrap(snapshot.user.id, workspaceId, data)
       assertCurrentContext(snapshot)
     }
@@ -260,6 +261,29 @@ export async function getBootstrap(workspaceId: string, signal?: AbortSignal): P
     throw error
   }
 }
+
+/*
+ * Расход или доход, внесённый без сети, сервер ещё не видел: в свежем снимке его нет, а правка и удаление там ещё не
+ * сделаны. Снимок как есть убрал бы такую запись из списка и из кэша до следующей загрузки — и человек внёс бы её второй
+ * раз. Поэтому записи, чьи изменения ждут в очереди телефона, берутся такими, какими их видит телефон: из прошлого снимка,
+ * куда каждое изменение ложится сразу. Отказанные изменения («Не отправлено») сюда не входят: там прав сервер.
+ */
+async function withQueuedRecords(userId: string, workspaceId: string, answer: WorkspaceBootstrap): Promise<WorkspaceBootstrap> {
+  const queued = (await readOutbox(userId, workspaceId)).filter((item) => !item.status || item.status === 'queued')
+  if (!queued.length) return answer
+  const local = await readCachedBootstrap(userId, workspaceId)
+  if (local?.workspaceId !== workspaceId) return answer
+  const ids = (incomes: boolean) => new Set(queued.filter((item) => isIncomeOperation(item.type) === incomes).map((item) => item.payload.id))
+  const overlay = <T extends Expense | Income>(fresh: T[], mine: readonly T[] | undefined, wanted: Set<unknown>): T[] => {
+    const kept = new Map((mine ?? []).filter((item) => wanted.has(item.id)).map((item) => [item.id, item]))
+    if (!kept.size) return fresh
+    const known = new Set(fresh.map((item) => item.id))
+    return [...[...kept.values()].filter((item) => !known.has(item.id)), ...fresh.map((item) => kept.get(item.id) ?? item)]
+  }
+  const incomes = answer.incomes && overlay(answer.incomes, local.incomes, ids(true))
+  return { ...answer, expenses: overlay(answer.expenses, local.expenses, ids(false)), ...(incomes ? { incomes } : {}) }
+}
+
 // Страница записей новее → старше; `to` — ISO-момент включительно, `cursor` — nextCursor прошлой страницы.
 export function listExpenses(workspaceId: string, options: { to?: string; cursor?: string; limit?: number } = {}, signal?: AbortSignal) {
   const query = new URLSearchParams()
@@ -768,45 +792,51 @@ export async function syncOutbox(userId: string, workspaceId: string, signal?: A
   await syncOutboxWithContext(userId, workspaceId, captureMutationContext(userId), signal, onProgress)
 }
 
-function syncOutboxWithContext(userId: string, workspaceId: string, expectedContext: ExpectedContext, signal?: AbortSignal, onProgress?: () => void): Promise<void> {
+function syncOutboxWithContext(userId: string, workspaceId: string, expectedContext: ExpectedContext, signal?: AbortSignal, onProgress?: () => void): Promise<boolean> {
   return inSendTurn(workspaceId, async (ready) => {
     await ready
-    await sendQueuedOutbox(userId, workspaceId, expectedContext, signal, onProgress)
+    return sendQueuedOutbox(userId, workspaceId, expectedContext, signal, onProgress)
   })
 }
 
-async function sendQueuedOutbox(userId: string, workspaceId: string, expectedContext: ExpectedContext, signal?: AbortSignal, onProgress?: () => void): Promise<void> {
+/** Отправляет то, что ждёт в очереди телефона; `true` — сервер принял хотя бы одно изменение. */
+async function sendQueuedOutbox(userId: string, workspaceId: string, expectedContext: ExpectedContext, signal?: AbortSignal, onProgress?: () => void): Promise<boolean> {
   // Изменения, чей ход ещё впереди, уйдут своим ходом — он стоит в очереди после этого.
   const items = (await readOutbox(userId, workspaceId)).filter((item) => (!item.status || item.status === 'queued') && !claimed.has(item.operationId)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(0, SYNC_BATCH_LIMIT)
   assertCurrentContext(expectedContext)
-  if (!items.length) return
+  if (!items.length) return false
   let response: { results: SyncResult[]; serverTime: string; workspaceId: string }
   try {
     response = await sendOperations(workspaceId, items, signal)
     assertCurrentContext(expectedContext)
   } catch (error) {
     if (isAbortError(error) || isAuthoritativeWorkspaceError(error)) throw error
-    return
+    return false
   }
+  let accepted = false
   for (const result of response.results) {
     assertCurrentContext(expectedContext)
     const item = items.find((candidate) => candidate.operationId === result.operationId)
     if (!item) continue
-    if (result.status === 'applied' || result.status === 'unchanged') await removeMutation(userId, workspaceId, item.operationId)
+    if (result.status === 'applied' || result.status === 'unchanged') { await removeMutation(userId, workspaceId, item.operationId); accepted = true }
     else await queueMutation(userId, workspaceId, { ...item, status: result.status === 'conflict' ? 'conflict' : 'failed', error: result.error?.message, errorCode: result.error?.code, current: result.current })
     onProgress?.()
   }
+  return accepted
 }
 
-/** Active workspace first, then every other workspace with queued operations. */
-export async function syncAllWorkspaces(userId: string, workspaces: readonly WorkspaceSummary[], activeWorkspaceId: string | null, signal?: AbortSignal, onProgress?: (workspaceId: string) => void): Promise<void> {
+/**
+ * Active workspace first, then every other workspace with queued operations. `onProgress` hears about every workspace
+ * once its queue is sent; `accepted` says the server took at least one of its changes, so its snapshot is worth reloading.
+ */
+export async function syncAllWorkspaces(userId: string, workspaces: readonly WorkspaceSummary[], activeWorkspaceId: string | null, signal?: AbortSignal, onProgress?: (workspaceId: string, accepted: boolean) => void): Promise<void> {
   const snapshot = captureMutationContext(userId)
   const ordered = [...workspaces].sort((a, b) => Number(b.id === activeWorkspaceId) - Number(a.id === activeWorkspaceId))
   for (const workspace of ordered) {
     assertCurrentContext(snapshot)
-    await syncOutboxWithContext(userId, workspace.id, snapshot, signal)
+    const accepted = await syncOutboxWithContext(userId, workspace.id, snapshot, signal)
     assertCurrentContext(snapshot)
-    onProgress?.(workspace.id)
+    onProgress?.(workspace.id, accepted)
   }
 }
 
