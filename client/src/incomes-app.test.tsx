@@ -655,6 +655,79 @@ describe('reordering income categories in the app', () => {
   })
 })
 
+describe('editing an income category in the app', () => {
+  // Что уходит в правках категорий доходов: тела запросов PATCH по порядку.
+  function sentEdits() {
+    const bodies: unknown[] = []
+    net.hooks.push((call) => { if (call.method === 'PATCH' && call.path.includes('/income-categories/')) bodies.push(JSON.parse(call.body ?? '{}')); return undefined })
+    return bodies
+  }
+  const serverSalary = async (home: Awaited<ReturnType<typeof household>>) => (await home.zhenya.call('GET', '/income-categories') as { categories: IncomeCategory[] }).categories.find((item) => item.id === 'salary')
+  function edit(sheet: HTMLElement, name: string) {
+    fireEvent.click(within(sheet).getByRole('button', { name }))
+    const editor = screen.getByRole('dialog', { name: 'Категория дохода' })
+    return {
+      rename: (value: string) => fireEvent.change(within(editor).getByRole('textbox', { name: 'Название' }), { target: { value } }),
+      save: () => fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить' })),
+    }
+  }
+
+  it('keeps the name typed after a late snapshot brought the same old name back', async () => {
+    const home = await household()
+    // Первый запуск оставляет снимок на телефоне. Следующий открывается с него, а снимок с «Зарплатой» версии 1 задержан.
+    let phone = await openPhone()
+    await waitFor(async () => expect(await cachedOrder(home.sasha.userId, home.workspaceId)).toHaveLength(5), WAIT)
+    phone.unmount()
+    const late = holdAnswer(isBootstrap)
+    phone = await openPhone()
+    await late.arrived
+    const edits = sentEdits()
+    const categories = await openCategories()
+
+    // «Зарплата» становится «Окладом» — сервер принимает версию 2.
+    const first = edit(categories.sheet, 'Зарплата')
+    first.rename('Оклад')
+    first.save()
+    await waitFor(async () => expect(await serverSalary(home)).toMatchObject({ name: 'Оклад', version: 2 }), WAIT)
+    // Саша открывает «Оклад» и набирает «Зарплата», а тут приходит запоздавший снимок со старым названием.
+    await within(categories.sheet).findByRole('button', { name: 'Оклад' }, WAIT)
+    const second = edit(categories.sheet, 'Оклад')
+    second.rename('Зарплата')
+    late.release()
+    await waitFor(() => expect(categories.names()).toContain('Зарплата'), WAIT)
+    second.save()
+    await waitFor(() => expect(edits).toHaveLength(2), WAIT)
+    expect(edits[1]).toEqual({ name: 'Зарплата', version: 2 })
+    await waitFor(async () => expect(await serverSalary(home)).toMatchObject({ name: 'Зарплата', version: 3 }), WAIT)
+    phone.unmount()
+  })
+
+  it('sends only the new name when Женя changed the colour and the icon meanwhile, so her change stays', async () => {
+    const home = await household()
+    const phone = await openPhone()
+    const edits = sentEdits()
+    const categories = await openCategories()
+    const editor = edit(categories.sheet, 'Зарплата')
+    // Пока редактор открыт, Женя меняет цвет и значок «Зарплаты», и свежий снимок приносит их Саше.
+    await home.zhenya.call('PATCH', '/income-categories/salary', { color: '#E9A76F', emoji: '💼', version: 1 })
+    goOnline(true)
+    await waitFor(async () => expect((await readCachedBootstrap(home.sasha.userId, home.workspaceId))?.incomeCategories?.find((item) => item.id === 'salary')).toMatchObject({ emoji: '💼', version: 2 }), WAIT)
+    // Под редактором список уже со значком Жени.
+    const salaryRow = () => [...categories.sheet.querySelectorAll('.drag-row')].find((row) => row.querySelector('.category-name')?.textContent === 'Зарплата')
+    await waitFor(() => expect(salaryRow()?.textContent).toContain('💼'), WAIT)
+
+    // Саша меняет только название: в правке нет прежних цвета и значка. Версия уже другая — сервер отказывает, и правка
+    // Жени цела.
+    editor.rename('Оклад')
+    editor.save()
+    await waitFor(() => expect(edits).toHaveLength(1), WAIT)
+    expect(edits[0]).toEqual({ name: 'Оклад', version: 1 })
+    await waitFor(() => expect(net.calls.some((call) => call.method === 'PATCH' && call.status === 409)).toBe(true), WAIT)
+    expect(await serverSalary(home)).toMatchObject({ name: 'Зарплата', color: '#E9A76F', emoji: '💼', version: 2 })
+    phone.unmount()
+  })
+})
+
 describe('an update of the app while an income is typed', () => {
   it('asks to save or clear the draft of a record, not of an expense', async () => {
     await household()

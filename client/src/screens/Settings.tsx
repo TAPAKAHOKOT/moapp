@@ -365,16 +365,15 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
   const incomeCategories=bootstrap.incomeCategories??NO_INCOME_CATEGORIES
   const activeIncome=incomeCategories.filter((x)=>!x.archivedAt).sort(incomeCategoryOrder)
   const hiddenIncome=incomeCategories.filter((x)=>x.archivedAt).sort((a,b)=>a.name.localeCompare(b.name,'ru'))
-  const saveIncomeCategory=async(category:IncomeCategory)=>{
+  // Правка категории дохода шлёт поля, которые в ней поменяли (changedIncomeFields); новая категория — без них.
+  const saveIncomeCategory=async(category:IncomeCategory,changes?:IncomeCategoryChanges)=>{
     const previous=incomeCategories.find((item)=>item.id===category.id)
     const matchesOptimistic=(item:IncomeCategory)=>item.version===category.version&&item.updatedAt===category.updatedAt&&item.name===category.name&&item.color===category.color&&item.emoji===category.emoji&&item.sortOrder===category.sortOrder&&item.archivedAt===category.archivedAt
     setBootstrap((b)=>({...b,incomeCategories:[category,...(b.incomeCategories??[]).filter((x)=>x.id!==category.id)]}))
     try{
-      // Правка шлёт только то, что в ней поменяли: место на экране может быть ещё не принятой перестановкой.
-      const changed=previous&&Object.fromEntries((['name','color','emoji','archivedAt'] as const).filter((field)=>category[field]!==previous[field]).map((field)=>[field,category[field]]))
-      const saved=previous?await updateIncomeCategory(workspaceId,category.id,{...changed,version:category.version}):await createIncomeCategory(workspaceId,category)
+      const saved=changes?await updateIncomeCategory(workspaceId,category.id,{...changes,version:category.version}):await createIncomeCategory(workspaceId,category)
       // Как у трат: вместо новой сервер мог вернуть скрытую категорию с тем же именем.
-      const restored=!previous&&saved.id!==category.id
+      const restored=!changes&&saved.id!==category.id
       setBootstrap((b)=>{
         const list=b.incomeCategories??[]
         const optimistic=list.find((x)=>x.id===category.id)
@@ -545,7 +544,7 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
           {hiddenIncome.map((category)=><div className="management-row hidden-category" key={category.id}>
             <CategoryMark category={category}/>
             <span>{category.name}<small>остаётся у старых доходов</small></span>
-            <button type="button" disabled={!online} onClick={()=>void saveIncomeCategory({...category,archivedAt:null})}>Вернуть</button>
+            <button type="button" disabled={!online} onClick={()=>void saveIncomeCategory({...category,archivedAt:null},{archivedAt:null})}>Вернуть</button>
           </div>)}</>}
         <p className="sheet-copy">{activeIncome.length>1?activeIncome.length>ROOMY_TILES?'Порядок общий: первые три стоят плитками, когда записываете доход, остальные — за «Ещё». Перетащите ≡, чтобы поменять.':'Порядок общий: так плитки стоят, когда записываете доход. Перетащите ≡, чтобы поменять.':'Свои категории для зарплаты, подработки и прочих поступлений.'}</p>
         <button type="button" className="sheet-cancel sheet-action" disabled={!online} onClick={()=>setAddingIncome(true)}>Новая категория дохода</button>
@@ -570,13 +569,25 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
       <p className="sheet-copy">Экран откроется в режиме настройки: «−» убирает блок, пунктир возвращает. Видно только вам — на любом вашем устройстве.</p>
     </ListSheet>}
     {(editing||adding)&&<CategoryEditor category={editing} workspaceName={workspace.name} onClose={()=>{setEditing(null);setAdding(false)}} onSave={save}/>}
-    {(editingIncome||addingIncome)&&<CategoryEditor<IncomeCategory> kind="income" category={editingIncome} blank={blankIncomeCategory} workspaceName={workspace.name} onClose={()=>{setEditingIncome(null);setAddingIncome(false)}} onSave={saveIncomeCategory}/>}
+    {(editingIncome||addingIncome)&&<CategoryEditor<IncomeCategory> kind="income" category={editingIncome} blank={blankIncomeCategory} workspaceName={workspace.name} onClose={()=>{setEditingIncome(null);setAddingIncome(false)}} onSave={(category)=>saveIncomeCategory(category,editingIncome?changedIncomeFields(category,editingIncome):undefined)}/>}
     {(editingTag||addingTag)&&<TagEditor tag={editingTag} onClose={()=>{setEditingTag(null);setAddingTag(false)}} onSave={saveTag} onDelete={editingTag?()=>removeTag(editingTag):undefined}/>}
     {notice&&<Toast toast={notice} onDismiss={hideNotice}/>}
   </section>
 })
 
 const NO_INCOME_CATEGORIES: IncomeCategory[] = []
+
+type IncomeCategoryChanges = Partial<Pick<IncomeCategory, 'name' | 'color' | 'emoji' | 'archivedAt'>>
+
+/*
+ * Что человек поменял в редакторе категории дохода — по сравнению с категорией, с которой редактор открыли: её версия
+ * и уходит на сервер вместе с правкой. Снимок, пришедший тем временем (запоздавший или свежий), правку не меняет: не
+ * отнимает у неё набранное название и не добавляет к ней прежние цвет и значок вместо чужих новых. Места в правке нет:
+ * на экране оно может быть ещё не принятой перестановкой.
+ */
+function changedIncomeFields(category: IncomeCategory, opened: IncomeCategory): IncomeCategoryChanges {
+  return Object.fromEntries((['name', 'color', 'emoji', 'archivedAt'] as const).filter((field) => (category[field] ?? null) !== (opened[field] ?? null)).map((field) => [field, category[field] ?? null]))
+}
 
 /*
  * Порядок категорий доходов, который подтвердил сервер, — категория за категорией. Сервер поднимает версию каждой
