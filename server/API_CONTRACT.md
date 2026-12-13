@@ -164,7 +164,7 @@ Owner-only actions return `403 FORBIDDEN` to a member. Membership/owner mutation
 
 ## Workspace bootstrap
 
-`GET /api/workspaces/:workspaceId/bootstrap` returns all archived and active categories, all tags, active expenses only, all archived and active income categories, every active income (incomes are few, so they have no twelve-month window), currency metadata, the latest RSD rate snapshot, and the current workspace summary:
+`GET /api/workspaces/:workspaceId/bootstrap?tz=` returns all archived and active categories, all tags, the active expenses of the last twelve months, all archived and active income categories, every active income (incomes are few, so they have no twelve-month window), currency metadata, the latest RSD rate snapshot with day rates, the member's settings in this workspace, and the current workspace summary:
 
 ```ts
 type WorkspaceBootstrap = {
@@ -172,17 +172,26 @@ type WorkspaceBootstrap = {
   workspace: WorkspaceSummary
   categories: Category[]
   tags: Tag[]
-  expenses: Expense[]
+  expenses: Expense[]        // active expenses from expensesSince on, by the calendar of tz
+  expensesSince: string      // YYYY-MM-DD: the first day of the month twelve months back
+  olderExpenses: number      // active expenses before expensesSince; GET /expenses?to= fetches them
   incomeCategories: IncomeCategory[]
-  incomes: Income[]
+  incomes: Income[]          // every active income
   currencies: { code: string; name: string; symbol: string; decimals: number }[]
-  rates: { base: 'RSD'; date: string | null; ratesToRsd: Record<string, number> }
+  rates: {
+    base: 'RSD'
+    date: string | null
+    ratesToRsd: Record<string, number>
+    daily: Record<string, Record<string, number>> // YYYY-MM-DD → RSD per major unit of each currency
+  }
+  timeZone: string           // the zone of tz, or Europe/Belgrade when tz is missing or unknown
   defaultAnalyticsCurrency: string
+  settings: MemberSettings   // the member's own settings in this workspace (see client/API_CONTRACT.md)
   serverTime: string
 }
 ```
 
-`ratesToRsd` is the number of RSD per major unit of the source currency and always contains `RSD: 1`. `defaultAnalyticsCurrency` equals `workspace.currency`; the field keeps its historical name so cached bootstraps stay readable. The day rates (`rates.daily`, by the calendar of `?tz=`) cover every day that has an expense or an income. A client that does not know incomes ignores `incomeCategories` and `incomes`.
+`ratesToRsd` is the number of RSD per major unit of the source currency and always contains `RSD: 1`. `defaultAnalyticsCurrency` equals `workspace.currency`; the field keeps its historical name so cached bootstraps stay readable. The day rates (`rates.daily`, by the calendar of `timeZone`) cover every day that has an income or an expense of the loaded window; days of older expenses fetched later are not in it. They come from the rates already stored: bootstrap never downloads rates. A client that does not know incomes ignores `incomeCategories` and `incomes`.
 
 ## Expenses
 
@@ -301,7 +310,7 @@ type IncomeCategory = {
 Every workspace starts with «Зарплата», «Подработка», «Кэшбэк и проценты», «Подарки» and «Другое» (ids `salary`, `side-job`, `cashback`, `gifts`, `other`). Names are unique inside the income list only (case-insensitive, including Cyrillic), so a spending category and an income category may share a name.
 
 - `GET /api/workspaces/:workspaceId/income-categories?includeArchived=false` returns `{categories}` ordered by `sortOrder`.
-- `POST /api/workspaces/:workspaceId/income-categories` accepts `{id?,name,sortOrder?,color?,emoji?}`; without `sortOrder` the category goes to the end. It returns `201`, or `200` for a compatible retry or when the name belongs to a hidden category, which comes back. A name of an active category returns `409 DUPLICATE` with `error.details.current`.
+- `POST /api/workspaces/:workspaceId/income-categories` accepts `{id?,name,sortOrder?,color?,emoji?}`; without `sortOrder` the category goes to the end. It returns `201`, or `200` for a compatible retry or when the name belongs to a hidden category, which comes back under its own id. A name of an active category returns `409 DUPLICATE` with `error.details.current`. So a retry of a request that brought a hidden category back (the first answer was lost) gets `409 DUPLICATE` with the restored category in `error.details.current`, exactly as spending categories do; a compatible retry is only a retry of a request that created a category under the sent `id`.
 - `PATCH /api/workspaces/:workspaceId/income-categories/:id` accepts `name`, `sortOrder`, `color`, `emoji`, `archived` or `archivedAt` plus required `version`.
 - `DELETE /api/workspaces/:workspaceId/income-categories/:id` requires JSON `{version}`, archives the category and returns `204`.
 - `PUT /api/workspaces/:workspaceId/income-categories/order` with `{ids}` (every active income category once) returns `{categories}`.
@@ -500,6 +509,8 @@ Rate routes are global rather than workspace-scoped, but still require a normal 
 - `GET /api/rates/status` returns `{rateDate:string|null,fetchedAt:string|null,count:number}`.
 - `POST /api/rates/refresh` is a JSON mutation (send `{}`) and returns `{fetched:number,dates:string[]}`; an upstream failure returns `502 RATES_UNAVAILABLE`.
 - `GET /api/rates/convert?amount=10&from=EUR&to=RSD&date=2026-08-03` converts a major-unit amount and returns `{amount,rateDate,currency}`; no cached conversion returns `503 RATE_MISSING`.
+
+A day takes the last rate known on or before it; a day before the first known rate takes the nearest later one. Bootstrap day rates, both analytics routes and `/rates/convert` follow this one rule. Before converting, the analytics routes and `/rates/convert` download what the period lacks: the days before its first known rate (looking a week back, so a weekend at the start gets Friday's rate), every hole of more than a week between known days (weekends and bank holidays are shorter) and the days after the last known rate. Each such piece is asked at most once per 30 minutes, and parallel requests wait for the download that is already running instead of answering from the old cache.
 
 ## Invitations and capability links
 
