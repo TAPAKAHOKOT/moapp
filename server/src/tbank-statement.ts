@@ -19,6 +19,7 @@ export const TBANK_MOD = "tbank";
 /* Год‑другой операций весит сотни килобайт; запас — на выгрузку за всё время. */
 const MAX_STATEMENT_BYTES = 8 * 1024 * 1024;
 const MAX_ZONE_SHIFT_MS = 14 * 60 * 60 * 1000;
+const LAST_MOMENT_MS = Date.parse("9999-12-31T23:59:59.999Z");
 const ZONE_STEP_MS = 15 * 60 * 1000;
 
 type StatementStatus = "ok" | "pending" | "failed";
@@ -237,9 +238,10 @@ export function importTbankStatement(app: FastifyInstance, workspaceId: string, 
    */
   const shifted = (row: StatementRow, occurredAt: string): ExistingRow | undefined => {
     const at = Date.parse(occurredAt);
-    // Момент прежней строки считался по поясу её загрузки, поэтому окно поиска вдвое шире самого сдвига.
-    const candidates = nearby.all(workspaceId, row.currency, row.amountMinor,
-      new Date(at - 2 * MAX_ZONE_SHIFT_MS).toISOString(), new Date(at + 2 * MAX_ZONE_SHIFT_MS).toISOString()) as ExistingRow[];
+    // Момент прежней строки считался по поясу её загрузки, поэтому окно поиска вдвое шире самого сдвига. Верхняя граница —
+    // не позже последнего поддерживаемого момента: дата 10000 года пишется с «+» и при сравнении строк вышла бы раньше всех.
+    const candidates = nearby.all(workspaceId, row.currency, row.amountMinor, new Date(at - 2 * MAX_ZONE_SHIFT_MS).toISOString(),
+      new Date(Math.min(at + 2 * MAX_ZONE_SHIFT_MS, LAST_MOMENT_MS)).toISOString()) as ExistingRow[];
     return candidates.find((candidate) => {
       if (claimed.has(candidate.id) || fileKeys.has(candidate.external_key)) return false;
       const parts = keyParts(candidate.external_key);

@@ -226,3 +226,27 @@ test("a skipped row still counts as a key of its file, so another operation is n
   assert.equal(balance.statusCode, 200, balance.body);
   assert.equal(balance.json().expenseMinor, 24_000, "«Итог» still has 240 RSD");
 });
+
+test("an operation shifted by the time zone is recognised at the very end of the year 9999 too", async () => {
+  // Расход 31.12.9999 21:30 загрузили по UTC и записали. В Нью-Йорке это 16:30 того же дня, и там операция неуспешна.
+  const late: Line = { card: "*2222", at: "31.12.9999 21:30:00", amount: "-240,00", currency: "RSD", description: "late shop" };
+  const first = await upload(statement([late]), "UTC");
+  assert.equal(first.json().imported, 1, first.body);
+  const pending = (await queue()).transactions.find((item) => item.merchantName === "late shop")!;
+  const classified = await app.inject({
+    method: "POST", url: `/api/workspaces/${workspaceId}/integrations/card-queue/transactions/${pending.id}/classify`,
+    headers: { ...origin, ...contextHeaders() }, payload: { categoryId: "products" }
+  });
+  assert.equal(classified.statusCode, 200, classified.body);
+  const failed = await upload(statement([{ ...late, at: "31.12.9999 16:30:00", status: "Ошибка", counted: "Нет", description: "late failure" }]), "America/New_York");
+  assert.equal(failed.statusCode, 200, failed.body);
+  assert.deepEqual([failed.json().imported, failed.json().known, failed.json().skipped], [0, 1, 0], "the same operation, shifted by five hours");
+  const expense = app.db.prepare("SELECT voided_at FROM expenses WHERE workspace_id=? AND id=?").get(workspaceId, classified.json().expense.id) as { voided_at: string | null };
+  assert.ok(expense.voided_at, "the failed operation voids its expense");
+  coverRates(app, "9999-12-24", "9999-12-31");
+  const balance = await app.inject({
+    method: "GET", url: `/api/workspaces/${workspaceId}/analytics/balance?from=9999-12-31&to=9999-12-31&currency=RSD&tz=UTC`, headers: contextHeaders()
+  });
+  assert.equal(balance.statusCode, 200, balance.body);
+  assert.equal(balance.json().expenseMinor, 0, "«Итог» has nothing left");
+});
