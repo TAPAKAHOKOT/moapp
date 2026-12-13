@@ -101,20 +101,38 @@ function blockLayout(value: unknown): BlockLayout | undefined {
   return layoutOf(shown, hidden, small, waiting);
 }
 
+/* Порядок для слияния: список `present` как есть, а то, что надо сохранить из `saved`, — сразу за тем, за кем оно там стояло. */
+function mergeOrder(saved: readonly string[], present: readonly string[], keep: (id: string) => boolean): string[] {
+  const visible = new Set(present);
+  const after = new Map<string | null, string[]>();
+  let anchor: string | null = null;
+  for (const id of saved) {
+    if (visible.has(id)) { anchor = id; continue; }
+    if (keep(id)) after.set(anchor, [...(after.get(anchor) ?? []), id]);
+  }
+  return [...(after.get(null) ?? []), ...present.flatMap((id) => [id, ...(after.get(id) ?? [])])];
+}
+
 /*
- * Убранный блок возвращается на экран только явно: его присылают в `shown`, и не среди ждущих. Раскладка, где его
- * нет совсем (старая версия приложения, которая этого блока не знает), или где он ждёт (экран, собранный до того, как
- * блок убрали на другом устройстве), его не возвращает: он остаётся среди убранных вместе со своим размером.
- * `null` по-прежнему сбрасывает раскладку целиком.
+ * Сохранённая раскладка и пришедшая сливаются так. Блок, которого во входящей нет совсем (его не знает старая версия
+ * приложения), остаётся как был: стоял — стоит сразу за тем, кто стоял перед ним и остался на экране, со своей пометкой
+ * «ждёт» и размером; был убран — остаётся среди убранных на своём месте и со своим размером. Убранный блок возвращается
+ * только явно — его присылают в `shown`, и не среди ждущих; экран, собранный до того, как блок убрали на другом
+ * устройстве, присылает его ждущим, и он остаётся убранным вместе с размером. Остальное решает входящая раскладка.
  */
-function keepRemovedBlocks(stored: BlockLayout | undefined, incoming: BlockLayout): BlockLayout {
-  const waiting = incoming.waiting ?? [];
-  const kept = (stored?.hidden ?? []).filter((id) => !incoming.hidden.includes(id) && (!incoming.shown.includes(id) || waiting.includes(id)));
-  if (!kept.length) return incoming;
-  const hidden = [...incoming.hidden, ...kept].slice(0, MAX_SCREEN_BLOCKS);
-  const small = [...new Set([...(incoming.small ?? []), ...(stored?.small ?? []).filter((id) => kept.includes(id))])]
-    .filter((id) => hidden.includes(id) || (incoming.shown.includes(id) && !kept.includes(id)));
-  return layoutOf(incoming.shown.filter((id) => !kept.includes(id)), hidden, small, waiting.filter((id) => !kept.includes(id)));
+function mergeLayouts(stored: BlockLayout | undefined, incoming: BlockLayout): BlockLayout {
+  if (!stored) return incoming;
+  const named = new Set([...incoming.shown, ...incoming.hidden]);
+  const waiting = new Set(incoming.waiting);
+  const absent = (id: string) => !named.has(id);
+  const keptHidden = new Set(stored.hidden.filter((id) => absent(id) || waiting.has(id)));
+  const storedWins = (id: string) => absent(id) || keptHidden.has(id);
+  const shown = mergeOrder(stored.shown, incoming.shown.filter((id) => !keptHidden.has(id)), absent);
+  const hidden = mergeOrder(stored.hidden, incoming.hidden, (id) => keptHidden.has(id));
+  const storedWaiting = new Set(stored.waiting);
+  const small = [...(incoming.small ?? []).filter((id) => !storedWins(id)), ...(stored.small ?? []).filter(storedWins)]
+    .filter((id) => shown.includes(id) || hidden.includes(id));
+  return layoutOf(shown, hidden, small, shown.filter((id) => (absent(id) ? storedWaiting.has(id) : waiting.has(id))));
 }
 
 /*
@@ -196,14 +214,26 @@ export async function registerSettingsRoutes(app: FastifyInstance): Promise<void
       const json = app.db.prepare("SELECT value_json FROM user_settings WHERE user_id=? AND key=?").pluck().get(userId, key) as string | undefined;
       return json === undefined ? undefined : blockLayout(JSON.parse(json));
     };
-    app.db.transaction(() => {
-      for (const change of parsed.changes) {
+    /*
+     * Раскладка экрана пишется уже слитой с сохранённой и проверяется ещё раз: сервер не пишет того, что сам бы не
+     * принял. Не помещается, не потеряв ни одного решения, — отказ, и не меняется ни один ключ запроса.
+     */
+    const overflow = app.db.transaction(() => {
+      const values = parsed.changes.map((change) => change.value === null || !BLOCK_LAYOUT_KEYS.has(change.key)
+        ? change
+        : { key: change.key, value: blockLayout(mergeLayouts(stored(change.key), change.value as BlockLayout)) });
+      const refused = values.find((change) => change.value === undefined);
+      if (refused) return refused.key;
+      for (const change of values) {
         if (change.value === null) { app.db.prepare("DELETE FROM user_settings WHERE user_id=? AND key=?").run(userId, change.key); continue; }
-        const value = BLOCK_LAYOUT_KEYS.has(change.key) ? keepRemovedBlocks(stored(change.key), change.value as BlockLayout) : change.value;
         app.db.prepare(`INSERT INTO user_settings(user_id,key,value_json,updated_at) VALUES (?,?,?,?)
-          ON CONFLICT(user_id,key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at`).run(userId, change.key, JSON.stringify(value), now);
+          ON CONFLICT(user_id,key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at`).run(userId, change.key, JSON.stringify(change.value), now);
       }
+      return undefined;
     })();
+    if (overflow) {
+      return reply.code(400).send(jsonError("VALIDATION", `Setting ${overflow} does not fit together with the saved layout`, { key: overflow }));
+    }
     return { settings: readUserSettings(app.db, userId) };
   });
 

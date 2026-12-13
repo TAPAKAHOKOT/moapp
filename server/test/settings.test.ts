@@ -6,6 +6,7 @@ import { createSession, sessionCookieName } from "../src/auth.js";
 import { registerSettingsRoutes } from "../src/settings.js";
 import { registerTenantDomainRoutes } from "../src/tenant-domain.js";
 import { createUser } from "../src/users.js";
+import { reorderBlocks, screenBlocks, toBlockLayout } from "./old-app-blocks.js";
 import { buildTestApp, testConfig } from "./test-app.js";
 
 const config = testConfig();
@@ -175,16 +176,17 @@ test("a removed block stays removed when another device saves the screen without
   const removed = { shown: ["money", "trend", "categories", "weekdays"], hidden: ["balance", "pace"], small: ["balance"], waiting: ["money"] };
   assert.equal((await saveAccount(phone, { analyticsBlocks: removed })).statusCode, 200);
 
-  // Планшет со старой версией этих блоков не знает и сохраняет перестановку без них.
+  // Планшет со старой версией этих блоков не знает и сохраняет перестановку без них: оба остаются, как были.
   const old = await saveAccount(tablet, { analyticsBlocks: { shown: ["categories", "trend", "weekdays"], hidden: ["pace"] } });
   assert.equal(old.statusCode, 200, old.body);
-  assert.deepEqual(old.json().settings.analyticsBlocks, { shown: ["categories", "trend", "weekdays"], hidden: ["pace", "balance"], small: ["balance"] });
+  assert.deepEqual(old.json().settings.analyticsBlocks,
+    { shown: ["money", "categories", "trend", "weekdays"], hidden: ["balance", "pace"], small: ["balance"], waiting: ["money"] });
 
   // Новая версия, собравшая экран до того, как «Итог» убрали: у неё он ещё ждёт на своём месте.
   const stale = await saveAccount(tablet, { analyticsBlocks: { shown: ["trend", "balance", "money", "categories", "weekdays"], hidden: ["pace"], waiting: ["balance", "money"] } });
   assert.equal(stale.statusCode, 200, stale.body);
   assert.deepEqual(stale.json().settings.analyticsBlocks,
-    { shown: ["trend", "money", "categories", "weekdays"], hidden: ["pace", "balance"], small: ["balance"], waiting: ["money"] });
+    { shown: ["trend", "money", "categories", "weekdays"], hidden: ["balance", "pace"], small: ["balance"], waiting: ["money"] });
 
   // Вернуть его можно только «＋»: блок приходит в `shown`, и не среди ждущих.
   const back = await saveAccount(phone, { analyticsBlocks: { shown: ["balance", "trend", "money", "categories", "weekdays"], hidden: ["pace"], small: ["balance"], waiting: ["money"] } });
@@ -198,6 +200,55 @@ test("a removed block stays removed when another device saves the screen without
   assert.equal(reset.json().settings.analyticsBlocks, undefined);
   const fresh = await saveAccount(phone, { analyticsBlocks: { shown: ["trend"], hidden: [] } });
   assert.deepEqual(fresh.json().settings.analyticsBlocks, { shown: ["trend"], hidden: [] }, "after a reset nothing is kept removed");
+});
+
+test("the old app moving another card keeps a card it does not know in its place and size", async () => {
+  for (const waiting of [[], ["balance"]]) {
+    const phone = person("Аня");
+    const tablet = device(phone.userId);
+    // Новая версия: маленький «Итог» поставлен «＋» (или стоит сам, пока ждёт) вторым, после «Динамики».
+    const layout = { shown: ["trend", "balance", "categories", "tags", "weekdays"], hidden: ["pace", "top", "calendar"], small: ["balance"],
+      ...(waiting.length ? { waiting } : {}) };
+    assert.equal((await saveAccount(phone, { analyticsBlocks: layout })).statusCode, 200);
+
+    // Старое приложение получает свежую раскладку, поднимает «Категории» наверх и сохраняет, как оно умеет.
+    const fresh = (await session(tablet)).json().settings.analyticsBlocks;
+    const moved = toBlockLayout(reorderBlocks(screenBlocks(fresh), ["categories", "trend", "tags", "weekdays"]));
+    assert.deepEqual(moved, { shown: ["categories", "trend", "tags", "weekdays"], hidden: ["pace", "top", "calendar"] }, "the old app drops what it does not know");
+    const saved = await saveAccount(tablet, { analyticsBlocks: moved });
+    assert.equal(saved.statusCode, 200, saved.body);
+
+    const expected = { shown: ["categories", "trend", "balance", "tags", "weekdays"], hidden: ["pace", "top", "calendar"], small: ["balance"],
+      ...(waiting.length ? { waiting } : {}) };
+    assert.deepEqual(saved.json().settings.analyticsBlocks, expected, `waiting ${JSON.stringify(waiting)}: still right after «Динамика», still small`);
+    assert.deepEqual((await session(device(phone.userId))).json().settings.analyticsBlocks, expected);
+  }
+});
+
+test("a layout that cannot hold every saved decision is refused and the saved one stays", async () => {
+  const phone = person("Аня");
+  const tablet = device(phone.userId);
+  const ids = (letter: string, count: number) => Array.from({ length: count }, (_, index) => `${letter}${"x".repeat(index)}`);
+  // Убранный маленький «Итог». Другое устройство его не знает и присылает 24 своих убранных, или 24 своих маленьких,
+  // или 24 своих блока на экране без «Динамики», которую тоже не знает.
+  const removed = { shown: ["trend"], hidden: ["balance"], small: ["balance"] };
+  assert.equal((await saveAccount(phone, { theme: "dark", analyticsBlocks: removed })).statusCode, 200);
+  for (const layout of [
+    { shown: ["trend"], hidden: ids("b", 24) },
+    { shown: ["trend", ...ids("a", 23)], hidden: [], small: ["trend", ...ids("a", 23)] },
+    { shown: ids("a", 24), hidden: [] }
+  ]) {
+    const refused = await saveAccount(tablet, { theme: "light", analyticsBlocks: layout });
+    assert.equal(refused.statusCode, 400, refused.body);
+    assert.deepEqual([refused.json().error.code, refused.json().error.details.key], ["VALIDATION", "analyticsBlocks"]);
+    const kept = (await session(device(phone.userId))).json().settings;
+    assert.deepEqual([kept.theme, kept.analyticsBlocks], ["dark", removed], "nothing of the request is written");
+  }
+  // То, что помещается, сохраняется и потом само проходит проверку.
+  const fits = await saveAccount(tablet, { analyticsBlocks: { shown: ["trend"], hidden: ids("b", 23) } });
+  assert.equal(fits.statusCode, 200, fits.body);
+  assert.equal(fits.json().settings.analyticsBlocks.hidden.length, 24);
+  assert.equal((await saveAccount(phone, { analyticsBlocks: fits.json().settings.analyticsBlocks })).statusCode, 200);
 });
 
 test("unknown keys and impossible values are refused, and null returns a setting to its default", async () => {
