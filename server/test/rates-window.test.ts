@@ -401,7 +401,79 @@ test("an answer without a day of the period, or in another base currency, brings
   } finally { await close(); }
 });
 
-test("a spoiled answer stores nothing, covers nothing and keeps the stored rate: a rate that is not a number, a row in another base", async () => {
+test("a v1 rate that is not a number is skipped alone: the other currencies are kept, its day stays uncovered and is asked again", async () => {
+  const { app, known, covered, call, income, expense, sasha, close } = await stand();
+  try {
+    known(["2026-11-17"], { RSD: 111 });
+    covered("2026-11-11", "2026-11-17");
+    await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
+    await expense(sasha, "2026-11-18T11:00:00.000Z", 10_000);
+    const start = Date.now();
+    // Совместимое зеркало отвечает объектом v1: у динара вместо курса строка, доллар годен.
+    answer = () => ({ date: "2026-11-18", base: "EUR", rates: { RSD: "N/A", USD: 1.05 } });
+    const first = await call(sasha, "GET", balanceOf("2026-11-18", "2026-11-18"));
+    assert.deepEqual(asked, ["2026-11-18..2026-11-18"]);
+    assert.deepEqual(app.db.prepare("SELECT quote_currency,rate FROM exchange_rates WHERE rate_date='2026-11-18' ORDER BY quote_currency").raw().all(),
+      [["EUR", 1], ["USD", 1.05]], "the dollar is kept, the dinar is not");
+    assert.deepEqual(app.db.prepare("SELECT from_date,to_date FROM exchange_rate_coverage").raw().all(), [["2026-11-11", "2026-11-17"]],
+      "18 November is not covered");
+    assert.deepEqual([first.json().incomeMinor, first.json().expenseMinor, first.json().missingCurrencies], [1_110_000, 1_110_000, []],
+      "numbers by the dinar rate of 17 November, not null");
+    answer = null;
+    source.set("2026-11-18", { RSD: 117, USD: 1.05 });
+    await ensureRates(app, "2026-11-18", "2026-11-18", start + 31 * MINUTE);
+    assert.deepEqual(asked.slice(1), ["2026-11-18..2026-11-18"], "the day is asked again after half an hour");
+    assert.equal((await call(sasha, "GET", balanceOf("2026-11-18", "2026-11-18"))).json().incomeMinor, 1_170_000);
+  } finally { await close(); }
+});
+
+test("a v2 row with a zero rate is skipped alone: its day stays uncovered, the good rows of that day and the days around it are kept", async () => {
+  const { app, covered, close } = await stand();
+  try {
+    covered("2026-11-08", "2026-11-14");
+    const start = Date.now();
+    answer = (from, to) => days(from, to).flatMap((date) => [
+      { date, base: "EUR", quote: "RSD", rate: 117 },
+      { date, base: "EUR", quote: "USD", rate: date === "2026-11-16" ? 0 : 1.05 }
+    ]);
+    await ensureRates(app, "2026-11-15", "2026-11-17", start);
+    assert.deepEqual(asked, ["2026-11-15..2026-11-17"]);
+    assert.deepEqual(app.db.prepare("SELECT from_date,to_date FROM exchange_rate_coverage ORDER BY from_date").raw().all(),
+      [["2026-11-08", "2026-11-15"], ["2026-11-17", "2026-11-17"]], "the outer days are covered, the middle one is not");
+    assert.deepEqual(app.db.prepare("SELECT quote_currency,rate FROM exchange_rates WHERE rate_date='2026-11-16' ORDER BY quote_currency").raw().all(),
+      [["EUR", 1], ["RSD", 117]], "the good rows of the middle day are kept, the zero one is not");
+    await ensureRates(app, "2026-11-15", "2026-11-17", start + 31 * MINUTE);
+    assert.deepEqual(asked.slice(1), ["2026-11-16..2026-11-16"]);
+  } finally { await close(); }
+});
+
+test("with a workday source a day of skipped rows is not taken for a holiday, and an answer of skipped rows is not empty", async () => {
+  const { app, covered, close } = await stand({ frankfurterUrl: "https://example.invalid/v1" });
+  try {
+    const coverage = () => app.db.prepare("SELECT from_date,to_date FROM exchange_rate_coverage ORDER BY from_date").raw().all();
+    covered("2026-11-09", "2026-11-15");
+    covered("2026-11-23", "2026-11-27");
+    covered("2026-12-01", "2026-12-04");
+    const rows = [{ date: "2026-11-16", rate: 117 }, { date: "2026-11-17", rate: "N/A" }, { date: "2026-11-18", rate: 117 }, { date: "2026-11-30", rate: 0 }]
+      .map((row) => ({ base: "EUR", quote: "RSD", ...row }));
+    answer = (from, to) => rows.filter((row) => row.date >= from && row.date <= to);
+    const later = Date.parse("2026-12-07T09:00:00.000Z");
+    // Понедельник и среда годны, у вторника одна строка, и та испорчена: вторник — не праздник.
+    await ensureRates(app, "2026-11-16", "2026-11-18", later);
+    assert.deepEqual(asked, ["2026-11-16..2026-11-18"]);
+    const afterWeek = [["2026-11-09", "2026-11-16"], ["2026-11-18", "2026-11-18"], ["2026-11-23", "2026-11-27"], ["2026-12-01", "2026-12-04"]];
+    assert.deepEqual(coverage(), afterWeek, "Tuesday is not covered between Monday and Wednesday");
+    // Выходные и понедельник между покрытыми пятницей и вторником; ответ — одна испорченная строка понедельника. Пустым
+    // он не считается, поэтому не покрыто ничего, и через полчаса спрашивается весь кусок.
+    await ensureRates(app, "2026-11-30", "2026-11-30", later);
+    assert.deepEqual(asked.slice(1), ["2026-11-28..2026-11-30"]);
+    assert.deepEqual(coverage(), afterWeek);
+    await ensureRates(app, "2026-11-30", "2026-11-30", later + 31 * MINUTE);
+    assert.deepEqual(asked.slice(2), ["2026-11-28..2026-11-30"]);
+  } finally { await close(); }
+});
+
+test("a row in another base next to good rows refuses the whole answer: nothing is kept and the day is asked again", async () => {
   const { app, known, covered, call, income, expense, sasha, close } = await stand();
   try {
     // 17 и 18 ноября лежат по 111 из старой базы; 18-е ещё не скачано.
@@ -410,22 +482,17 @@ test("a spoiled answer stores nothing, covers nothing and keeps the stored rate:
     await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
     await expense(sasha, "2026-11-18T11:00:00.000Z", 10_000);
     const start = Date.now();
-    // Совместимое зеркало отвечает объектом v1, где вместо курса строка.
-    answer = () => ({ date: "2026-11-18", base: "EUR", rates: { RSD: "N/A" } });
+    // Массив v2: годная строка в евро и строка в долларах с нулевым курсом. Негодный курс не прячет чужую базу.
+    answer = (from) => [{ date: from, base: "EUR", quote: "RSD", rate: 109 }, { date: from, base: "USD", quote: "RSD", rate: 0 }];
     const first = await call(sasha, "GET", balanceOf("2026-11-18", "2026-11-18"));
     assert.deepEqual(asked, ["2026-11-18..2026-11-18"]);
-    assert.deepEqual([first.json().incomeMinor, first.json().expenseMinor, first.json().missingCurrencies], [1_110_000, 1_110_000, []]);
-    // Через полчаса — массив v2: годная строка в евро и строка в долларах с нулевым курсом. Испорчен весь ответ.
-    answer = (from) => [{ date: from, base: "EUR", quote: "RSD", rate: 109 }, { date: from, base: "USD", quote: "RSD", rate: 0 }];
-    await ensureRates(app, "2026-11-18", "2026-11-18", start + 31 * MINUTE);
-    assert.deepEqual(asked.slice(1), ["2026-11-18..2026-11-18"], "nothing was covered, so the day is asked again");
-    assert.equal((await call(sasha, "GET", balanceOf("2026-11-18", "2026-11-18"))).json().incomeMinor, 1_110_000, "109 of a spoiled answer is not kept");
-    assert.equal(asked.length, 2, "a spoiled answer is a failed attempt: its day waits half an hour");
-    // Ещё через полчаса источник отвечает как надо.
+    assert.equal(first.json().incomeMinor, 1_110_000, "109 of the refused answer is not kept, the stored 111 stays");
+    await ensureRates(app, "2026-11-18", "2026-11-18", start + 29 * MINUTE);
+    assert.equal(asked.length, 1, "a refused answer is a failed attempt: its day waits half an hour");
     answer = null;
     source.set("2026-11-18", { RSD: 117 });
-    await ensureRates(app, "2026-11-18", "2026-11-18", start + 62 * MINUTE);
-    assert.deepEqual(asked.slice(2), ["2026-11-18..2026-11-18"]);
+    await ensureRates(app, "2026-11-18", "2026-11-18", start + 31 * MINUTE);
+    assert.deepEqual(asked.slice(1), ["2026-11-18..2026-11-18"]);
     assert.equal((await call(sasha, "GET", balanceOf("2026-11-18", "2026-11-18"))).json().incomeMinor, 1_170_000);
   } finally { await close(); }
 });

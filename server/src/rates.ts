@@ -17,20 +17,26 @@ type FrankfurterRate = { date: string; base: string; quote: string; rate: number
 const isEur = (base: unknown) => typeof base === "string" && base.toUpperCase() === "EUR";
 
 /*
- * Ответ источника — массив v2 или, у совместимого зеркала, объект v1 на один день. Годен он только целиком: каждая
- * строка — в базе EUR, с календарной датой и курсом, который конечное положительное число под непустым кодом валюты.
- * Иначе ответ испорчен: ни курсов, ни покрытия, прежние курсы остаются, попытка неудачна. База проверяется первой,
- * до курсов, — негодный курс не прячет строку в чужой базе.
+ * Ответ источника — массив v2 или, у совместимого зеркала, объект v1 на один день. Отказ всему ответу — если в любой
+ * строке чужая или пустая база или форма сломана: не массив и не объект v1, строка не объект, у строки или объекта v1
+ * негодная дата. Тогда ни курсов, ни покрытия, прежние курсы остаются, попытка неудачна. База проверяется у каждой
+ * строки, и у той, чей курс негоден. Строка с негодным курсом (не конечное положительное число) или пустым кодом
+ * валюты, как и раньше, пропускается одна: она не пишется, а её день попадает в `spoiled` и не покрывается. `rows` —
+ * сколько строк было всего: ответ из одних пропущенных строк — не пустой.
  */
-function parseRates(data: unknown): FrankfurterRate[] {
+function parseRates(data: unknown): { rates: FrankfurterRate[]; spoiled: string[]; rows: number } {
   const rows: unknown[] = Array.isArray(data) ? data : v1Rows(data);
+  const rates: FrankfurterRate[] = [];
+  const spoiled = new Set<string>();
   for (const row of rows) {
-    const x = (row ?? {}) as Partial<Record<keyof FrankfurterRate, unknown>>;
+    if (!row || typeof row !== "object") throw new Error("Unexpected Frankfurter response");
+    const x = row as Partial<Record<keyof FrankfurterRate, unknown>>;
     if (!isEur(x.base)) throw new Error("Frankfurter answered in another base currency");
-    if (!isCalendarDate(x.date) || typeof x.quote !== "string" || !x.quote.trim()
-      || typeof x.rate !== "number" || !Number.isFinite(x.rate) || x.rate <= 0) throw new Error("Frankfurter answered with a spoiled rate");
+    if (!isCalendarDate(x.date)) throw new Error("Unexpected Frankfurter response");
+    if (typeof x.quote === "string" && x.quote.trim() && typeof x.rate === "number" && Number.isFinite(x.rate) && x.rate > 0) rates.push(x as FrankfurterRate);
+    else spoiled.add(x.date);
   }
-  return rows as FrankfurterRate[];
+  return { rates, spoiled: [...spoiled], rows: rows.length };
 }
 
 /* Tolerate the v1-shaped response if a compatible mirror is configured: `{date, base, rates: {code: rate}}`. */
@@ -107,8 +113,8 @@ function cover(db: FastifyInstance["db"], days: string[]): void {
 }
 
 /*
- * Курсы за период или, без него, последние опубликованные. Испорченный ответ (parseRates) — неудача: не записывается
- * ничего. Даты вне запрошенного периода отбрасываются — ни в курсы, ни в покрытие. Загрузка периода записывает и его
+ * Курсы за период или, без него, последние опубликованные. Ответ, которому parseRates отказал, — неудача: не
+ * записывается ничего. Даты вне запрошенного периода отбрасываются — ни в курсы, ни в покрытие. Загрузка периода записывает и его
  * покрытие, в одной транзакции с курсами: не записалось покрытие — не записались и курсы.
  */
 export async function refreshRates(app: FastifyInstance, from?: string, to?: string, today = isoDay(Date.now())): Promise<{ fetched: number; dates: string[] }> {
@@ -118,16 +124,22 @@ export async function refreshRates(app: FastifyInstance, from?: string, to?: str
   const response = await fetch(`${app.config.frankfurterUrl}/rates?${query}`, { signal: AbortSignal.timeout(15_000) });
   if (!response.ok) throw new Error(`Frankfurter returned ${response.status}`);
   const answer = parseRates(await response.json());
-  const rates = answer.filter((rate) => (!from || rate.date >= from) && (!to || rate.date <= to));
+  const inPiece = (date: string) => (!from || date >= from) && (!to || date <= to);
+  const rates = answer.rates.filter((rate) => inPiece(rate.date));
   const dates = [...new Set(rates.map((rate) => rate.date))].sort();
+  const spoiled = new Set(answer.spoiled.filter(inPiece));
   const now = new Date().toISOString();
   const save = app.db.transaction(() => {
     const stmt = app.db.prepare(`INSERT INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at)
       VALUES (?,?,?,?,?) ON CONFLICT(rate_date,base_currency,quote_currency) DO UPDATE SET rate=excluded.rate,fetched_at=excluded.fetched_at`);
     for (const rate of rates) stmt.run(rate.date, "EUR", rate.quote.toUpperCase(), rate.rate, now);
     for (const date of dates) stmt.run(date, "EUR", "EUR", 1, now);
-    // Ответ одними посторонними датами не покрывает ничего: дни куска не пришли, и пустым ответом он не был.
-    if (from && to && (dates.length || !answer.length)) cover(app.db, coveredDays(app.db, from, to, dates, today, rateSource(app.config.frankfurterUrl)));
+    // Ответ одними посторонними датами или пропущенными строками не покрывает ничего: дни куска не пришли, а пустым
+    // ответ был бы только без единой строки. Дни с пропущенной строкой вычитаются уже после правила промежутка — иначе
+    // источник рабочих дней принял бы такой день за праздник.
+    if (from && to && (dates.length || !answer.rows)) {
+      cover(app.db, coveredDays(app.db, from, to, dates, today, rateSource(app.config.frankfurterUrl)).filter((day) => !spoiled.has(day)));
+    }
   });
   save();
   return { fetched: rates.length, dates };
