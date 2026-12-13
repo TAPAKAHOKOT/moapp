@@ -24,14 +24,22 @@ function availableCurrencies() {
   });
 }
 
+// ~300 Intl formatters per call; the catalogue never changes while the process runs.
+let currencyCatalogue: ReturnType<typeof availableCurrencies> | undefined;
+function currencyList() {
+  return currencyCatalogue ??= availableCurrencies();
+}
+
 /*
  * Rates for every day that has an expense or an income, in the same "to RSD" shape as the latest snapshot. The client
  * converts history totals and its offline analytics by the rate of the purchase day, exactly like the server's
- * analytics, so both screens show one number. Codes cover the record currencies and the usual analytics targets.
- * Days are the client's calendar days (?tz=…), the same ones the analytics endpoint groups by.
+ * analytics, so both screens show one number in whatever analytics currency the person picks, offline too. Codes are
+ * every currency of `currencies` (the analytics currency picker offers all of them), the workspace currency and the
+ * record currencies; a currency without any stored rate is left out. Days are the client's calendar days (?tz=…), the
+ * same ones the analytics endpoint groups by.
  */
 function dailyRates(app: FastifyInstance, records: Array<{ occurred_at: string; currency: string }>, timeZone: string, workspaceCurrency: string) {
-  const codes = new Set(["RSD", "EUR", "USD", workspaceCurrency, ...records.map((row) => row.currency)]);
+  const codes = new Set(["RSD", ...currencyList().map((currency) => currency.code), workspaceCurrency, ...records.map((row) => row.currency)]);
   const lookup = buildRateLookup(app, codes);
   const daily: Record<string, Record<string, number>> = {};
   for (const date of new Set(records.map((row) => localDateKey(row.occurred_at, timeZone)))) {
@@ -46,12 +54,6 @@ function dailyRates(app: FastifyInstance, records: Array<{ occurred_at: string; 
     daily[date] = table;
   }
   return daily;
-}
-
-// ~300 Intl formatters per call; the catalogue never changes while the process runs.
-let currencyCatalogue: ReturnType<typeof availableCurrencies> | undefined;
-function currencyList() {
-  return currencyCatalogue ??= availableCurrencies();
 }
 
 function bootstrapRates(db: FastifyInstance["db"]) {

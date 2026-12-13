@@ -549,6 +549,29 @@ test("a day before the first known rate takes the nearest later one in every ans
   } finally { await close(); }
 });
 
+test("bootstrap gives the day rates of a currency nobody records in, and the server's «Итог» in it counts by them", async () => {
+  const { known, covered, call, income, expense, sasha, close } = await stand();
+  try {
+    // История уже скачана. Фунт меняется 10 ноября, а последний известный курс, 1 декабря, — третий.
+    known(days("2026-10-25", "2026-11-09"), { RSD: 117, GBP: 0.85 });
+    known(days("2026-11-10", "2026-11-30"), { RSD: 117, GBP: 0.87 });
+    known(["2026-12-01"], { RSD: 117, GBP: 0.9 });
+    covered("2026-10-25", "2026-12-01");
+    await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
+    await expense(sasha, "2026-11-18T11:00:00.000Z", 10_000);
+    const rates = (await call(sasha, "GET", "/bootstrap?tz=Europe/Belgrade")).json().rates;
+    assert.equal(rates.daily["2026-11-18"].GBP, 117 / 0.87, "pounds have no records, yet their day rate is there");
+    assert.equal(rates.ratesToRsd.GBP, 117 / 0.9);
+    const balance = await call(sasha, "GET", "/analytics/balance?from=2026-11-01&to=2026-11-30&currency=GBP&tz=Europe/Belgrade");
+    assert.equal(balance.statusCode, 200, balance.body);
+    // Так считает клиент без сети: по курсам дня из bootstrap.
+    const offline = Math.round(10_000 * rates.daily["2026-11-18"].EUR / rates.daily["2026-11-18"].GBP);
+    assert.deepEqual([balance.json().incomeMinor, balance.json().expenseMinor], [offline, offline]);
+    assert.equal(offline, 8_700, "100 EUR by the pound rate of 18 November, 0.87");
+    assert.deepEqual(asked, []);
+  } finally { await close(); }
+});
+
 test("the same missing days are asked again only after exactly thirty minutes", async () => {
   const { app, close } = await stand();
   try {
