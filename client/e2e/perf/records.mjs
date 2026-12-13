@@ -3,7 +3,9 @@
 // и тесты (stand-test.mjs) подставляют их, не трогая настоящие процессы.
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { promises as dns } from 'node:dns'
 import * as nodeFs from 'node:fs'
+import { networkInterfaces } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GW_MEMBERS } from './gw-plan.mjs'
@@ -21,7 +23,8 @@ mkdirSync(WORK, { recursive: true })
 const run = (command, args) => {
   try { return execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null } catch { return null }
 }
-// Системные вызовы — здесь, чтобы тесты подставляли их: командная строка и время запуска процесса, жив ли он, сигнал.
+// Системные вызовы — здесь, чтобы тесты подставляли их: командная строка и время запуска процесса, жив ли он, сигнал,
+// адреса сетевых интерфейсов Mac и адреса, в которые резолвится имя.
 export const system = {
   ps: (pid) => run('ps', ['-ww', '-p', String(pid), '-o', 'command=']),
   started: (pid) => run('ps', ['-p', String(pid), '-o', 'lstart=']),
@@ -31,6 +34,8 @@ export const system = {
   },
   kill: (pid, signal) => process.kill(pid, signal),
   sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+  interfaces: () => networkInterfaces(),
+  lookup: (host) => dns.lookup(host, { all: true }),
 }
 
 // Файл появляется сразу целиком и только если его не было: содержимое пишется рядом, затем жёсткая ссылка — link не

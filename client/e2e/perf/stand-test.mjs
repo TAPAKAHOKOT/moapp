@@ -6,6 +6,7 @@
 // Имя не *.test.mjs: vitest клиента собирает такие файлы и в e2e/.
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, beforeEach, test } from 'node:test'
@@ -412,4 +413,92 @@ test('стенд с --lan: запуск подтверждается и по loc
     'GET http://localhost:4665/__stand', `GET ${origin}/__stand`, 'POST http://localhost:4665/api/me/device-links',
   ])
   assert.equal(calls[2].headers.origin, origin)
+})
+
+/* --- Стенд с --lan по имени Mac --- */
+
+// Имя Mac в сети резолвится во все его адреса, loopback тоже; имя здесь выдуманное, адреса — из документации (RFC 5737).
+const NAME = 'stand-mac.local'
+const MAC_ADDRESSES = [
+  { address: '::1', family: 6 }, { address: 'fe80::1', family: 6 }, { address: '127.0.0.1', family: 4 },
+  { address: '192.0.2.10', family: 4 }, { address: 'fe80::49:7e87:90fd:5efd', family: 6 },
+]
+function resolves(table) {
+  const asked = []
+  system.lookup = async (host) => {
+    asked.push(host)
+    if (!table[host]) throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: 'ENOTFOUND' })
+    return table[host]
+  }
+  return asked
+}
+
+test('up --lan=<имя>.local: стенд слушает только IPv4 имени в сети, адрес — с именем', async () => {
+  const asked = resolves({ [NAME]: MAC_ADDRESSES, 'Stand-Mac.local': MAC_ADDRESSES, 'two-nets.local': [...MAC_ADDRESSES, { address: '198.51.100.7', family: 4 }, { address: '192.0.2.10', family: 4 }] })
+  // Loopback имени (::1, 127.0.0.1) стенд уже слушает: второй раз его не занять (EADDRINUSE). Link-local IPv6 — тоже мимо.
+  assert.deepEqual(await common.lanStand(NAME, 4608), { hosts: ['192.0.2.10'], origin: `http://${NAME}:4608` })
+  // Имя от scutil бывает с заглавными, а браузер шлёт Origin строчными — и сервер сверяет с ним: адрес — строчными.
+  assert.deepEqual(await common.lanStand('Stand-Mac.local', 4608), { hosts: ['192.0.2.10'], origin: 'http://stand-mac.local:4608' })
+  assert.deepEqual(await common.lanStand('two-nets.local', '4608'), { hosts: ['192.0.2.10', '198.51.100.7'], origin: 'http://two-nets.local:4608' })
+  // IP и --lan без значения — как раньше, без резолвера.
+  assert.deepEqual(await common.lanStand('192.0.2.20', 4608), { hosts: ['192.0.2.20'], origin: 'http://192.0.2.20:4608' })
+  system.interfaces = () => ({ lo0: [{ family: 'IPv4', address: '127.0.0.1', internal: true }], en0: [{ family: 'IPv6', address: 'fe80::2', internal: false }, { family: 'IPv4', address: '192.0.2.30', internal: false }] })
+  assert.deepEqual(await common.lanStand(true, 4608), { hosts: ['192.0.2.30'], origin: 'http://192.0.2.30:4608' })
+  assert.deepEqual(asked, [NAME, 'Stand-Mac.local', 'two-nets.local'])
+})
+
+test('up --lan=<имя>.local: имя без адреса в сети или без ответа резолвера — ошибка до запуска сервера', async () => {
+  resolves({ 'only-loopback.local': MAC_ADDRESSES.filter((item) => item.address === '::1' || item.address.startsWith('127.') || item.address.startsWith('fe80')) })
+  await assert.rejects(common.lanStand('only-loopback.local', 4608), /only-loopback\.local не ведёт ни на один адрес IPv4 в сети, кроме loopback/)
+  await assert.rejects(common.lanStand('nowhere.local', 4608), /ENOTFOUND nowhere\.local/)
+})
+
+test('стенд с --lan по имени: запуск подтверждается по localhost и по IPv4 имени, ссылка и запросы — с именем', async () => {
+  records.publishGwSet(generation('now'))
+  resolves({ [NAME]: MAC_ADDRESSES })
+  const run = 'run-lan-name-1'
+  const origin = `http://${NAME}:4666`
+  standRecords(4666, { pid: 326, run, kind: 'gw', origin, workspaceId: 'ws-now' })
+  processes({ 326: { command: serverCommand(4666, run) } })
+  const calls = spyFetch((url) => (url.endsWith('/__stand') ? json({ run }) : json({ url: `${origin}/#/device/token` })))
+  const { url } = await common.deviceLink(4666, {})
+  assert.equal(url, `${origin}/#/device/token`)
+  assert.deepEqual(calls.map((call) => `${call.method} ${call.url}`), [
+    'GET http://localhost:4666/__stand', 'GET http://192.0.2.10:4666/__stand', 'POST http://localhost:4666/api/me/device-links',
+  ])
+  assert.equal(calls[2].headers.origin, origin)
+})
+
+test('стенд с --lan по имени: чужой сервер на IPv4 имени — стенд не свой, запросов к нему нет', async () => {
+  resolves({ [NAME]: MAC_ADDRESSES })
+  const calls = spyFetch((url) => json({ run: url.startsWith('http://localhost') ? 'run-mine' : 'run-other' }))
+  await assert.rejects(common.confirmRun(4667, 'run-mine', `http://${NAME}:4667`), /по http:\/\/192\.0\.2\.10:4667 отвечает другой запуск стенда \(run-other\)/)
+  assert.deepEqual(calls.map((call) => call.url), ['http://localhost:4667/__stand', 'http://192.0.2.10:4667/__stand'])
+})
+
+test('прокси стенда для браузера: только у стенда с именем и только на адрес стенда', async () => {
+  resolves({ [NAME]: MAC_ADDRESSES })
+  for (const origin of ['http://localhost:4608', 'http://192.0.2.10:4608']) {
+    const none = await common.standProxy(origin)
+    assert.equal(none.proxy, undefined, origin)
+    await none.close()
+  }
+  const { proxy, close } = await common.standProxy(`http://${NAME}:4608`)
+  try {
+    const { hostname, port } = new URL(proxy.server)
+    assert.equal(hostname, '127.0.0.1')
+    // Чужой адрес прокси не пускает дальше — отвечает сам, никуда не ходя.
+    const refused = await new Promise((done, fail) => {
+      const asking = httpRequest({ host: hostname, port, path: 'http://elsewhere.local:4608/api/session' }, (answer) => {
+        let body = ''
+        answer.on('data', (chunk) => { body += chunk })
+        answer.on('end', () => done({ status: answer.statusCode, body }))
+      })
+      asking.on('error', fail)
+      asking.end()
+    })
+    assert.deepEqual(refused, { status: 403, body: `прокси стенда ходит только на http://${NAME}:4608` })
+  } finally {
+    await close()
+  }
 })

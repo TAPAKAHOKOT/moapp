@@ -15,7 +15,7 @@ export function normalizePort(value) {
 }
 
 // Флаги команд: bare — только без значения (--gw), value — только со значением (--port=4600), maybe — и так и так
-// (--lan, --lan=192.168.1.10).
+// (--lan, --lan=192.168.1.10, --lan=<имя Mac>.local).
 const FLAGS = {
   seed: { gw: 'bare', count: 'value' },
   up: { port: 'value', gw: 'bare', reuse: 'bare', lan: 'maybe' },
@@ -24,7 +24,7 @@ const FLAGS = {
   demo: { port: 'value', gw: 'bare', lan: 'maybe' },
 }
 
-export const USAGE = 'команды: seed [--gw] | up <rev|.> [--port=N | --gw --port=46NN] [--reuse] [--lan[=IP]] | down [--port=N] | link [--port=N] [--lan[=IP]] [--as=Женя] | demo [--port=N]'
+export const USAGE = 'команды: seed [--gw] | up <rev|.> [--port=N | --gw --port=46NN] [--reuse] [--lan[=IP|=имя.local]] | down [--port=N] | link [--port=N] [--lan[=IP]] [--as=Женя] | demo [--port=N]'
 
 /**
  * argv stand.mjs (без node и имени скрипта) → { command, rev, flags, port }. Флаг делится по первому «=»; неизвестный,

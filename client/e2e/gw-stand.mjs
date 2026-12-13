@@ -8,13 +8,14 @@
 // на порту живой свой сервер этого запуска и что стенд поднят с нынешнего посева; профиль и вход — из одного поколения
 // посева. Без --lan вход — из storageState посева (кука на localhost годится любому порту). С --lan у стенда адрес Mac
 // в сети: сервер принимает изменения только со своего Origin, а кука localhost туда не идёт, поэтому вход — по свежей
-// одноразовой ссылке, как у посева. Тема — prefers-color-scheme контекста; тема аккаунта, заданная явно, возвращается к
-// «как в системе». Сервис-воркер выключен, как в остальных сценариях. setup(context) вызывается до первой загрузки
-// (pinClock и т. п.).
+// одноразовой ссылке, как у посева; к стенду с именем Mac (`--lan=<имя Mac>.local`) браузер ходит через прокси стенда
+// (perf/common.mjs, standProxy): WebKit Playwright такие имена не открывает. Тема — prefers-color-scheme контекста; тема
+// аккаунта, заданная явно, возвращается к «как в системе». Сервис-воркер выключен, как в остальных сценариях.
+// setup(context) вызывается до первой загрузки (pinClock и т. п.).
 import { existsSync } from 'node:fs'
 import { chromium, devices, webkit } from 'playwright'
 import { acceptDeviceLink, patchSettings } from './common.mjs'
-import { api, gwSet, liveStand, normalizePort, reach, staleGwMessage } from './perf/common.mjs'
+import { api, gwSet, liveStand, normalizePort, reach, staleGwMessage, standProxy } from './perf/common.mjs'
 
 export const GW_VIEWPORT = { width: 430, height: 932 }
 
@@ -32,7 +33,9 @@ export async function openGwStand({ port = 4600, as, theme = 'light', engine = '
   await reach(port)
   const saved = new URL(stand.origin).hostname === 'localhost' && existsSync(storage)
   const stale = `вход посева не подходит стенду на ${port}: он поднят до последнего seed --gw — поднимите его заново (up … --gw)`
-  const browser = engine === 'chromium' ? await chromium.launch() : await webkit.launch()
+  const route = await standProxy(stand.origin)
+  const browser = await (engine === 'chromium' ? chromium : webkit).launch({ proxy: route.proxy }).catch(async (error) => { await route.close(); throw error })
+  const close = async () => { await browser.close(); await route.close() }
   try {
     const context = await browser.newContext({
       ...devices['iPhone 16 Plus'], viewport: GW_VIEWPORT, colorScheme: theme, serviceWorkers: 'block',
@@ -55,9 +58,9 @@ export async function openGwStand({ port = 4600, as, theme = 'light', engine = '
       await page.waitForSelector('.app-shell .bottom-nav')
       if (await shownTheme(page) !== theme) throw new Error(`тема не стала ${theme}: data-theme=${await shownTheme(page)}`)
     }
-    return { browser, context, page, origin: stand.origin, member: member.name, close: () => browser.close() }
+    return { browser, context, page, origin: stand.origin, member: member.name, close }
   } catch (error) {
-    await browser.close()
+    await close()
     throw error
   }
 }

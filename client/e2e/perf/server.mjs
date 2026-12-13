@@ -51,11 +51,11 @@ const handle = (request, response) => {
   response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
   response.end(JSON.stringify({ run, port, pid: process.pid }))
 }
-// Оба loopback и (у up --lan, STAND_HOST) адрес Mac в сети — каждый отдельно. Чужой сервер на любом из них и том же
-// порту не даёт стенду подняться (EADDRINUSE); чужой на всех адресах сразу (0.0.0.0, ::) не перехватывает: соединение
-// достаётся тому, кто слушает именно этот адрес. Поэтому, пока процесс жив, запросы на localhost — fetch уходит на ::1
-// или 127.0.0.1 — и переход браузера по ссылке входа попадают только сюда.
-const hosts = [...new Set(['127.0.0.1', '::1', ...(process.env.STAND_HOST ? [process.env.STAND_HOST] : [])])]
+// Оба loopback и (у up --lan, STAND_HOST — через запятую) адреса Mac в сети — каждый отдельно. Чужой сервер на любом
+// из них и том же порту не даёт стенду подняться (EADDRINUSE); чужой на всех адресах сразу (0.0.0.0, ::) не
+// перехватывает: соединение достаётся тому, кто слушает именно этот адрес. Поэтому, пока процесс жив, запросы на
+// localhost — fetch уходит на ::1 или 127.0.0.1 — и переход браузера по ссылке входа попадают только сюда.
+const hosts = [...new Set(['127.0.0.1', '::1', ...(process.env.STAND_HOST ? process.env.STAND_HOST.split(',') : [])])]
 for (const host of hosts) {
   try {
     await new Promise((done, fail) => {

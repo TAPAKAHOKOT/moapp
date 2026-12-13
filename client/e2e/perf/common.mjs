@@ -2,8 +2,10 @@
 // стендов, проверка своего сервера и набор посева — в records.mjs, аргументы stand.mjs и порт — в stand-args.mjs.
 import { chromium, webkit } from 'playwright'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { createServer, request as httpRequest } from 'node:http'
+import { isIP } from 'node:net'
 import { resolve } from 'node:path'
-import { HERE, STAND_PATH, WORK, gwSet, liveStand, readGwMember, readStand, staleGwMessage } from './records.mjs'
+import { HERE, STAND_PATH, WORK, gwSet, liveStand, readGwMember, readStand, staleGwMessage, system } from './records.mjs'
 import { normalizePort } from './stand-args.mjs'
 
 export {
@@ -44,13 +46,76 @@ export function ownServer(port, entry) {
  */
 export async function confirmRun(port, run, origin) {
   port = normalizePort(port)
-  for (const base of new Set([`http://localhost:${port}`, origin ?? `http://localhost:${port}`])) {
+  // Адрес стенда с именем проверяется по тем адресам, которые стенд за ним слушает (lanHosts): запрос по самому имени
+  // ушёл бы на первый попавшийся адрес имени, обычно loopback, — а loopback проверен через localhost.
+  const host = origin ? new URL(origin).hostname : 'localhost'
+  const lan = host === 'localhost' ? [] : isIP(host) ? [origin] : (await lanHosts(host)).map((address) => `http://${address}:${port}`)
+  for (const base of new Set([`http://localhost:${port}`, ...lan])) {
     let answer = null
     try { answer = await (await fetch(`${base}${STAND_PATH}`, { signal: AbortSignal.timeout(5000) })).json() } catch { answer = null }
     if (answer?.run !== run) {
       throw new Error(`по ${base} отвечает ${answer?.run ? `другой запуск стенда (${answer.run})` : 'не сервер стенда'}, а ждали запуск ${run}: на порту ${port} чужой сервер — к нему не обращаемся`)
     }
   }
+}
+
+/**
+ * Адреса стенда для телефона за --lan: IP — он сам; имя (имя Mac в сети, `<имя>.local`) — его IPv4 в сети. Имя Mac
+ * резолвится во все адреса Mac, и в loopback (::1, fe80::1, 127.0.0.1) тоже, а loopback стенд слушает и так — второй
+ * раз его не занять (EADDRINUSE), да и телефону он ни к чему.
+ */
+export async function lanHosts(host) {
+  if (isIP(host)) return [host]
+  const found = await system.lookup(host)
+  const hosts = [...new Set(found.filter((item) => item.family === 4 && !item.address.startsWith('127.')).map((item) => item.address))]
+  if (!hosts.length) throw new Error(`${host} не ведёт ни на один адрес IPv4 в сети, кроме loopback: телефону стенд по нему не открыть`)
+  return hosts
+}
+
+/**
+ * up --lan: где ещё, кроме loopback, слушает стенд (hosts) и его адрес (origin, он же APP_ORIGIN). --lan без значения —
+ * Wi-Fi Mac (en0), затем любой внешний IPv4; --lan=IP — этот адрес; --lan=<имя Mac>.local — адрес остаётся с именем, а
+ * слушает стенд IPv4 этого имени в сети. Адрес — как его пишет браузер (имя строчными, как у scutil оно может быть с
+ * заглавными): по нему сервер сверяет Origin, и запросы со своим Origin из записи стенда должны с ним совпадать.
+ */
+export async function lanStand(lan, port) {
+  const ipv4 = (list = []) => list.find((item) => item.family === 'IPv4' && !item.internal)?.address
+  const host = typeof lan === 'string' ? lan : ipv4(system.interfaces().en0) ?? ipv4(Object.values(system.interfaces()).flat())
+  if (!host) throw new Error('не нашёлся адрес в локальной сети')
+  return { hosts: await lanHosts(host), origin: new URL(`http://${host}:${normalizePort(port)}`).origin }
+}
+
+/**
+ * WebKit Playwright на Mac не открывает адрес с именем `<имя Mac>.local`: запрос висит, пока не выйдет время, — даже к
+ * серверу на всех адресах, — хотя curl, Node и Chromium то же имя открывают сразу. Поэтому к стенду с именем браузер
+ * ходит через свой прокси на 127.0.0.1: тот пускает запросы только на адрес стенда и шлёт их на IPv4 имени в сети
+ * (lanHosts) — туда же, куда придёт телефон. Адрес страницы, Origin и куки остаются с именем, как у телефона. Ответ —
+ * { proxy, close }: proxy — для launch браузера; у стенда на localhost или IP прокси нет (proxy — undefined).
+ */
+export async function standProxy(origin) {
+  const target = new URL(origin)
+  if (target.hostname === 'localhost' || isIP(target.hostname)) return { proxy: undefined, close: async () => {} }
+  const [address] = await lanHosts(target.hostname)
+  const server = createServer((incoming, outgoing) => {
+    let url = null
+    try { url = new URL(incoming.url) } catch { url = null }
+    if (url?.protocol !== 'http:' || url.host !== target.host) {
+      outgoing.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' })
+      outgoing.end(`прокси стенда ходит только на ${target.origin}`)
+      return
+    }
+    const forward = httpRequest({ host: address, port: target.port, method: incoming.method, path: `${url.pathname}${url.search}`, headers: incoming.headers }, (answer) => {
+      outgoing.writeHead(answer.statusCode, answer.headers)
+      answer.pipe(outgoing)
+    })
+    forward.on('error', (error) => outgoing.destroy(error))
+    incoming.pipe(forward)
+  })
+  await new Promise((done, fail) => {
+    server.once('error', fail)
+    server.listen({ host: '127.0.0.1', port: 0 }, done)
+  })
+  return { proxy: { server: `http://127.0.0.1:${server.address().port}` }, close: () => new Promise((done) => server.close(() => done())) }
 }
 
 // Подтверждённые по HTTP запуски: порт → id. Повторно по HTTP не проверяем, но живость процесса из записи — при каждом

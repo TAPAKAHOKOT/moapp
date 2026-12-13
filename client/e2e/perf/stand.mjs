@@ -4,7 +4,7 @@
 //     сервер; --reuse берёт готовую сборку той же ревизии, не трогая каталог, который раздаёт стенд соседа
 //   node client/e2e/perf/stand.mjs down [--port=N]      — остановить
 //   node client/e2e/perf/stand.mjs link [--port=N]      — ссылка входа для другого браузера (regress.mjs)
-//   … up --lan[=IP]                                     — стенд для телефона в той же сети: ещё и на адресе Mac в сети,
+//   … up --lan[=IP|=<имя Mac>.local]                    — стенд для телефона в той же сети: ещё и на адресе Mac в сети,
 //     ссылка входа ведёт туда
 // Все стенды получают копию одной базы, поэтому снимки и замеры разных ревизий сравнимы попиксельно.
 // «Цели и кошельки» (docs/goals-wallets) — свой набор от сегодняшней даты, своя база и свои входы (gw.mjs):
@@ -19,10 +19,9 @@ import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
-import { networkInterfaces } from 'node:os'
 import { basename, resolve } from 'node:path'
 import { chromium, webkit } from 'playwright'
-import { HERE, PHONE, REPO, WORK, api, confirmRun, deviceLink, ownServer, profilePath, readProfile, request, sleep, storagePath } from './common.mjs'
+import { HERE, PHONE, REPO, WORK, api, confirmRun, deviceLink, lanStand, ownServer, profilePath, readProfile, request, sleep, storagePath } from './common.mjs'
 import { checkGw, plural, runDemo, seedGw } from './gw.mjs'
 import {
   claimPort, cleanupGwSet, dropRecords, gwCurrentDir, gwGenerations, gwProfilePath, gwSeedDb, gwSet, gwSetDir, gwStoragePath,
@@ -45,14 +44,13 @@ const PERF_SEED_PORT = 4499
 // Временный сервер посева «Целей и кошельков» — не на 4499, где сеют замеры: два посева не мешают друг другу.
 const GW_SEED_PORT = 4599
 // up --lan: стенд ещё и на адресе Mac в локальной сети, и это его адрес (APP_ORIGIN) — чтобы открыть его с телефона.
-// Без https сервис-воркера на телефоне не будет — для проверки плавности он не нужен.
+// Адрес можно задать: --lan=192.168.1.10 или --lan=<имя Mac>.local (тогда адрес — с именем, а слушает стенд IPv4
+// имени в сети, common.mjs, lanStand); иначе — Wi-Fi Mac (en0), затем любой внешний IPv4. Без https сервис-воркера на
+// телефоне не будет — для проверки плавности он не нужен.
 if (command === 'up' && flags.lan) {
-  // Адрес можно задать (--lan=192.168.1.10); иначе — Wi-Fi Mac (en0), затем любой внешний IPv4.
-  const ipv4 = (list = []) => list.find((item) => item.family === 'IPv4' && !item.internal)?.address
-  const lanIp = typeof flags.lan === 'string' ? flags.lan : ipv4(networkInterfaces().en0) ?? ipv4(Object.values(networkInterfaces()).flat())
-  if (!lanIp) throw new Error('не нашёлся адрес в локальной сети')
-  process.env.STAND_HOST = lanIp
-  process.env.APP_ORIGIN = `http://${lanIp}:${port}`
+  const lan = await lanStand(flags.lan, port)
+  process.env.STAND_HOST = lan.hosts.join(',')
+  process.env.APP_ORIGIN = lan.origin
 }
 
 // Сервер стенда на порту. run — id запуска: он в командной строке (--stand-run; по нему records.mjs узнаёт свой сервер)
