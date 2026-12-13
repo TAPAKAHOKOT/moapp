@@ -183,3 +183,20 @@ test("the upload refuses foreign files, other workspaces and cross-site requests
   });
   assert.equal(stranger.statusCode, 404, stranger.body);
 });
+
+test("spending whose moment falls outside the supported years in UTC is skipped, not queued", async () => {
+  const before = (await queue()).pendingCount;
+  const tooEarly: Line = { at: "01.01.1970 00:30:00", amount: "-100,00", description: "too early" };
+  const firstMoment: Line = { at: "01.01.1970 01:00:00", amount: "-110,00", description: "first moment" };
+  const ordinary: Line = { at: "18.11.2026 11:00:00", amount: "-120,00", description: "ordinary" };
+  const belgrade = await upload(statement([tooEarly, firstMoment, ordinary]));
+  assert.equal(belgrade.statusCode, 200, belgrade.body);
+  assert.deepEqual(belgrade.json(), { imported: 2, known: 0, skipped: 1, pendingCount: before + 2 }, "00:30 in Belgrade is still 1969 in UTC");
+  const lastMoment: Line = { at: "31.12.9999 18:59:59", amount: "-130,00", description: "last moment" };
+  const tooLate: Line = { at: "31.12.9999 23:00:00", amount: "-140,00", description: "too late" };
+  const newYork = await upload(statement([lastMoment, tooLate]), "America/New_York");
+  assert.deepEqual(newYork.json(), { imported: 1, known: 0, skipped: 1, pendingCount: before + 3 }, "23:00 in New York is already the year 10000 in UTC");
+  const names = new Set(["too early", "first moment", "ordinary", "last moment", "too late"]);
+  const queued = (await queue()).transactions.filter((item) => names.has(String(item.merchantName))).map((item) => [item.merchantName, item.occurredAt]);
+  assert.deepEqual(queued.sort(), [["first moment", "1970-01-01T00:00:00.000Z"], ["last moment", "9999-12-31T23:59:59.000Z"], ["ordinary", "2026-11-18T10:00:00.000Z"]]);
+});

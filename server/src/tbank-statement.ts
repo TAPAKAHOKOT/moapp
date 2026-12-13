@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { DEFAULT_TIME_ZONE, isTimeZone } from "./calendar.js";
 import { pendingCount, voidCardTransaction } from "./card-queue.js";
 import { hasWorkspaceMembership, isModAdded, noStore, requireMutationOrigin, sendModNotAdded, workspaceContext } from "./tenant-domain-guard.js";
-import { isCurrency, jsonError, minorDigits } from "./validation.js";
+import { isCurrency, isTimestamp, jsonError, minorDigits } from "./validation.js";
 
 /*
  * Выписка Т‑Банка. Открытого API для личных карт у банка нет, поэтому человек выгружает операции
@@ -201,16 +201,20 @@ type ExistingRow = { id: string; external_key: string; provider_status: string }
 /*
  * Операции кладутся в очередь одной транзакцией. Строка, чей отпечаток уже есть, только обновляет статус
  * и описание; неуспешная снимает уже записанный расход из итогов; новая трата встаёт в очередь.
- * Поступления и строки, которые банк сам не считает тратами («Учёт в аналитике: Нет»), не сохраняются.
+ * Поступления и строки, которые банк сам не считает тратами («Учёт в аналитике: Нет»), не сохраняются. Трата, чей
+ * момент после перевода в UTC выходит за годы, которые сервер принимает (1970–9999), в очередь не встаёт: расходом её
+ * не записать. Такие строки считаются пропущенными (`skipped`).
  */
-export function importTbankStatement(app: FastifyInstance, workspaceId: string, rows: StatementRow[], timeZone: string): { imported: number; known: number } {
+export function importTbankStatement(app: FastifyInstance, workspaceId: string, rows: StatementRow[], timeZone: string): { imported: number; known: number; skipped: number } {
   const now = new Date().toISOString();
   const occurrences = new Map<string, number>();
-  const keyed = rows.filter((row) => row.outflow && row.amountMinor > 0).map((row) => {
+  const spending = rows.filter((row) => row.outflow && row.amountMinor > 0)
+    .map((row) => ({ row, occurredAt: wallTimeToIso(row.wall, timeZone) }));
+  const keyed = spending.filter(({ occurredAt }) => isTimestamp(occurredAt)).map(({ row, occurredAt }) => {
     const base = fingerprint(row);
     const occurrence = (occurrences.get(base) ?? 0) + 1;
     occurrences.set(base, occurrence);
-    return { row, key: `${base}#${occurrence}`, occurredAt: wallTimeToIso(row.wall, timeZone) };
+    return { row, key: `${base}#${occurrence}`, occurredAt };
   });
   const fileKeys = new Set(keyed.map((item) => item.key));
   const claimed = new Set<string>();
@@ -266,7 +270,7 @@ export function importTbankStatement(app: FastifyInstance, workspaceId: string, 
     );
     imported += 1;
   }
-  return { imported, known };
+  return { imported, known, skipped: spending.length - keyed.length };
 }
 
 function fail(reply: FastifyReply, status: number, code: string, message: string) {
@@ -292,6 +296,6 @@ export async function registerTbankStatementRoutes(app: FastifyInstance): Promis
     })();
     if (result === "missing") return fail(reply, 404, "NOT_FOUND", "Workspace not found");
     if (result === "not-added") return sendModNotAdded(reply);
-    return { ...result, skipped: parsed.skipped, pendingCount: pendingCount(app, workspaceId) };
+    return { ...result, skipped: parsed.skipped + result.skipped, pendingCount: pendingCount(app, workspaceId) };
   });
 }
