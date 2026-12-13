@@ -3152,8 +3152,10 @@ button.settings-row:disabled .settings-row-value {
   font-variant-numeric: tabular-nums;
 }
 
+/* «без CHF: нет курса» — часть денег не вошла в итог: предупреждение цветом ожидания, а не обычная подпись. */
 .money-card .money-missing {
   margin-top: 3px;
+  color: var(--pending);
 }
 
 .money-up {
@@ -3336,6 +3338,11 @@ button.settings-row:disabled .settings-row-value {
   color: var(--pending);
   font-size: calc(12px * var(--text-scale));
   line-height: 1.4;
+}
+
+/* «Места можно менять только при подключении к сети» — тоже предупреждение; обычные пояснения шторок остаются серыми. */
+.place-sheet .place-offline {
+  color: var(--pending);
 }
 
 /* «Крупные траты»: пять строк — категория, дата с пометками, сумма. */

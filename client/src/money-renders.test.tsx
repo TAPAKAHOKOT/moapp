@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AnalyticsBlocksEditor, AnalyticsView } from './screens/Analytics'
@@ -641,6 +644,29 @@ describe('the sheet of a place', () => {
     expect(within(sheet).getByText('Места можно менять только при подключении к сети.')).toBeTruthy()
     expect((within(sheet).getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
     expect((within(sheet).getByRole('button', { name: 'Удалить место' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  /*
+   * Ревью круга 5, замечание 14: предупреждения — цветом ожидания (--pending): часть денег не вошла в итог, без сети места
+   * не поменять. Обычные пояснения шторок остаются серыми.
+   */
+  it('warns in the colour of waiting that a currency is out of the total and that places change only online; plain notes stay grey', () => {
+    // Стили vitest не грузит: правила читаем из файла.
+    const layoutCss = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'workspace-layout.css'), 'utf8')
+    const rule = (selector: string) => layoutCss.match(new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? ''
+    expect(rule('.money-card .money-missing')).toContain('color: var(--pending)')
+    expect(rule('.place-sheet .place-offline')).toContain('color: var(--pending)')
+    expect(rule('.sheet-copy')).toContain('color: var(--muted)')
+
+    const data = workspace({ places: [...PLACES, place('gbp', 'Фунты', 'GBP', 4)], placeAmounts: [...AMOUNTS, { placeId: 'gbp', day: '2027-02-10', amountMinor: 30_000, scale: 2 }] })
+    render(<Harness initial={data} online={false}/>)
+    expect(screen.getByText('без GBP: нет курса').className).toBe('money-missing')
+    fireEvent.click(row('Т-Банк'))
+    expect(within(screen.getByRole('dialog', { name: 'Т-Банк' })).getByText('Места можно менять только при подключении к сети.').className).toBe('sheet-copy place-offline')
+    cleanup()
+    render(<Harness initial={data}/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
+    expect(within(screen.getByRole('dialog', { name: 'Новое место' })).getByText('Карта, наличные, кошелёк, брокер. Место видят все участники.').className).toBe('sheet-copy')
   })
 })
 

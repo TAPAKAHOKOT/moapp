@@ -222,8 +222,9 @@ function DraftHint({ place, minor, decimals, bootstrap, currency, today }: { pla
   </p>
 }
 
+/** Без сети места не поменять — это предупреждение, цветом ожидания, а не обычное пояснение. */
 function OfflineNote({ online }: { online: boolean }) {
-  return online ? null : <p className="sheet-copy">Места можно менять только при подключении к сети.</p>
+  return online ? null : <p className="sheet-copy place-offline">Места можно менять только при подключении к сети.</p>
 }
 
 /** Ошибка, конфликт или «нет сети» в шторке места — цветом ожидания (красное только у самого удаления). */
