@@ -2186,12 +2186,12 @@ describe('screens made of blocks', () => {
     expect(edit).toHaveBeenCalledWith('history')
     expect(screen.queryByRole('dialog', { name: 'Мои экраны' })).toBeNull()
 
-    // Пока трат нет, в истории и аналитике нечего настраивать.
+    // Пока нет ни одной записи, в истории и аналитике нечего настраивать.
     rerender(view(expenseBootstrap()))
     fireEvent.click(screen.getByRole('button', { name: /^Мои экраны/ }))
     const empty = screen.getByRole('dialog', { name: 'Мои экраны' })
     expect((within(empty).getByRole('button', { name: /^Аналитика/ }) as HTMLButtonElement).disabled).toBe(true)
-    expect(within(empty).getByRole('button', { name: /^Аналитика/ }).textContent).toBe('Аналитикапосле первых трат')
+    expect(within(empty).getByRole('button', { name: /^Аналитика/ }).textContent).toBe('Аналитикапосле первой записи')
     expect((within(empty).getByRole('button', { name: /^Расход/ }) as HTMLButtonElement).disabled).toBe(false)
   })
 })
