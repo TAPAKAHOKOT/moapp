@@ -357,6 +357,33 @@ describe('the kind of the entry card', () => {
     expect(pressed('Возврат долга')).toBe('false')
     expect(screen.getByRole('button', { name: 'Выберите категорию' }).hasAttribute('disabled')).toBe(true)
   })
+
+  it('keeps the category of an expense draft hidden meanwhile, as in main, and selects it again once it is back', async () => {
+    const submit = vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(null).mockRejectedValueOnce(new workspaceApi.WorkspaceApiError(422, 'CATEGORY_INVALID', 'Категория недоступна'))
+    render(<EntryHarness initial={starters({ expenses: [spent('lunch', 500_00, new Date(Date.now() - 3_600_000).toISOString())] })}/>)
+    const transportHidden = (archivedAt: string | null, version: number) => act(() => outside.setBootstrap((data) => ({ ...data, categories: data.categories.map((item) => item.id === 'other' ? { ...item, archivedAt, version } : item) })))
+    // Отказанный расход вернулся на пустую карточку черновиком.
+    fireEvent.click(screen.getByRole('button', { name: '9' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Транспорт' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 9 RSD' }))
+    await waitFor(() => expect(pressed('Транспорт')).toBe('true'))
+    // Открыли другую трату, снимок принёс «Транспорт» скрытым, и с траты — «Новый».
+    act(() => outside.setCurrentId('lunch'))
+    expect(screen.getByText('Сохранённый расход')).not.toBeNull()
+    transportHidden('2026-11-20T15:00:00.000Z', 2)
+    fireEvent.click(screen.getByRole('button', { name: 'Новый расход' }))
+    await waitFor(() => expect(outside.currentId).toBeNull())
+    // Скрытой плитки нет, и сохранить с ней нельзя: кнопка просит выбрать категорию.
+    expect(screen.queryByRole('button', { name: 'Транспорт' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Выберите категорию' }).hasAttribute('disabled')).toBe(true)
+
+    // Категорию вернули — она снова выбрана, как в `main`, и черновик сохраняется с ней.
+    transportHidden(null, 3)
+    expect(pressed('Транспорт')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 9 RSD' }))
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2))
+    expect(submit.mock.calls[1]?.[3]).toEqual(expect.objectContaining({ amountMinor: 9_00, currency: 'RSD', categoryId: 'other' }))
+  })
 })
 
 const historyProps = { userId: 'user-a', workspaceId: 'workspace-a', edit: vi.fn(), createNew: vi.fn(), refreshPending: vi.fn() }

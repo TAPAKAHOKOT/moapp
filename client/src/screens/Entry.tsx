@@ -565,11 +565,19 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   const blankForm = () => ({ ...EMPTY_FORM, currency: defaultCurrency() })
   // Черновик другого вида (набрали расход, а пришли к пустому доходу или переключили «Расход · Доход») теряет чужую
   // категорию и теги. Чужая — по виду, а не по id: у стартовых списков трат и доходов есть одна и та же `other`.
+  // Черновик своего вида остаётся как есть, как в `main`, — и с категорией, которую тем временем скрыли: её могут вернуть.
   const fitForm = (value: typeof EMPTY_FORM, from: RecordKind, to: RecordKind): typeof EMPTY_FORM => {
-    const categories: ReadonlyArray<{ id: string; archivedAt: string | null }> = to === 'income' ? incomeCategories : bootstrap.categories
-    const categoryId = from === to && categories.some((category) => category.id === value.categoryId && !category.archivedAt) ? value.categoryId : ''
+    if (from === to) return value
     const tagIds = to === 'income' && value.tagIds.length ? [] : value.tagIds
-    return categoryId === value.categoryId && tagIds === value.tagIds ? value : { ...value, categoryId, tagIds }
+    return value.categoryId || tagIds !== value.tagIds ? { ...value, categoryId: '', tagIds } : value
+  }
+  // С какой категорией можно сохранить: с открытой категорией своего вида или с той, что уже стоит у сохранённой записи,
+  // — сервер оставляет ей и скрытую. Скрытую категорию черновика плитки не показывают, и кнопка просит выбрать
+  // категорию, пока её не вернут.
+  const usableCategory = (categoryId: string, recordKind: RecordKind, record: EntryRecord | null) => {
+    if (!categoryId || record?.categoryId === categoryId) return categoryId || null
+    const categories: ReadonlyArray<{ id: string; archivedAt: string | null }> = recordKind === 'income' ? incomeCategories : bootstrap.categories
+    return categories.some((item) => item.id === categoryId && !item.archivedAt) ? categoryId : null
   }
   // Пустая новая форма следует за этой валютой без перезахода: сменили валюту пространства в настройках или выбрали
   // валюту на другом устройстве, переключили расход на доход. Набранная сумма, валюта, выбранная руками, и сохранённая
@@ -631,7 +639,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     const submittedCurrent = current
     const submittedKind = kind
     if (!submittedForm.amount || Number(submittedForm.amount) <= 0) { notify('Сначала введите сумму'); return }
-    if (!submittedForm.categoryId) { notify('Выберите категорию'); return }
+    if (!usableCategory(submittedForm.categoryId, submittedKind, submittedCurrent)) { notify('Выберите категорию'); return }
     setCategorySheet(false)
     const record = buildRecord(submittedForm, submittedCurrent, submittedKind)
     const previousRecord = recordsOf(bootstrap, submittedKind).find((item) => item.id === record.id)
@@ -1083,7 +1091,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     setBootstrap((data) => ({ ...data, settings: patchSettings(data.settings, patch) }))
     saveMemberSettings(userId, workspaceId, patch)
   }
-  const selectedCategoryId = form.categoryId || null
+  const selectedCategoryId = usableCategory(form.categoryId, kind, current)
   const dirty = current ? JSON.stringify(form) !== JSON.stringify(inputFromExpense(current, bootstrap.currencies)) : formHasContent(form)
   const save = saveButtonLabel({ amount: form.amount, currency: form.currency, categoryId: selectedCategoryId, editing: Boolean(current), dirty, currencies: bootstrap.currencies })
   const usedCurrencies = useMemo(() => [...new Set([usual, ...activeRecords.map((item) => item.currency)])], [activeRecords, usual])
@@ -1100,8 +1108,9 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     if (direction === 'older' && !neighbour) return null
     if (neighbour) return { key: neighbour.id, categoryId: neighbour.categoryId, tagIds: (neighbour as { tagIds?: string[] }).tagIds ?? [], note: neighbour.note ?? '', saveLabel: 'Сохранить', canSave: false, editing: true, record: kind }
     const blank = fitForm(draft.current, draftKind.current, kind)
-    const blankSave = saveButtonLabel({ amount: blank.amount, currency: blank.currency, categoryId: blank.categoryId || null, editing: false, dirty: true, currencies: bootstrap.currencies })
-    return { key: 'blank', categoryId: blank.categoryId || null, tagIds: blank.tagIds, note: blank.note, saveLabel: blankSave.label, canSave: blankSave.canSave, editing: false, record: kind }
+    const blankCategoryId = usableCategory(blank.categoryId, kind, null)
+    const blankSave = saveButtonLabel({ amount: blank.amount, currency: blank.currency, categoryId: blankCategoryId, editing: false, dirty: true, currencies: bootstrap.currencies })
+    return { key: 'blank', categoryId: blankCategoryId, tagIds: blank.tagIds, note: blank.note, saveLabel: blankSave.label, canSave: blankSave.canSave, editing: false, record: kind }
   }
   const physicalKey = (event: KeyboardEvent) => {
     if(event.metaKey||event.ctrlKey||event.altKey)return
