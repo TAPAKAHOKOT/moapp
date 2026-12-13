@@ -35,11 +35,16 @@ export function readGwProfile() {
   if (!existsSync(gwProfilePath)) throw new Error('нет посева «Целей и кошельков»: сначала `node client/e2e/perf/stand.mjs seed --gw`')
   return JSON.parse(readFileSync(gwProfilePath, 'utf8'))
 }
-/** Участник «Дома» по имени или ключу (`--as=Женя`, `--as=zhenya`); без имени — первый, Саша. */
+/**
+ * Участник «Дома» по имени или ключу (`--as=Женя`, `--as=zhenya`). Саша — только когда участник не задан вовсе; `--as`
+ * без имени (true) или с пустым — ошибка, а не молчаливый Саша.
+ */
 export function readGwMember(as) {
   const { members } = readGwProfile()
-  if (as === undefined || as === true) return members[0]
-  const found = members.find((member) => [member.key, member.name.toLowerCase()].includes(String(as).toLowerCase()))
+  if (as === undefined || as === null) return members[0]
+  const name = typeof as === 'string' ? as.trim().toLowerCase() : ''
+  if (!name) throw new Error(`участник не назван: --as=Саша или --as=Женя (без --as — ${members[0].name})`)
+  const found = members.find((member) => [member.key, member.name.toLowerCase()].includes(name))
   if (!found) throw new Error(`в «Доме» нет участника «${as}»: ${members.map((member) => member.name).join(' или ')}`)
   return found
 }
@@ -70,6 +75,15 @@ export function readStand(port) {
   } catch { return null }
 }
 export const writeStand = (port, stand) => writeFileSync(standPath(port), JSON.stringify(stand, null, 2))
+/**
+ * Стенд «Целей и кошельков», поднятый до последнего seed --gw: его база — копия прежнего посева, и сессии нынешнего
+ * профиля в ней не значат ничего. Узнаётся по «Дому» в записи стенда, без запросов к нему; у записи без «Дома» (стенд
+ * прежней версии скрипта) — false.
+ */
+export function staleGwStand(stand) {
+  return Boolean(stand?.kind === 'gw' && stand.workspaceId && existsSync(gwProfilePath) && stand.workspaceId !== readGwProfile().workspaceId)
+}
+export const staleGwMessage = (port) => `стенд на ${port} поднят до последнего seed --gw, его входы устарели: поднимите его заново (up <rev> --gw --port=${port})`
 export const removeStand = (port) => rmSync(standPath(port), { force: true })
 // Сервер принимает изменения только со своего адреса (APP_ORIGIN): у стенда для телефона это адрес Mac в сети. Он
 // записан у стенда; у стенда без записи — как раньше: --lan текущей команды или localhost.

@@ -12,7 +12,7 @@
 import { existsSync } from 'node:fs'
 import { chromium, devices, webkit } from 'playwright'
 import { acceptDeviceLink, patchSettings } from './common.mjs'
-import { api, gwStoragePath, readGwMember, readStand } from './perf/common.mjs'
+import { api, gwStoragePath, readGwMember, readStand, staleGwMessage, staleGwStand } from './perf/common.mjs'
 
 export const GW_VIEWPORT = { width: 430, height: 932 }
 
@@ -21,6 +21,7 @@ const shownTheme = (page) => page.evaluate(() => document.documentElement.datase
 export async function openGwStand({ port = 4600, as, theme = 'light', engine = 'webkit', setup } = {}) {
   const stand = readStand(port)
   if (stand?.kind !== 'gw') throw new Error(`на ${port} нет стенда «Целей и кошельков»: node client/e2e/perf/stand.mjs up <rev> --gw --port=${port}`)
+  if (staleGwStand(stand)) throw new Error(staleGwMessage(port))
   const member = readGwMember(as)
   const storage = gwStoragePath(member.key, engine)
   const saved = new URL(stand.origin).hostname === 'localhost' && existsSync(storage)

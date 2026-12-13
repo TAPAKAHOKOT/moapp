@@ -23,11 +23,20 @@ import { basename, resolve } from 'node:path'
 import { chromium, webkit } from 'playwright'
 import {
   DEFAULT_PORT, HERE, PHONE, REPO, WORK, api, gwProfilePath, gwSeedDb, gwStoragePath, isStandServer, parseArgs, profilePath,
-  readGwMember, readGwProfile, readProfile, readStand, removeStand, sleep, storagePath, writeStand,
+  readGwMember, readGwProfile, readProfile, readStand, removeStand, sleep, staleGwMessage, staleGwStand, storagePath, writeStand,
 } from './common.mjs'
 import { GW_MEMBERS, checkGw, plural, runDemo, seedGw } from './gw.mjs'
 
-const { positional: [command, revArg], flags } = parseArgs(process.argv.slice(2))
+const USAGE = 'команды: seed [--gw] | up <rev|.> [--port=N | --gw --port=46NN] [--reuse] [--lan] | down [--port=N] | link [--port=N] [--lan] [--as=Женя] | demo [--port=N]'
+const { positional, flags } = parseArgs(process.argv.slice(2))
+const [command, revArg] = positional
+if (!['seed', 'up', 'down', 'link', 'demo'].includes(command)) {
+  console.error(command ? `нет команды «${command}»\n${USAGE}` : USAGE)
+  process.exit(1)
+}
+// Значения флагов — только через «=»: `--as Женя` дал бы «Женя» отдельным словом, а --as без имени — Сашу.
+const extra = positional.slice(command === 'up' ? 2 : 1)
+if (extra.length) throw new Error(`${command}: лишний аргумент «${extra.join(' ')}» — значения флагов пишутся через «=», например --as=Женя`)
 const seedDb = resolve(WORK, 'seed.sqlite')
 const PERF_SEED_PORT = 4499
 // Временный сервер посева «Целей и кошельков» — не на 4499, где сеют замеры: два посева не мешают друг другу.
@@ -316,14 +325,14 @@ if (command === 'seed' && flags.gw) {
   // Профиль — по базе стенда: на «Целях и кошельках» Саша или Женя (--as), на замерах — единственный участник. Стенд,
   // поднятый без записи о базе, считается стендом замеров, если не сказано --gw или --as.
   const stand = readStand(port)
-  const gw = stand ? stand.kind === 'gw' : Boolean(flags.gw || flags.as)
-  if (!gw && flags.as) throw new Error(`на ${port} стенд замеров, у него один участник: --as — для стенда up --gw`)
+  const gw = stand ? stand.kind === 'gw' : Boolean(flags.gw || flags.as !== undefined)
+  if (!gw && flags.as !== undefined) throw new Error(`на ${port} стенд замеров, у него один участник: --as — для стенда up --gw`)
+  const profile = gw ? readGwMember(flags.as) : readProfile()
+  if (staleGwStand(stand)) throw new Error(staleGwMessage(port))
   if (flags.lan && stand && new URL(stand.origin).hostname === 'localhost') console.error(`стенд на ${port} поднят без --lan: ссылка откроется только на этом Mac`)
-  console.log((await api(port, 'POST', '/api/me/device-links', {}, gw ? readGwMember(flags.as) : readProfile())).url)
+  console.log((await api(port, 'POST', '/api/me/device-links', {}, profile)).url)
 } else if (command === 'demo') {
   const stand = readStand(port)
   if (stand && stand.kind !== 'gw') throw new Error(`на ${port} стенд замеров: demo дописывает только стенд «Целей и кошельков» (up <rev> --gw)`)
   if (!await runDemo(port)) process.exitCode = 1
-} else {
-  console.log('команды: seed [--gw] | up <rev|.> [--gw] [--port=N] [--reuse] [--lan] | down [--port=N] | link [--port=N] [--lan] [--as=Женя] | demo [--port=N]')
 }
