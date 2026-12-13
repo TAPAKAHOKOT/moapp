@@ -1,4 +1,4 @@
-import type { Currency, Expense, WorkspaceBootstrap } from './types'
+import type { Currency, Expense, Income, WorkspaceBootstrap } from './types'
 import { cachedDateTimeFormat, cachedNumberFormat, isoToLocalInput } from './utils'
 
 export type Bootstrap = WorkspaceBootstrap
@@ -69,14 +69,15 @@ export function amountNumber(amountMinor: number, currency: string, currencies: 
   return cachedNumberFormat('ru-RU', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(amountMinor / 10 ** decimals)
 }
 
-export function inputFromExpense(expense: Expense, currencies: Currency[]) {
+/** Поля карточки ввода для сохранённой записи. У дохода тегов нет — список пустой. */
+export function inputFromExpense(expense: Expense | Income, currencies: Currency[]) {
   const decimals = currencies.find((item) => item.code === expense.currency)?.decimals ?? 2
   return {
     amount: String(expense.amountMinor / 10 ** decimals),
     currency: expense.currency,
     note: expense.note || '',
     occurredAt: isoToLocalInput(expense.occurredAt),
-    tagIds: [...(expense.tagIds ?? [])].sort(),
+    tagIds: [...((expense as { tagIds?: string[] }).tagIds ?? [])].sort(),
     categoryId: expense.categoryId,
   }
 }

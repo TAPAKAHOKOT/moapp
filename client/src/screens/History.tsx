@@ -3,7 +3,7 @@ import { WorkspaceApiError as ApiError, includeExpense, saveMemberSettings } fro
 import { removeExpense, removeExpenses } from '../expense-removal'
 import { patchSettings } from '../settings'
 import type { SettingsPatch } from '../settings'
-import type { AccountSettings, BlockLayout, Category, Currency, Expense, Tag } from '../types'
+import type { AccountSettings, BlockLayout, Category, Currency, Expense, Income, IncomeCategory, RecordKind, Tag } from '../types'
 import { appTimeZone, cachedDateTimeFormat, localDateKey, monthDateRange, shiftDateKey, weekdayFromDateKey, workspaceCurrency } from '../utils'
 import { HISTORY_PERIOD_LABELS, defaultHistoryPreferences, expenseTagNames, filterHistoryExpenses, historyTotals, parseHistoryPreferences } from '../history'
 import type { HistoryPeriod, HistoryPreferences } from '../history'
@@ -11,7 +11,7 @@ import { CardMark, CategoryMark, ChevronIcon, EditBlock, GlideSlot, HOLD_MS, Loc
 import { formatAnalyticsAmount, formatDateRange, formatHistoryDate, money, pluralRu } from '../format'
 import type { Bootstrap } from '../format'
 import { sortTags } from '../tags'
-import { categoryLayout, inOrder } from '../screen-order'
+import { categoryLayout, incomeCategoryOrder, inOrder } from '../screen-order'
 import { blockInfo, isShown, readyBlocks, reorderBlocks, screenBlocks, toBlockLayout, toggleBlock } from '../screen-blocks'
 import type { BlockScreen } from '../screen-blocks'
 
@@ -107,8 +107,16 @@ type RowPress = { x: number; y: number; touchId: number | null; timer: ReturnTyp
 
 const usesNativeTouch = () => typeof window !== 'undefined' && 'ontouchstart' in window
 
-export const HistoryRow = memo(function HistoryRow({ expense, category, tags, currencies, checked, selecting, open, disabled = false, inert = false, onOpen, onToggle, onEdit, onDelete, onVoided }: {
-  expense: Expense; category?: Category; tags: Tag[]; currencies: Currency[]; checked: boolean; selecting: boolean; open: boolean; disabled?: boolean
+/** Категория строки и фильтра: у расходов и доходов списки разные, истории хватает имени, значка, цвета и скрытости. */
+export type HistoryCategory = Pick<Category, 'id' | 'name' | 'color' | 'emoji' | 'archivedAt'>
+
+const NO_INCOMES: Income[] = []
+const NO_INCOME_CATEGORIES: IncomeCategory[] = []
+
+export const HistoryRow = memo(function HistoryRow({ expense, category, tags, currencies, checked, selecting, open, disabled = false, inert = false, income = false, onOpen, onToggle, onEdit, onDelete, onVoided }: {
+  expense: Expense; category?: HistoryCategory; tags: Tag[]; currencies: Currency[]; checked: boolean; selecting: boolean; open: boolean; disabled?: boolean
+  /** Строка дохода: сумма с плюсом и зелёная, тегов и отмены банком у дохода нет. */
+  income?: boolean
   /** Пока экран настраивают, строки видны, но не нажимаются. */
   inert?: boolean
   onOpen: (id: string | null) => void; onToggle: (id: string) => void; onEdit: (id: string) => void; onDelete: (expense: Expense) => void; onVoided?: (expense: Expense) => void
@@ -281,8 +289,8 @@ export const HistoryRow = memo(function HistoryRow({ expense, category, tags, cu
   // У строки отменённого платежа слои прежние: её полупрозрачная метка категории без своего слоя рисуется чуть иначе.
   return <div ref={root} data-id={expense.id} className={`history-expense${checked ? ' selected' : ''}${open ? ' open' : ''}${dragOffset !== null ? ' dragging' : ''}${closing ? ' closing' : ''}${pressed ? ' pressed' : ''}${expense.voidedAt ? ' voided' : ''}`} inert={inert} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd}>
     <div className="history-swipe" style={{ transform: translate ? `translateX(${translate}px)` : undefined, transition: dragOffset === null ? undefined : 'none', willChange: dragOffset === null ? undefined : 'transform' }} onTransitionEnd={settled}>
-      <label className="expense-check" aria-label={`Выбрать расход ${categoryName}`}><input type="checkbox" tabIndex={selecting ? 0 : -1} checked={checked} onChange={() => onToggle(expense.id)}/><span/></label>
-      <button type="button" className={`history-row${expense.voidedAt ? ' voided' : ''}`} aria-pressed={selecting ? checked : undefined} onClick={click}><CategoryMark category={category}/><span><b>{categoryName}</b>{details && <small>{details}</small>}</span><strong>{money(expense.amountMinor,expense.currency,currencies)}</strong>{expense.voidedAt && <em className="voided-badge" aria-label="Платёж не прошёл, не учитывается">{expense.voidReason?.kind === 'reversed' ? 'Возврат' : 'Не прошёл'}</em>}</button>
+      <label className="expense-check" aria-label={`Выбрать ${income ? 'доход' : 'расход'} ${categoryName}`}><input type="checkbox" tabIndex={selecting ? 0 : -1} checked={checked} onChange={() => onToggle(expense.id)}/><span/></label>
+      <button type="button" className={`history-row${expense.voidedAt ? ' voided' : ''}`} aria-pressed={selecting ? checked : undefined} onClick={click}><CategoryMark category={category}/><span><b>{categoryName}</b>{details && <small>{details}</small>}</span><strong className={income ? 'income' : undefined}>{income ? '+' : ''}{money(expense.amountMinor,expense.currency,currencies)}</strong>{expense.voidedAt && <em className="voided-badge" aria-label="Платёж не прошёл, не учитывается">{expense.voidReason?.kind === 'reversed' ? 'Возврат' : 'Не прошёл'}</em>}</button>
     </div>
     {(held || closing) && <button type="button" className="history-swipe-delete" tabIndex={open ? 0 : -1} aria-hidden={!open} disabled={disabled} onClick={() => onDelete(expense)}><TrashIcon/><span>Удалить</span></button>}
   </div>
@@ -418,12 +426,16 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   onScreensChange?: (patch: SettingsPatch<AccountSettings>) => void
 }) {
   // Фильтры помнит аккаунт, строка поиска живёт, только пока приложение открыто.
-  const [filters, setFilters] = useState<HistoryPreferences>(() => parseHistoryPreferences(bootstrap.settings?.historyFilters, today))
+  const [expenseFilters, setExpenseFilters] = useState<HistoryPreferences>(() => parseHistoryPreferences(bootstrap.settings?.historyFilters, today))
+  // Доходы — тот же список со своими фильтрами. Они живут, пока открыто приложение: доходов немного, и в аккаунт
+  // уходят только фильтры трат. Открывается история всегда на расходах.
+  const [incomeMode, setIncomeMode] = useState(false)
+  const [incomeFilters, setIncomeFilters] = useState<HistoryPreferences>(() => defaultHistoryPreferences(today))
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [openRow, setOpenRow] = useState<string | null>(null)
   const [calendar, setCalendar] = useState(false)
   const [periodOpen, setPeriodOpen] = useState(false)
-  const [searchOpen, setSearchOpen] = useState(() => Boolean(filters.query))
+  const [searchOpen, setSearchOpen] = useState(() => Boolean(expenseFilters.query))
   const [showParts, setShowParts] = useState(false)
   const [voided, setVoided] = useState<Expense | null>(null)
   const [including, setIncluding] = useState(false)
@@ -442,6 +454,15 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   // Фильтры и «Итог» стоят над списком в порядке человека; суммы по дням живут у дат.
   const toolbarBlocks = historyBlocks.shown.filter((block) => !block.pinned)
   const toolbarDrag = useDragOrder({ items: toolbarBlocks, onReorder: (ids) => onScreensChange({ historyBlocks: toBlockLayout(reorderBlocks(historyBlocks, ids)) }) })
+  // Чип «Доходы» стоит среди фильтров. Он есть, как только в пространстве есть куда записать доход, — ещё до первого
+  // дохода. Без блока фильтров история показывает расходы.
+  const allIncomes = bootstrap.incomes ?? NO_INCOMES
+  const incomeCategories = bootstrap.incomeCategories ?? NO_INCOME_CATEGORIES
+  const hasIncomes = useMemo(() => allIncomes.some((item) => !item.deletedAt), [allIncomes])
+  const knowsIncomes = hasIncomes || incomeCategories.some((category) => !category.archivedAt)
+  const showingIncomes = incomeMode && showFilters && knowsIncomes
+  const filters = showingIncomes ? incomeFilters : expenseFilters
+  const setFilters = showingIncomes ? setIncomeFilters : setExpenseFilters
   const activeFilters = useMemo(() => showFilters ? filters : defaultHistoryPreferences(today), [showFilters, filters, today])
   // Настройка экрана начинается сверху, где стоят блоки; выбор записей, открытый свайп и дальние строки ей не нужны.
   useEffect(() => {
@@ -468,19 +489,23 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   const reportCurrency = bootstrap.settings?.analyticsCurrency || workspaceCurrency(bootstrap)
   const tags = useMemo(() => sortTags(bootstrap.tags ?? [], bootstrap.settings?.tagOrder), [bootstrap.tags, bootstrap.settings?.tagOrder])
   const derived = useMemo(() => {
-    const categoryMap = new Map(categories.map((category) => [category.id, category]))
-    const activeExpenses = allExpenses.filter((item) => !item.deletedAt)
+    // Дальше «расходы» — записи показанного вида: в режиме доходов это доходы со своими категориями и без тегов.
+    const kindCategories: HistoryCategory[] = showingIncomes ? incomeCategories : categories
+    const categoryMap = new Map(kindCategories.map((category) => [category.id, category]))
+    const activeExpenses: Expense[] = (showingIncomes ? allIncomes : allExpenses).filter((item) => !item.deletedAt)
     // Варианты фильтров идут в том же порядке, что у этого человека на «Расходе», а не по алфавиту; скрытые — в конце.
-    const tagOptions = tags.filter((tag) => activeFilters.tagIds.includes(tag.id) || activeExpenses.some((expense) => expense.tagIds?.includes(tag.id)))
-    const categoryRank = new Map(inOrder(categoryLayout(categories, categoryOrder)).map((category, index) => [category.id, index]))
-    const categoryOptions = categories
+    // У доходов порядок общий, как в настройках.
+    const tagOptions = showingIncomes ? [] : tags.filter((tag) => activeFilters.tagIds.includes(tag.id) || activeExpenses.some((expense) => expense.tagIds?.includes(tag.id)))
+    const ordered: HistoryCategory[] = showingIncomes ? [...incomeCategories].sort(incomeCategoryOrder) : inOrder(categoryLayout(categories, categoryOrder))
+    const categoryRank = new Map(ordered.map((category, index) => [category.id, index]))
+    const categoryOptions = kindCategories
       .filter((category) => activeFilters.categoryIds.includes(category.id) || activeExpenses.some((expense) => expense.categoryId === category.id))
       .sort((left, right) => (categoryRank.get(left.id) ?? Infinity) - (categoryRank.get(right.id) ?? Infinity) || left.name.localeCompare(right.name, 'ru-RU'))
     const currencyOptions = currencies
       .filter((currency) => activeFilters.currencies.includes(currency.code) || activeExpenses.some((expense) => expense.currency === currency.code))
       .sort((left, right) => left.code.localeCompare(right.code))
     const normalizedQuery = activeFilters.query.trim().toLocaleLowerCase('ru-RU')
-    const expenses = filterHistoryExpenses(activeExpenses, activeFilters, today).filter((item) => {
+    const expenses = filterHistoryExpenses(activeExpenses, showingIncomes ? { ...activeFilters, tagIds: [] } : activeFilters, today).filter((item) => {
       // Текст для поиска собирается только при непустом запросе: он дорогой, а без запроса не нужен.
       if (!normalizedQuery) return true
       const dateKey = localDateKey(item.occurredAt, timeZone)
@@ -512,8 +537,18 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     const groups = Object.entries(grouped).map(([date, items]) => ({ date, items, total: sumLabel(items).label }))
     const { label: totalLabel, parts: totalParts, totals } = sumLabel(expenses)
     return { categoryMap, activeExpenses, tagOptions, categoryOptions, currencyOptions, normalizedQuery, expenses, groups, totals, totalLabel, totalParts }
-  }, [allExpenses, categories, currencies, rates, categoryOrder, reportCurrency, tags, activeFilters, filters.currencies, timeZone, today])
+  }, [allExpenses, allIncomes, showingIncomes, categories, incomeCategories, currencies, rates, categoryOrder, reportCurrency, tags, activeFilters, filters.currencies, timeZone, today])
   const { categoryMap, activeExpenses, tagOptions, categoryOptions, currencyOptions, normalizedQuery, expenses, groups, totals, totalLabel, totalParts } = derived
+  // Выбранная запись могла пропасть из списка: её удалили на другом телефоне, или ушёл последний доход. Выбор её
+  // отпускает, иначе полоса выбора считала бы строки, которых нет.
+  useEffect(() => {
+    setSelected((current) => {
+      if (!current.size) return current
+      const live = new Set(activeExpenses.map((item) => item.id))
+      const next = new Set([...current].filter((id) => live.has(id)))
+      return next.size === current.size ? current : next
+    })
+  }, [activeExpenses])
   // Без IntersectionObserver (старые браузеры, тесты) рисуется весь список, как раньше.
   const windowed = typeof IntersectionObserver === 'function'
   const shown = useMemo(() => firstRows(groups, expenses.length, windowed ? rowLimit : Infinity), [groups, expenses.length, windowed, rowLimit])
@@ -590,16 +625,16 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   const sectionRef = useCallback((node: HTMLElement | null) => { pageRef.current = node; holdRef(node) }, [holdRef])
   // В настройке блоки и всё, что под ними, доезжают до новых мест плавно.
   useFlip(pageRef, editing)
-  // Изменённые фильтры уходят в аккаунт; то, с чем экран открылся, заново не отправляется.
-  const savedFilters = useRef(JSON.stringify({ ...filters, query: undefined }))
+  // Изменённые фильтры трат уходят в аккаунт; то, с чем экран открылся, заново не отправляется.
+  const savedFilters = useRef(JSON.stringify({ ...expenseFilters, query: undefined }))
   useEffect(() => {
-    const { query: _query, ...historyFilters } = filters
-    const serialized = JSON.stringify({ ...filters, query: undefined })
+    const { query: _query, ...historyFilters } = expenseFilters
+    const serialized = JSON.stringify({ ...expenseFilters, query: undefined })
     if (serialized === savedFilters.current) return
     savedFilters.current = serialized
     setBootstrap((data) => ({ ...data, settings: patchSettings(data.settings, { historyFilters }) }))
     saveMemberSettings(userId, workspaceId, { historyFilters })
-  }, [filters, setBootstrap, userId, workspaceId])
+  }, [expenseFilters, setBootstrap, userId, workspaceId])
   // Список, сменённый фильтром, коротко проявляется, а не подменяется рывком (эффект ниже). Набор в поиске — без этого:
   // список мигал бы на каждую букву.
   const fadeList = useRef(false)
@@ -628,6 +663,34 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     setSearchOpen(false)
     setRowLimit(HISTORY_FIRST_ROWS)
   }
+  // Расходы ⇄ доходы: выбор, открытая строка и дорисованные строки относятся к прежнему списку. Список мог вернуться к
+  // расходам и сам — убрали блок фильтров: выбор, открытая строка и поиск сбрасываются так же, как при нажатии на чип,
+  // иначе выбор считал бы строки, которых не видно.
+  const shownKind = useRef(showingIncomes)
+  useEffect(() => {
+    if (shownKind.current === showingIncomes) return
+    shownKind.current = showingIncomes
+    if (!showingIncomes) setIncomeMode(false)
+    setSelected(new Set())
+    setOpenRow(null)
+    setShowParts(false)
+    setSearchOpen(Boolean((showingIncomes ? incomeFilters : expenseFilters).query))
+    setRowLimit(HISTORY_FIRST_ROWS)
+  }, [showingIncomes]) // eslint-disable-line react-hooks/exhaustive-deps
+  const toggleIncomes = () => {
+    tap(4)
+    const next = !showingIncomes
+    // Другой список проявляется, как после фильтра, а не подменяется рывком.
+    fadeList.current = true
+    setIncomeMode(next)
+    setSelected(new Set())
+    setOpenRow(null)
+    setShowParts(false)
+    setSearchOpen(Boolean((next ? incomeFilters : expenseFilters).query))
+    setRowLimit(HISTORY_FIRST_ROWS)
+  }
+  // Вид записи узнаётся по самим данным, а не по режиму экрана: так удаление и возврат идут в нужный список.
+  const kindOf = (record: Pick<Expense, 'id'>): RecordKind => allIncomes.some((item) => item.id === record.id) ? 'income' : 'expense'
   // «Учитывать всё равно»: снимает пометку провайдера. Только онлайн, как и остальные действия по карте.
   const includeOne = async (expense: Expense) => {
     if (!navigator.onLine) { notify('Нужно подключение к серверу', undefined, true); return }
@@ -781,7 +844,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     for (const [node, frame] of rowMotion.current.frames) { cancelAnimationFrame(frame); if (node.classList.contains('history-ghost')) node.remove() }
   }, [])
   // Фильтр, после которого на экране те же записи (тот же период ещё раз, категория без трат за период), список не гасит.
-  const olderShown = Boolean(older && (activeFilters.period === 'all' || activeFilters.period === 'range') && !selected.size)
+  const olderShown = Boolean(older && !showingIncomes && (activeFilters.period === 'all' || activeFilters.period === 'range') && !selected.size)
   const listBefore = useRef({ expenses, olderShown })
   useLayoutEffect(() => {
     if (!fadeList.current) return
@@ -855,22 +918,25 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   useEffect(() => () => lighting.current?.stop?.(), [])
   // Удаление с «Вернуть» — то же, что на «Расходе» (expense-removal.ts): оно уже в очереди телефона, поэтому «Вернуть»
   // предлагается сразу, а что отправить на сервер, решается по ответу на удаление. Вернувшаяся строка видна сама.
-  const removal = { userId, workspaceId, update: (change: (expenses: Expense[]) => Expense[]) => setBootstrap((data) => ({ ...data, expenses: change(data.expenses) })), notify, refreshPending }
+  // Доход удаляется так же, только из своего списка.
+  const removal = (kind: RecordKind) => ({ userId, workspaceId, kind, update: (change: (records: Expense[]) => Expense[]) => setBootstrap((data) => kind === 'income' ? { ...data, incomes: change(data.incomes ?? []) as Income[] } : { ...data, expenses: change(data.expenses) }), notify, refreshPending })
   const removeOne = (expense: Expense) => {
     captureLeaving(new Set([expense.id]))
     setOpenRow(null)
     setSelected((current) => { if (!current.has(expense.id)) return current; const next = new Set(current); next.delete(expense.id); return next })
     tap(8)
-    removeExpense(removal, expense, { onUndo: () => tap(6) })
+    removeExpense(removal(kindOf(expense)), expense, { onUndo: () => tap(6) })
   }
   const removeSelected = () => {
-    const targets = bootstrap.expenses.filter((expense) => !expense.deletedAt && selected.has(expense.id))
+    // Выбирать можно только в одном списке: переключение расходы ⇄ доходы снимает выбор.
+    const kind: RecordKind = showingIncomes ? 'income' : 'expense'
+    const targets: Expense[] = (kind === 'income' ? allIncomes : bootstrap.expenses).filter((expense) => !expense.deletedAt && selected.has(expense.id))
     if (!targets.length) return
     captureLeaving(new Set(targets.map((expense) => expense.id)))
     setSelected(new Set())
     tap(8)
     // Записи, которые удалить не вышло, снова выбраны — их можно попробовать ещё раз.
-    removeExpenses(removal, targets, { onFailed: setSelected, onUndo: () => tap(6) })
+    removeExpenses(removal(kind), targets, { onFailed: setSelected, onUndo: () => tap(6) })
   }
   // Удаление и открытие записи замыкаются на актуальные данные, а строкам отдаются неизменные ссылки.
   const latest = useRef({ removeOne, edit })
@@ -887,6 +953,8 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     <div className="history-chip-strip" ref={chipStrip}>
     <button type="button" className={`filter-chip${filters.period !== 'all' ? ' active' : ''}`} aria-label="Период истории" aria-haspopup="dialog" aria-expanded={periodOpen} onClick={() => setPeriodOpen(true)}><span>{periodLabel}</span><ChevronIcon/></button>
     <MultiSelect label="Категория истории" title="Категории" placeholder="Категория" allLabel="Все категории" values={filters.categoryIds} onChange={(values) => updateFilters({ categoryIds: values })} count={(n) => `${n} ${pluralRu(n, ['категория', 'категории', 'категорий'])}`} options={categoryOptions.map((category) => ({ value: category.id, label: category.emoji ? `${category.emoji} ${category.name}` : category.name, ...(category.archivedAt ? { hint: 'скрыта' } : {}) }))}/>
+    {/* «Доходы» — сразу за категориями: валюта и теги за ним меняются вместе со списком, а сам чип стоит на месте. */}
+    {knowsIncomes && <button type="button" className={`filter-chip kind-chip${showingIncomes ? ' active' : ''}`} aria-pressed={showingIncomes} aria-label="Показывать доходы" onClick={toggleIncomes}><span>Доходы</span></button>}
     {(currencyOptions.length > 1 || filters.currencies.length > 0) && <MultiSelect label="Валюта истории" title="Валюты" placeholder="Валюта" allLabel="Все валюты" values={filters.currencies} onChange={(values) => updateFilters({ currencies: values })} count={(n) => `${n} ${pluralRu(n, ['валюта', 'валюты', 'валют'])}`} options={currencyOptions.map((currency) => ({ value: currency.code, label: currency.code, hint: currency.name }))}/>}
     {(tagOptions.length > 0 || filters.tagIds.length > 0) && <MultiSelect label="Тег истории" title="Теги" placeholder="Тег" allLabel="Все теги" values={filters.tagIds} onChange={(values) => updateFilters({ tagIds: values })} count={(n) => `${n} ${pluralRu(n, ['тег', 'тега', 'тегов'])}`} options={tagOptions.map((tag) => ({ value: tag.id, label: tag.name }))}/>}
     </div>
@@ -895,13 +963,14 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   const search = (searchOpen || filters.query) && <input ref={(node) => { if (node && focusSearch.current) { focusSearch.current = false; node.focus() } }} className="search" type="search" placeholder="Поиск" aria-label="Поиск по истории" value={filters.query} onChange={(event) => updateFilters({ query: event.target.value })}/>
   // Без блока «Итог» строка остаётся, только пока фильтр что-то прячет: сколько показано и как сбросить.
   const totalLine = <div className="history-total-line">
-    {showTotal && totalLabel && <button type="button" className="history-total" aria-label={`Сумма показанных расходов: ${totalLabel}`} aria-expanded={totalParts ? showParts : undefined} onClick={() => totalParts && setShowParts((value) => !value)}>{totalLabel}</button>}
+    {showTotal && totalLabel && <button type="button" className={`history-total${showingIncomes ? ' income' : ''}`} aria-label={`Сумма показанных ${showingIncomes ? 'доходов' : 'расходов'}: ${totalLabel}`} aria-expanded={totalParts ? showParts : undefined} onClick={() => totalParts && setShowParts((value) => !value)}>{totalLabel}</button>}
     <span>{showTotal && totalLabel ? '· ' : ''}{countLabel}</span>
     {filtersActive && <button type="button" className="history-reset" onClick={resetFilters}>Сбросить</button>}
   </div>
   // Панель над списком: в настройке экрана — блоки в рамках, в выборе записей — полоса выбора, иначе — фильтры и итог, если
   // человек их оставил. Вход в выбор и выход из него панель проходит плавно, по высоте (GlideSlot).
-  const toolbarView = editing ? 'editing' : !activeExpenses.length ? null : selected.size > 0 ? 'select' : showFilters || showTotal ? 'rest' : null
+  // В режиме доходов панель стоит и без доходов: на ней чип, которым возвращаются к расходам.
+  const toolbarView = editing ? 'editing' : !activeExpenses.length && !showingIncomes && !hasIncomes ? null : selected.size > 0 ? 'select' : showFilters || showTotal ? 'rest' : null
   return <section ref={sectionRef} className={`page history-page${editing ? ' arranging' : ''}`}>
     <GlideSlot view={toolbarView} glides={selectionGlides} className="history-toolbar-slot">{toolbarView !== null && (editing
       ? <div ref={toolbarDrag.listRef} className="history-toolbar">
@@ -911,7 +980,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
         {historyBlocks.hidden.filter((block) => !block.pinned).map((block) => <EditBlock key={block.id} {...editBlock(block.id, true)}/>)}
       </div>
       : <div className="history-toolbar">
-        {selected.size > 0 && <div className="history-selectbar" role="toolbar" aria-label="Выбранные расходы"><span>Выбрано {selected.size}</span><button type="button" className="danger-link" onClick={removeSelected} aria-label={`Удалить выбранные расходы: ${selected.size}`}>Удалить</button><button type="button" className="text-button" onClick={() => setSelected(new Set())}>Отмена</button></div>}
+        {selected.size > 0 && <div className="history-selectbar" role="toolbar" aria-label={showingIncomes ? 'Выбранные доходы' : 'Выбранные расходы'}><span>Выбрано {selected.size}</span><button type="button" className="danger-link" onClick={removeSelected} aria-label={`Удалить выбранные ${showingIncomes ? 'доходы' : 'расходы'}: ${selected.size}`}>Удалить</button><button type="button" className="text-button" onClick={() => setSelected(new Set())}>Отмена</button></div>}
         {toolbarBlocks.map((block) => block.id === 'filters'
           ? selected.size === 0 && <Fragment key="filters">{chips}{search}</Fragment>
           : <Fragment key="total">{totalLine}{showParts && totalParts && <p className="history-total-parts">{totalParts}{totals.missing.length ? ` · нет курса: ${totals.missing.join(', ')}` : ''}</p>}</Fragment>)}
@@ -928,10 +997,10 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
       : <div className="history-inbox history-reminder" inert={editing} data-flip-id="reminder"><span className="reminder-mark"><LockIcon/></span><span><b>Сохраните ссылку доступа</b><small>Иначе без этого телефона расходы не вернуть</small></span><span className="reminder-actions"><button type="button" className="reminder-action" onClick={reminder.onSave}>Сохранить</button><button type="button" className="text-button reminder-later" onClick={reminder.onLater}>Позже</button></span></div>)}</GlideSlot>
     <GlideSlot view={inbox && inbox.count > 0 && !selected.size ? 'card' : null} className="history-card">{inbox && <button type="button" className="history-inbox" inert={editing} data-flip-id="inbox" onClick={inbox.onOpen}><CardMark/><span><b>{inbox.count} {pluralRu(inbox.count, ['операция с карты ждёт', 'операции с карты ждут', 'операций с карты ждут'])} разбора</b><small>Выбрать категории</small></span><ChevronIcon/></button>}</GlideSlot>
     {/* Суммы по дням настраиваются у первого дня: в рамке с «−» или заготовкой на месте суммы. */}
-    <div ref={listRef} className={`history-list${selected.size ? ' selecting' : ''}`} data-flip-id="list">{shown.days.map(({ date, items, total }, index) => <div key={date} className="history-day" data-date={date}><div className="history-date"><span>{formatHistoryDate(date)}</span>{editing && index === 0 ? <EditBlock {...editBlock('day-totals')} className="day-totals-block"><b>{total ?? '—'}</b></EditBlock> : showDayTotals && total && <b>{total}</b>}</div>{items.map((expense) => <HistoryRow key={expense.id} expense={expense} category={categoryMap.get(expense.categoryId)} tags={tags} currencies={bootstrap.currencies} checked={selected.has(expense.id)} selecting={selected.size > 0} open={openRow === expense.id} inert={editing} onOpen={setOpenRow} onToggle={toggle} onEdit={editRow} onDelete={deleteRow} onVoided={setVoided}/>)}</div>)}</div>
+    <div ref={listRef} className={`history-list${selected.size ? ' selecting' : ''}`} data-flip-id="list">{shown.days.map(({ date, items, total }, index) => <div key={date} className="history-day" data-date={date}><div className="history-date"><span>{formatHistoryDate(date)}</span>{editing && index === 0 ? <EditBlock {...editBlock('day-totals')} className="day-totals-block"><b>{total ?? '—'}</b></EditBlock> : showDayTotals && total && <b>{total}</b>}</div>{items.map((expense) => <HistoryRow key={expense.id} expense={expense} category={categoryMap.get(expense.categoryId)} tags={tags} currencies={bootstrap.currencies} checked={selected.has(expense.id)} selecting={selected.size > 0} open={openRow === expense.id} inert={editing} income={showingIncomes} onOpen={setOpenRow} onToggle={toggle} onEdit={editRow} onDelete={deleteRow} onVoided={setVoided}/>)}</div>)}</div>
     {hasRest && <div ref={restRef} className="history-rest" aria-hidden="true"/>}
-    {older && (activeFilters.period === 'all' || activeFilters.period === 'range') && !selected.size && <div className="history-older" inert={editing} data-flip-id="older"><span>{older.count === 1 ? 'Ещё одна запись' : `Ещё ${older.count} ${pluralRu(older.count, ['запись', 'записи', 'записей'])}`} до {formatMonthYear(older.since)}</span><button type="button" className="text-button" disabled={older.busy} onClick={older.load}>{older.busy ? 'Загружаем…' : 'Показать'}</button></div>}
-    {!groups.length && <div className="list-empty" role="status" inert={editing}><span>{filtersActive ? 'Ничего не найдено' : 'История пока пуста'}</span><p>{filtersActive ? 'Измените фильтры или сбросьте их.' : 'Добавьте первый расход — он сразу появится здесь.'}</p>{!filtersActive && <button type="button" className="primary history-empty-action" onClick={createNew}>Добавить первый расход</button>}</div>}
+    {older && !showingIncomes && (activeFilters.period === 'all' || activeFilters.period === 'range') && !selected.size && <div className="history-older" inert={editing} data-flip-id="older"><span>{older.count === 1 ? 'Ещё одна запись' : `Ещё ${older.count} ${pluralRu(older.count, ['запись', 'записи', 'записей'])}`} до {formatMonthYear(older.since)}</span><button type="button" className="text-button" disabled={older.busy} onClick={older.load}>{older.busy ? 'Загружаем…' : 'Показать'}</button></div>}
+    {!groups.length && <div className="list-empty" role="status" inert={editing}><span>{filtersActive ? 'Ничего не найдено' : showingIncomes ? 'Доходов пока нет' : 'История пока пуста'}</span><p>{filtersActive ? 'Измените фильтры или сбросьте их.' : showingIncomes ? 'Доход записывается на «Расходе»: переключатель «Доход» над суммой.' : 'Добавьте первый расход — он сразу появится здесь.'}</p>{!filtersActive && !showingIncomes && <button type="button" className="primary history-empty-action" onClick={createNew}>Добавить первый расход</button>}</div>}
     {calendar && <CalendarSheet
       from={filters.period === 'range' ? filters.from : ''}
       to={filters.period === 'range' ? filters.to : ''}

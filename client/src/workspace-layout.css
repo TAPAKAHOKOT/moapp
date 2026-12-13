@@ -31,11 +31,17 @@ html {
   text-size-adjust: 100%;
 }
 
+:root {
+  /* Доход — всегда зелёный, при любом своём цвете интерфейса: это смысл суммы, а не акцент. */
+  --income: #3b7a4c;
+}
+
 :root[data-theme="dark"] {
   --control-line: #454646;
   --empty: #686965;
   --pending: #efbd69;
   --focus: #b1cfa3;
+  --income: #8fcf9c;
 }
 
 :where(button,
@@ -3481,4 +3487,68 @@ button.settings-row:disabled .settings-row-value {
   padding: 0 11px;
   border-radius: var(--radius-pill);
   font-size: calc(11px * var(--text-scale));
+}
+
+/* «Расход · Доход» на пустой карточке стоит на месте подписи и не меняет высоту строки: подложка выбранного пункта
+   и зона касания выходят за строку, а раскладка карточки остаётся той же, что у сохранённой записи. */
+.kind-switch {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: -8px;
+  color: var(--text-tertiary);
+}
+
+.kind-switch > span {
+  opacity: .7;
+}
+
+.kind-switch button {
+  position: relative;
+  margin: -4px 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-tertiary);
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  touch-action: manipulation;
+}
+
+.kind-switch button::after {
+  /* Зона касания шире подписи: вверх до шапки, вниз до даты. */
+  content: "";
+  position: absolute;
+  inset: -12px -4px -10px;
+}
+
+/* Дата лежит поверх зоны касания переключателя: её 44 pt остаются целиком её, как под подписью «Новый расход». */
+.kind-switch + .date-chip {
+  position: relative;
+}
+
+.kind-switch button.selected {
+  background: var(--soft);
+  color: var(--accent-muted);
+}
+
+.kind-switch button:disabled {
+  opacity: 1;
+}
+
+.amount-value.income:not(.empty) {
+  color: var(--income);
+}
+
+.amount-value .amount-sign {
+  margin-right: .03em;
+  font-weight: 400;
+}
+
+/* Доходы в истории: сумма строки с плюсом и зелёная, итог показанных доходов — тоже зелёный. */
+.history-row strong.income,
+.history-total-line .history-total.income {
+  color: var(--income);
 }
