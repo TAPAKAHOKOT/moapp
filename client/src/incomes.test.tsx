@@ -433,10 +433,12 @@ const member = (id: string, displayName: string, sessionId: string): Authenticat
 const sasha = member('user-a', 'Саша', 'session-a')
 const zhenya = member('user-b', 'Женя', 'session-b')
 
-// Настройки на телефоне: `control.set` подменяет снимок пространства, как свежая загрузка.
-function SettingsHarness({ initial, user = sasha, workspaceId, control }: { initial: WorkspaceBootstrap; user?: AuthenticatedSession; workspaceId?: string; control?: { set?: React.Dispatch<React.SetStateAction<WorkspaceBootstrap>> } }) {
+// Настройки на телефоне: `control.set` подменяет снимок пространства, как свежая загрузка, `control.data` — данные
+// пространства, какими их сохранило бы приложение (и его кэш).
+type SettingsControl = { set?: React.Dispatch<React.SetStateAction<WorkspaceBootstrap>>; data?: WorkspaceBootstrap }
+function SettingsHarness({ initial, user = sasha, workspaceId, control }: { initial: WorkspaceBootstrap; user?: AuthenticatedSession; workspaceId?: string; control?: SettingsControl }) {
   const [bootstrap, setBootstrap] = useState(initial)
-  if (control) control.set = setBootstrap
+  if (control) { control.set = setBootstrap; control.data = bootstrap }
   return <SettingsView user={user} workspace={bootstrap.workspace} workspaceId={workspaceId ?? bootstrap.workspaceId} bootstrap={bootstrap} setBootstrap={setBootstrap} pendingCount={0} refreshPending={vi.fn()} onLogout={vi.fn()} onSession={vi.fn()} online/>
 }
 
@@ -489,14 +491,14 @@ describe('income categories in the settings', () => {
     const answer = (ids: string[]) => ({ categories: ids.map((id, index) => ({ ...all.find((item) => item.id === id)!, sortOrder: index, version: 2 })) })
     const open = () => {
       quietAccess()
-      const control: { set?: React.Dispatch<React.SetStateAction<WorkspaceBootstrap>> } = {}
+      const control: SettingsControl = {}
       const initial = bootstrapWith({ incomeCategories: [...all, gifts] })
       const shown = render(<SettingsHarness initial={initial} control={control}/>)
       fireEvent.click(screen.getByRole('button', { name: /^Категории/ }))
       const sheet = screen.getByRole('dialog', { name: 'Категории' })
       // У единственной категории расходов ручки нет: ручки — только у доходов, по порядку строк.
       const up = (index: number) => fireEvent.keyDown(within(sheet).getAllByRole('button', { name: 'Перетащить, чтобы изменить порядок' })[index]!, { key: 'ArrowUp' })
-      return { sheet, up, order: () => names(sheet).slice(2, 5), control, rerender: (props: { user?: AuthenticatedSession; workspaceId?: string }) => shown.rerender(<SettingsHarness initial={initial} control={control} {...props}/>), unmount: shown.unmount }
+      return { sheet, up, order: () => names(sheet).slice(2, 5), control, rerender: (props: { user?: AuthenticatedSession; workspaceId?: string }) => shown.rerender(<SettingsHarness initial={initial} control={control} {...props}/>) }
     }
 
     it('sends one reorder at a time, so a quick answer to the later one cannot be overwritten by the earlier one', async () => {
@@ -558,31 +560,61 @@ describe('income categories in the settings', () => {
       expect(await screen.findByText('Проверьте заполненные данные.')).not.toBeNull()
     })
 
+    it('keeps the order of a fresh snapshot when an older answer comes after it and the next reorder is refused', async () => {
+      // Сервер принял первую перестановку, но её ответ задержался; вторая ждёт своей очереди.
+      let answerFirst = () => {}
+      let refuse = () => {}
+      vi.spyOn(workspaceApi, 'reorderIncomeCategories')
+        .mockImplementationOnce(() => new Promise((resolve) => { answerFirst = () => resolve({ categories: [{ ...freelance, sortOrder: 0, version: 2 }, { ...salary, sortOrder: 1, version: 2 }, cashback] }) }))
+        .mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = () => reject(new workspaceApi.WorkspaceApiError(400, 'VALIDATION', 'Проверьте заполненные данные.')) }))
+      const { sheet, up, order, control } = open()
+      up(1)
+      up(2)
+      expect(order()).toEqual(['Подработка', 'Кэшбэк', 'Зарплата'])
+      await waitFor(() => expect(workspaceApi.reorderIncomeCategories).toHaveBeenCalledTimes(1))
+      // Тем временем Женя поставила «Кэшбэк» первым и добавила «Бонус» — у сдвинутых категорий версии выше, — и телефон
+      // получил свежий снимок.
+      const bonus: IncomeCategory = { ...freelance, id: 'bonus', name: 'Бонус', emoji: null, sortOrder: 3, version: 1 }
+      const theirs = [{ ...cashback, sortOrder: 0, version: 2 }, { ...freelance, sortOrder: 1, version: 3 }, { ...salary, sortOrder: 2, version: 3 }, bonus, gifts]
+      act(() => control.set!((data) => ({ ...data, incomeCategories: theirs, serverTime: '2026-11-20T15:00:00.000Z' })))
+      // Старый ответ первой перестановки приходит после снимка, вторая уходит, и сервер её не принимает: «Бонуса» в ней нет.
+      await act(async () => { answerFirst() })
+      await waitFor(() => expect(workspaceApi.reorderIncomeCategories).toHaveBeenCalledTimes(2))
+      await act(async () => { refuse() })
+      expect(names(sheet).slice(2, 6)).toEqual(['Кэшбэк', 'Подработка', 'Зарплата', 'Бонус'])
+      const stored = (control.data!.incomeCategories ?? []).filter((item) => !item.archivedAt).sort((a, b) => a.sortOrder - b.sortOrder).map((item) => [item.id, item.sortOrder, item.version])
+      expect(stored).toEqual([['cashback', 0, 2], ['freelance', 1, 3], ['salary', 2, 3], ['bonus', 3, 1]])
+      expect(await screen.findByText('Проверьте заполненные данные.')).not.toBeNull()
+    })
+
+    // Уход с экрана на другую вкладку перестановки не останавливает: это проверено в incomes-app.test.tsx на целом
+    // приложении, как и смена пространства через переключатель.
     it.each([
-      ['another person signs in on the phone', 'user'],
-      ['the phone switches to another workspace', 'workspace'],
-      ['the screen goes away', 'unmount'],
-      ['the session behind the screen changes', 'context'],
-    ])('does not send the reorders still waiting when %s', async (_name, change) => {
+      ['another person signs in on the phone', 'user', ['Зарплата', 'Подработка', 'Кэшбэк']],
+      ['the phone switches to another workspace', 'workspace', ['Зарплата', 'Подработка', 'Кэшбэк']],
+      // Первая перестановка дошла до сервера раньше, чем экран узнал о новой сессии: её порядок подтверждён.
+      ['the session behind the screen changes', 'context', ['Подработка', 'Зарплата', 'Кэшбэк']],
+    ])('does not send the reorders still waiting when %s and shows the confirmed order again', async (_name, change, confirmedOrder) => {
       let answerFirst = () => {}
       let firstSignal: AbortSignal | undefined
       const reorder = vi.spyOn(workspaceApi, 'reorderIncomeCategories')
         .mockImplementationOnce((_workspaceId, ids, signal) => { firstSignal = signal; return new Promise((resolve) => { answerFirst = () => resolve(answer(ids)) }) })
         .mockImplementation(async (_workspaceId, ids) => answer(ids))
-      const { up, rerender, unmount } = open()
+      const { up, order, rerender, control } = open()
       up(1)
       up(2)
       await waitFor(() => expect(reorder).toHaveBeenCalledTimes(1))
-      // Саша вышел, и на телефоне Женя; или он перешёл в другое пространство; или экран закрыли; или сессию сменили в
-      // другой вкладке.
+      // Саша вышел, и на телефоне Женя; или он перешёл в другое пространство; или сессию сменили в другой вкладке.
       workspaceApi.setSessionContext(change === 'user' || change === 'context' ? zhenya : sasha)
       if (change === 'user') rerender({ user: zhenya })
       if (change === 'workspace') rerender({ workspaceId: 'workspace-b' })
-      if (change === 'unmount') unmount()
       await act(async () => { answerFirst() })
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
       expect(reorder).toHaveBeenCalledTimes(1)
       expect(firstSignal?.aborted).toBe(change !== 'context')
+      // Предварительный порядок второй перестановки не остаётся ни на экране, ни в данных пространства.
+      expect(order()).toEqual(confirmedOrder)
+      expect((control.data!.incomeCategories ?? []).filter((item) => !item.archivedAt).sort((a, b) => a.sortOrder - b.sortOrder).map((item) => item.name)).toEqual(confirmedOrder)
     })
   })
 

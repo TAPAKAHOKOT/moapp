@@ -397,39 +397,60 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
     }
   }
   /*
-   * Новый порядок виден сразу, а на сервер перестановки уходят по одной: следующая ждёт ответа на предыдущую, и ответы
-   * не лягут в обратном порядке. Ответ двигает строки, только если после его перестановки ничего не переставляли, —
-   * иначе на экране уже более поздний порядок, и его ответ придёт следом. Отказ возвращает порядок, который сервер
-   * подтвердил последним, — из последнего полученного снимка пространства или ответа на перестановку, что пришло позже, —
-   * и только порядок: имена и новые категории, сохранённые тем временем, остаются. Об отказе говорит последняя
-   * перестановка: в каждой весь порядок целиком, и следующая всё равно отправит его заново.
-   * Очередь принадлежит человеку, сессии и пространству, в которых её начали: перед каждой отправкой они сверяются, а
-   * выход, смена пространства и уход с экрана отменяют всё, что ещё не ушло, и обрывают то, что в пути.
+   * Порядок категорий доходов — общий. Новый порядок виден сразу, а на сервер перестановки уходят по одной: следующая
+   * ждёт ответа на предыдущую, и ответы не лягут в обратном порядке. Ответ двигает строки, только если после его
+   * перестановки ничего не переставляли, — иначе на экране уже более поздний порядок, и его ответ придёт следом. Об
+   * отказе говорит последняя перестановка: в каждой весь порядок целиком, и следующая всё равно отправит его заново.
+   * Отказ возвращает порядок, который сервер подтвердил последним (ConfirmedIncomeOrder: снимки пространства и ответы
+   * на перестановки, по версиям категорий), — и только порядок: имена и новые категории, сохранённые тем временем,
+   * остаются.
+   * Перестановки принадлежат человеку, сессии и пространству, где их сделали: перед каждой отправкой это сверяется.
+   * Уход с «Настроек» на другую вкладку их не останавливает: это действие самого человека в его пространстве. Выход,
+   * другой человек, новая сессия и смена пространства отменяют то, что ещё не ушло, обрывают то, что в пути, и
+   * возвращают экрану и кэшу пространства последний подтверждённый порядок — предварительный там не остаётся.
    */
-  const incomeOrder=useRef({queue:Promise.resolve(),last:0,generation:0,abort:new AbortController()})
   const ownerId=user.user.id,ownerSessionId=user.currentSessionId
-  useEffect(()=>()=>{const order=incomeOrder.current;order.generation++;order.abort.abort();order.abort=new AbortController()},[ownerId,ownerSessionId,workspaceId])
-  const placesOf=(categories:IncomeCategory[]|undefined)=>new Map((categories??[]).map((x)=>[x.id,x.sortOrder]))
-  const serverOrder=useRef({serverTime:bootstrap.serverTime,places:placesOf(bootstrap.incomeCategories)})
+  const incomeOrder=useRef({queue:Promise.resolve(),last:0,done:0,generation:0,abort:new AbortController(),restore:null as (()=>void)|null})
+  const confirmed=useRef<ConfirmedIncomeOrder|null>(null)
+  if(confirmed.current?.ownerId!==ownerId||confirmed.current.workspaceId!==workspaceId)confirmed.current={ownerId,workspaceId,serverTime:'',categories:new Map()}
   // Свежий снимок пространства приносит порядок, который сейчас на сервере.
-  useEffect(()=>{if(serverOrder.current.serverTime!==bootstrap.serverTime)serverOrder.current={serverTime:bootstrap.serverTime,places:placesOf(bootstrap.incomeCategories)}},[bootstrap.serverTime]) // eslint-disable-line react-hooks/exhaustive-deps
+  if(confirmed.current.serverTime!==bootstrap.serverTime){confirmIncomeOrder(confirmed.current,bootstrap.incomeCategories);confirmed.current.serverTime=bootstrap.serverTime}
+  // Кто сейчас на экране и чем пишутся данные его пространства: откат после новой сессии того же человека пишет её записью.
+  const present=useRef({ownerId,workspaceId,setBootstrap});present.current={ownerId,workspaceId,setBootstrap}
+  useEffect(()=>()=>{
+    const order=incomeOrder.current
+    order.generation++;order.abort.abort();order.abort=new AbortController()
+    if(order.done!==order.last){order.done=order.last;order.restore?.()}
+    order.restore=null
+  },[ownerId,ownerSessionId,workspaceId])
   const reorderIncome=(ids:string[])=>{
     const order=incomeOrder.current
     const turn=++order.last
     const {generation}=order
-    const sort=(places:Map<string,number>)=>setBootstrap((b)=>({...b,incomeCategories:(b.incomeCategories??[]).map((x)=>places.has(x.id)?{...x,sortOrder:places.get(x.id)!}:x)}))
-    sort(new Map(ids.map((id,index)=>[id,index])))
+    const base=confirmed.current!
+    const write=setBootstrap
+    const rollback=()=>{
+      const now=present.current
+      const set=now.ownerId===base.ownerId&&now.workspaceId===base.workspaceId?now.setBootstrap:write
+      set((b)=>b.workspaceId===base.workspaceId?{...b,incomeCategories:withConfirmedIncomeOrder(b.incomeCategories??[],base)}:b)
+    }
+    order.restore=rollback
+    const places=new Map(ids.map((id,index)=>[id,index]))
+    write((b)=>({...b,incomeCategories:(b.incomeCategories??[]).map((x)=>places.has(x.id)?{...x,sortOrder:places.get(x.id)!}:x)}))
     order.queue=order.queue.then(async()=>{
+      if(order.generation!==generation)return
       const current=getSessionContext()
-      if(order.generation!==generation||current?.user.id!==ownerId||current.currentSessionId!==ownerSessionId)return
+      // Сессию сменили в другой вкладке, а экран об этом ещё не знает: перестановка не уходит и на экране не остаётся.
+      if(current?.user.id!==ownerId||current.currentSessionId!==ownerSessionId){if(turn===order.last){order.done=turn;rollback()}return}
       try{
         const {categories:saved}=await reorderIncomeCategories(workspaceId,ids,order.abort.signal)
         if(order.generation!==generation)return
+        confirmIncomeOrder(base,saved)
         const latest=turn===order.last
-        serverOrder.current={...serverOrder.current,places:placesOf(saved)}
+        if(latest)order.done=turn
         // Версии берутся из каждого ответа, если они не старше тех, что уже на экране: по ним сохраняется следующая
         // правка категории. Порядок из ответа ложится, только если ответ последний.
-        setBootstrap((b)=>{
+        write((b)=>{
           const list=b.incomeCategories??[]
           const stored=new Map(saved.map((x)=>[x.id,x]))
           const merged=list.map((x)=>{const item=stored.get(x.id);return item&&item.version>=x.version?{...item,sortOrder:latest?item.sortOrder:x.sortOrder}:x})
@@ -437,7 +458,8 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
         })
       }catch(error){
         if(order.generation!==generation||turn!==order.last)return
-        sort(serverOrder.current.places)
+        order.done=turn
+        rollback()
         setNotice(error instanceof ApiError?error.message:'Не удалось сохранить порядок',undefined,true)
       }
     })
@@ -553,6 +575,31 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
 })
 
 const NO_INCOME_CATEGORIES: IncomeCategory[] = []
+
+/*
+ * Порядок категорий доходов, который подтвердил сервер, — категория за категорией. Сервер поднимает версию каждой
+ * сдвинутой категории, поэтому из снимка и ответа на перестановку остаётся более новая версия, в каком бы порядке они
+ * ни пришли: ответ старше уже полученного снимка его не заменяет.
+ */
+type ConfirmedIncomeOrder = { ownerId: string; workspaceId: string; serverTime: string; categories: Map<string, IncomeCategory> }
+
+function confirmIncomeOrder(base: ConfirmedIncomeOrder, categories: readonly IncomeCategory[] | undefined) {
+  for (const item of categories ?? []) {
+    const known = base.categories.get(item.id)
+    if (!known || item.version >= known.version) base.categories.set(item.id, item)
+  }
+}
+
+// Подтверждённый порядок поверх нарисованного: категория, которая на экране новее подтверждённой (её с тех пор
+// переименовали), остаётся как есть, а та, что старее, берётся подтверждённой целиком.
+function withConfirmedIncomeOrder(list: IncomeCategory[], base: ConfirmedIncomeOrder): IncomeCategory[] {
+  return list.map((item) => {
+    const known = base.categories.get(item.id)
+    if (!known || known.version < item.version) return item
+    if (known.version > item.version) return known
+    return known.sortOrder === item.sortOrder ? item : { ...item, sortOrder: known.sortOrder }
+  })
+}
 
 // Частые значки трат — в одно касание; любой другой эмодзи вводится в поле за ними.
 export const EMOJI_CHOICES = ['🛒', '🍽️', '☕', '🏠', '🚕', '💊', '🎬', '👕', '🎁', '✈️']
