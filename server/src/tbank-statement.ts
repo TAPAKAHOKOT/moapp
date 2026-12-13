@@ -203,20 +203,21 @@ type ExistingRow = { id: string; external_key: string; provider_status: string }
  * и описание; неуспешная снимает уже записанный расход из итогов; новая трата встаёт в очередь.
  * Поступления и строки, которые банк сам не считает тратами («Учёт в аналитике: Нет»), не сохраняются. Трата, чей
  * момент после перевода в UTC выходит за годы, которые сервер принимает (1970–9999), в очередь не встаёт: расходом её
- * не записать. Такие строки считаются пропущенными (`skipped`).
+ * не записать. Такие строки считаются пропущенными (`skipped`) и дальше не разбираются, но их ключи остаются ключами
+ * файла.
  */
 export function importTbankStatement(app: FastifyInstance, workspaceId: string, rows: StatementRow[], timeZone: string): { imported: number; known: number; skipped: number } {
   const now = new Date().toISOString();
   const occurrences = new Map<string, number>();
-  const spending = rows.filter((row) => row.outflow && row.amountMinor > 0)
-    .map((row) => ({ row, occurredAt: wallTimeToIso(row.wall, timeZone) }));
-  const keyed = spending.filter(({ occurredAt }) => isTimestamp(occurredAt)).map(({ row, occurredAt }) => {
+  const spending = rows.filter((row) => row.outflow && row.amountMinor > 0).map((row) => {
     const base = fingerprint(row);
     const occurrence = (occurrences.get(base) ?? 0) + 1;
     occurrences.set(base, occurrence);
-    return { row, key: `${base}#${occurrence}`, occurredAt };
+    return { row, key: `${base}#${occurrence}`, occurredAt: wallTimeToIso(row.wall, timeZone) };
   });
-  const fileKeys = new Set(keyed.map((item) => item.key));
+  // Ключи и номера повторений — у всех трат файла, и у пропущенных: иначе другую операцию приняли бы за пропущенную со сдвигом.
+  const fileKeys = new Set(spending.map((item) => item.key));
+  const keyed = spending.filter(({ occurredAt }) => isTimestamp(occurredAt));
   const claimed = new Set<string>();
   const exact = app.db.prepare(`SELECT id,external_key,provider_status FROM card_transactions
     WHERE workspace_id=? AND source='tbank' AND external_key=?`);

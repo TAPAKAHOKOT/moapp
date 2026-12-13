@@ -5,7 +5,7 @@ import { registerCardQueueRoutes } from "../src/card-queue.js";
 import { registerModRoutes } from "../src/mods.js";
 import { parseTbankStatement, registerTbankStatementRoutes, wallTimeToIso } from "../src/tbank-statement.js";
 import { registerTenantDomainRoutes } from "../src/tenant-domain.js";
-import { buildTestApp, testConfig } from "./test-app.js";
+import { buildTestApp, coverRates, testConfig } from "./test-app.js";
 
 const config = testConfig();
 const app = await buildTestApp({ config, plugins: [registerTenantDomainRoutes, registerCardQueueRoutes, registerTbankStatementRoutes, registerModRoutes] });
@@ -199,4 +199,30 @@ test("spending whose moment falls outside the supported years in UTC is skipped,
   const names = new Set(["too early", "first moment", "ordinary", "last moment", "too late"]);
   const queued = (await queue()).transactions.filter((item) => names.has(String(item.merchantName))).map((item) => [item.merchantName, item.occurredAt]);
   assert.deepEqual(queued.sort(), [["first moment", "1970-01-01T00:00:00.000Z"], ["last moment", "9999-12-31T23:59:59.000Z"], ["ordinary", "2026-11-18T10:00:00.000Z"]]);
+});
+
+test("a skipped row still counts as a key of its file, so another operation is not taken for it", async () => {
+  // Расход 01.01.1970 00:30 загрузили по UTC и записали. В Белграде то же время — ещё 1969 год, строку пропускают.
+  const early: Line = { card: "*1111", at: "01.01.1970 00:30:00", amount: "-240,00", currency: "RSD", description: "early shop" };
+  const first = await upload(statement([early]), "UTC");
+  assert.equal(first.json().imported, 1, first.body);
+  const pending = (await queue()).transactions.find((item) => item.merchantName === "early shop")!;
+  const classified = await app.inject({
+    method: "POST", url: `/api/workspaces/${workspaceId}/integrations/card-queue/transactions/${pending.id}/classify`,
+    headers: { ...origin, ...contextHeaders() }, payload: { categoryId: "products" }
+  });
+  assert.equal(classified.statusCode, 200, classified.body);
+  // В новом файле та же операция и неуспешная на три часа позже: её нельзя принять за пропущенную со сдвигом пояса.
+  const failure: Line = { ...early, at: "01.01.1970 03:30:00", status: "Ошибка", counted: "Нет", description: "early failure" };
+  const again = await upload(statement([early, failure]));
+  assert.equal(again.statusCode, 200, again.body);
+  assert.deepEqual([again.json().imported, again.json().known, again.json().skipped], [0, 0, 1]);
+  const expense = app.db.prepare("SELECT voided_at FROM expenses WHERE workspace_id=? AND id=?").get(workspaceId, classified.json().expense.id) as { voided_at: string | null };
+  assert.equal(expense.voided_at, null, "the recorded expense is not voided by another operation");
+  coverRates(app, "1969-12-25", "1970-01-01");
+  const balance = await app.inject({
+    method: "GET", url: `/api/workspaces/${workspaceId}/analytics/balance?from=1970-01-01&to=1970-01-01&currency=RSD&tz=UTC`, headers: contextHeaders()
+  });
+  assert.equal(balance.statusCode, 200, balance.body);
+  assert.equal(balance.json().expenseMinor, 24_000, "«Итог» still has 240 RSD");
 });
