@@ -249,7 +249,8 @@ export function BalanceCard({ data, goals = [], onGoal, local, failed = false, w
       : <><div className="balance-empty">В этом месяце ещё нет записей</div>{goalRow}</>}
     {!incompleteHere && filled > 1 && <ChartPoints key={current} label="По месяцам" className="balance-months"
       points={months.map(({ month, incomeMinor, expenseMinor }) => ({
-        id: month, label: `${monthName(month)} ${month.slice(0, 4)}${reached.has(month) ? ', цель вышла' : ''}`,
+        id: month, label: `${monthName(month)} ${month.slice(0, 4)}`,
+        ariaNote: reached.has(month) ? 'цель вышла' : undefined,
         content: <>
           <span className="balance-bars" aria-hidden="true"><i className="in" style={bar(incomeMinor)}/><i className="out" style={bar(expenseMinor)}/></span>
           <small className={month === current ? 'current' : undefined}>{shortMonth(month)}</small>

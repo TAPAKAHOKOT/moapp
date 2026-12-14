@@ -76,6 +76,14 @@ describe('Цель в «Итоге»', () => {
     expect(screen.getByText('осталось за февраль')).toBeTruthy()
   })
 
+  it('оставляет «цель вышла» в подписи для читалки, а в заголовке плашки показывает только месяц и год', () => {
+    render(analytics({ ...data, goal }))
+    fireEvent.click(button('октябрь 2026, цель вышла'))
+    const popup = within(screen.getByRole('group', { name: 'По месяцам' })).getByRole('status')
+    expect(within(popup).getByText('октябрь 2026')).toBeTruthy()
+    expect(popup.textContent).not.toContain('цель вышла')
+  })
+
   it('при смене валюты пространства с RSD на EUR в феврале сохраняет ✓ декабря и оставляет январь без ✓', () => {
     const view = render(analytics({ ...data, goal }))
     const before = marks()

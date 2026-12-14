@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
 type Numbers = { label: string; values: [string, string][] }
-type ChartPoint = Numbers & { id: string; content: ReactNode }
+type ChartPoint = Numbers & { id: string; ariaNote?: string; content: ReactNode }
 type Selection = { id: string | number; target: HTMLElement }
 
 // Только клик. Свайп и прокрутку ведёт браузер, клик после долгого касания уже гасит useHold у карточки.
@@ -74,7 +74,8 @@ export function ChartPoints({ label, className, points }: { label: string; class
   const index = points.findIndex((point) => point.id === selected?.id)
   const point = points[index]
   return <div className={`chart-points ${className}`} role="group" aria-label={label}>
-    {points.map(({ id, label, content }) => <button key={id} type="button" aria-label={label}
+    {points.map(({ id, label, ariaNote, content }) => <button key={id} type="button"
+      aria-label={ariaNote ? `${label}, ${ariaNote}` : label}
       aria-pressed={id === selected?.id} onClick={(event) => toggle({ id, target: event.currentTarget })}>
       {content}
     </button>)}
