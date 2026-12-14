@@ -270,6 +270,33 @@ test("the balance counts income and spending of the period and month by month", 
   assert.deepEqual(inEuro.json().months.map((item: { month: string }) => item.month), ["2026-11"], "without seriesFrom the series is the period");
 });
 
+test("the last twelve closed months include both members up to local midnight, with empty months left in the series", async () => {
+  const id = randomUUID();
+  const first = member("Год", id);
+  const second = member("Участник", id, first);
+  const add = async (who: Member, occurredAt: string, amountMinor: number, expense = false) => {
+    const row = income({ occurredAt, amountMinor, categoryId: expense ? "products" : "salary" });
+    const result = await call(who, "POST", expense ? "/expenses" : "/incomes", row);
+    assert.equal(result.statusCode, 201, result.body);
+  };
+  await add(first, "2026-01-31T22:59:59Z", 1_00);
+  await add(second, "2026-01-31T23:00:00Z", 38_000_00);
+  await add(first, "2026-03-10T10:00:00Z", 100_00, true);
+  await add(stranger, "2026-03-10T10:00:00Z", 200_00);
+  await add(first, "2027-01-05T10:00:00Z", 245_000_00);
+  await add(second, "2027-01-31T22:59:59Z", 224_000_00, true);
+  await add(first, "2027-01-31T23:00:00Z", 1_00, true);
+
+  const response = await call(second, "GET", "/analytics/balance?from=2026-02-01&seriesFrom=2026-02-01&to=2027-01-31&currency=RSD&tz=Europe/Belgrade");
+  assert.equal(response.statusCode, 200, response.body);
+  const { months } = response.json();
+  assert.equal(months.length, 12);
+  assert.deepEqual(months[0], { month: "2026-02", incomeMinor: 38_000_00, expenseMinor: 0 });
+  assert.deepEqual(months[1], { month: "2026-03", incomeMinor: 0, expenseMinor: 100_00 });
+  assert.deepEqual(months[2], { month: "2026-04", incomeMinor: 0, expenseMinor: 0 });
+  assert.deepEqual(months.at(-1), { month: "2027-01", incomeMinor: 245_000_00, expenseMinor: 224_000_00 });
+});
+
 test("sources=6 covers six local months for both members without extending the balance period", async () => {
   const id = randomUUID();
   const workspace = member("Источники", id);
