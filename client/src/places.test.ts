@@ -309,8 +309,9 @@ describe('coin places', () => {
   it('counts only price movement since the last real quantity change, even after saving the same amount', () => {
     const input = { place: wallet, amounts, draftMajor: 3, rates, currency: 'RSD', today }
     expect(placeDraft(input)).toEqual({ value: 3_900, base: { day: '2027-02-13', delta: 600 } })
-    expect(placeDraft({ ...input, draftMajor: 2 })).toEqual({ value: 2_600, base: { day: '2027-02-13', delta: 400 } })
-    expect(placeDraft({ ...input, amounts: [...amounts, amount('w', today, 2, 8)] }).base).toBeNull()
+    expect(placeDraft({ ...input, draftMajor: 2 })).toEqual({ value: 2_600, base: null })
+    expect(placeDraft({ ...input, draftMajor: 4 })).toEqual({ value: 5_200, base: null })
+    expect(placeDraft({ ...input, amounts: [...amounts, amount('w', today, 2, 8)], draftMajor: 2 }).base).toBeNull()
     expect(placeDraft({ ...input, draftMajor: 0 })).toEqual({ value: 0, base: null })
   })
 

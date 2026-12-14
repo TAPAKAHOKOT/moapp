@@ -175,16 +175,16 @@ export function placeDraft({ place, amounts, draftMajor, rates, currency, today 
 }) {
   const value = convertMajor(draftMajor, place.currency, currency, rates, today)
   if (isCoin(place.currency)) {
-    // Сравниваем одно и то же количество по двум ценам. Повторная запись без изменения
-    // количества не начинает отсчёт заново.
+    // Изменение цены относится только к сохранённому количеству. Повторная запись
+    // того же количества не начинает отсчёт заново.
     const history = amounts.filter((amount) => amount.placeId === place.id && amount.day <= today)
       .sort((a, b) => b.day.localeCompare(a.day))
     let base = history[0]
+    if (!base || value === null || draftMajor !== majorOf(base)) return { value, base: null }
     for (const amount of history) {
       if (amount.amountMinor !== base.amountMinor) break
       base = amount
     }
-    if (!base || value === null) return { value, base: null }
     const day = base.coinBase?.day ?? base.day
     const rate = base.coinBase ? base.coinBase.rate : convertMajor(1, place.currency, currency, rates, day)
     const delta = rate === null ? 0 : Math.round(value - draftMajor * rate)

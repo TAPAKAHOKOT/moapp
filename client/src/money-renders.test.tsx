@@ -1109,6 +1109,22 @@ describe('coin places', () => {
     expect((sheet.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('shows only today’s estimate until the draft matches the saved quantity again', () => {
+    render(<Harness initial={coins}/>)
+    fireEvent.click(row('Холодный кошелёк'))
+    const sheet = within(screen.getByRole('dialog', { name: 'Холодный кошелёк' }))
+    const input = sheet.getByLabelText('Сколько сейчас')
+    const hint = () => textOf(sheet.getByRole('status'))
+    const saved = hint()
+    expect(saved).toContain('▲ 20 359 с 26 января — выросла цена BTC')
+    fireEvent.change(input, { target: { value: '0,24' } })
+    expect(hint()).toBe('≈ 1 240 718 RSD по курсу на сегодня.')
+    fireEvent.change(input, { target: { value: '0,11999999' } })
+    expect(hint()).toBe('≈ 620 359 RSD по курсу на сегодня.')
+    fireEvent.change(input, { target: { value: '0,1200' } })
+    expect(hint()).toBe(saved)
+  })
+
   it('shows a fall in USDT price and replaces the quantity with the server response', async () => {
     const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockResolvedValue(answered({ placeId: 'exchange', day: today, amountMinor: 101, scale: 8 }))
     render(<Harness initial={coins}/>)
