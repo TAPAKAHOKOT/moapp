@@ -21,7 +21,23 @@ process.env.DEVICE_LINK_RATE_LIMIT_PER_HOUR ??= '1000'
 // Frankfurter и перезаписывает ими синтетические: итоги «Истории» и графики у свежего стенда меняются посреди прогона,
 // а у стенда, который уже сходил в сеть, — нет. Порт 9 на своей машине закрыт: запрос сразу падает, и сервер берёт
 // курсы из базы, как без сети.
-process.env.FRANKFURTER_URL ??= 'http://127.0.0.1:9'
+process.env.FRANKFURTER_URL = 'http://127.0.0.1:9/v2'
+
+// На стенде и список Frankfurter, и цена монеты в динарах на каждый день — свои.
+const coins = [
+  ['BTC', 'Bitcoin', (back) => 5_169_660 - Math.min(back, 30) * 12_500 + Math.sin(back * 1.4) * 44_000],
+  ['ETH', 'Ethereum', (_, wave) => 288_000 + wave * 17_000],
+  ['USDT', 'Tether', (_, wave) => 108.5053 + wave * 1.2],
+  ['USDC', 'USD Coin', (_, wave) => 108.48 + wave * 1.3],
+  ['SOL', 'Solana', (_, wave) => 15_800 + wave * 2_000],
+  ['ADA', 'Cardano', (_, wave) => 60 + wave * 7],
+  ['XRP', 'Ripple', (_, wave) => 210 + wave * 12],
+  ['DOT', 'Polkadot', (_, wave) => 450 + wave * 35],
+]
+const standFetch = globalThis.fetch
+globalThis.fetch = (url, options) => String(url) === `${process.env.FRANKFURTER_URL}/currencies`
+  ? Promise.resolve(Response.json(coins.map(([iso_code, name]) => ({ iso_code, name, type: 'crypto' }))))
+  : standFetch(url, options)
 
 const { buildApp } = await import(`${src}/server/src/app.ts`)
 const { configFromEnv } = await import(`${src}/server/src/config.ts`)
@@ -41,13 +57,8 @@ app.db.transaction(() => {
     insert.run(date, 'EUR', 'USD', 1.08 + wave * 0.02, now.toISOString())
     insert.run(date, 'EUR', 'RUB', 96 + wave * 3, now.toISOString())
     insert.run(date, 'EUR', 'GBP', 0.85 + wave * 0.01, now.toISOString())
-    // В базе — монет за евро. У BTC заметен рост за последние 20 дней и колебания внутри них.
-    const btc = 5_169_660 - Math.min(back, 30) * 12_500 + Math.sin(back * 1.4) * 44_000
-    insert.run(date, 'EUR', 'BTC', rsd / btc, now.toISOString())
-    insert.run(date, 'EUR', 'ETH', rsd / (288_000 + wave * 17_000), now.toISOString())
-    insert.run(date, 'EUR', 'USDT', rsd / (108.5053 + wave * 1.2), now.toISOString())
-    insert.run(date, 'EUR', 'USDC', rsd / (108.48 + wave * 1.3), now.toISOString())
-    insert.run(date, 'EUR', 'SOL', rsd / (15_800 + wave * 2_000), now.toISOString())
+    // В базе — монет за евро.
+    for (const [code, , price] of coins) insert.run(date, 'EUR', code, rsd / price(back, wave), now.toISOString())
   }
 })()
 

@@ -88,6 +88,21 @@ async function analytics(page) {
   return card
 }
 
+async function addPlace(page, sheet) {
+  const created = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname === `${home}/places`)
+  await button(sheet, 'Добавить').click()
+  const response = await created
+  assert.equal(response.status(), 201)
+  return response.json()
+}
+
+async function removePlace(page, tile, name) {
+  await tile.click()
+  await button(dialog(page, name), 'Удалить место').click()
+  await button(page.getByRole('alertdialog', { name: `Удалить «${name}»?` }), 'Удалить').click()
+  await tile.waitFor({ state: 'detached' })
+}
+
 async function foreground(page) {
   const fresh = page.waitForResponse((response) => response.ok() && new URL(response.url()).pathname === `${home}/bootstrap`)
   await page.evaluate(() => {
@@ -145,11 +160,7 @@ for (const theme of ['light', 'dark']) {
     // Для двух строк «Раньше» делаем копию с сегодняшней суммой. Кошелёк из demo остаётся для 5.3.
     const copy = (scope) => row(scope, wallet).filter({ hasText: '0,24 BTC · сегодня' })
     await input.fill('0,24')
-    const created = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname === `${home}/places`)
-    await button(sheet, 'Добавить').click()
-    const response = await created
-    assert.equal(response.status(), 201)
-    const { place, amount } = await response.json()
+    const { place, amount } = await addPlace(page, sheet)
     createdId = place.id
     assert.deepEqual([place.currency, amount.amountMinor, amount.scale], ['BTC', 24_000_000, 8])
     await sheet.waitFor({ state: 'detached' })
@@ -162,10 +173,7 @@ for (const theme of ['light', 'dark']) {
     await button(history, 'Закрыть').click()
     await history.waitFor({ state: 'detached' })
 
-    await copy(page).click()
-    await button(dialog(page, wallet), 'Удалить место').click()
-    await button(page.getByRole('alertdialog', { name: `Удалить «${wallet}»?` }), 'Удалить').click()
-    await copy(page).waitFor({ state: 'detached' })
+    await removePlace(page, copy(page), wallet)
     createdId = null
     await foreground(partner)
     await copy(partner).waitFor({ state: 'detached' })
@@ -199,15 +207,45 @@ for (const theme of ['light', 'dark']) {
     await assertOneLine(added, 1)
     await button(exchange, 'Закрыть').click()
 
+    await button(card, 'Добавить место').click()
+    const name = `Запас ADA ${Date.now().toString(36)}`
+    await sheet.getByLabel('Название').fill(name)
+    await button(sheet, 'Валюта').click()
+    await button(picker, 'Другая валюта…').click()
+    const search = picker.getByLabel('Поиск валюты')
+    await search.fill('ADA')
+    const ada = picker.getByRole('button', { name: /ADA.*Cardano/ })
+    await ada.waitFor()
+    await shot(page, theme, '5.1-ada')
+    await ada.click()
+    assert.equal(await text(button(sheet, 'Валюта')), 'ADA · Cardano')
+    await input.fill('10')
+    const price = data.rates.ratesToRsd.ADA
+    assert.ok(price > 0, 'В demo нужен курс ADA')
+    const value = plain(Math.round(10 * price).toLocaleString('ru-RU'))
+    assert.equal(await text(sheet.locator('.place-hint b')), `${value} RSD`)
+    const addedAda = await addPlace(page, sheet)
+    createdId = addedAda.place.id
+    assert.deepEqual([addedAda.place.currency, addedAda.amount.amountMinor, addedAda.amount.scale], ['ADA', 1_000_000_000, 8])
+    await sheet.waitFor({ state: 'detached' })
+    const tile = row(page, name)
+    assert.equal(await text(tile.locator('b')), value)
+    assert.equal(await text(tile.locator('small')), '10 ADA · сегодня')
+    await removePlace(page, tile, name)
+    createdId = null
+
     await page.locator('.bottom-nav button:has-text("Расход")').click()
     await page.locator('.entry-view .entry-card:not(.aside) .amount-row button').click()
     await picker.waitFor()
     assert.equal(await picker.getByText('Крипта').count(), 0)
     await button(picker, 'Другая валюта…').click()
-    await picker.getByLabel('Поиск валюты').fill('BTC')
-    await picker.getByText(/валют не найдено/).waitFor()
+    for (const code of ['BTC', 'ADA']) {
+      await search.fill(code)
+      await picker.getByText(/валют не найдено/).waitFor()
+      assert.equal(await picker.locator('.currency-list button').count(), 0)
+    }
     assert.deepEqual(errors, [])
-    console.log(`${theme} · Саша и Женя · 4.1, 5.1–5.3 и «Расход» проверены`)
+    console.log(`${theme} · Саша и Женя · 4.1, 5.1–5.3, поиск ADA и «Расход» проверены`)
   } finally {
     await sasha.close()
     await zhenya?.close()
