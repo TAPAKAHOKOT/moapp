@@ -1252,6 +1252,41 @@ describe('акции и фонды', () => {
     expect(textOf(row('Брокер'))).toContain('332 090 ₽ · сегодня')
   })
 
+  it('переименовывает место по штукам в «Деньгах» без записи свободных денег', async () => {
+    const cash = vi.spyOn(workspaceApi, 'putPlaceAmount')
+    const rename = vi.spyOn(workspaceApi, 'updatePlace').mockResolvedValue({ ...broker, name: 'Брокерский счёт', version: 2 })
+    render(<Harness initial={data}/>)
+    await press(/Брокер/)
+    await waitFor(() => expect(document.activeElement).toBe(button('Закрыть')))
+    expect(input('Название').value).toBe('Брокер')
+    fill('Название', '   ')
+    expect(button('Сохранить').disabled).toBe(true)
+    fill('Название', ' Брокерский счёт ')
+    await press('Сохранить')
+    expect(rename).toHaveBeenCalledWith('workspace-a', broker.id, { name: 'Брокерский счёт', version: 1 }, signal)
+    expect(cash).not.toHaveBeenCalled()
+    expect(textOf(row('Брокерский счёт'))).toContain('328 700 ₽ · 3 дня назад')
+  })
+
+  it('при конфликте названия места по штукам сохраняет свободные деньги и оставляет название для повтора', async () => {
+    const cash = vi.spyOn(workspaceApi, 'putPlaceAmount').mockImplementation(written)
+    const rename = vi.spyOn(workspaceApi, 'updatePlace')
+      .mockRejectedValueOnce(conflict({ ...broker, name: 'Вложения', version: 2 }))
+      .mockResolvedValueOnce({ ...broker, name: 'Портфель', version: 3 })
+    render(<Harness initial={data}/>)
+    await press(/Брокер/)
+    fill('Название', 'Портфель')
+    fill('Свободные рубли на счёте', '200')
+    await press('Сохранить')
+    expect(textOf(screen.getByRole('alert'))).toContain('Сумма сохранена. Название уже меняли на другом устройстве, сейчас — «Вложения»')
+    expect(textOf(row('Вложения'))).toContain('328 900 ₽ · сегодня')
+    expect(input('Название').value).toBe('Портфель')
+    await press('Сохранить')
+    expect(rename).toHaveBeenLastCalledWith('workspace-a', broker.id, { name: 'Портфель', version: 2 }, signal)
+    expect(cash).toHaveBeenCalledTimes(1)
+    expect(textOf(row('Портфель'))).toContain('328 900 ₽ · сегодня')
+  })
+
   it('считает рост при вводе цены, а докупка его не меняет', async () => {
     vi.spyOn(workspaceApi, 'putPositionDay').mockImplementation(async (_, positionId, day, values) => ({
       positionId, day, sharesE6: Number(values.shares) * 1e6, priceE4: Number(values.price) * 1e4,

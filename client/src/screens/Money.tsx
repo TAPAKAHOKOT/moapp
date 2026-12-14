@@ -399,7 +399,6 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
     setProblem(null)
     setBusy(true)
     try {
-      // В списке акций поля названия нет, поэтому заканчиваем переименование здесь.
       const rename = nameEdit && trimmed !== nameEdit.from && trimmed !== place.name
       const saved = await updatePlace(workspaceId, place.id, {
         kind: stocks ? 'sum' : 'shares', version: rename ? nameEdit.version : place.version, ...(rename ? { name: trimmed } : {}),
@@ -520,11 +519,14 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
   if (editing) return <PositionSheet row={editing === 'new' ? undefined : editing} placeId={place.id} unit={unit}
     previousDay={stocks?.previousDay ?? ''} workspaceId={workspaceId} online={online} today={today} checkDay={checkDay}
     onSave={onPosition} onClose={() => setEditing(null)}/>
+  const nameField = <label>Название<input maxLength={80} aria-invalid={!trimmed} value={name} disabled={locked}
+    onChange={(event) => { const value = event.target.value; setProblem(null); setNameEdit((edit) => ({ draft: value, from: edit ? edit.from : place.name, version: edit ? edit.version : place.version })) }}/></label>
   const amount = <AmountField value={draft} currency={unit} focus={!stocks} disabled={locked}
     label={stocks ? cashLabel(unit.code) : undefined} onChange={(value) => { setProblem(null); setAmountDraft(value) }}/>
   const link = !coin && !stocks?.rows.length && <KindLink shares={!!stocks} disabled={locked || !online || !trimmed} onClick={switchKind}/>
   return <><PlaceEditor title={place.name} busy={busy} onClose={onClose} onSave={save}>
     {stocks ? <>
+      {nameField}
       <p className="sheet-copy">Сумма складывается из акций: штуки × цена за штуку. Цену пока вписываете сами.</p>
       {stocks.rows.length > 0 && <div className="place-history stocks">
         {stocks.rows.map((item) => <PositionRow key={item.position.id} row={item} unit={unit} disabled={locked} onOpen={() => setEditing(item)}/>)}
@@ -546,8 +548,7 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
           {delta ? <em className={tone(delta)}>{formatPlaceDelta(delta, amount.scale)}</em> : null}
         </div>)}
       </div>}
-      <label>Название<input maxLength={80} aria-invalid={!trimmed} value={name} disabled={locked}
-        onChange={(event) => { const value = event.target.value; setProblem(null); setNameEdit((edit) => ({ draft: value, from: edit ? edit.from : place.name, version: edit ? edit.version : place.version })) }}/></label>
+      {nameField}
     </>}
     <OfflineNote online={online}/>
     <ProblemLine problem={removed ? 'Место уже удалено.' : problem}/>
