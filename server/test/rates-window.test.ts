@@ -1111,8 +1111,8 @@ test("old coin histories are limited to the bootstrap window and a failed downlo
     // Повтор той же суммы до начала окна не меняет начальную цену.
     await call(sasha, "PUT", `/places/${result.json().place.id}/amounts/2025-01-03`, { amountMinor: 100_000_000 });
     const { rates: { daily }, placeAmounts } = (await call(sasha, "GET", "/bootstrap")).json();
-    assert.deepEqual(Object.keys(daily).sort(), ["2025-01-31", ...days("2025-02-01", "2026-02-15")]);
-    assert.equal(daily["2025-01-31"].USDC, undefined, "month ends outside the coin window only carry fiat");
+    assert.deepEqual(Object.keys(daily).sort(), days("2025-01-31", "2026-02-15"));
+    assert.equal(daily["2025-01-31"].USDC, 120, "the coin was already held on the earliest of the 13 month ends");
     assert.equal(daily["2025-02-01"].USDC, 120);
     assert.equal(daily["2026-02-15"].USDC, 120);
     assert.equal(placeAmounts.length, 1);

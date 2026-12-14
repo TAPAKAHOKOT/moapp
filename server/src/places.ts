@@ -112,7 +112,10 @@ export function coinStarts(app: FastifyInstance, workspaceId: string, today: str
     FROM places p JOIN place_amounts a ON a.workspace_id=p.workspace_id AND a.place_id=p.id
     WHERE p.workspace_id=? AND p.archived_at IS NULL AND a.scale=?
     GROUP BY p.currency`).all(workspaceId, COIN_SCALE) as Array<{ currency: string; first_day: string }>;
-  const since = bootstrapWindowStart(today);
+  // Самый ранний из 13 концов месяцев приходится на день перед окном ежедневной истории.
+  const end = new Date(bootstrapWindowStart(today));
+  end.setUTCDate(0);
+  const since = end.toISOString().slice(0, 10);
   return new Map(rows.map(({ currency, first_day }) => [currency, first_day < since ? since : first_day > today ? today : first_day]));
 }
 

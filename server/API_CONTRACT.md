@@ -207,8 +207,9 @@ places, `rates.daily` also covers today, the 1st of the current month, the last 
 day for «Деньги по месяцам» in the `?tz=` calendar. The comparison uses the same day a year ago (February 28
 for February 29) or the first amount of any live place if later. The rates include place currencies,
 position currencies and the workspace currency. Foreign positions add every day from the first
-holding in the 13-month window, using stored rates. For each coin in use, daily rates start with its first amount, limited to the same
-13 calendar months. Bootstrap checks for missing quotes even inside ranges already covered for fiat, using the same
+holding in the 13-month window, using stored rates. For each coin in use, daily rates start with its first amount,
+limited to the same 13 calendar months plus the month end immediately before them.
+Bootstrap checks for missing quotes even inside ranges already covered for fiat, using the same
 Frankfurter request queue, retry interval and nearest-rate fallback as analytics. The latest rates include all stored
 coins for a preview before creating a place. The fiat catalogue stays unchanged.
 
