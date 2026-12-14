@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { ChartPoints } from '../ChartPoints'
 import { monthName, shortMonth } from '../balance'
 import { formatAnalyticsAmount, formatCompactNumber, money, pluralRu } from '../format'
@@ -9,8 +10,8 @@ export function YearCard({ data, bootstrap, today, small }: {
   data: BalanceData; bootstrap: WorkspaceBootstrap; today: string; small: boolean
 }) {
   const { currency } = data
-  const { months, totalMinor, averageMinor, scale, reached, withGoal } = yearSavings(data, bootstrap, today)
-  const missing = data.incomeCount > 0 && data.missingCurrencies.length > 0
+  const { months, totalMinor, averageMinor, scale, reached, withGoal, missing } = useMemo(
+    () => yearSavings(data, bootstrap, today), [data, bootstrap, today])
   const count = months.length
   const duration = `${count} ${pluralRu(count, ['месяц', 'месяца', 'месяцев'])}`
   const short = !missing && count > 0 && count < 6

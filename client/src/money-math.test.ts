@@ -116,6 +116,15 @@ describe('Осталось за год', () => {
     expect(yearSavings(balance, { ...source, goal: undefined }, today)).toMatchObject({ reached: 0, withGoal: 0 })
   })
 
+  it('не теряет месяц, если записанный доход при переводе округлился до нуля', () => {
+    const date = '2027-01-05'
+    const tiny = { ...source, incomes: [record(date, 'salary', 0.01)], expenses: [record(date, 'products', 117)],
+      rates: { ...source.rates, daily: { [date]: { RSD: 1, EUR: 117 } } } }
+    const year = yearSavings(fallbackBalance(tiny, 'EUR', period, timeZone), tiny, today)
+    expect(year.months).toHaveLength(1)
+    expect(year.totalMinor).toBe(-100)
+  })
+
   it('сравнивает цель по курсу конца месяца, без курса нет пунктира и ✓', () => {
     const rates = { ...source.rates, daily: { '2026-03-31': { EUR: 100, RSD: 1 } } }
     const plans = [{ fromMonth: '0000-01', amountMinor: 410_00, currency: 'EUR' }]

@@ -87,6 +87,14 @@ describe('Карточка «Осталось за год»', () => {
     expect(plain(card())).not.toMatch(/цель вышла|✓/)
   })
 
+  it('курс траты за месяц без доходов для годового итога не нужен', () => {
+    const foreign = expenses.map((row, i) => i ? row : { ...row, currency: 'EUR' })
+    const paid = incomes.filter((row) => !row.occurredAt.startsWith('2026-02'))
+    render(<AnalyticsView {...props} bootstrap={{ ...bootstrap, expenses: foreign, incomes: paid }}/>)
+    expect(plain(card())).toContain('11 месяцев383 000 RSD')
+    expect(chart().getAllByRole('button')).toHaveLength(11)
+  })
+
   it('не запрашивает скрытую карточку, использует данные сервера с сетью и телефона без неё', async () => {
     vi.spyOn(api, 'getAnalytics').mockResolvedValue({ currency, from: today, to: today, totalMinor: 0, expenseCount: 0, convertedCount: 0, rateDate: null, missingCurrencies: [], daily: [], categories: [], tags: [], weekdays: [], calendar: [] })
     const response = fallbackBalance({ ...bootstrap, incomes, incomeCategories, expenses: [] }, currency, yearPeriod(today), timeZone)

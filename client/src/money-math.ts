@@ -104,10 +104,14 @@ export function goalMonths(source: GoalHistory, currency: string, today: string,
   })
 }
 
+function recordedMonths(incomes: Income[] | undefined, timeZone: string) {
+  return new Set(incomes?.filter((item) => !item.deletedAt)
+    .map((item) => localDateKey(item.occurredAt, timeZone).slice(0, 7)))
+}
+
 /** Прошлые с доходами (даже если не хватило курса), текущий и ещё год вперёд. */
 export function monthsList(source: GoalHistory, currency: string, today: string, timeZone: string, readMonth = monthFacts) {
-  const recorded = new Set(source.incomes?.filter((item) => !item.deletedAt)
-    .map((item) => localDateKey(item.occurredAt, timeZone).slice(0, 7)))
+  const recorded = recordedMonths(source.incomes, timeZone)
   const months = goalMonths(source, currency, today, timeZone, readMonth).filter((item) => !item.closed || recorded.has(item.month))
   for (let offset = 1; offset <= 12; offset++) {
     const month = monthDateRange(today, offset).from.slice(0, 7)
@@ -149,10 +153,26 @@ export function goalScore(months: GoalMonth[], through: string) {
 }
 
 /** Ряд за закрытый год от /analytics/balance или с телефона. Траты месяцев без дохода не входят даже в сумму. */
-export function yearSavings(data: BalanceData, source: GoalSource, today: string) {
-  const { currency } = data
+export function yearSavings(data: BalanceData, source: GoalHistory, today: string) {
+  const { currency, timeZone } = data
   const scale = 10 ** (source.currencies.find((item) => item.code === currency)?.decimals ?? 2)
-  const months = data.months.filter((item) => item.incomeMinor > 0).map((item) => {
+  let series = data.months.filter((item) => item.incomeMinor > 0)
+  let missing = false
+  // В ответе нет разбивки пропущенных курсов по месяцам. У телефона она есть:
+  // непереведённая трата в месяце без доходов на карточку не влияет.
+  if (data.missingCurrencies.length) {
+    const phone = phoneBalance({ ...source, incomes: source.incomes ?? [], incomeCategories: source.incomeCategories ?? [] }, currency, data, timeZone)
+    const recorded = recordedMonths(source.incomes, timeZone)
+    series = phone.data.months.filter((item) => recorded.has(item.month))
+    missing = series.some((item) => phone.incomplete.has(item.month))
+  } else if (data.incomeCount > series.length && series.length < data.months.length) {
+    // Маленькое поступление при переводе могло округлиться до нуля. Это всё равно месяц с доходом.
+    const convert = balanceConverter(source, currency)
+    const tiny = source.incomes?.filter((item) => item.currency !== currency && convert(item, localDateKey(item.occurredAt, timeZone)) === 0)
+    const rounded = recordedMonths(tiny, timeZone)
+    series = data.months.filter((item) => item.incomeMinor > 0 || rounded.has(item.month))
+  }
+  const months = series.map((item) => {
     const leftMinor = leftFor(item)
     const goal = goalFor(item.month, source, currency, today)
     const goalMinor = goal?.currency === currency ? goal.amountMinor : null
@@ -161,7 +181,7 @@ export function yearSavings(data: BalanceData, source: GoalSource, today: string
   })
   const totalMinor = months.reduce((sum, item) => sum + item.leftMinor, 0)
   return {
-    months, totalMinor, scale,
+    months, totalMinor, scale, missing,
     averageMinor: months.length ? roundHundreds(totalMinor / months.length, scale) : 0,
     withGoal: months.filter((item) => item.goal).length,
     reached: months.filter((item) => item.reached).length,
