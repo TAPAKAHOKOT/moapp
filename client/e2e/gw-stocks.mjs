@@ -94,17 +94,29 @@ async function choose(sheet, page, label, code) {
 async function fillNewAmount(sheet, label, value) {
   const field = sheet.getByLabel(label)
   const add = button(sheet, 'Добавить')
+  const expected = label === cash ? /^Всего [\d ]+ ₽ ≈ [\d ]+ RSD$/ : /^≈ [\d ]+ RSD$/
   const layout = async () => ({ height: (await sheet.boundingBox()).height, addTop: (await add.boundingBox()).y })
   // Сравниваем при открытом поле, когда шторка уже на месте.
   await field.click()
   assert.equal(await field.inputValue(), '')
   const before = await layout()
   await field.fill(value[0])
-  assert.match(await text(hint(sheet)), /^≈ [\d ]+ RSD$/)
+  assert.match(await text(hint(sheet)), expected)
   assert.deepEqual(await layout(), before, `${label} · первая цифра`)
   await field.fill(value)
-  assert.match(await text(hint(sheet)), /^≈ [\d ]+ RSD$/)
+  assert.match(await text(hint(sheet)), expected)
   assert.deepEqual(await layout(), before, `${label} · вся сумма`)
+}
+
+async function addDraftFund(page, sheet) {
+  await button(sheet, '＋ Акция или фонд').click()
+  const fund = dialog(page, 'Акция или фонд')
+  await fund.getByLabel('Название').fill('Новый фонд')
+  await fund.getByLabel(count).fill('10')
+  await fund.getByLabel(price).fill('500')
+  assert.equal(await text(hint(fund)), '= 5 000 ₽')
+  await button(fund, 'Сохранить').click()
+  await stock(sheet, 'Новый фонд').waitFor()
 }
 
 async function openPlaces(device) {
@@ -148,6 +160,8 @@ async function openPlaces(device) {
   await title.fill('Брокер')
   await choose(sheet, page, 'Валюта счёта', 'RUB')
   await fillNewAmount(sheet, cash, '800')
+  await addDraftFund(page, sheet)
+  assert.match(await text(hint(sheet)), /^Всего 5 800 ₽ ≈ [\d ]+ RSD$/)
   await title.focus()
   await shot(device, '4.3-shares')
   await close(sheet)
@@ -235,37 +249,38 @@ try {
   await foreground(second)
   for (const device of [sasha, zhenya]) await brokerShots(device)
 
-  // 4. «Добавить» открывает кошелёк с акциями сразу, даже пока в нём только свободные деньги.
+  // 4. Фонд сохраняется вместе с кошельком. На обоих телефонах сразу 10 шт. × 500 ₽.
   await button(first.locator('.money-card'), 'Добавить кошелёк').click()
   const add = dialog(first, 'Новый кошелёк')
   await add.getByLabel('Название').fill(name)
   await button(types(add), 'Акции').click()
   await choose(add, first, 'Валюта счёта', 'RUB')
-  await add.getByLabel(cash).fill('800')
+  await addDraftFund(first, add)
+  assert.match(await text(hint(add)), /^Всего 5 000 ₽ ≈ [\d ]+ RSD$/)
   const created = first.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname === `${home}/places`)
   await button(add, 'Добавить').click()
-  const { place } = await (await created).json()
+  const { place, positions: added } = await (await created).json()
   createdId = place.id
   assert.equal(place.kind, 'shares')
-  const account = dialog(first, name)
-  assert.equal(await account.getByLabel(cash).inputValue(), '800')
-  await button(account, '＋ Акция или фонд').click()
-  const fund = dialog(first, 'Акция или фонд')
-  await fund.getByLabel('Название').fill('Новый фонд')
-  await fund.getByLabel(count).fill('10')
-  await fund.getByLabel(price).fill('500')
-  assert.equal(await text(hint(fund)), '= 5 000 ₽')
-  await button(fund, 'Сохранить').click()
-  assert.match(await text(hint(account)), /^Всего 5 800 ₽ ≈ [\d ]+ RSD$/)
+  assert.deepEqual(added.map((item) => item.name), ['Новый фонд'])
+  await add.waitFor({ state: 'hidden' })
+  await tile(first, name).filter({ hasText: '5 000 ₽' }).waitFor()
+  assert.equal(await dialog(first, name).count(), 0)
   await foreground(second)
-  await tile(second, name).filter({ hasText: '5 800 ₽' }).waitFor()
+  await tile(second, name).filter({ hasText: '5 000 ₽' }).click()
+  const shared = dialog(second, name)
+  assert.match(await text(stock(shared, 'Новый фонд')), /10 шт\. × 500 ₽/)
+  await close(shared)
+
   // Саша меняет только название кошелька с фондом. Женя видит новое имя и прежнюю сумму.
   const renamed = `${name} с фондом`
+  await tile(first, name).click()
+  const account = dialog(first, name)
   await account.getByLabel('Название').fill(renamed)
   await button(account, 'Сохранить').click()
   await tile(first, renamed).waitFor()
   await foreground(second)
-  await tile(second, renamed).filter({ hasText: '5 800 ₽' }).waitFor()
+  await tile(second, renamed).filter({ hasText: '5 000 ₽' }).waitFor()
   await tile(second, name).waitFor({ state: 'detached' })
 
   await tile(first, renamed).click()
@@ -273,9 +288,9 @@ try {
   await stock(portfolio, 'Новый фонд').click()
   await button(dialog(first, 'Новый фонд'), 'Убрать акцию').click()
   await button(first.getByRole('alertdialog', { name: 'Убрать «Новый фонд»?' }), 'Убрать').click()
-  await hint(portfolio).filter({ hasText: 'Всего 800 ₽' }).waitFor()
+  await hint(portfolio).filter({ hasText: 'Всего 0 ₽' }).waitFor()
   assert.equal(await types(portfolio).count(), 0)
-  assert.equal(await portfolio.getByLabel(cash).inputValue(), '800')
+  assert.equal(await portfolio.getByLabel(cash).inputValue(), '0')
   await button(portfolio, 'Удалить кошелёк').click()
   await button(first.getByRole('alertdialog', { name: `Удалить «${renamed}»?` }), 'Удалить').click()
   await tile(first, renamed).waitFor({ state: 'detached' })
