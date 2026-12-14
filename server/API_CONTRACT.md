@@ -617,11 +617,15 @@ All four query parameters are optional: `from` defaults to the first day of the 
   expenseCount: number
   missingCurrencies: string[]
   months: { month: string; incomeMinor: number; expenseMinor: number }[]
+  sourcesByMonth?: { month: string; sources: { categoryId: string; amountMinor: number; lastDay: number; missingRate?: boolean }[] }[]
+  complete?: boolean
   incomeCategories: { categoryId: string; name: string; color: string | null; emoji: string | null; amountMinor: number; count: number }[]
 }
 ```
 
 Totals and `incomeCategories` cover `[from, to]`; `months` lists every calendar month of `[seriesFrom, to]` (empty months included, at most 240), so one request gives a period and the months before it. `seriesFrom` defaults to `from` and may not be later than it. Spending counts every category, without declined or reversed card payments. Amounts are converted by the rate of each record's day, one record at a time, exactly like the expense analytics.
+
+Add `sources=6` for «Доходы». Any other value returns `400 VALIDATION`. Only this option adds `sourcesByMonth` and `complete`. The client chooses the card month with `to`. The six calendar months run from the first day five months earlier through `to`, inclusive, independently of `from` and `seriesFrom`. Each month lists the categories with recorded income, including archived categories. Empty months have an empty list. Each sum uses the analytics currency and each record’s day rate. `lastDay` is the last payment day of that category in the month in `tz`. `complete` indicates full record coverage (the server reads all six months without pagination). A source with a missing rate keeps its known subtotal and carries `missingRate: true`. The other fields keep their original period boundaries.
 
 Rate routes are global rather than workspace-scoped, but still require a normal session and expected-context headers:
 

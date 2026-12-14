@@ -270,6 +270,49 @@ test("the balance counts income and spending of the period and month by month", 
   assert.deepEqual(inEuro.json().months.map((item: { month: string }) => item.month), ["2026-11"], "without seriesFrom the series is the period");
 });
 
+test("sources=6 covers six local months for both members without extending the balance period", async () => {
+  const id = randomUUID();
+  const workspace = member("Источники", id);
+  const second = member("Участник", id, workspace);
+  const add = async (who: Member, date: string, amountMinor: number, categoryId = "salary", currency = "RSD") => {
+    const row = income({ amountMinor, categoryId, currency, occurredAt: date });
+    const result = await call(who, "POST", "/incomes", row);
+    assert.equal(result.statusCode, 201, result.body);
+    return row.id;
+  };
+  await add(workspace, "2026-08-31T21:59:00Z", 1);
+  await add(workspace, "2026-08-31T22:01:00Z", 210_000_00);
+  await add(second, "2027-01-20T09:00:00Z", 35_000_00, "side-job");
+  await add(workspace, "2027-01-05T09:00:00Z", 210_000_00);
+  await add(workspace, "2027-02-04T23:15:00Z", 1_00, "salary", "EUR");
+  await add(second, "2027-02-01T09:00:00Z", 3_00);
+  await add(workspace, "2027-02-15T23:05:00Z", 9_00);
+  const removed = await add(workspace, "2027-02-06T09:00:00Z", 10_00);
+  await call(workspace, "DELETE", `/incomes/${removed}`, { version: 1 });
+  await add(stranger, "2027-02-12T09:00:00Z", 99_00);
+  const path = "/analytics/balance?from=2027-02-03&to=2027-02-15&currency=RSD&tz=Europe/Belgrade";
+  const plain = (await call(workspace, "GET", path)).json();
+  assert.equal(plain.incomeMinor, 117_00);
+  assert.equal(plain.sourcesByMonth, undefined);
+  assert.equal(plain.complete, undefined);
+  const { sourcesByMonth, complete, ...totals } = (await call(second, "GET", path + "&sources=6")).json();
+  assert.deepEqual(totals, plain);
+  assert.equal(complete, true);
+  assert.deepEqual(sourcesByMonth, [
+    { month: "2026-09", sources: [{ categoryId: "salary", amountMinor: 210_000_00, lastDay: 1 }] },
+    { month: "2026-10", sources: [] },
+    { month: "2026-11", sources: [] },
+    { month: "2026-12", sources: [] },
+    { month: "2027-01", sources: [{ categoryId: "salary", amountMinor: 210_000_00, lastDay: 5 }, { categoryId: "side-job", amountMinor: 35_000_00, lastDay: 20 }] },
+    { month: "2027-02", sources: [{ categoryId: "salary", amountMinor: 120_00, lastDay: 5 }] }
+  ]);
+  for (const invalid of ["", "0", "7", "6&sources=6"]) {
+    const result = await call(workspace, "GET", path + "&sources=" + invalid);
+    assert.equal(result.statusCode, 400);
+    assert.equal(result.json().error.code, "VALIDATION");
+  }
+});
+
 test("the balance follows the client's calendar at the edge of a month", async () => {
   const workspace = member("Полночь");
   // 23:30 UTC 31 октября — это уже 1 ноября в Белграде.
@@ -298,6 +341,9 @@ test("the balance counts a record without a rate but leaves it out of the sums",
   assert.deepEqual(balance.missingCurrencies, ["GBP"]);
   assert.deepEqual(balance.incomeCategories.map((item: { categoryId: string; amountMinor: number; count: number }) => [item.categoryId, item.amountMinor, item.count]),
     [["salary", 1_000_000, 1], ["side-job", 0, 1]]);
+  const extended = (await call(workspace, "GET", "/analytics/balance?from=2026-12-01&to=2026-12-31&sources=6&currency=RSD&tz=UTC")).json();
+  assert.deepEqual(extended.missingCurrencies, []);
+  assert.deepEqual(extended.sourcesByMonth.at(-2).sources[1], { categoryId: "side-job", lastDay: 6, amountMinor: 0, missingRate: true });
 });
 
 test("a malformed operation gets its own error and does not take the rest of the batch down", async () => {

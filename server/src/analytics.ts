@@ -3,10 +3,11 @@ import type { ExpenseRow } from "./expenses.js";
 import { buildRateLookup, convertMajor, ensureRates } from "./rates.js";
 import { hasWorkspaceMembership, noStore, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
 import { isCalendarDate, isCurrency, jsonError, minorDigits, repeatedQueryError } from "./validation.js";
-import { localDateKey, requestTimeZone } from "./calendar.js";
+import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
 import { getWorkspaceCurrency } from "./workspaces.js";
 
 type Point = { amountMinor: number; count: number };
+type IncomeSource = { categoryId: string; amountMinor: number; lastDay: number; missingRate?: boolean };
 
 const UNTAGGED = "none";
 
@@ -165,7 +166,10 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
     const { workspaceId, userId } = workspaceContext(request);
     const repeated = repeatedQueryError(request.query);
     if (repeated) return reply.code(400).send(jsonError("VALIDATION", repeated));
-    const q = request.query as { from?: string; to?: string; seriesFrom?: string; currency?: string; tz?: string };
+    const q = request.query as { from?: string; to?: string; seriesFrom?: string; currency?: string; tz?: string; sources?: string };
+    if (q.sources !== undefined && q.sources !== "6") {
+      return reply.code(400).send(jsonError("VALIDATION", "sources must be 6"));
+    }
     const timeZone = requestTimeZone(q.tz);
     const today = localDateKey(new Date(), timeZone);
     const from = q.from ?? `${today.slice(0, 8)}01`;
@@ -180,11 +184,15 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       return reply.code(400).send(jsonError("VALIDATION", `seriesFrom must be within ${MAX_BALANCE_MONTHS} months of to`));
     }
 
-    await ensureRates(app, seriesFrom, to);
+    // «Доходы» всегда охватывают шесть месяцев, даже если ряд «Итога» запросили короче.
+    const sourcesFrom = q.sources ? bootstrapWindowStart(to, 5) : null;
+    const sources = sourcesFrom ? new Map(monthsBetween(sourcesFrom, to).map((month) => [month, new Map<string, IncomeSource>()])) : null;
+    const readFrom = sourcesFrom && sourcesFrom < seriesFrom ? sourcesFrom : seriesFrom;
+    await ensureRates(app, readFrom, to);
     // ensureRates ходит в сеть: членство проверяется ещё раз, прежде чем читать данные пространства.
     if (!hasWorkspaceMembership(app, workspaceId, userId)) return sendWorkspaceNotFound(reply);
 
-    const lower = `${shiftDay(seriesFrom, -1)}T00:00:00.000Z`;
+    const lower = `${shiftDay(readFrom, -1)}T00:00:00.000Z`;
     // Верхняя граница — двое суток после `to`, но не дальше поддерживаемых лет: дата 10000 года пишется с «+» и при
     // сравнении строк оказалась бы раньше любой записи. У самого конца 9999 года верхней границы нет.
     const after = shiftDay(to, 2);
@@ -204,7 +212,10 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       if (currency === target) return amountMinor;
       const sourceRate = lookup(currency, date);
       const targetRate = lookup(target, date);
-      if (!sourceRate || !targetRate) { missing.add(currency); return undefined; }
+      if (!sourceRate || !targetRate) {
+        if (date >= seriesFrom) missing.add(currency);
+        return undefined;
+      }
       return Math.round(amountMinor / 10 ** minorDigits(currency) / sourceRate * targetRate * 10 ** targetDigits);
     };
 
@@ -223,9 +234,19 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
     }
     for (const row of incomes) {
       const date = localDateKey(row.occurred_at, timeZone);
-      if (date < seriesFrom || date > to) continue;
+      if (date < readFrom || date > to) continue;
+      const month = date.slice(0, 7);
       const amount = convert(row.amount_minor, row.currency, date);
-      if (amount !== undefined) series.get(date.slice(0, 7))!.incomeMinor += amount;
+      const group = sources?.get(month);
+      if (group) {
+        const source = group.get(row.category_id) ?? { categoryId: row.category_id, amountMinor: 0, lastDay: 0 };
+        source.lastDay = Math.max(source.lastDay, Number(date.slice(8)));
+        if (amount === undefined) source.missingRate = true;
+        else source.amountMinor += amount;
+        group.set(row.category_id, source);
+      }
+      if (date < seriesFrom) continue;
+      if (amount !== undefined) series.get(month)!.incomeMinor += amount;
       if (date < from) continue;
       incomeCount++;
       const category = byCategory.get(row.category_id) ?? { amountMinor: 0, count: 0 };
@@ -247,6 +268,13 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       expenseCount,
       missingCurrencies: [...missing],
       months: [...series].map(([month, point]) => ({ month, ...point })),
+      ...(sources && {
+        // Запрос без пагинации. Отсутствие курса обозначено у источника и не означает пропуска записей.
+        complete: true,
+        sourcesByMonth: [...sources].map(([month, group]) => ({
+          month, sources: [...group.values()].sort((a, b) => a.categoryId.localeCompare(b.categoryId))
+        }))
+      }),
       incomeCategories: [...byCategory]
         .map(([id, point]) => ({ categoryId: id, name: names.get(id)?.name ?? "Unknown", color: names.get(id)?.color ?? null, emoji: names.get(id)?.emoji ?? null, ...point }))
         .sort((a, b) => b.amountMinor - a.amountMinor)
