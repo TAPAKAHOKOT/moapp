@@ -40,17 +40,28 @@ function expectedThisMonth(month: string, incomes: readonly Income[], timeZone: 
 }
 
 type GoalSource = Pick<WorkspaceBootstrap, 'goal' | 'rates' | 'currencies'>
+type GoalHistory = GoalSource & Pick<WorkspaceBootstrap, 'expenses' | 'incomes' | 'incomeCategories'>
 type GoalAmount = { currency: string; amountMinor: number }
 
-/** Последняя действующая строка. Если перевести нельзя, сохраняем исходную валюту для показа. */
-export function goalFor(month: string, source: GoalSource, target: string, today: string): GoalAmount | null {
+/** Общая сумма нужна и при своей цели — для поля «каждый месяц» и кнопки сброса. */
+export function sharedGoalFor(month: string, source: GoalSource, target: string, today: string): GoalAmount | null {
   let plan
   for (const row of source.goal?.plans ?? []) {
     if (row.fromMonth <= month && (!plan || row.fromMonth > plan.fromMonth)) plan = row
   }
   if (plan?.amountMinor == null) return null
-  const original = { amountMinor: plan.amountMinor, currency: plan.currency }
-  if (plan.currency === target) return original
+  return convertGoal({ amountMinor: plan.amountMinor, currency: plan.currency }, month, source, target, today)
+}
+
+export function goalFor(month: string, source: GoalSource, target: string, today: string): GoalAmount | null {
+  const own = source.goal?.months?.find((item) => item.month === month)
+  return own ? convertGoal(own, month, source, target, today) : sharedGoalFor(month, source, target, today)
+}
+
+/** Если перевести нельзя, сохраняем исходную валюту для показа. */
+function convertGoal({ currency, amountMinor: amount }: GoalAmount, month: string, source: GoalSource, target: string, today: string) {
+  const original = { currency, amountMinor: amount }
+  if (currency === target) return original
   const day = month < today.slice(0, 7) ? monthDateRange(`${month}-01`).to : today
   const amountMinor = balanceConverter(source, target)(original, day)
   return amountMinor === undefined ? original : { currency: target, amountMinor }
@@ -70,8 +81,7 @@ export function leftFor({ incomeMinor, expenseMinor }: { incomeMinor: number; ex
 }
 
 /** Только окно телефона, даже когда в «Истории» уже догружены более старые записи. */
-export function goalMonths(source: GoalSource & Pick<WorkspaceBootstrap, 'expenses' | 'incomes' | 'incomeCategories'>,
-  currency: string, today: string, timeZone: string): GoalMonth[] {
+export function goalMonths(source: GoalHistory, currency: string, today: string, timeZone: string): GoalMonth[] {
   const current = today.slice(0, 7)
   const incomes = source.incomes ?? []
   const incomeCategories = source.incomeCategories ?? []
@@ -94,6 +104,29 @@ export function goalMonths(source: GoalSource & Pick<WorkspaceBootstrap, 'expens
       leftMinor: received && !incomplete.has(month) ? leftFor({ incomeMinor: received, expenseMinor }) : null,
     }
   })
+}
+
+/** Прошлые с доходами (даже если не хватило курса), текущий и ещё год вперёд. */
+export function monthsList(source: GoalHistory, currency: string, today: string, timeZone: string) {
+  const recorded = new Set(source.incomes?.filter((item) => !item.deletedAt)
+    .map((item) => localDateKey(item.occurredAt, timeZone).slice(0, 7)))
+  const months = goalMonths(source, currency, today, timeZone).filter((item) => !item.closed || recorded.has(item.month))
+  for (let offset = 1; offset <= 12; offset++) {
+    const month = monthDateRange(today, offset).from.slice(0, 7)
+    months.push({ month, closed: false, currency, goal: goalFor(month, source, currency, today), leftMinor: null })
+  }
+  const own = new Set(source.goal?.months?.map((item) => item.month))
+  return months.map((item) => ({ ...item, own: own.has(item.month) }))
+}
+
+/** Для прикидки округляем среднее до сотен, а лучший месяц показываем точно. */
+export function goalEstimate(months: GoalMonth[], scale: number) {
+  const history = months.filter((item) => item.closed && item.leftMinor !== null).slice(-12)
+  if (history.length < 3) return null
+  const total = history.reduce((sum, item) => sum + item.leftMinor!, 0)
+  const best = history.reduce((a, b) => a.leftMinor! >= b.leftMinor! ? a : b)
+  const step = 100 * scale
+  return { averageMinor: Math.round(total / history.length / step) * step, bestMinor: best.leftMinor!, month: best.month }
 }
 
 /** null — сравнивать пока нельзя. Сумма и остаток в одной валюте, до округления для экрана. */

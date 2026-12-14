@@ -389,6 +389,11 @@ export function putGoal(workspaceId: string, amountMinor: number, tz = appTimeZo
   return request<Goal>(workspacePath(workspaceId, '/goal'), { method: 'PUT', body: JSON.stringify({ amountMinor, tz }) })
 }
 
+export function putGoalMonth(workspaceId: string, month: string, amountMinor: number | null, tz = appTimeZone()) {
+  assertMutationsAllowed()
+  return request<Goal>(workspacePath(workspaceId, `/goal/months/${encodeURIComponent(month)}`), { method: 'PUT', body: JSON.stringify({ amountMinor, tz }) })
+}
+
 export function deleteGoal(workspaceId: string, tz = appTimeZone()) {
   assertMutationsAllowed()
   return request<Goal>(workspacePath(workspaceId, `/goal?tz=${encodeURIComponent(tz)}`), { method: 'DELETE' })

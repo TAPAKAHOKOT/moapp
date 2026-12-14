@@ -33,4 +33,10 @@ for (let index = 0; index <= saved.length; index++) {
   }
 }
 
-export const goal = { plans: [{ fromMonth: '0000-01', amountMinor: 40_000_00, currency }] }
+export const goal = {
+  plans: [{ fromMonth: '0000-01', amountMinor: 40_000_00, currency }],
+  months: [
+    { month: '2027-03', amountMinor: 60_000_00, currency },
+    { month: '2027-06', amountMinor: 20_000_00, currency },
+  ],
+}

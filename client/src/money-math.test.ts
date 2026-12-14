@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkGoal, expectedIncomes, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, recurringIncomes } from './money-math'
+import { checkGoal, expectedIncomes, goalEstimate, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, monthsList, recurringIncomes, sharedGoalFor } from './money-math'
 import { currency, expenses, goal, incomeCategories, incomes, now, record, timeZone } from './test/fixtures/february-2027'
 import { fallbackBalance } from './balance'
 import { localDateKey } from './utils'
@@ -178,5 +178,79 @@ describe('«Доходы» за полгода', () => {
     expect(rows[0]).toMatchObject({ day: 9, current: { amountMinor: 210_200_00 } })
     expect(rows[1]?.day).toBeUndefined()
     expect(breakdown([{ ...last, currency: 'GBP' }]).missingRate).toBe(true)
+  })
+})
+
+describe('Цель по месяцам', () => {
+  const today = '2027-02-15'
+  const rates = { base: 'RSD' as const, date: today, ratesToRsd: { RSD: 1 } }
+  const source = { expenses, incomes, incomeCategories, currencies: [], rates, goal }
+  const list = monthsList(source, currency, today, timeZone)
+
+  it('показывает год с доходами, текущий месяц и следующие двенадцать, без отметок до конца месяца', () => {
+    expect(list).toHaveLength(25)
+    expect(list[0].month).toBe('2026-02')
+    expect(list.at(-1)?.month).toBe('2028-02')
+    expect(list.slice(10, 17).map((item) => [
+      item.month, item.goal?.amountMinor, item.own, item.leftMinor, goalReached(item),
+    ])).toEqual([
+      ['2026-12', 40_000_00, false, 44_000_00, true],
+      ['2027-01', 40_000_00, false, 21_000_00, false],
+      ['2027-02', 40_000_00, false, 81_300_00, false],
+      ['2027-03', 60_000_00, true, null, false],
+      ['2027-04', 40_000_00, false, null, false],
+      ['2027-05', 40_000_00, false, null, false],
+      ['2027-06', 20_000_00, true, null, false],
+    ])
+    expect(goalEstimate(list, 100)).toEqual({ averageMinor: 35_100_00, bestMinor: 55_000_00, month: '2026-06' })
+  })
+
+  it('при смене общей суммы не трогает прошлые месяцы, март и июнь, при сбросе возвращает общую', () => {
+    const plans = [...goal.plans, { fromMonth: '2027-02', amountMinor: 45_000_00, currency }]
+    const changed = monthsList({ ...source, goal: { ...goal, plans } }, currency, today, timeZone)
+    expect(changed.slice(0, 12)).toEqual(list.slice(0, 12))
+    expect(changed.slice(12, 17).map((item) => item.goal?.amountMinor)).toEqual([45_000_00, 60_000_00, 45_000_00, 45_000_00, 20_000_00])
+    const reset = { ...source, goal: { ...goal, months: goal.months.slice(1) } }
+    expect(goalFor('2027-03', reset, currency, today)?.amountMinor).toBe(40_000_00)
+    expect(goalFor('2027-06', reset, currency, today)?.amountMinor).toBe(20_000_00)
+  })
+
+  it('оставляет свою сумму в наступившем месяце, даже равную общей, и сравнивает с ней после закрытия', () => {
+    const march = monthsList(source, currency, '2027-03-01', timeZone).find((item) => item.month === '2027-03')
+    expect(march).toMatchObject({ closed: false, own: true, goal: { amountMinor: 60_000_00 } })
+    expect(sharedGoalFor('2027-03', source, currency, '2027-03-01')?.amountMinor).toBe(40_000_00)
+    const months = [
+      { month: '2027-02', currency, amountMinor: 40_000_00 },
+      { month: '2026-12', currency, amountMinor: 50_000_00 },
+      { month: '2027-01', currency, amountMinor: 20_000_00 },
+    ]
+    const history = monthsList({ ...source, goal: { ...goal, months } }, currency, today, timeZone)
+    expect(history[12]).toMatchObject({ own: true, goal: { amountMinor: 40_000_00 } })
+    expect(history.slice(10, 13).map(goalReached)).toEqual([false, true, false])
+  })
+
+  it('не добирает старые, удалённые и пустые месяцы, скрывает подсказку до третьего полного итога', () => {
+    const few = [
+      record('2026-01-31', 'salary', 100_000),
+      { ...record('2026-08-05', 'salary', 210_000), deletedAt: now.toISOString() },
+      { ...record('2026-09-05', 'salary', 210_000), currency: 'EUR' },
+      ...incomes.filter((item) => item.occurredAt >= '2026-12'),
+    ]
+    const history = monthsList({ ...source, incomes: few }, currency, today, timeZone)
+    expect(history.filter((item) => item.closed).map((item) => item.month)).toEqual(['2026-09', '2026-12', '2027-01'])
+    expect(history[0].leftMinor).toBeNull()
+    expect(goalEstimate(history, 100)).toBeNull()
+    const three = monthsList({ ...source, incomes: [...few, record('2026-11-05', 'salary', 210_000)] }, currency, today, timeZone)
+    expect(goalEstimate(three, 100)).toEqual({ averageMinor: 19_000_00, bestMinor: 44_000_00, month: '2026-12' })
+    expect(monthsList({ ...source, incomes: [] }, currency, today, timeZone)).toHaveLength(13)
+  })
+
+  it('пересчитывает свою сумму по курсу на сегодня или конец месяца, без курса оставляет её в своей валюте', () => {
+    const months = [...goal.months, { month: '2027-01', amountMinor: 30_000_00, currency }]
+    const daily = { '2027-01-31': { EUR: 100 }, [today]: { EUR: 150 } }
+    const euro = { ...source, goal: { ...goal, months }, rates: { ...rates, daily } }
+    expect(goalFor('2027-01', euro, 'EUR', today)).toEqual({ currency: 'EUR', amountMinor: 300_00 })
+    expect(goalFor('2027-03', euro, 'EUR', today)).toEqual({ currency: 'EUR', amountMinor: 400_00 })
+    expect(goalFor('2027-03', source, 'EUR', today)).toEqual({ currency, amountMinor: 60_000_00 })
   })
 })

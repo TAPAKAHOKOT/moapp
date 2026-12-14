@@ -5,7 +5,7 @@ vi.mock('./workspace-offline', () => ({
 }))
 
 import { cacheBootstrap, queueMutation, queueMutations, readCachedBootstrap, readOutbox, removeMutation } from './workspace-offline'
-import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, deleteGoal, putGoal, discardOutboxIssues, flushSettings, getAnalytics, getBootstrap, getSession, getSessionContext, forgetPlace, prepareRecovery, previewInvitation, putPlaceAmount, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, SEND_WAIT_MS, sendTimeout, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, undoExpenseDeletion, undoExpenseDeletions, updateCategory, updateExpense, withLoadedPlaces, withPhonePlaces, createPlace, isServerReachable, probeServer, updatePlace } from './workspace-api'
+import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, deleteGoal, putGoal, putGoalMonth, discardOutboxIssues, flushSettings, getAnalytics, getBootstrap, getSession, getSessionContext, forgetPlace, prepareRecovery, previewInvitation, putPlaceAmount, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, SEND_WAIT_MS, sendTimeout, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, undoExpenseDeletion, undoExpenseDeletions, updateCategory, updateExpense, withLoadedPlaces, withPhonePlaces, createPlace, isServerReachable, probeServer, updatePlace } from './workspace-api'
 import { queueMemberSettings, queuedAccountSettings, queuedMemberSettings } from './settings'
 import type { AuthenticatedSession, Expense, SyncResult, WorkspaceBootstrap, WorkspaceOutboxItem } from './types'
 
@@ -40,6 +40,23 @@ describe('workspace api identity context', () => {
     expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ amountMinor: 40_000_00, tz })
     expect(send.mock.calls[1][0]).toBe('/api/workspaces/home/goal?tz=Europe%2FBelgrade')
     expect(send.mock.calls[1][1].method).toBe('DELETE')
+    expect(queueMutation).not.toHaveBeenCalled()
+  })
+
+  it('saves and resets a single goal month directly, even when the amount equals the plan', async () => {
+    setSessionContext(session)
+    const tz = 'Europe/Belgrade'
+    const plans = [{ fromMonth: '0000-01', amountMinor: 40_000_00, currency: 'RSD' }]
+    const saved = { plans, months: [{ month: '2027-03', amountMinor: 40_000_00, currency: 'RSD' }] }
+    const reset = { plans, months: [] }
+    const send = vi.fn().mockResolvedValueOnce(response(saved)).mockResolvedValueOnce(response(reset))
+    vi.stubGlobal('fetch', send)
+    expect(await putGoalMonth('home', '2027-03', 40_000_00, tz)).toEqual(saved)
+    expect(await putGoalMonth('home', '2027-03', null, tz)).toEqual(reset)
+    expect(send.mock.calls.map(([url, init]) => [url, init.method, JSON.parse(init.body)])).toEqual([
+      ['/api/workspaces/home/goal/months/2027-03', 'PUT', { amountMinor: 40_000_00, tz }],
+      ['/api/workspaces/home/goal/months/2027-03', 'PUT', { amountMinor: null, tz }],
+    ])
     expect(queueMutation).not.toHaveBeenCalled()
   })
 

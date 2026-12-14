@@ -3182,6 +3182,81 @@ button.settings-row:disabled .settings-row-value {
   font-size: calc(12px * var(--text-scale));
 }
 
+.goal-months-header,
+.goal-months .settings-row > span:first-child {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 74px;
+  align-items: center;
+}
+
+.goal-months-header {
+  grid-template-columns: minmax(0, 1fr) 74px 104px;
+  min-height: 20px;
+  color: var(--muted);
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 500;
+  text-align: right;
+}
+
+.goal-months .goal-months-header h3 {
+  margin: 0;
+  color: var(--ink);
+  text-align: left;
+}
+
+.goal-months [role="group"] {
+  position: relative;
+  max-height: 308px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.goal-months .settings-row {
+  min-height: 44px;
+  padding: 0;
+  gap: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.goal-months .settings-row > span:first-child {
+  flex: 1;
+}
+
+.goal-month-amount {
+  text-align: right;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.goal-months .settings-row-value {
+  flex: 0 0 104px;
+  justify-content: flex-end;
+  text-align: right;
+}
+
+.goal-months .settings-row-value > span {
+  white-space: normal;
+}
+
+.goal-month-amount strong,
+.goal-months .settings-row-value b {
+  color: var(--ink);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 700;
+}
+
+.goal-months .goal-mark {
+  color: var(--sage);
+}
+
+.goal-months .chevron {
+  width: 14px;
+  height: 14px;
+}
+
 .balance-sources {
   display: flex;
   flex-direction: column;

@@ -497,18 +497,24 @@ Category mutations are online requests. A stale category or expense version retu
 ## Monthly goal
 
 ```ts
-type Goal = { plans: { fromMonth: string, amountMinor: number | null, currency: string }[] }
+type Goal = {
+  plans: { fromMonth: string, amountMinor: number | null, currency: string }[]
+  months?: { month: string, amountMinor: number, currency: string }[]
+}
 ```
 
-The goal is shared. A missing goal in an older cache means no plans. The last plan starting on or before
-a month applies to it. A null amount means the goal is off. Any member can save or remove a goal online.
-Both calls return the full `Goal` ordered by `fromMonth`. Replace the cached goal on success. Changes
+The goal is shared. Missing data in older caches means no plans or no overrides. A month uses its own
+amount if present, otherwise the last plan starting on or before it. A null plan means the goal is off.
+Any member can make changes online. All calls return the full `Goal` ordered by month. Replace the cached goal on success. Changes
 do not go through the outbox. The other member sees them on the next bootstrap.
 
 - `PUT /api/workspaces/:workspaceId/goal` with `{amountMinor, tz}` sets a positive whole amount in the
   workspace currency, sent in minor units. The first plan begins at `0000-01`, changes take effect in
   the current month in the device time zone.
-- `DELETE /api/workspaces/:workspaceId/goal?tz=…` removes the goal from this month onwards.
+- `PUT /api/workspaces/:workspaceId/goal/months/:month` with `{amountMinor, tz}` sets a separate amount
+  for `YYYY-MM` under an active plan (same rules as above), even if equal to the plan. Send `null` for
+  `amountMinor` to restore the plan. Past months return `409 GOAL_MONTH_CLOSED` for both operations.
+- `DELETE /api/workspaces/:workspaceId/goal?tz=…` removes the goal and overrides from this month onwards.
 
 Compare in the currency of «Итог» using `rates.daily` for the month end or today for open months.
 Bootstrap includes the goal currencies and these dates for the twelve closed months on the phone.

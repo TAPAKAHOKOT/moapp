@@ -372,6 +372,8 @@ export type PlaceAmount = {
 
 export type Goal = {
   plans: { fromMonth: string; amountMinor: number | null; currency: string }[]
+  /** В кэше до «По месяцам» есть только общая сумма. */
+  months?: { month: string; amountMinor: number; currency: string }[]
 }
 
 export type WorkspaceBootstrap = {

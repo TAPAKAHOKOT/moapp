@@ -9,7 +9,7 @@ import { completeRotationSafely } from '../recovery-flow'
 import type { AuthenticatedSession, Category, Expense, IncomeCategory, RecordKind, RecoveryPrepareResponse, SessionState, Tag, ThemePreference, WorkspaceMod, WorkspaceSummary } from '../types'
 import { PINNED_CURRENCIES, appTimeZone, lastEmoji, localDateKey, workspaceCurrency } from '../utils'
 import { buildHistoryCsv } from '../history'
-import { CategoryMark, ChevronIcon, CurrencySheet, KindSwitch, ListSheet, TextSheet, Toast, copyText, tap, useConfirm, useDialog, useToast } from '../ui'
+import { CategoryMark, ChevronIcon, CurrencySheet, KindSwitch, ListSheet, SettingsRow, TextSheet, Toast, copyText, tap, useConfirm, useDialog, useToast } from '../ui'
 import type { SelectOption } from '../ui'
 import { formatLinkLifetime, formatRelativeTime, money } from '../format'
 import type { Bootstrap } from '../format'
@@ -62,13 +62,6 @@ export function AccessLinkSheet({ link, onClose, onRevoke }: { link: { title: st
       : <button type="button" className="primary" onClick={() => void copy()}>Скопировать</button>}
     {link.revoke && <button type="button" className="danger-link" disabled={busy} onClick={() => void revoke()}>{busy ? 'Отзываем…' : 'Отозвать'}</button>}
   </section>{confirmation}</div>
-}
-
-// Строка настроек: слева понятие, справа значение и стрелка. Всё, что требует экрана, открывается шитом.
-export function SettingsRow({ label, value, tone, disabled = false, onClick }: { label: string; value?: React.ReactNode; tone?: 'warn' | 'danger'; disabled?: boolean; onClick?: () => void }) {
-  const className = `settings-row${tone ? ` ${tone}` : ''}`
-  if (!onClick) return <div className={className}><span>{label}</span>{value !== undefined && <span className="settings-row-value"><span>{value}</span></span>}</div>
-  return <button type="button" className={className} disabled={disabled} onClick={() => { tap(4); onClick() }}><span>{label}</span><span className="settings-row-value">{value !== undefined && <span>{value}</span>}{tone !== 'danger' && <ChevronIcon/>}</span></button>
 }
 
 export type AccessSheet = 'members' | 'devices' | 'workspace-name' | 'display-name' | 'currency' | 'goal' | null

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AnalyticsView } from './screens/Analytics'
@@ -169,9 +169,9 @@ describe('Общая шторка цели', () => {
     type('21000')
     expect(screen.getByText('5 из 6')).toBeTruthy()
     fireEvent.click(save())
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(plain(await screen.findByRole('button', { name: /Цель месяца/ }))).toContain('40 000 RSD')
     expect(put).toHaveBeenCalledWith(workspace.id, 21_000_00, timeZone)
-    expect(plain(button(/Цель месяца/))).toContain('40 000 RSD')
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it.each([
@@ -210,9 +210,9 @@ describe('Общая шторка цели', () => {
     expect(remove).not.toHaveBeenCalled()
     fireEvent.click(button('Убрать цель'))
     fireEvent.click(within(confirm()).getByRole('button', { name: 'Убрать' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await screen.findByRole('button', { name: /Цель месяца.*нет/ })).toBeTruthy()
     expect(remove).toHaveBeenCalledWith(workspace.id, timeZone)
-    expect(button(/Цель месяца.*нет/)).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('показывает сохранённую сумму без сети и не даёт менять её', () => {
@@ -220,5 +220,121 @@ describe('Общая шторка цели', () => {
     expect(input().value.replace(/\s/g, '')).toBe('40000')
     expect(button('Убрать цель').disabled).toBe(true)
     expect(save().disabled).toBe(true)
+  })
+})
+
+describe('По месяцам', () => {
+  const group = () => screen.getByRole('group', { name: 'По месяцам' })
+  const march = () => within(group()).getByRole('button', { name: /Март\s*2027/ })
+  const monthInput = (name = 'Отложить в марте') => screen.getByRole('textbox', { name }) as HTMLInputElement
+  const reset = () => button(/Как в остальные месяцы/)
+  const open = (initial: WorkspaceBootstrap = { ...data, goal }) => {
+    openSettings(initial)
+    fireEvent.click(button(/Цель месяца/))
+  }
+
+  it('открывает список из «Итога», оставляет прошлые месяцы без кнопок, при правке общей суммы возвращает проверку', () => {
+    render(analytics({ ...data, goal }, '2027-02'))
+    fireEvent.click(button(/Цель февраля/))
+    expect(screen.getByRole('heading', { name: 'По месяцам' })).toBeTruthy()
+    expect(screen.queryByText(/Жирным/)).toBeNull()
+    expect(screen.queryByText('Прошлые месяцы')).toBeNull()
+    expect(within(group()).getAllByRole('button')).toHaveLength(13)
+    expect(within(group()).queryByRole('button', { name: /Январь\s*2027/ })).toBeNull()
+    expect(plain(group())).toMatch(/Декабрь 2026.*40 00044 000 ✓Январь 2027.*40 00021 000Февраль 2027/)
+    expect(plain(button(/Февраль\s*2027/))).toContain('40 000пока 81 300')
+    expect(plain(within(march()).getByRole('strong'))).toBe('60 000')
+    expect(plain(within(button(/Июнь\s*2027/)).getByRole('strong'))).toBe('20 000')
+    type('45000')
+    expect(screen.queryByRole('heading', { name: 'По месяцам' })).toBeNull()
+    expect(screen.getByText('Прошлые месяцы')).toBeTruthy()
+    expect(plain(screen.getByText(/Вышло бы/))).toBe('Вышло бы в 2 из 6')
+    type('40000')
+    expect(march()).toBeTruthy()
+  })
+
+  it('сохраняет только март, показывает ответ сервера, сбрасывает свою сумму без правки общей', async () => {
+    const legacy = { plans: goal.plans }
+    const put = vi.spyOn(api, 'putGoalMonth').mockResolvedValueOnce(goal).mockResolvedValueOnce({ ...legacy, months: [] })
+    open({ ...data, goal: legacy })
+    fireEvent.click(march())
+    expect(screen.getByRole('dialog', { name: 'Цель на март' })).toBeTruthy()
+    expect(screen.getByText('Только на март 2027.')).toBeTruthy()
+    expect(plain(screen.getByText(/В среднем оставалось/))).toBe('В среднем оставалось 35 100, больше всего — 55 000 в июне.')
+    expect(screen.queryByText(/Как в остальные/)).toBeNull()
+    expect(monthInput().value.replace(/\s/g, '')).toBe('40000')
+    for (const value of ['0', '10,5', '-1', '']) {
+      fireEvent.change(monthInput(), { target: { value } })
+      expect(save().disabled).toBe(true)
+    }
+    fireEvent.change(monthInput(), { target: { value: '60 000' } })
+    fireEvent.click(save())
+    await screen.findByRole('dialog', { name: 'Цель месяца' })
+    expect(put).toHaveBeenCalledWith(workspace.id, '2027-03', 60_000_00, timeZone)
+    expect(plain(within(march()).getByRole('strong'))).toBe('60 000')
+    expect(plain(button(/Июнь\s*2027/))).toContain('20 000')
+    expect(input().value.replace(/\s/g, '')).toBe('40000')
+    fireEvent.click(march())
+    expect(monthInput().value.replace(/\s/g, '')).toBe('60000')
+    expect(plain(reset())).toBe('Как в остальные месяцы — 40 000')
+    fireEvent.click(reset())
+    await screen.findByRole('dialog', { name: 'Цель месяца' })
+    expect(put).toHaveBeenLastCalledWith(workspace.id, '2027-03', null, timeZone)
+    expect(plain(march())).toContain('40 000')
+    expect(within(march()).queryByRole('strong')).toBeNull()
+  })
+
+  it('для текущего месяца показывает свою цель в «Итоге», общую в поле, для прошлого сравнивает со своей', () => {
+    const source = { ...data, goal: { ...goal, months: [
+      { month: '2027-01', amountMinor: 21_000_00, currency },
+      { month: '2027-02', amountMinor: 50_000_00, currency },
+    ] } }
+    const view = render(analytics(source))
+    expect(plain(button(/Цель января/))).toContain('21 000 RSD')
+    expect(marks()).toContain('янв')
+    view.rerender(analytics(source, '2027-02', true))
+    expect(screen.getByText('цель 50 000')).toBeTruthy()
+    view.rerender(analytics(source, '2027-02'))
+    expect(plain(button(/Цель февраля/))).toContain('50 000 RSD')
+    fireEvent.click(button(/Цель февраля/))
+    expect(input().value.replace(/\s/g, '')).toBe('40000')
+    fireEvent.click(button(/Февраль\s*2027/))
+    expect(monthInput('Отложить в феврале').value.replace(/\s/g, '')).toBe('50000')
+    expect(plain(reset())).toContain('40 000')
+  })
+
+  it('предлагает сброс даже при равенстве сумм, без трёх прошлых месяцев не подсказывает среднее', () => {
+    open({ ...data, incomes: incomes.slice(-3), goal: { ...goal, months: [{ month: '2027-03', amountMinor: 40_000_00, currency }] } })
+    expect(plain(within(march()).getByRole('strong'))).toBe('40 000')
+    fireEvent.click(march())
+    expect(reset().disabled).toBe(false)
+    expect(screen.queryByText(/В среднем/)).toBeNull()
+    fireEvent.click(button('Закрыть'))
+    fireEvent.click(button(/Февраль\s*2028/))
+    expect(screen.getByText('Только на февраль 2028.')).toBeTruthy()
+  })
+
+  it('без сети показывает данные и блокирует обе кнопки', () => {
+    render(<GoalSheet bootstrap={{ ...data, goal }} setBootstrap={vi.fn()} today={today} timeZone={timeZone} online={false} onClose={vi.fn()}/>)
+    fireEvent.click(march())
+    expect(monthInput().value.replace(/\s/g, '')).toBe('60000')
+    expect(within(screen.getByRole('dialog')).getByText('Без сети цель не меняется.')).toBeTruthy()
+    expect(save().disabled).toBe(true)
+    expect(reset().disabled).toBe(true)
+  })
+
+  it('при ошибке оставляет поле и прежнюю сумму, сообщает о закрытом месяце', async () => {
+    vi.spyOn(api, 'putGoalMonth').mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new api.WorkspaceApiError(409, 'GOAL_MONTH_CLOSED', 'closed'))
+    open()
+    fireEvent.click(march())
+    fireEvent.change(monthInput(), { target: { value: '25000' } })
+    fireEvent.click(save())
+    expect(plain(await screen.findByRole('alert'))).toContain('Не удалось сохранить цель')
+    expect(monthInput().value.replace(/\s/g, '')).toBe('25000')
+    fireEvent.click(reset())
+    expect(await screen.findByText('Этот месяц уже закончился.')).toBeTruthy()
+    fireEvent.click(button('Закрыть'))
+    expect(plain(march())).toContain('60 000')
   })
 })
