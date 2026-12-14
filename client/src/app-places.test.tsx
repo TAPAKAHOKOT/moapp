@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
+import { fallbackAnalytics } from './screens/Analytics'
 import * as workspaceApi from './workspace-api'
 import * as workspaceOffline from './workspace-offline'
 import { patchSettings, queuedMemberSettings } from './settings'
@@ -153,7 +154,8 @@ function answer(method: string, url: URL, body: Record<string, unknown> | undefi
   }
   if (path === '/analytics') {
     const query = url.searchParams
-    return json({ currency: query.get('currency'), from: query.get('from'), to: query.get('to'), totalMinor: 0, expenseCount: 0, convertedCount: 0, rateDate: TODAY, missingCurrencies: [], daily: [], categories: [], tags: [], weekdays: [], calendar: [] })
+    return json(fallbackAnalytics(snapshot(), query.get('currency')!, query.get('from')!, query.get('to')!,
+      query.get('categoryId'), query.get('tagId'), query.get('tz') ?? undefined))
   }
   if (path === '/mods') return json({ mods: [] })
   if (path === '/integrations/card-queue') return json({ pendingCount: 0 })
@@ -651,6 +653,43 @@ it('три возврата на открытую «Аналитику» с те
   server.expenses = [{ ...otherExpense, amountMinor: 77_700 }]
   await foreground()
   await waitFor(() => expect(reports()).toBe(3))
+})
+
+it('после applied заменяет ответ без задержанной траты, повторяя только её период', async () => {
+  server.expenses = [otherExpense]
+  await startOnAnalytics()
+  await goTo('Расход')
+  const sync = hold('POST', '/sync', 'before')
+  const reports = vi.spyOn(workspaceApi, 'getAnalytics')
+  const total = () => plain(document.querySelector('.analytics-title h1')?.textContent)
+  for (let i = 0; i < 3; i++) fireEvent.click(screen.getByRole('button', { name: '7' }))
+  fireEvent.click(within(document.querySelector('.entry-view .main-categories')!).getByRole('button', { name: /Продукты/ }))
+  fireEvent.click(screen.getByRole('button', { name: /^Сохранить 777/ }))
+  await sync.arrived
+  try {
+    // Истекает только ожидание перед GET. POST ещё не дошёл до сервера.
+    vi.useRealTimers()
+    vi.useFakeTimers({ now: MORNING, toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    fireEvent.click(screen.getByRole('button', { name: 'Аналитика' }))
+    await act(async () => {})
+    expect(total()).toBe('1 277')
+    await act(async () => { await vi.advanceTimersByTimeAsync(workspaceApi.SEND_WAIT_MS + 1) })
+    expect(total()).toBe('500')
+    expect(reports).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+    vi.useFakeTimers({ now: MORNING.getTime() + 7_000, toFake: ['Date'] })
+    sync.release()
+  }
+  await waitFor(() => expect(server.expenses).toHaveLength(2))
+  await waitFor(() => expect(total()).toBe('1 277'))
+  expect(reports.mock.calls.map((call) => call.slice(1, 3))).toEqual([
+    ['2026-12-07', TODAY], ['2026-12-07', TODAY],
+  ])
+  await goTo('Расход')
+  await goTo('Аналитика')
+  expect(total()).toBe('1 277')
+  expect(reports).toHaveBeenCalledTimes(2)
 })
 
 // Ревью круга 4, блокер 7: загрузка ждала, пока уйдёт трата, а за это время Саша сохранил 222, а Женя — 310. Номер

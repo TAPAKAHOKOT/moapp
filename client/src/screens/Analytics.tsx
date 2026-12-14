@@ -665,9 +665,10 @@ function useExpenseReport({ cache, workspaceId, target, timeZone, categoryId, ta
 function expensesRevision(expenses:Expense[], report=false) {
   let first=0xdeadbeef^expenses.length,second=0x41c6ce57^expenses.length
   for(const expense of expenses){
-    // В расходах важны доли по тегам. Заметка, подтверждение и версия сами по себе сумм не меняют.
+    // Отчёт мог прийти до применения траты на сервере. При подтверждении version часто
+    // остаётся той же, а серверный updatedAt отличает запись от локальной.
     const text=report
-      ? JSON.stringify([expense.id,expense.amountMinor,expense.currency,expense.categoryId,expense.occurredAt,expense.tagIds??[]])
+      ? JSON.stringify([expense.id,expense.updatedAt,expense.amountMinor,expense.currency,expense.categoryId,expense.occurredAt,expense.tagIds??[]])
       : `${expense.id}:${expense.version}:${expense.updatedAt}:${expense.deletedAt||''}:${expense.voidedAt||''}:${expense.amountMinor}:${expense.currency}:${expense.categoryId}:${expense.occurredAt}|`
     for(let index=0;index<text.length;index++){const code=text.charCodeAt(index);first=Math.imul(first^code,2654435761);second=Math.imul(second^code,1597334677)}
   }
