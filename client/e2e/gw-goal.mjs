@@ -121,6 +121,12 @@ for (const theme of ['light', 'dark']) {
   let zhenya
   try {
     await row(page).tap()
+    await input(page).fill('4')
+    const height = await sheet(page).evaluate((form) => form.offsetHeight)
+    await input(page).fill('4,5')
+    await sheet(page).getByText('Укажите целую сумму больше нуля.').waitFor()
+    assert.ok(await save(page).isDisabled())
+    assert.equal(await sheet(page).evaluate((form) => form.offsetHeight), height, 'Ошибка не меняет высоту шторки')
     await input(page).fill('40000')
     await sheet(page).getByText('Проверить пока не на чем').waitFor()
     assert.match(await text(sheet(page)), /Доходы записаны только за .*«Доход» и дата над суммой/)

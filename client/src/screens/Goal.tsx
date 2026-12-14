@@ -96,7 +96,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
           onChange={(event) => { setDraft(event.target.value.replace(/\s/g, '')); setProblem('') }}/>
         <small aria-hidden="true">{currency}</small>
       </span></label>
-      {value && !valid && <p className="place-error">Укажите целую сумму больше нуля.</p>}
+      <p className="place-error" style={{ visibility: value && !valid ? 'visible' : 'hidden' }}>Укажите целую сумму больше нуля.</p>
       <GoalCheck bootstrap={bootstrap} today={today} timeZone={timeZone} amountMinor={valid ? minor : null}/>
       {!online && <p className="sheet-copy place-offline">Без сети цель не меняется.</p>}
       {problem && <p className="place-error" role="alert">{problem}</p>}
