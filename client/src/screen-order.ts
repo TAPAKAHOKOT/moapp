@@ -1,7 +1,7 @@
 import type { Category, IncomeCategory, ScreenOrder, Tag } from './types'
 
 /*
- * Что стоит на экране «Расход», у каждого человека своё (`MemberSettings.categoryOrder` и `tagOrder`): плитки
+ * Что стоит на экране «Расход», у каждого человека своё (`categoryOrder`, `incomeCategoryOrder` и `tagOrder`): плитки
  * категорий и теги в ряду, по порядку, а остальное — за «Ещё», тоже по порядку. Кто ничего не собирал, видит
  * общую стартовую раскладку — ровно ту, что была до личной настройки: категории «на главном экране» плитками
  * и первые пять тегов. Категории и теги общие, поэтому раскладка терпит чужие изменения: удалённое пропадает,
@@ -44,16 +44,14 @@ export function categoryLayout(categories: Category[], order?: ScreenOrder): Lay
   return arrange(active, { shown: active.filter((item) => item.placement === 'main'), more: active.filter((item) => item.placement === 'additional') }, order)
 }
 
-/**
- * Плитки доходов: порядок общий для пространства (правится в настройках), личной раскладки нет — доходов немного.
- * Влезают в один ряд — стоят все, иначе первые три и «Ещё» с остальными.
- */
-export function incomeLayout(categories: readonly IncomeCategory[] | undefined): Layout<IncomeCategory> {
+/** Стартовый ряд доходов — до четырёх плиток, иначе первые три и «Ещё». */
+export function incomeLayout(categories: readonly IncomeCategory[] | undefined, order?: ScreenOrder): Layout<IncomeCategory> {
   const active = (categories ?? []).filter((item) => !item.archivedAt).sort(incomeCategoryOrder)
-  return active.length <= ROOMY_TILES ? { shown: active, more: [] } : { shown: active.slice(0, ROOMY_TILES - 1), more: active.slice(ROOMY_TILES - 1) }
+  const starting = active.length <= ROOMY_TILES ? { shown: active, more: [] } : { shown: active.slice(0, ROOMY_TILES - 1), more: active.slice(ROOMY_TILES - 1) }
+  return arrange(active, starting, order)
 }
 
-export const incomeCategoryOrder = (left: IncomeCategory, right: IncomeCategory) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name, 'ru-RU')
+const incomeCategoryOrder = (left: IncomeCategory, right: IncomeCategory) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name, 'ru-RU')
 
 /** Теги в ряду и за «Ещё» у этого человека. */
 export function tagLayout(tags: Tag[], order?: ScreenOrder): Layout<Tag> {

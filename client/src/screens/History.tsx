@@ -11,7 +11,7 @@ import { CardMark, CategoryMark, ChevronIcon, EditBlock, GlideSlot, HOLD_MS, Loc
 import { formatAnalyticsAmount, formatDateRange, formatHistoryDate, money, pluralRu } from '../format'
 import type { Bootstrap } from '../format'
 import { sortTags } from '../tags'
-import { categoryLayout, incomeCategoryOrder, inOrder } from '../screen-order'
+import { categoryLayout, incomeLayout, inOrder } from '../screen-order'
 import { blockInfo, isShown, readyBlocks, reorderBlocks, screenBlocks, toBlockLayout, toggleBlock } from '../screen-blocks'
 import type { BlockScreen } from '../screen-blocks'
 
@@ -485,6 +485,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   // Теги считаются отдельно: они уходят в каждую строку, и новый массив на каждое сохранение перерисовывал бы весь год.
   const { expenses: allExpenses, categories, currencies, rates } = bootstrap
   const categoryOrder = bootstrap.settings?.categoryOrder
+  const incomeOrder = bootstrap.settings?.incomeCategoryOrder
   // Валюта итога, когда фильтр не выбрал одну валюту: валюта аналитики человека, иначе валюта пространства.
   const reportCurrency = bootstrap.settings?.analyticsCurrency || workspaceCurrency(bootstrap)
   const tags = useMemo(() => sortTags(bootstrap.tags ?? [], bootstrap.settings?.tagOrder), [bootstrap.tags, bootstrap.settings?.tagOrder])
@@ -494,9 +495,8 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     const categoryMap = new Map(kindCategories.map((category) => [category.id, category]))
     const activeExpenses: Expense[] = (showingIncomes ? allIncomes : allExpenses).filter((item) => !item.deletedAt)
     // Варианты фильтров идут в том же порядке, что у этого человека на «Расходе», а не по алфавиту; скрытые — в конце.
-    // У доходов порядок общий, как в настройках.
     const tagOptions = showingIncomes ? [] : tags.filter((tag) => activeFilters.tagIds.includes(tag.id) || activeExpenses.some((expense) => expense.tagIds?.includes(tag.id)))
-    const ordered: HistoryCategory[] = showingIncomes ? [...incomeCategories].sort(incomeCategoryOrder) : inOrder(categoryLayout(categories, categoryOrder))
+    const ordered: HistoryCategory[] = showingIncomes ? inOrder(incomeLayout(incomeCategories, incomeOrder)) : inOrder(categoryLayout(categories, categoryOrder))
     const categoryRank = new Map(ordered.map((category, index) => [category.id, index]))
     const categoryOptions = kindCategories
       .filter((category) => activeFilters.categoryIds.includes(category.id) || activeExpenses.some((expense) => expense.categoryId === category.id))
@@ -537,7 +537,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     const groups = Object.entries(grouped).map(([date, items]) => ({ date, items, total: sumLabel(items).label }))
     const { label: totalLabel, parts: totalParts, totals } = sumLabel(expenses)
     return { categoryMap, activeExpenses, tagOptions, categoryOptions, currencyOptions, normalizedQuery, expenses, groups, totals, totalLabel, totalParts }
-  }, [allExpenses, allIncomes, showingIncomes, categories, incomeCategories, currencies, rates, categoryOrder, reportCurrency, tags, activeFilters, filters.currencies, timeZone, today])
+  }, [allExpenses, allIncomes, showingIncomes, categories, incomeCategories, currencies, rates, categoryOrder, incomeOrder, reportCurrency, tags, activeFilters, filters.currencies, timeZone, today])
   const { categoryMap, activeExpenses, tagOptions, categoryOptions, currencyOptions, normalizedQuery, expenses, groups, totals, totalLabel, totalParts } = derived
   // Выбранная запись могла пропасть из списка: её удалили на другом телефоне, или ушёл последний доход. Выбор её
   // отпускает, иначе полоса выбора считала бы строки, которых нет.

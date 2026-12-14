@@ -138,9 +138,9 @@ every device and through logout. Account settings (`AccountSettings`: `theme` �
 `'sage' | 'terracotta' | 'sand' | 'blue' | 'lilac' | 'graphite'`, `textSize` — `'normal' | 'large'`, `analyticsPeriod` —
 `'week' | 'month' | 'range'`, `analyticsRange` — the person's own dates `{from, to}` (calendar dates, `from <= to`, kept
 after a return to the week or month), and `entryBlocks`, `historyBlocks`, `analyticsBlocks`) arrive with `GET /api/session`; settings in one workspace (`MemberSettings`: `lastCurrency`, `analyticsCurrency`,
-`historyFilters` without the search text, `categoryOrder`, `tagOrder`) arrive with that workspace's bootstrap and never include another member's.
+`historyFilters` without the search text, `categoryOrder`, `incomeCategoryOrder`, `tagOrder`) arrive with that workspace's bootstrap and never include another member's.
 
-`categoryOrder` and `tagOrder` are what the member sees on «Расход»: `{shown: string[], more: string[]}` — the category
+`categoryOrder`, `incomeCategoryOrder` and `tagOrder` are what the member sees on «Расход»: `{shown: string[], more: string[]}` — the category
 tiles or the tag chips in order (at most 20), then everything behind «Ещё» in order (at most 100). An id may not appear
 in both lists. Ids of removed categories and tags are allowed and skipped by the client; anything in neither list
 (created later, possibly by another member) goes to the end of «Ещё». Without the key the member sees the shared starting
@@ -378,7 +378,7 @@ expense again. A new income starts in the currency of the last income and does n
 currency (`lastCurrency`). Only an untouched blank card follows the currency of its kind: a currency picked by hand on
 the blank card stays through the switch even when nothing else is typed. A change of the workspace currency drops that
 choice on a blank expense card, as in `main`: an untouched card takes the new currency, one with a typed amount keeps
-its own. Income tiles are the open income categories in their shared order: all of them if four fit, otherwise the first
+its own. Without a personal `incomeCategoryOrder`, tiles follow the shared starting order: all of them if four fit, otherwise the first
 three and «Ещё N». «Как обычно» in income mode offers up to four incomes that came at least twice in the last 183 days
 with the same category, amount and currency (`usualIncomes`).
 
@@ -433,12 +433,12 @@ type IncomeCategory = {
 
 - `listIncomeCategories(workspaceId)` → `GET /api/workspaces/:workspaceId/income-categories?includeArchived=true` → `{categories}`.
 - `createIncomeCategory(workspaceId, {id,name,color,emoji})` → `POST /income-categories` → `IncomeCategory`; the server puts it at the end, or brings back a hidden category with that name (`200` with another id).
-- `updateIncomeCategory(workspaceId, id, {name?,color?,emoji?,archivedAt?,version})` → `PATCH /income-categories/:id` → `IncomeCategory`; an ISO `archivedAt` hides it, `null` brings it back. The wrapper never sends `sortOrder`, and Settings send only the fields the person changed: the order goes only through `reorderIncomeCategories`, so an edit made while a reorder is on its way cannot write a position the server refused. The editor counts the changed fields against the category it was opened with, whose `version` goes with them, never against a snapshot that came meanwhile: a late one cannot drop a typed name, a fresh one cannot add the old colour or icon over another member's change (the server answers `409 VERSION_CONFLICT` to the old version). «Вернуть» sends `{archivedAt:null,version}`.
-- `reorderIncomeCategories(workspaceId, ids)` → `PUT /income-categories/order` with every open income category once → `{categories}`.
+- `updateIncomeCategory(workspaceId, id, {name?,color?,emoji?,archivedAt?,version})` → `PATCH /income-categories/:id` → `IncomeCategory`; an ISO `archivedAt` hides it, `null` brings it back. The wrapper never sends `sortOrder`, and Settings send only the fields the person changed: tile order is a personal setting. The editor counts the changed fields against the category it was opened with, whose `version` goes with them, never against a snapshot that came meanwhile: a late one cannot drop a typed name, a fresh one cannot add the old colour or icon over another member's change (the server answers `409 VERSION_CONFLICT` to the old version). «Вернуть» sends `{archivedAt:null,version}`.
+- `reorderIncomeCategories(workspaceId, ids)` → `PUT /income-categories/order` with every open income category once → `{categories}`. Kept for compatibility. No screen calls this route.
 
 Income category changes are online requests, like spending categories. A name already used by an open income category
 returns `409 DUPLICATE` with `error.details.current`. Settings → «Категории» lists them at the bottom under «Доходы»,
-reorders them by the ≡ handle for everyone and keeps hidden ones under «Скрытые доходы» with «Вернуть»; the section is
+in personal order and keeps hidden ones under «Скрытые доходы» with «Вернуть». New categories share a single editor with a «Расход · Доход» switch. The income group is
 not shown for a cached bootstrap without income categories.
 
 ## Categories

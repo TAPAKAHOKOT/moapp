@@ -1776,7 +1776,7 @@ describe('personal «Расход»', () => {
     const sheet = screen.getByRole('dialog', { name: 'Категории' })
     expect(groups(sheet)).toEqual(['Продукты', 'Для дома', 'Развлечения'])
     expect(within(sheet).queryByRole('button', { name: /Расход/ })).toBeNull()
-    expect(sheet.textContent).toContain('раскладывает сам, прямо на нём')
+    expect(within(sheet).getByRole('button', { name: 'Новая категория' })).toBeTruthy()
   })
 
   it('gives a category a shared emoji in the editor, which no longer decides where it stands', async () => {

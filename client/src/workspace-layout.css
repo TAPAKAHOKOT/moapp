@@ -2076,6 +2076,18 @@ button.settings-row:disabled .settings-row-value {
   border-radius: 6px;
 }
 
+.category-list .drag-row {
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 12px;
+  min-height: 50px;
+}
+
+.category-list .drag-row > i {
+  width: 14px;
+  height: 36px;
+  border-radius: 7px;
+}
+
 .drag-row .category-name {
   min-height: 44px;
   padding: 0;
@@ -3909,6 +3921,11 @@ button.settings-row:disabled .settings-row-value {
   gap: 2px;
   margin-left: -8px;
   color: var(--text-tertiary);
+}
+
+.editor .kind-switch {
+  min-height: 44px;
+  margin-left: 0;
 }
 
 .kind-switch > span {

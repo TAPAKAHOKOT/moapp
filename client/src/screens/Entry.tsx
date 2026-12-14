@@ -13,6 +13,7 @@ import { amountSize, formatAnalyticsAmount, formatEntryDate, formatShortWeekday,
 import { historyTotals } from '../history'
 import type { Bootstrap } from '../format'
 import { ExtrasRow, NoteSheet, TAG_COLORS, createTagOrReuse, tagStyle } from '../tags'
+import type { Layout } from '../screen-order'
 import { categoryLayout, incomeLayout, moveToMore, moveToShown, reorderGroup, tagLayout, toScreenOrder } from '../screen-order'
 import { hideBlock, isShown, readyBlocks, reorderBlocks, screenBlocks, showBlock, toBlockLayout } from '../screen-blocks'
 import type { BlockScreen, Blocks } from '../screen-blocks'
@@ -384,9 +385,9 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   const swipe = useRef<{ x: number; y: number; lastX: number; active: boolean; touchId: number | null } | null>(null)
   const suppressTouchPointerUp = useRef(false)
   const entryRef = useRef<HTMLElement | null>(null)
-  // Удержание плиток или ряда заметки и тегов открывает настройку экрана; клавиатура и карточка суммы — нет. Плитки
-  // доходов так не раскладываются: их порядок общий и правится в настройках.
-  const holdRef = useHold(editing || income ? undefined : () => onEditScreen('entry', 'hold'), (target) => Boolean(target.closest('.categories, .extras-row, .entry-today, .entry-usual')) && !target.closest('.entry-lower-preview'))
+  // У доходов настраиваются только плитки, у расходов — ещё и блоки экрана.
+  const holdRef = useHold(editing ? undefined : () => onEditScreen('entry', 'hold'), (target) =>
+    Boolean(target.closest(income ? '.categories' : '.categories, .extras-row, .entry-today, .entry-usual')) && !target.closest('.entry-lower-preview'))
   const sectionRef = useCallback((node: HTMLElement | null) => { entryRef.current = node; holdRef(node) }, [holdRef])
   // В настройке блоки, плитки и теги доезжают до новых мест плавно.
   useFlip(entryRef, editing)
@@ -1079,9 +1080,9 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     : currentIndex === 0 || jumpingNew ? blankFace(draft.current.amount, draft.current.amount ? draft.current.currency : defaultCurrency())
     : null
   // Плитки и теги у каждого свои (настройки → «Категории» и «Теги»); кто их не трогал, видит общую стартовую раскладку.
-  // У доходов плитки свои и в общем порядке.
   const expenseTiles = categoryLayout(bootstrap.categories, bootstrap.settings?.categoryOrder)
-  const incomeTiles = useMemo(() => incomeLayout(incomeCategories), [incomeCategories])
+  const incomeOrder = bootstrap.settings?.incomeCategoryOrder
+  const incomeTiles = useMemo(() => incomeLayout(incomeCategories, incomeOrder), [incomeCategories, incomeOrder])
   const { shown: main, more: additional }: { shown: TileCategory[]; more: TileCategory[] } = income ? incomeTiles : expenseTiles
   const tagOrder = bootstrap.settings?.tagOrder
   // Ряд тегов перемеряет полосу, когда ему дают другие теги, поэтому пустой список — всегда один и тот же.
@@ -1093,7 +1094,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   const entryBlocks = screenBlocks('entry', blocks, entryReady)
   const { head, tail } = entryUnits(entryBlocks.shown.map((block) => block.id))
   // Плитки и теги раскладываются прямо на экране, в настройке; раскладка у каждого своя и живёт в аккаунте.
-  const saveOrder = (patch: { categoryOrder: ScreenOrder } | { tagOrder: ScreenOrder }) => {
+  const saveOrder = (patch: { categoryOrder: ScreenOrder } | { incomeCategoryOrder: ScreenOrder } | { tagOrder: ScreenOrder }) => {
     setBootstrap((data) => ({ ...data, settings: patchSettings(data.settings, patch) }))
     saveMemberSettings(userId, workspaceId, patch)
   }
@@ -1177,7 +1178,11 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       <button type="button" className="icon-danger entry-delete" disabled={!current || jumpingNew} onClick={remove} aria-label={income ? 'Удалить доход' : 'Удалить расход'}><TrashIcon/></button>
     </div>
     {editing
-      ? <><EntryArrange blocks={entryBlocks} onBlocks={(next) => onScreensChange({ entryBlocks: toBlockLayout(next) })} categories={bootstrap.categories} categoryOrder={bootstrap.settings?.categoryOrder} tags={tags} tagOrder={tagOrder} onOrder={saveOrder} fixedBody={(id) => fixedBlock(id, false)}/>{saveRow}</>
+      ? <>{income
+        ? <div className="entry-arrange"><EditBlock name="Плитки" shown live removable={false} className="arrange-tiles">
+            <TilesArrange layout={incomeTiles} onChange={(incomeCategoryOrder) => saveOrder({ incomeCategoryOrder })}/>
+          </EditBlock></div>
+        : <EntryArrange blocks={entryBlocks} onBlocks={(next) => onScreensChange({ entryBlocks: toBlockLayout(next) })} tiles={expenseTiles} tags={tags} tagOrder={tagOrder} onOrder={saveOrder} fixedBody={(id) => fixedBlock(id, false)}/>}{saveRow}</>
       : <>
         {head.map(liveUnit)}
         <div className={`entry-lower${tail.some((unit) => unit.key === 'keypad') ? ' with-keypad' : ''}`}>
@@ -1213,16 +1218,16 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
 // Режим «Настройка экрана» на «Расходе»: блоки стоят в рамках по порядку. ≡ в правом углу переставляет блок, «−» в левом
 // убирает его (клавиатура и плитки только переставляются), убранные ждут внизу пунктиром. Клавиатура на время
 // настройки свёрнута в плашку, а плитки и теги раскладываются прямо здесь.
-export function EntryArrange({ blocks, onBlocks, categories, categoryOrder, tags, tagOrder, onOrder, fixedBody = () => null }: {
+export function EntryArrange({ blocks, onBlocks, tiles, tags, tagOrder, onOrder, fixedBody = () => null }: {
   blocks: Blocks; onBlocks: (next: Blocks) => void
-  categories: Category[]; categoryOrder?: ScreenOrder; tags: Tag[]; tagOrder?: ScreenOrder
+  tiles: Layout<TileCategory>; tags: Tag[]; tagOrder?: ScreenOrder
   onOrder: (patch: { categoryOrder: ScreenOrder } | { tagOrder: ScreenOrder }) => void
   /** Как выглядят «Сегодня» и «Как обычно» — их показывает экран. */
   fixedBody?: (id: string) => React.ReactNode
 }) {
   const drag = useDragOrder({ items: blocks.shown, onReorder: (ids) => onBlocks(reorderBlocks(blocks, ids)) })
   const body = (id: string) => id === 'keypad' ? <div className="keypad-plate"><KeypadIcon/><span>Клавиатура</span></div>
-    : id === 'tiles' ? <TilesArrange categories={categories} order={categoryOrder} onChange={(order) => onOrder({ categoryOrder: order })}/>
+    : id === 'tiles' ? <TilesArrange layout={tiles} onChange={(order) => onOrder({ categoryOrder: order })}/>
     : id === 'tags' ? <TagsArrange tags={tags} order={tagOrder} onChange={(order) => onOrder({ tagOrder: order })}/>
     : id === 'note' ? <span className="tag-add extra-add">＋ Заметка</span>
     : fixedBody(id)
@@ -1236,8 +1241,7 @@ export function EntryArrange({ blocks, onBlocks, categories, categoryOrder, tags
 }
 
 // Плитки в настройке: плитку можно перетащить, «−» уносит её за «Ещё», «＋ Ещё» открывает то, что можно поставить обратно.
-export function TilesArrange({ categories, order, onChange }: { categories: Category[]; order?: ScreenOrder; onChange: (order: ScreenOrder) => void }) {
-  const layout = categoryLayout(categories, order)
+export function TilesArrange({ layout, onChange }: { layout: Layout<TileCategory>; onChange: (order: ScreenOrder) => void }) {
   const [more, setMore] = useState(false)
   const drag = useDragOrder({ items: layout.shown, axis: 'grid', onReorder: (ids) => onChange(toScreenOrder(reorderGroup(layout, 'shown', ids))) })
   return <div className="categories arranging">

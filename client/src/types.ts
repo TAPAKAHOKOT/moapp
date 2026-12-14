@@ -69,7 +69,7 @@ export type Income = {
   pending?: boolean
 }
 
-/** Категория дохода: список общий для пространства, порядок — тоже общий (`sortOrder`). */
+/** Категория дохода: список общий, `sortOrder` задаёт начальный порядок плиток. */
 export type IncomeCategory = {
   id: string
   name: string
@@ -278,6 +278,7 @@ export type MemberSettings = {
   analyticsCurrency?: string
   historyFilters?: HistoryFilters
   categoryOrder?: ScreenOrder
+  incomeCategoryOrder?: ScreenOrder
   tagOrder?: ScreenOrder
 }
 

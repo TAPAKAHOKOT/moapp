@@ -114,7 +114,7 @@ const answerLate = (match: (call: Call) => boolean, ms: number) => net.hooks.pus
 })
 
 const isSync = (call: Call) => call.method === 'POST' && call.path.endsWith('/sync')
-const isOrder = (call: Call) => call.method === 'PUT' && call.path.endsWith('/income-categories/order')
+const isOrder = (call: Pick<Call, 'method' | 'path'>) => call.method === 'PUT' && call.path.endsWith('/income-categories/order')
 const isBootstrap = (call: Call) => call.method === 'GET' && call.path.includes('/bootstrap')
 
 // Пространство «Дом»: Саша — владелец, Женя — участница. У Саши может быть ещё своя «Дача». Ссылки доступа обоим уже
@@ -227,20 +227,12 @@ async function elapse(ms: number) {
   for (let left = ms; left > 0; left -= 250) await act(async () => { await new Promise((resolve) => setTimeout(resolve, Math.min(250, left))) })
 }
 
-// Категории доходов: в «Категориях» у каждой открытой — ручка, по порядку строк.
 async function openCategories() {
   nav('Настройки')
   fireEvent.click(await screen.findByRole('button', { name: /^Категории/ }, WAIT))
   const sheet = screen.getByRole('dialog', { name: 'Категории' })
-  const up = (index: number) => fireEvent.keyDown(within(sheet).getAllByRole('button', { name: 'Перетащить, чтобы изменить порядок' })[index]!, { key: 'ArrowUp' })
   const names = () => [...[...sheet.querySelectorAll('.drag-list')].at(-1)!.querySelectorAll('.drag-row .category-name')].map((node) => node.textContent)
-  return { sheet, up, names, close: () => fireEvent.click(within(sheet).getByRole('button', { name: 'Закрыть' })) }
-}
-
-async function switchWorkspace(name: string) {
-  fireEvent.click(document.querySelector<HTMLButtonElement>('.workspace-name-button')!)
-  const sheet = await screen.findByRole('dialog', { name: 'Пространства' }, WAIT)
-  fireEvent.click(within(sheet).getByRole('button', { name: new RegExp(`^${name}`) }))
+  return { sheet, names }
 }
 
 const cached = async (userId: string, workspaceId: string) => (await readCachedBootstrap(userId, workspaceId))?.incomes?.filter((item) => !item.deletedAt).map((item) => [item.amountMinor, item.note, item.pending ?? false])
@@ -624,90 +616,31 @@ describe('the currency picked by hand on the blank card', () => {
   })
 })
 
-describe('reordering income categories in the app', () => {
-  const first = ['Подработка', 'Зарплата', 'Кэшбэк и проценты', 'Подарки', 'Другое']
-  const second = ['Подработка', 'Кэшбэк и проценты', 'Зарплата', 'Подарки', 'Другое']
-
-  it('goes on when the person leaves «Категории» for «История»: it is their own change in their workspace', async () => {
+describe('личная раскладка дохода', () => {
+  it('удержание открывает плитки дохода, перестановка переживает перезапуск и не затрагивает второго участника', async () => {
     const home = await household()
-    const phone = await openPhone()
-    const categories = await openCategories()
-    const answer = holdAnswer(isOrder)
-    categories.up(1)
-    categories.up(2)
-    expect(categories.names()).toEqual(second)
-    await answer.arrived
-    categories.close()
-    nav('История')
-    answer.release()
-    await waitFor(async () => expect(await home.zhenya.serverOrder()).toEqual(second), WAIT)
-    await waitFor(async () => expect(await cachedOrder(home.sasha.userId, home.workspaceId)).toEqual(second), WAIT)
-    phone.unmount()
-  })
-
-  it('stops what still waits when the person switches the workspace and leaves the confirmed order on the screen and in the cache', async () => {
-    const home = await household({ dacha: true })
-    const phone = await openPhone()
-    const categories = await openCategories()
-    // Первую перестановку сервер принял, и ответ пришёл; вторая застряла по дороге.
-    categories.up(1)
-    await waitFor(async () => expect(await cachedOrder(home.sasha.userId, home.workspaceId)).toEqual(first), WAIT)
-    await waitFor(() => expect(net.calls.filter((call) => call.method === 'PUT' && call.status === 200)).toHaveLength(1), WAIT)
-    const stuck = holdOnTheWay(isOrder)
-    categories.up(2)
-    expect(categories.names()).toEqual(second)
-    await stuck.arrived
-    categories.close()
-    await switchWorkspace('Дача')
-    await waitFor(() => expect(document.querySelector('.workspace-name-button')?.textContent).toBe('Дача'), WAIT)
-
-    // Вторая до сервера не дошла и не дойдёт: на сервере и в кэше «Дома» — первая.
-    stuck.release()
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
-    expect(await home.zhenya.serverOrder()).toEqual(first)
-    await waitFor(async () => expect(await cachedOrder(home.sasha.userId, home.workspaceId)).toEqual(first), WAIT)
-    // Без сети «Дом» открывается из того, что осталось на телефоне.
-    goOnline(false)
-    await switchWorkspace('Дом')
-    await waitFor(() => expect(document.querySelector('.workspace-name-button')?.textContent).toBe('Дом'), WAIT)
-    expect((await openCategories()).names()).toEqual(first)
-    phone.unmount()
-  })
-
-  it('keeps the server order when a category is renamed while a reorder is on its way and the server refuses the reorder', async () => {
-    const home = await household()
-    const places = async () => Object.fromEntries((await home.zhenya.call('GET', '/income-categories') as { categories: IncomeCategory[] }).categories.map((item) => [item.name, item.sortOrder]))
-    const before = await places()
-    const phone = await openPhone()
-    const categories = await openCategories()
-    // Перестановка застряла по дороге, и сервер на неё ответит отказом.
-    let refuse = () => {}
-    const refused = new Promise<void>((resolve) => { refuse = resolve })
-    let stuck = () => {}
-    const arrived = new Promise<void>((resolve) => { stuck = resolve })
-    net.hooks.push(async (call) => {
-      if (!isOrder(call)) return undefined
-      stuck()
-      await refused
-      return new Response(JSON.stringify({ error: { code: 'SERVICE_UNAVAILABLE', message: 'Сервер временно недоступен' } }), { status: 503, headers: { 'content-type': 'application/json' } })
-    })
-    categories.up(1)
-    expect(categories.names()).toEqual(first)
-    await arrived
-
-    // Тем временем «Подработка» становится «Бонусом»: сервер правку принимает, а место у неё прежнее.
-    fireEvent.click(within(categories.sheet).getByRole('button', { name: 'Подработка' }))
-    const editor = screen.getByRole('dialog', { name: 'Категория дохода' })
-    fireEvent.change(within(editor).getByRole('textbox', { name: 'Название' }), { target: { value: 'Бонус' } })
-    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить' }))
-    await waitFor(async () => expect(Object.keys(await places())).toContain('Бонус'), WAIT)
-    const { Подработка: place, ...rest } = before
-    expect(await places()).toEqual({ ...rest, Бонус: place })
-    // Перестановке сервер отказал: порядок на сервере — прежний.
-    refuse()
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
-    expect(await places()).toEqual({ ...rest, Бонус: place })
-    expect(await home.zhenya.serverOrder()).toEqual(['Зарплата', 'Бонус', 'Кэшбэк и проценты', 'Подарки', 'Другое'])
+    let phone = await openPhone()
+    const kind = () => fireEvent.click(screen.getByRole('radio', { name: 'Доход' }))
+    const tileNames = () => [...shownSlot().querySelectorAll('.entry-lower-live .main-categories button')].map((node) => node.textContent)
+    kind()
+    const original = tileNames()
+    const tile = screen.getByRole('button', { name: 'Подработка' })
+    fireEvent.touchStart(tile, { touches: [{ clientX: 120, clientY: 200, identifier: 1 }] })
+    const grip = await screen.findByRole('button', { name: 'Переставить плитку «Подработка»' }, WAIT)
+    fireEvent.touchEnd(document, { changedTouches: [{ clientX: 120, clientY: 200, identifier: 1 }] })
+    fireEvent.keyDown(grip, { key: 'ArrowLeft' })
+    await elapse(450)
+    fireEvent.click(screen.getByRole('button', { name: 'Готово' }))
+    const personal = [original[1], original[0], ...original.slice(2)]
+    expect(tileNames()).toEqual(personal)
+    const settings = async (member: typeof home.sasha) => (await member.call('GET', '/bootstrap') as WorkspaceBootstrap).settings
+    await waitFor(async () => expect((await settings(home.sasha))?.incomeCategoryOrder?.shown[1]).toBe('salary'), WAIT)
+    expect((await settings(home.zhenya))?.incomeCategoryOrder).toBeUndefined()
+    expect((await home.zhenya.serverOrder()).slice(0, 2)).toEqual(['Зарплата', 'Подработка'])
+    expect(net.calls.some(isOrder)).toBe(false)
+    phone = await restart(phone, { offline: true })
+    kind()
+    expect(tileNames()).toEqual(personal)
     phone.unmount()
   })
 })

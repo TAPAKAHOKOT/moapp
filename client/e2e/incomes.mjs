@@ -280,7 +280,7 @@ async function first() {
     await sheet.waitFor()
     await sleep(500)
     const incomeHeading = sheet.locator('h3', { hasText: /^Доходы$/ })
-    check('«Настройки» → «Категории»: раздел «Доходы» до первого дохода', await incomeHeading.count() === 1 && (await sheet.innerText()).includes('Новая категория дохода'))
+    check('«Настройки» → «Категории»: раздел «Доходы» до первого дохода', await incomeHeading.count() === 1 && await sheet.getByRole('button', { name: 'Новая категория', exact: true }).count() === 1 && await sheet.locator('.drag-handle').count() === 0)
     await sheet.getByRole('button', { name: 'Закрыть' }).first().click()
     await sleep(500)
     for (const [name, stand] of [['Саши', sasha], ['Жени', zhenya]]) {
