@@ -26,37 +26,41 @@ export async function registerGoalRoutes(app: FastifyInstance): Promise<void> {
     const workspace = getWorkspaceSummary(app.db, workspaceId, userId);
     if (!workspace) return sendWorkspaceNotFound(reply);
     const { currency } = workspace;
-    const { month: selected } = request.params as { month?: string };
     const remove = request.method === "DELETE";
-    const input = (remove ? request.query : request.body) as { tz?: unknown; amountMinor?: unknown };
+    const input = (remove ? request.query : request.body) as { tz?: unknown; amountMinor?: unknown; months?: unknown };
+    const scale = 10 ** minorDigits(currency);
+    const valid = (value: unknown): value is number =>
+      typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value % scale === 0;
+    // Отсутствующая сумма не меняет общий план. null внутри months снимает только свою сумму.
     const amount = remove ? null : input.amountMinor;
-    const reset = selected !== undefined && amount === null;
-    if (!remove && !reset && (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount <= 0 || amount % 10 ** minorDigits(currency) !== 0)) {
+    if (!remove && amount !== undefined && !valid(amount)) {
       return reply.code(400).send(jsonError("VALIDATION", "Expected a positive whole amount in workspace currency"));
     }
     const now = new Date();
     const month = localDateKey(now, requestTimeZone(input.tz)).slice(0, 7);
-    if (selected !== undefined) {
-      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(selected)) return reply.code(400).send(jsonError("VALIDATION", "Expected YYYY-MM"));
-      if (selected < month) return reply.code(409).send(jsonError("GOAL_MONTH_CLOSED", "This month has ended"));
-      if (reset) {
-        app.db.prepare("DELETE FROM goal_months WHERE workspace_id=? AND month=?").run(workspaceId, selected);
-      } else {
-        const plan = app.db.prepare(`SELECT amount_minor FROM goal_plans WHERE workspace_id=? AND from_month<=?
-          ORDER BY from_month DESC LIMIT 1`).pluck().get(workspaceId, selected);
-        if (plan == null) return reply.code(400).send(jsonError("VALIDATION", "Set a shared goal first"));
-        app.db.prepare(`INSERT INTO goal_months(workspace_id,month,amount_minor,currency,updated_at,updated_by_user_id)
-          VALUES (?,?,?,?,?,?) ON CONFLICT(workspace_id,month) DO UPDATE SET
-          amount_minor=excluded.amount_minor,currency=excluded.currency,updated_at=excluded.updated_at,
-          updated_by_user_id=excluded.updated_by_user_id`).run(workspaceId, selected, amount, currency, now.toISOString(), userId);
+    const changes = new Map<string, number | null>();
+    if (!remove && input.months !== undefined) {
+      if (!Array.isArray(input.months)) return reply.code(400).send(jsonError("VALIDATION", "Expected a list of months"));
+      for (const item of input.months) {
+        if (typeof item?.month !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(item.month) || changes.has(item.month)
+          || rejectsWorkspaceId(item) || (item.amountMinor !== null && !valid(item.amountMinor))) {
+          return reply.code(400).send(jsonError("VALIDATION", "Expected unique YYYY-MM months with whole amounts or null"));
+        }
+        if (item.month < month) {
+          return reply.code(409).send(jsonError("GOAL_MONTH_CLOSED", "This month has ended", { month: item.month }));
+        }
+        changes.set(item.month, item.amountMinor);
       }
-      return readGoal(app, workspaceId);
     }
-    return app.db.transaction(() => {
+    if (amount === undefined && !changes.size) return reply.code(400).send(jsonError("VALIDATION", "Expected a goal change"));
+
+    const saved = app.db.transaction(() => {
       const goal = readGoal(app, workspaceId);
       const current = goal.plans.findLast((plan) => plan.fromMonth <= month);
+      if (amount === undefined && current?.amountMinor == null) return null;
       // Первую сумму распространяем на прошлое. После отмены история уже есть.
-      if (remove ? current?.amountMinor != null : current?.amountMinor !== amount || current?.currency !== currency) {
+      const changed = remove ? current?.amountMinor != null : current?.amountMinor !== amount || current?.currency !== currency;
+      if (amount !== undefined && changed) {
         const from = goal.plans.length ? month : "0000-01";
         app.db.prepare(`INSERT INTO goal_plans(workspace_id,from_month,amount_minor,currency,updated_at,updated_by_user_id)
           VALUES (?,?,?,?,?,?) ON CONFLICT(workspace_id,from_month) DO UPDATE SET
@@ -66,11 +70,21 @@ export async function registerGoalRoutes(app: FastifyInstance): Promise<void> {
       if (remove) {
         app.db.prepare("DELETE FROM goal_months WHERE workspace_id=? AND month>=?").run(workspaceId, month);
       }
+      for (const [selected, value] of changes) {
+        if (value === null) {
+          app.db.prepare("DELETE FROM goal_months WHERE workspace_id=? AND month=?").run(workspaceId, selected);
+        } else {
+          app.db.prepare(`INSERT INTO goal_months(workspace_id,month,amount_minor,currency,updated_at,updated_by_user_id)
+            VALUES (?,?,?,?,?,?) ON CONFLICT(workspace_id,month) DO UPDATE SET
+            amount_minor=excluded.amount_minor,currency=excluded.currency,updated_at=excluded.updated_at,
+            updated_by_user_id=excluded.updated_by_user_id`).run(workspaceId, selected, value, currency, now.toISOString(), userId);
+        }
+      }
       return readGoal(app, workspaceId);
     })();
+    return saved ?? reply.code(400).send(jsonError("VALIDATION", "Set a shared goal first"));
   }
 
   app.put(path, options, change);
-  app.put(path + "/months/:month", options, change);
   app.delete(path, options, change);
 }
