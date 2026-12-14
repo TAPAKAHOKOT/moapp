@@ -1,4 +1,4 @@
-// Этапы 01 и 02 «Доходы» в WebKit на стенде «Целей и кошельков», 430×932 (openGwStand), Саша и Женя.
+// Этапы 01 и 02 «Доходы» в WebKit на стенде «Целей и кошельков», 430×932 (openGwStand), в design также 375×667 и 360×640, Саша и Женя.
 //   PERF_WORK=… node client/e2e/incomes.mjs design --port=4602 --shots=<папка>   этап 02, сразу после demo
 //   PERF_WORK=… node client/e2e/incomes.mjs first --port=4601 [--shots=<папка>]   стенд без доходов: сразу после `up … --gw`
 //   PERF_WORK=… node client/e2e/incomes.mjs main --port=4601 [--shots=<папка>]    после `demo`
@@ -144,20 +144,82 @@ async function touchBands(page) {
   return slot(page, ENTRY).evaluate((root) => {
     const live = root.querySelector('.entry-card:not(.aside)')
     const result = {}
+    const header = document.querySelector('.workspace-name-button').getBoundingClientRect()
+    const date = live.querySelector('.date-chip').getBoundingClientRect()
     for (const button of live.querySelectorAll('.kind-switch button')) {
       const box = button.getBoundingClientRect()
       const x = box.left + box.width / 2
-      let switchPoints = 0, datePoints = 0
-      for (let y = box.top - 1; y < box.bottom + 50; y += 1) {
+      const switchHits = [], dateHits = []
+      // Над надписью переключателя и под датой касание выходит за рамки самих кнопок.
+      for (let y = Math.round(header.bottom); y < date.bottom + 24; y++) {
         const hit = document.elementFromPoint(x, y)
-        if (hit?.closest('.kind-switch button') === button) switchPoints++
-        else if (hit?.closest('.date-chip') && live.contains(hit)) datePoints++
+        if (hit?.closest('.kind-switch button') === button) switchHits.push(y)
+        else if (hit?.closest('.date-chip') && live.contains(hit)) dateHits.push(y)
       }
-      const date = live.querySelector('.date-chip').getBoundingClientRect()
-      result[button.textContent.trim()] = { switchHeight: switchPoints, width: Math.round(box.width), dateHeight: datePoints, dateBox: Math.round(date.height) }
+      result[button.textContent.trim()] = {
+        width: Math.round(box.width), switchTop: switchHits[0], switchHeight: switchHits.length,
+        dateTop: dateHits[0], dateHeight: dateHits.length,
+      }
     }
     return result
   })
+}
+
+async function swipeToSaved(page) {
+  const box = await slot(page, ENTRY).locator('.entry-card:not(.aside)').boundingBox()
+  const y = Math.round(box.y + box.height / 2)
+  await touchDrag(page, null, { x: box.x + 70, y }, { x: box.x + box.width - 50, y }, { steps: 12, stepDelay: 16 })
+}
+
+async function checkEntryLayout(page) {
+  const entry = slot(page, ENTRY)
+  const live = entry.locator('.entry-card:not(.aside)')
+  const layout = (selector = '.entry-card:not(.aside)') => entry.evaluate((root, selector) => {
+    const card = root.querySelector(selector)
+    const date = card.querySelector('.date-chip span').getBoundingClientRect()
+    const amount = card.querySelector('.amount-value').getBoundingClientRect()
+    // Лента сдвигает карточки по горизонтали, у длинных сумм меньше шрифт.
+    return {
+      dateX: date.left - card.getBoundingClientRect().left, dateY: date.top,
+      amountY: amount.top + amount.height / 2, currencyY: card.querySelector('.amount-row button').getBoundingClientRect().top,
+      keypadY: root.querySelector('.keypad:not([inert])').getBoundingClientRect().top,
+    }
+  }, selector)
+
+  for (const [width, height, minSwitch] of [[430, 932, 44], [375, 667, 24], [360, 640, 24]]) {
+    await page.setViewportSize({ width, height })
+    for (const kind of ['Расход', 'Доход']) {
+      const label = `${kind}, ${width}×${height}`
+      await live.getByRole('radio', { name: kind }).click()
+      const bands = await touchBands(page)
+      const neighboursFree = await live.evaluate((card) => {
+        const space = document.querySelector('.workspace-name-button')
+        const currency = card.querySelector('.amount-row button')
+        const above = space.getBoundingClientRect()
+        const below = currency.getBoundingClientRect()
+        return space.contains(document.elementFromPoint(above.left + above.width / 2, above.bottom - 1))
+          && currency.contains(document.elementFromPoint(below.left + below.width / 2, below.top + 1))
+      })
+      check(`${label} — зоны переключателя и даты не задевают пространство и валюту`,
+        neighboursFree && Object.keys(bands).length === 2 && Object.values(bands).every((band) =>
+          band.width >= 44 && band.switchHeight >= minSwitch && band.dateHeight >= 44 && band.switchTop + band.switchHeight <= band.dateTop),
+        JSON.stringify({ bands, neighboursFree }))
+
+      const blank = await layout()
+      const neighbour = await layout('.entry-card.aside.older')
+      await swipeToSaved(page)
+      await live.locator('.topline-edit').waitFor()
+      await entry.locator('.entry-lower-preview').waitFor({ state: 'detached' })
+      const saved = await layout()
+      await entry.locator('.entry-new').click()
+      await live.locator('.kind-switch').waitFor()
+      await entry.locator('.entry-lower-preview').waitFor({ state: 'detached' })
+      const again = await layout()
+      check(`${label} — дата, сумма и клавиатура не прыгают при свайпе и по «Новый»`,
+        [neighbour, saved, again].every((position) => Object.keys(blank).every((key) => Math.abs(position[key] - blank[key]) < 0.5)),
+        JSON.stringify({ blank, neighbour, saved, again }))
+    }
+  }
 }
 
 async function analyticsCards(page) {
@@ -422,9 +484,7 @@ async function main() {
     check('доход дошёл до сервера с категорией «Подработка»', stored.amountMinor === 1250000 && stored.categoryId === operation.payload.categoryId && stored.deletedAt === null)
 
     // Удалить его на его карточке: «Доход» → свайп к прошлому → «Удалить доход» → «Вернуть».
-    const box = await slot(sasha.page, ENTRY).locator('.entry-card:not(.aside)').boundingBox()
-    const y = Math.round(box.y + box.height / 2)
-    await touchDrag(sasha.page, null, { x: box.x + 70, y }, { x: box.x + box.width - 50, y }, { steps: 12, stepDelay: 16 })
+    await swipeToSaved(sasha.page)
     await sleep(700)
     const card = await slot(sasha.page, ENTRY).locator('.entry-card:not(.aside)').innerText()
     // innerText отдаёт подпись так, как она видна: заглавными.
@@ -583,7 +643,7 @@ async function design(theme) {
     const category = history.getByRole('button', { name: 'Категория истории' })
     const switches = await history.getByRole('radio').evaluateAll((buttons) => buttons.map((button) => {
       const { x, y, width, height, bottom } = button.getBoundingClientRect()
-      const hits = [y + 0.5, y + 43.5].every((py) => button.contains(document.elementFromPoint(x + width / 2, py)))
+      const hits = [y + 1, y + 43].every((py) => button.contains(document.elementFromPoint(x + width / 2, py)))
       return { width, height, bottom, hits }
     }))
     const dateBox = await period.boundingBox()
@@ -671,6 +731,7 @@ async function design(theme) {
     await tab(page, 'История')
     await tab(page, 'Расход')
     check('после смены вкладки снова расход', await liveKind(page) === 'expense')
+    await checkEntryLayout(page)
   } finally {
     await stand.close()
     await api(port, 'PATCH', '/api/me/settings', { settings: { analyticsPeriod, analyticsBlocks } }, SASHA)
