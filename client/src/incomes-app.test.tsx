@@ -362,7 +362,7 @@ describe('«Итог» and the queue of the phone', () => {
     const home = await household()
     const pay = await home.zhenya.income(100_00)
     let phone = await openPhone()
-    expect(await historyIncomes()).toEqual(['Зарплата+100,00 RSD'])
+    expect(await historyIncomes()).toEqual(['Зарплата+100 RSD'])
     // Саша без сети поднимает сумму до 1 005, а Женя тем временем — до 200.
     goOnline(false)
     await openIncome(/Зарплата/)
@@ -431,7 +431,7 @@ describe('«Итог» and the queue of the phone', () => {
     const home = await household()
     const pay = await home.zhenya.income(100_00)
     let phone = await openPhone()
-    expect(await historyIncomes()).toEqual(['Зарплата+100,00 RSD'])
+    expect(await historyIncomes()).toEqual(['Зарплата+100 RSD'])
     goOnline(false)
     await openIncome(/Зарплата/)
     fireEvent.click(screen.getByRole('button', { name: '5' }))
@@ -480,7 +480,7 @@ describe('an income written on the phone goes through the queue like an expense 
     goOnline(false)
     await writeIncome('5', /Зарплата/)
     await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([['createIncome', 'queued', 5_00]]), WAIT)
-    expect(await historyIncomes()).toEqual(['Зарплата+5,00 RSD'])
+    expect(await historyIncomes()).toEqual(['Зарплата+5 RSD'])
 
     // С сетью очередь уходит: доход у сервера и у Жени.
     phone = await restart(phone)
@@ -492,7 +492,7 @@ describe('an income written on the phone goes through the queue like an expense 
     await waitFor(async () => expect(await cached(home.sasha.userId, home.workspaceId)).toEqual([[5_00, null, false]]), WAIT)
     nav('История')
     await screen.findByRole('button', { name: 'Период истории' }, WAIT)
-    expect(await historyIncomes()).toEqual(['Зарплата+5,00 RSD'])
+    expect(await historyIncomes()).toEqual(['Зарплата+5 RSD'])
     phone.unmount()
   })
 
@@ -501,7 +501,7 @@ describe('an income written on the phone goes through the queue like an expense 
     const pay = await home.zhenya.income(100_00)
     let phone = await openPhone()
     widePager()
-    expect(await historyIncomes()).toEqual(['Зарплата+100,00 RSD'])
+    expect(await historyIncomes()).toEqual(['Зарплата+100 RSD'])
 
     // Саша без сети поднимает сумму до 1 005, а Женя тем временем — до 200, с заметкой.
     goOnline(false)
@@ -515,7 +515,7 @@ describe('an income written on the phone goes through the queue like an expense 
     phone = await restart(phone)
     const pager = widePager()
     await waitFor(async () => expect(await queue(home.sasha.userId, home.workspaceId)).toEqual([['updateIncome', 'conflict', 1_005_00]]), WAIT)
-    await waitFor(async () => expect(await historyIncomes()).toEqual(['Зарплатаот Жени+200,00 RSD']), WAIT)
+    await waitFor(async () => expect(await historyIncomes()).toEqual(['Зарплатаот Жени+200 RSD']), WAIT)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Не отправлено: 1. Открыть список' })).not.toBeNull(), WAIT)
 
     // Следующая правка — поверх версии Жени: Саша дописывает 7, сервер принимает 2 007, заметка на месте. Ответ сервера
@@ -766,7 +766,7 @@ describe('«История» while the snapshot is on its way', () => {
     expect(chip.isConnected).toBe(true)
     expect(chip.getAttribute('aria-label')).toBe('Показывать доходы')
     expect(chip.getAttribute('aria-pressed')).toBe('true')
-    await waitFor(() => expect([...shownSlot().querySelectorAll('.history-row')].map((row) => plain(row.textContent))).toEqual(['Зарплата+100,00 RSD']), WAIT)
+    await waitFor(() => expect([...shownSlot().querySelectorAll('.history-row')].map((row) => plain(row.textContent))).toEqual(['Зарплата+100 RSD']), WAIT)
     // Нажатие на него же возвращает расходы, а выбор периода не открывается.
     fireEvent.click(chip)
     expect(chip.getAttribute('aria-pressed')).toBe('false')

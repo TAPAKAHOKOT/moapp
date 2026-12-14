@@ -61,7 +61,9 @@ export function amountSize(amount: string) {
 
 export function money(amountMinor: number, currency: string, currencies: Currency[]) {
   const decimals = currencies.find((item) => item.code === currency)?.decimals ?? 2
-  return cachedNumberFormat('ru-RU', { style: 'currency', currency, maximumFractionDigits: decimals }).format(amountMinor / 10 ** decimals)
+  const divisor = 10 ** decimals
+  const minimumFractionDigits = amountMinor % divisor === 0 ? 0 : decimals
+  return cachedNumberFormat('ru-RU', { style: 'currency', currency, minimumFractionDigits, maximumFractionDigits: decimals }).format(amountMinor / divisor)
 }
 
 export function amountNumber(amountMinor: number, currency: string, currencies: Currency[]) {

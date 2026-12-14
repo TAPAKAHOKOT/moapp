@@ -623,10 +623,10 @@ describe('history totals', () => {
       { id: 'b', amountMinor: 2_000, currency: 'RSD', categoryId: 'products', note: 'кофе', occurredAt: '2026-08-30T09:37:00.000Z', createdAt: '2026-08-30T09:37:00.000Z', updatedAt: '2026-08-30T09:37:00.000Z', version: 1, deletedAt: null },
     ] })
     render(<HistoryView userId="user-a" workspaceId="workspace-a" bootstrap={bootstrap} setBootstrap={vi.fn()} edit={vi.fn()} createNew={vi.fn()} refreshPending={vi.fn()}/>)
-    expect(screen.getByLabelText(/Сумма показанных расходов/).textContent).toMatch(/30,00\s*RSD/)
+    expect(screen.getByLabelText(/Сумма показанных расходов/).textContent).toMatch(/30\s*RSD/)
     fireEvent.click(screen.getByRole('button', { name: 'Поиск' }))
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'кофе' } })
-    expect(screen.getByLabelText(/Сумма показанных расходов/).textContent).toMatch(/20,00\s*RSD/)
+    expect(screen.getByLabelText(/Сумма показанных расходов/).textContent).toMatch(/20\s*RSD/)
   })
 
   it('closes a filter sheet from its × and keeps «Все категории» checked while nothing is chosen', () => {

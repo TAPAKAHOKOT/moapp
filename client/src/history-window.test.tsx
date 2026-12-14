@@ -988,7 +988,7 @@ describe('rows leaving and coming back', () => {
     const [day] = container.querySelectorAll('.history-day')
     expect(contents(day!)).toEqual(['history-date', 'ghost', 'e1', 'ghost'])
     const [above, below] = ghosts(container)
-    expect([above!.textContent, below!.textContent]).toEqual([expect.stringContaining('10,00'), expect.stringContaining('10,02')])
+    expect([above!.textContent, below!.textContent]).toEqual([expect.stringMatching(/10\s*RSD/), expect.stringContaining('10,02')])
     frames(ROW_MOTION_MS * 1.5)
     expect(contents(day!)).toEqual(['history-date', 'e1'])
   })

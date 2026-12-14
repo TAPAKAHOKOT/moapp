@@ -528,8 +528,9 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     const sumLabel = (items: Expense[]) => {
       const totals = historyTotals(items, currencies, rates, totalsTarget)
       if (!items.length) return { label: null as string | null, parts: '', totals }
-      const label = totals.byCurrency.length === 1 ? money(totals.byCurrency[0]!.amountMinor, totals.byCurrency[0]!.currency, currencies)
-        : totals.converted !== null ? `≈ ${formatAnalyticsAmount(totals.converted, totals.target)}` : null
+      const sign = showingIncomes ? '+' : ''
+      const label = totals.byCurrency.length === 1 ? sign + money(totals.byCurrency[0]!.amountMinor, totals.byCurrency[0]!.currency, currencies)
+        : totals.converted !== null ? `≈ ${sign}${formatAnalyticsAmount(totals.converted, totals.target)}` : null
       const parts = totals.byCurrency.length > 1 ? totals.byCurrency.map((part) => money(part.amountMinor, part.currency, currencies)).join(' + ') : ''
       return { label, parts, totals }
     }

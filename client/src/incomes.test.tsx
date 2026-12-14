@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AnalyticsView, EntryView, HistoryView, SettingsView } from './App'
 import { balanceCaption, balanceMonths, balancePeriod, fallbackBalance } from './balance'
+import { money } from './format'
+import * as february from './test/fixtures/february-2027'
 import { usualIncomes } from './screens/Entry'
 import * as workspaceApi from './workspace-api'
 import type { AuthenticatedSession, BlockLayout, Expense, Income, IncomeCategory, WorkspaceBootstrap } from './types'
@@ -389,6 +391,23 @@ describe('the kind of the entry card', () => {
 const historyProps = { userId: 'user-a', workspaceId: 'workspace-a', edit: vi.fn(), createNew: vi.fn(), refreshPending: vi.fn() }
 
 describe('incomes in the history', () => {
+  it('скрывает только нулевую дробную часть', () => {
+    const { currencies } = bootstrapWith()
+    expect(plain(money(4520_00, 'RSD', currencies))).toBe('4 520 RSD')
+    expect(plain(money(12_50, 'EUR', currencies))).toBe('12,50 €')
+    expect(plain(money(1_05, 'RSD', currencies))).toBe('1,05 RSD')
+  })
+
+  it('показывает суммы со знаком плюс у доходов за всё время и за день', () => {
+    const bootstrap = bootstrapWith({ incomes: february.incomes, incomeCategories: february.incomeCategories })
+    const { container } = render(<HistoryView {...historyProps} today="2027-02-15" timeZone={february.timeZone} bootstrap={bootstrap} setBootstrap={vi.fn()}/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Показывать доходы' }))
+    expect([...container.querySelectorAll('.history-chip-strip button')].map((item) => item.textContent)).toEqual(['Даты', 'Категория', 'Доходы'])
+    expect(plain(screen.getByLabelText(/Сумма показанных доходов/).textContent)).toBe('+2 765 000 RSD')
+    expect(screen.getByText('· 14 записей')).toBeTruthy()
+    expect(plain(container.querySelector('.history-date b')?.textContent)).toBe('+210 000 RSD')
+  })
+
   it('keeps incomes apart from spending and shows them by the «Доходы» chip', () => {
     const now = new Date().toISOString()
     const bootstrap = bootstrapWith({ expenses: [spent('a', 1_000_00, now)], incomes: [earned('pay', 150_000_00, now)] })
