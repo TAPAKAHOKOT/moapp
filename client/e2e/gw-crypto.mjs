@@ -186,7 +186,7 @@ for (const theme of ['light', 'dark']) {
     const hint = detail.locator('.place-hint')
     const savedHint = await text(hint)
     assert.equal(await quantity.inputValue(), '0,12')
-    assert.match(savedHint, /^≈ [\d ]+ RSD · ▲ [\d ]+ с \d+ [а-я]+(?: \d{4})?$/)
+    assert.match(savedHint, /^≈ [\d ]+ RSD ▲ [\d ]+ с \d+ [а-я]+(?: \d{4})?$/)
     await detail.getByRole('img', { name: /^В динарах, с / }).waitFor()
     assert.match(await text(detail.getByRole('group', { name: 'Раньше' })), /кошелёк добавлен\s*0,12 BTC/)
     await quantity.blur()

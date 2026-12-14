@@ -26,9 +26,10 @@ const today = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digi
 const previous = new Date(`${today}T12:00:00Z`)
 previous.setUTCDate(previous.getUTCDate() - 3)
 const then = previous.toISOString().slice(0, 10)
-const date = previous.toLocaleDateString('ru-RU', {
-  day: 'numeric', month: 'long', timeZone: 'UTC', ...(today.slice(0, 4) === then.slice(0, 4) ? {} : { year: 'numeric' }),
+const displayDate = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString('ru-RU', {
+  day: 'numeric', month: 'long', timeZone: 'UTC', ...(today.slice(0, 4) === day.slice(0, 4) ? {} : { year: 'numeric' }),
 }).replace(' г.', '')
+const date = displayDate(then)
 const prices = positions.map(({ id }) => data.positionDays.find((item) => item.positionId === id && item.day === then))
 assert.deepEqual(prices.map((item) => item && [item.sharesE6, item.priceE4]), [
   [100_000_000, 18_020_000], [40_000_000, 24_300_000], [1_900_000_000, 270_000],
@@ -133,7 +134,7 @@ async function openPlaces(device) {
   const sum = dialog(page, 'Т-Банк')
   await sum.getByLabel('Сколько сейчас').fill('52300')
   assert.equal(await types(sum).count(), 0)
-  assert.match(await text(hint(sum)), /^≈ [\d ]+ RSD · ▲ 7 340 ₽ с /)
+  assert.match(await text(hint(sum)), /^≈ [\d ]+ RSD ▲ 7 340 ₽ с /)
   await shot(device, '4.2')
   await close(sum)
 
@@ -184,6 +185,50 @@ async function edit(page, name, label, value) {
   await sheet.getByLabel(label).fill(value)
   await button(sheet, 'Сохранить').click()
   await list.waitFor()
+}
+
+// Размер «Крупный» включаем только на этой странице после обычных снимков.
+async function checkNarrowHints(page) {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.evaluate(() => { document.documentElement.dataset.textSize = 'large' })
+  const bank = data.places.find((item) => item.name === 'Т-Банк')
+  const last = data.placeAmounts.filter((item) => item.placeId === bank.id && item.day < today).map((item) => item.day).sort().at(-1)
+  for (const [name, label, value, total, change] of [
+    ['Т-Банк', 'Сколько сейчас', '52300', /^≈ [\d ]+ RSD$/, '▲ 7 340 ₽ с ' + displayDate(last)],
+    ['Брокер', cash, '0', /^Всего 331 890 ₽ ≈ [\d ]+ RSD$/, '▲ 3 190 ₽ с ' + date],
+  ]) {
+    await tile(page, name).click()
+    const sheet = dialog(page, name)
+    const field = sheet.getByLabel(label)
+    const status = hint(sheet)
+    await field.click()
+    await field.fill('')
+    assert.equal(await text(status), '')
+    const reserved = await status.evaluate((node) => node.getBoundingClientRect().height)
+    await field.fill(value)
+    await status.scrollIntoViewIfNeeded()
+    const layout = await status.evaluate((node) => {
+      const box = node.getBoundingClientRect()
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      const rects = [...range.getClientRects()].filter((rect) => rect.width && rect.height)
+      return {
+        lines: node.innerText.split('\n'), font: parseFloat(getComputedStyle(node).fontSize),
+        height: box.height, width: node.clientWidth, contentWidth: node.scrollWidth,
+        visible: rects.length > 0 && rects.every((rect) =>
+          rect.left >= Math.max(0, box.left) && rect.right <= Math.min(innerWidth, box.right) &&
+          rect.top >= Math.max(0, box.top) && rect.bottom <= Math.min(innerHeight, box.bottom)),
+      }
+    })
+    assert.ok(layout.font >= 14, name + ' · крупный текст')
+    assert.equal(layout.lines.length, 2, name)
+    assert.match(plain(layout.lines[0]), total)
+    assert.equal(plain(layout.lines[1]), plain(change))
+    assert.equal(layout.height, reserved, name + ' · высота при вводе')
+    assert.ok(layout.contentWidth <= layout.width, name + ' · текст шире подсказки')
+    assert.ok(layout.visible, name + ' · часть подсказки за краем')
+    await close(sheet)
+  }
 }
 
 async function brokerShots(device) {
@@ -295,6 +340,7 @@ try {
   await button(first.getByRole('alertdialog', { name: `Удалить «${renamed}»?` }), 'Удалить').click()
   await tile(first, renamed).waitFor({ state: 'detached' })
   createdId = null
+  for (const page of [first, second]) await checkNarrowHints(page)
   assert.deepEqual(errors, [])
   console.log('Саша и Женя · 4.2, 4.3, 5.4, 5.5 · цены, докупка, создание кошелька, переименование и удаление проверены')
 } finally {
