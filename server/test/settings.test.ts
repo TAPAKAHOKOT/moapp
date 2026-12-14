@@ -169,6 +169,28 @@ test("waiting blocks of a screen are a list of its shown ones, checked like the 
   }
 });
 
+test("оба участника получают общую цель, а «Неделю до цели» на «Расходе» убирают каждый у себя", async () => {
+  const first = person("Владелец"), second = person("Участник");
+  const id = workspaceOf(first, second);
+  const saved = await app.inject({ method: "PUT", url: `/api/workspaces/${id}/goal`, headers: second.headers,
+    payload: { amountMinor: 40_000_00, tz: "Europe/Belgrade" } });
+  assert.equal(saved.statusCode, 200, saved.body);
+  const waiting = { shown: ["week", "today", "keypad", "tiles"], hidden: [], waiting: ["week"] };
+  const removed = { shown: ["today", "keypad", "tiles"], hidden: ["week"] };
+  for (const who of [first, second]) {
+    assert.deepEqual((await bootstrap(who, id)).json().goal, saved.json());
+    assert.equal((await saveAccount(who, { entryBlocks: waiting })).statusCode, 200);
+  }
+  assert.equal((await saveAccount(first, { entryBlocks: removed })).statusCode, 200);
+  assert.deepEqual((await session(device(first.userId))).json().settings.entryBlocks, removed);
+  assert.deepEqual((await session(second)).json().settings.entryBlocks, waiting);
+  assert.equal((await saveAccount(second, { entryBlocks: removed })).statusCode, 200);
+  const restored = { shown: waiting.shown, hidden: [] };
+  assert.equal((await saveAccount(first, { entryBlocks: restored })).statusCode, 200);
+  assert.deepEqual((await session(first)).json().settings.entryBlocks, restored);
+  assert.deepEqual((await session(device(second.userId))).json().settings.entryBlocks, removed);
+});
+
 test("a removed block stays removed when another device saves the screen without it or with it still waiting", async () => {
   const phone = person("Аня");
   const tablet = device(phone.userId);
