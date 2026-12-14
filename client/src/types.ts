@@ -361,6 +361,8 @@ export type PlaceAmount = {
   day: string
   amountMinor: number
   scale: number
+  /** Только у суммы до окна. Цена монеты в валюте пространства в день изменения количества. */
+  coinBase?: { day: string; rate: number | null; added: boolean }
 }
 
 export type WorkspaceBootstrap = {

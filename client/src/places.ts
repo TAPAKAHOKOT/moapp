@@ -184,9 +184,11 @@ export function placeDraft({ place, amounts, draftMajor, rates, currency, today 
       if (amount.amountMinor !== base.amountMinor) break
       base = amount
     }
-    const then = base ? convertMajor(draftMajor, place.currency, currency, rates, base.day) : null
-    const delta = value !== null && then !== null ? Math.round(value - then) : 0
-    return { value, base: delta ? { day: base.day, delta } : null }
+    if (!base || value === null) return { value, base: null }
+    const day = base.coinBase?.day ?? base.day
+    const rate = base.coinBase ? base.coinBase.rate : convertMajor(1, place.currency, currency, rates, day)
+    const delta = rate === null ? 0 : Math.round(value - draftMajor * rate)
+    return { value, base: delta ? { day, delta } : null }
   }
   const base = placeAmountOnDay(amounts, place.id, shiftDay(today, -1))
   const delta = base ? draftMajor - majorOf(base) : null

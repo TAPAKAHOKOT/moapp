@@ -3446,6 +3446,11 @@ button.settings-row:disabled .settings-row-value {
   font-weight: 700;
 }
 
+.place-history.coin,
+.place-history.coin-chart {
+  border-radius: 16px;
+}
+
 .place-history.coin-chart {
   margin-bottom: 12px;
   padding-bottom: 12px;
@@ -3468,7 +3473,7 @@ button.settings-row:disabled .settings-row-value {
   font-size: calc(13px * var(--text-scale));
 }
 
-.coin-chart + .place-history .place-history-row {
+.place-history.coin .place-history-row {
   grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 76px);
   overflow-wrap: anywhere;
 }

@@ -134,7 +134,7 @@ async function stand(overrides: Partial<AppConfig> = {}) {
   const covered = (from: string, to: string) => {
     app.db.prepare("INSERT INTO exchange_rate_coverage(from_date,to_date) VALUES (?,?)").run(from, to);
   };
-  const call = (who: Member, method: "GET" | "POST" | "PATCH", path: string, payload?: unknown) =>
+  const call = (who: Member, method: "GET" | "POST" | "PATCH" | "PUT", path: string, payload?: unknown) =>
     app.inject({ method, url: `/api/workspaces/${workspaceId}${path}`, headers: who.headers, ...(payload === undefined ? {} : { payload }) });
   const income = async (who: Member, occurredAt: string, amountMinor: number, currency = "EUR") => {
     const answer = await call(who, "POST", "/incomes", { id: randomUUID(), amountMinor, currency, categoryId: "salary", occurredAt });
@@ -1063,13 +1063,21 @@ test("old coin histories are limited to the bootstrap window and a failed downlo
   try {
     t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-02-15T08:40:00Z") });
     known(["2024-03-01"], { RSD: 120, USDC: 1.2 });
+    known(["2025-01-01"], { RSD: 120, USDC: 1 });
     failing = () => true;
     const result = await call(sasha, "POST", "/places", { name: "Биржа", currency: "USDC", day: "2024-03-01", amountMinor: 100_000_000 });
     assert.equal(result.statusCode, 201, result.body);
-    const { daily } = (await call(sasha, "GET", "/bootstrap")).json().rates;
+    const first = (await call(sasha, "GET", "/bootstrap")).json();
+    assert.deepEqual(first.placeAmounts[0].coinBase, { day: "2024-03-01", rate: 100, added: true });
+    // Повтор той же суммы до начала окна не меняет начальную цену.
+    await call(sasha, "PUT", `/places/${result.json().place.id}/amounts/2025-01-03`, { amountMinor: 100_000_000 });
+    const { rates: { daily }, placeAmounts } = (await call(sasha, "GET", "/bootstrap")).json();
     assert.deepEqual(Object.keys(daily).sort(), days("2025-02-01", "2026-02-15"));
-    assert.equal(daily["2025-02-01"].USDC, 100);
-    assert.equal(daily["2026-02-15"].USDC, 100);
+    assert.equal(daily["2025-02-01"].USDC, 120);
+    assert.equal(daily["2026-02-15"].USDC, 120);
+    assert.equal(placeAmounts.length, 1);
+    assert.equal(placeAmounts[0].day, "2025-01-03");
+    assert.deepEqual(placeAmounts[0].coinBase, { day: "2024-03-01", rate: 100, added: false });
   } finally { await close(); }
 });
 

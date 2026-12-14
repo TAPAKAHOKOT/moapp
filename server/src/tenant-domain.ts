@@ -107,7 +107,7 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     // Свои настройки человека в этом пространстве; чужие сюда не попадают. Валюта аналитики — тоже своя у каждого.
     const settings = readMemberSettings(app.db, workspaceId, userId);
     const analyticsCurrency = typeof settings.analyticsCurrency === "string" && settings.analyticsCurrency ? settings.analyticsCurrency : workspace.currency;
-    const { places, placeAmounts } = bootstrapPlaces(app, workspaceId, today);
+    const { places, placeAmounts } = bootstrapPlaces(app, workspaceId, today, workspace.currency);
     const placeCurrencies = [...new Set(places.map((place) => place.currency))];
     const placeDays = places.length ? [today, `${today.slice(0, 8)}01`] : [];
     if (first) placeDays.push(...daysFrom(first, today));

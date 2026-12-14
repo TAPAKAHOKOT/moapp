@@ -387,8 +387,14 @@ type PlaceAmount = {
   day: string // YYYY-MM-DD, the calendar day of the phone
   amountMinor: number // >= 0
   scale: number // 8 for coins, the expense scale for fiat
+  coinBase?: { day: string; rate: number | null; added: boolean } // only for a coin amount before the bootstrap window
 }
 ```
+
+For the single coin amount before the 13-month window, bootstrap includes `coinBase`. Its `day` is the last
+quantity change up to that amount, `rate` is the cached price on that day in the workspace currency (null if
+unavailable), and `added` says whether the returned amount was the first one. This keeps the comparison date
+independent of the chart window.
 
 The amount of a place on day `d` is its last `PlaceAmount` with `day <= d`; there is no amount before the first one.
 A `day` is a calendar date that is not later than the date in UTC+14 (where a day starts first); past days are

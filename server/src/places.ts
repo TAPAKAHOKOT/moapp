@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
+import { convertMajor } from "./rates.js";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
 import { hasHiddenCharacters, isCalendarDate, isUuid, jsonError, normalizePlaceCurrency, placeScale, PLACE_COINS } from "./validation.js";
 
@@ -74,19 +75,36 @@ export function isPlaceDay(value: unknown, now = new Date()): value is string {
  * клиента) и для каждого места последняя сумма до окна — без неё место, которое давно не обновляли, выпало бы
  * из «всего» и из сравнения с 1-м числом.
  */
-export function bootstrapPlaces(app: FastifyInstance, workspaceId: string, today: string) {
+export function bootstrapPlaces(app: FastifyInstance, workspaceId: string, today: string, currency: string) {
   const places = app.db.prepare(`SELECT * FROM places WHERE workspace_id=? AND archived_at IS NULL
     ORDER BY sort_order,created_at,id`).all(workspaceId) as PlaceRow[];
   if (!places.length) return { places: [], placeAmounts: [] };
   const since = bootstrapWindowStart(today);
-  const amounts = app.db.prepare(`SELECT amount.place_id,amount.day,amount.amount_minor,amount.scale
+  const amounts = app.db.prepare(`SELECT amount.place_id,amount.day,amount.amount_minor,amount.scale,place.currency
     FROM place_amounts amount
     JOIN places place ON place.workspace_id=amount.workspace_id AND place.id=amount.place_id
     WHERE amount.workspace_id=? AND place.archived_at IS NULL AND (amount.day>=? OR amount.day=(
       SELECT MAX(earlier.day) FROM place_amounts earlier
       WHERE earlier.workspace_id=amount.workspace_id AND earlier.place_id=amount.place_id AND earlier.day<?))
-    ORDER BY amount.place_id,amount.day`).all(workspaceId, since, since) as PlaceAmountRow[];
-  return { places: places.map(placeJson), placeAmounts: amounts.map(placeAmountJson) };
+    ORDER BY amount.place_id,amount.day`).all(workspaceId, since, since) as Array<PlaceAmountRow & { currency: string }>;
+  const placeAmounts = amounts.map((row) => {
+    const amount = placeAmountJson(row);
+    if (row.day >= since || !PLACE_COINS.includes(row.currency)) return amount;
+    // График ограничен окном. Для сравнения цен нужна ещё одна точка, если количество
+    // не менялось с тех пор. Повторные записи того же количества пропускаем.
+    let day = row.day;
+    let added = true;
+    const earlier = app.db.prepare(`SELECT day,amount_minor FROM place_amounts
+      WHERE workspace_id=? AND place_id=? AND day<? ORDER BY day DESC`);
+    for (const previous of earlier.iterate(workspaceId, row.place_id, row.day) as Iterable<Pick<PlaceAmountRow, "day" | "amount_minor">>) {
+      added = false;
+      if (previous.amount_minor !== row.amount_minor) break;
+      day = previous.day;
+    }
+    const rate = convertMajor(app, 1, row.currency, currency, day)?.amount ?? null;
+    return { ...amount, coinBase: { day, rate, added } };
+  });
+  return { places: places.map(placeJson), placeAmounts };
 }
 
 // История начинается в день первой суммы по календарю телефона. created_at — время запроса (у demo это сегодня).

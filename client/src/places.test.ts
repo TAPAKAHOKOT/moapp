@@ -314,6 +314,14 @@ describe('coin places', () => {
     expect(placeDraft({ ...input, draftMajor: 0 })).toEqual({ value: 0, base: null })
   })
 
+  it('compares at the original price even if the last purchase predates the chart', () => {
+    const old = { ...amount('w', '2025-12-20', 2, 8), coinBase: { day: '2025-11-01', rate: 800, added: false } }
+    const input = { place: wallet, amounts: [old], draftMajor: 2, rates, currency: 'RSD', today }
+    expect(placeDraft(input).base).toEqual({ day: '2025-11-01', delta: 1_000 })
+    expect(placeDraft({ ...input, amounts: [old, amount('w', '2027-02-13', 3, 8)], draftMajor: 3 }).base)
+      .toEqual({ day: '2027-02-13', delta: 600 })
+  })
+
   it('uses the workspace currency at each date and omits an unavailable series', () => {
     const fx = { ...rates, daily: { '2027-02-13': { ETH: 1_100, EUR: 100 }, [today]: { ETH: 1_300, EUR: 130 } } }
     expect(placeDraft({ place: wallet, amounts, draftMajor: 3, rates: fx, currency: 'EUR', today })).toEqual({

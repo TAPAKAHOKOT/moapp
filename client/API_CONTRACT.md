@@ -490,7 +490,13 @@ day, updated by hand; expenses never touch it.
 
 ```ts
 type Place = { id: string; name: string; currency: string; kind: 'sum'; sortOrder: number; version: number; createdAt: string; createdByUserId: string | null; archivedAt: string | null }
-type PlaceAmount = { placeId: string; day: string; amountMinor: number; scale: number } // scale = minor digits
+type PlaceAmount = {
+  placeId: string
+  day: string
+  amountMinor: number
+  scale: number // minor digits
+  coinBase?: { day: string; rate: number | null; added: boolean }
+}
 ```
 
 - `POST /api/workspaces/:workspaceId/places` with `{id,name,currency,amountMinor,day}` → `201 {place,amount}` (a retry of
@@ -515,6 +521,11 @@ the sum of the latest amounts in the workspace currency at today's rate; a place
 and out of the total («без GBP: нет курса»). «▲ с 1-го» compares the same places now and on the 1st (amounts and rates of
 the 1st); a place that had no amount on the 1st is left out of it. The place sheet compares a new amount with the last one
 before today and lists the latest five amounts newest first («Раньше»).
+
+For the single coin amount before the 13-month window, bootstrap includes `coinBase`. Its `day` is the last
+quantity change up to that amount, `rate` is the cached price on that day in the workspace currency (null if
+unavailable), and `added` says whether the returned amount was the first one. This keeps the comparison date
+independent of the chart window.
 
 Only the place currency sheet offers BTC, ETH, USDT, USDC and SOL. Coin places store eight decimal places and show
 the code after the quantity, omitting trailing fractional zeros. Their update date never gets a warning. The chart

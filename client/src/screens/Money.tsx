@@ -477,10 +477,10 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
         onChange={(value) => { setProblem(null); setAmountDraft(value) }}/>
       {!removed && <DraftHint place={place} minor={minor} decimals={decimals} bootstrap={bootstrap} currency={currency} today={today}/>}
       {isCoin(place.currency) && <CoinChart place={place} bootstrap={bootstrap} currency={currency} today={today}/>}
-      {shownHistory.length > 0 && <div className="place-history" role="group" aria-labelledby="place-history-title">
+      {shownHistory.length > 0 && <div className={isCoin(place.currency) ? 'place-history coin' : 'place-history'} role="group" aria-labelledby="place-history-title">
         <h3 id="place-history-title">Раньше</h3>
         {shownHistory.map(({ day, amount, delta }) => <div key={day} className="place-history-row">
-          <span>{formatDayMonth(day, today)}{isCoin(place.currency) && delta === null && ' · место добавлено'}</span>
+          <span>{formatDayMonth(day, today)}{isCoin(place.currency) && delta === null && (amount.coinBase?.added ?? true) && ' · место добавлено'}</span>
           <b>{formatPlaceMoney(amount.amountMinor, amount.scale, place.currency)}</b>
           <em className={delta ? tone(delta) : undefined}>{delta ? formatPlaceDelta(delta, amount.scale) : ''}</em>
         </div>)}
