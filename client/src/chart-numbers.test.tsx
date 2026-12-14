@@ -83,6 +83,25 @@ describe.each([false, true])('цифры на графиках, маленька
     expect(numbers(name)).toBeUndefined()
   })
 
+  it('выбирает день в нижнем ряду подписей и у левого края холста', async () => {
+    await show(small)
+    // Холст 320 × 160. Внизу тот же день, что и над подписью, на оси Y — первый.
+    tap('Динамика', small ? 160 : 172, 159)
+    expect(numbers('Динамика')).toBe('8 февр. 2027Ушло12,50 €')
+    tap('Динамика', 1, 80)
+    expect(numbers('Динамика')).toMatch(/^1 февр\./)
+    tap('Динамика', 1, 159)
+    expect(numbers('Динамика')).toBeUndefined()
+
+    const name = 'По дням недели'
+    tap(name, small ? 68 : 90, 159)
+    expect(numbers(name)).toBe('ВторникВ среднем14 €')
+    tap(name, 1, 80)
+    expect(numbers(name)).toMatch(/^Понедельник/)
+    tap(name, 1, 159)
+    expect(numbers(name)).toBeUndefined()
+  })
+
   it('показывает сумму двух трат в валюте аналитики, на пустых и будущих днях — ноль', async () => {
     await show(small)
     const day = (n: number) => card('Календарь').getByRole('button', { name: `${n} февр. 2027` })

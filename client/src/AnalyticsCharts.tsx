@@ -274,8 +274,8 @@ function AnalyticsChart(props: AnalyticsChartProps) {
       const target = event.currentTarget
       const chart = ChartJS.getChart(target)
       if (!chart) return
-      // Весь столбец дня, даже для нулевой суммы и линии без видимых точек. У круга центр пуст.
-      const mode = props.kind === 'doughnut' ? { intersect: true } : { axis: 'x', intersect: false }
+      // Для дней учитываем весь холст, включая подписи обеих осей. У круга центр пуст.
+      const mode = props.kind === 'doughnut' ? { intersect: true } : { axis: 'x', intersect: false, includeInvisible: true }
       const [hit] = chart.getElementsAtEventForMode(event.nativeEvent, 'nearest', mode, false)
       toggle(hit ? { id: hit.index, target, chart, x: hit.element.x, y: hit.element.y } : null)
     },
