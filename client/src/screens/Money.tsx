@@ -232,26 +232,21 @@ function AmountField({ label = 'Сколько сейчас', value, currency, f
   </span></label>
 }
 
-/** «≈ 68 855 RSD по курсу на сегодня · ▲ 7 340 ₽ с 6 февраля». */
+/** «≈ 68 855 RSD · ▲ 7 340 ₽ с 6 февраля». */
 function DraftHint({ place, minor, decimals, bootstrap, currency, today }: { place: Pick<Place, 'id' | 'currency'>; minor: number | null; decimals: number; bootstrap: Bootstrap; currency: string; today: string }) {
   if (minor === null) return null
   const draft = placeDraft({ place, amounts: bootstrap.placeAmounts ?? [], positions: bootstrap.positions, positionDays: bootstrap.positionDays, draftMajor: minor / 10 ** decimals, scale: decimals, rates: bootstrap.rates, currency, today })
-  const converted = place.currency !== currency && draft.value !== null
-  if (!converted && !draft.base) return null
-  if (decimals === COIN_SCALE) {
-    const base = draft.base
-    const adding = !bootstrap.places?.some((item) => item.id === place.id)
-    return <p className="place-hint" role="status">
-      ≈ <b>{formatWhole(draft.value!)} {currency}</b> по курсу на сегодня{base
-        ? <> · <span className={tone(base.delta)}>{formatChange(base.delta)} с {formatDayMonth(base.day, today)}</span> — {base.delta > 0 ? 'выросла' : 'упала'} цена {place.currency}</>
-        : '.'}
-      {adding && ` Дальше сумма ${currencyInWords(currency)} пересчитывается каждый день сама.`}
-    </p>
-  }
-  return <p className="place-hint" role="status">
-    {converted && <>≈ <b>{formatWhole(draft.value!)} {currency}</b> по курсу на сегодня</>}
-    {draft.base ? <>{converted ? ' · ' : ''}<span className={tone(draft.base.delta)}>{formatPlaceChange(draft.base.delta, decimals, place.currency)}</span> с {formatDayMonth(draft.base.day, today)}</> : '.'}
-  </p>
+  const value = place.currency === currency ? null : draft.value
+  const { base } = draft
+  return <>
+    {value !== null && <>≈ <b>{formatWhole(value)}</b> {currency}</>}
+    {base && <>
+      {value !== null && ' · '}
+      {decimals === COIN_SCALE
+        ? <span className={tone(base.delta)}>{formatChange(base.delta)} с {formatDayMonth(base.day, today)}</span>
+        : <><span className={tone(base.delta)}>{formatPlaceChange(base.delta, decimals, place.currency)}</span> с {formatDayMonth(base.day, today)}</>}
+    </>}
+  </>
 }
 
 function CoinChart({ place, bootstrap, currency, today }: { place: Place; bootstrap: Bootstrap; currency: string; today: string }) {
@@ -499,8 +494,15 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
     onSave={onPosition} onClose={() => setEditing(null)}/>
   const nameField = <label>Название<input maxLength={80} aria-invalid={!trimmed} value={name} disabled={locked}
     onChange={(event) => { const value = event.target.value; setProblem(null); setNameEdit((edit) => ({ draft: value, from: edit ? edit.from : place.name, version: edit ? edit.version : place.version })) }}/></label>
-  const amount = <AmountField value={draft} currency={unit} focus={!stocks} disabled={locked}
-    label={stocks ? cashLabel(unit.code) : undefined} onChange={(value) => { setProblem(null); setAmountDraft(value) }}/>
+  const amount = <>
+    <AmountField value={draft} currency={unit} focus={!stocks} disabled={locked}
+      label={stocks ? cashLabel(unit.code) : undefined} onChange={(value) => { setProblem(null); setAmountDraft(value) }}/>
+    <p className="place-hint wallet" role="status">
+      {stocks
+        ? minor !== null && <StockTotal stocks={stocks} cash={minor} unit={unit} rates={bootstrap.rates} currency={currency} today={today}/>
+        : !removed && <DraftHint place={place} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>}
+    </p>
+  </>
   return <><PlaceEditor title={place.name} busy={busy} onClose={onClose} onSave={save}>
     {stocks ? <>
       {nameField}
@@ -510,10 +512,8 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
       </div>}
       <button type="button" className="sheet-cancel add-position" disabled={locked || !online} onClick={() => setEditing('new')}>＋ Акция или фонд</button>
       {amount}
-      {minor !== null && <StockTotal stocks={stocks} cash={minor} unit={unit} rates={bootstrap.rates} currency={currency} today={today}/>}
     </> : <>
       {amount}
-      {!removed && <DraftHint place={place} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>}
       {coin && <CoinChart place={place} bootstrap={bootstrap} currency={currency} today={today}/>}
       {shownHistory.length > 0 && <div className={coin ? 'place-history coin' : 'place-history'} role="group" aria-labelledby="place-history-title">
         <h3 id="place-history-title">Раньше</h3>
@@ -665,7 +665,9 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
       </button></label>
       <AmountField label={coin ? 'Сколько монет' : shares ? cashLabel(code) : undefined} value={draft} currency={unit} disabled={busy}
         onChange={(value) => { setProblem(null); setFields({ ...fields, [type]: { unit, draft: value } }) }}/>
-      {!shares && <DraftHint place={{ id: id.current, currency: code }} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>}
+      <p className="place-hint wallet" role="status">
+        <DraftHint place={{ id: id.current, currency: code }} minor={draft ? minor : null} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>
+      </p>
       <OfflineNote online={online}/>
       <ProblemLine problem={problem}/>
       <button className="primary" disabled={busy || !online || !valid}>{busy ? 'Добавляем…' : 'Добавить'}</button>
@@ -716,11 +718,11 @@ function StockTotal({ stocks, cash, unit, currency, rates, today }: {
   const total = BigInt(cash) + stocks.totalMinor
   const { changeMinor: change, previousDay } = stocks
   const value = unit.code === currency ? null : convertMajor(Number(total) / 10 ** unit.decimals, unit.code, currency, rates, today, unit.decimals)
-  return <p className="place-hint" role="status">
+  return <>
     Всего <b>{formatPlaceMoney(total, unit.decimals, unit.code)}</b>
     {value !== null && ` ≈ ${formatWhole(value)} ${currency}`}
     {change !== 0n && <> · <span className={tone(Number(change))}>{change > 0n ? '▲' : '▼'} {formatPlaceMoney(change < 0n ? -change : change, unit.decimals, unit.code)}</span> с {formatDayMonth(previousDay, today)}</>}
-  </p>
+  </>
 }
 
 type SavePosition = (position: PlacePosition | null, day?: PositionDay) => void
