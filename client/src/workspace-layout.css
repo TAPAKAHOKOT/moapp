@@ -4430,12 +4430,6 @@ button.incomes-card {
   left: -26px;
 }
 
-@media (max-height: 700px) {
-  .entry-view.with-week:not(.arranging) {
-    overflow-y: auto;
-  }
-}
-
 /* Четыре клавиши по 59 или 52 pt, три промежутка по 6 и два поля по 6.
    Запас высоты остаётся у суммы, а на низком экране клавиатура может ужаться. */
 @media (min-height: 701px) {
@@ -4453,6 +4447,84 @@ button.incomes-card {
 
   .entry-view.with-week:has(.entry-today):has(.entry-usual) .keypad {
     flex-basis: 238px;
+  }
+}
+
+/* С неделей, «Сегодня» и «Как обычно» место нужно и для двух отдельных рядов тегов и заметки.
+   Сначала ужимаем отступы и сумму. Клавиатура занимает остаток в любом порядке блоков. */
+@media (orientation: portrait) and (max-height: 843px) {
+  .with-week:not(.arranging) .amount-row {
+    height: 62px;
+  }
+
+  .with-week:not(.arranging) .amount-value[data-size="normal"] {
+    font-size: 56px;
+  }
+
+  .with-week:not(.arranging) .amount-row button {
+    position: relative;
+    margin-top: 0;
+  }
+
+  .with-week:not(.arranging) .entry-week {
+    margin-bottom: 0;
+  }
+
+  .with-week:not(.arranging) .entry-today {
+    padding-block: 0 2px;
+  }
+
+  .with-week:not(.arranging, .income) .entry-usual {
+    padding-block: 0;
+  }
+
+  .with-week:not(.arranging) .extras-row {
+    padding-top: 3px;
+  }
+
+  .with-week:not(.arranging) .entry-save {
+    padding-block: 6px 0;
+  }
+}
+
+/* Четыре клавиши по 44 pt с полями и промежутками занимают 194 pt.
+   На самых низких экранах клавиатура может сжаться дальше, сумма не обрезается. */
+@media (orientation: portrait) and (max-height: 780px) {
+  .with-week:not(.arranging) .amount-row {
+    height: 52px;
+  }
+
+  .with-week:not(.arranging) .amount-value[data-size="normal"] {
+    font-size: 48px;
+  }
+
+  .with-week:not(.arranging) .keypad {
+    min-height: 150px;
+    gap: 4px;
+    padding-block: 3px;
+  }
+
+  .with-week:not(.arranging) .categories {
+    padding-top: 3px;
+  }
+
+  .with-week:not(.arranging) .main-categories button {
+    min-height: 48px;
+    gap: 4px;
+  }
+
+  .with-week:not(.arranging) .entry-save :is(.primary, .sheet-cancel) {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 420px) and (max-height: 700px) {
+  .with-week:not(.arranging) .topline {
+    padding-top: 0;
+  }
+
+  .with-week:not(.arranging) .swipe-area {
+    flex: 1 0 auto;
   }
 }
 

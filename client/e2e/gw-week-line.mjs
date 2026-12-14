@@ -1,4 +1,4 @@
-// Этап 06 после stand.mjs demo. WebKit, 430×932, два участника, две темы.
+// Этап 06 после stand.mjs demo. WebKit, 430×932 и низкие экраны, два участника, две темы.
 // node client/e2e/gw-week-line.mjs --port=4606 --shots=/tmp/gw-06
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
@@ -54,23 +54,60 @@ async function open(as, theme) {
   }
 }
 
-async function geometry(page, expected) {
+async function geometry(page, { key, minKey }) {
   const box = await entry(page).evaluate((root) => {
-    const rect = (selector) => root.querySelector(selector).getBoundingClientRect()
     const save = root.querySelector('.entry-lower-live .entry-save .primary')
-    const week = rect('.entry-week')
+    const rows = [...root.querySelectorAll('.entry-card:not(.aside) .amount-row, .entry-week, .entry-today, .entry-usual, .extras-row, .keypad, .categories, .entry-save')]
+      .filter((node) => !node.closest('.entry-lower-preview'))
+      .map((node) => {
+        const { top, bottom } = node.getBoundingClientRect()
+        return { name: node.classList[0], top, bottom }
+      })
     return {
+      width: innerWidth, height: innerHeight, rows,
       heights: [...root.querySelectorAll('.keypad:not([inert]) button')].map((key) => key.getBoundingClientRect().height),
-      save: save.textContent, bottom: save.getBoundingClientRect().bottom, nav: document.querySelector('.bottom-nav').getBoundingClientRect().top,
-      weekHeight: week.height, above: rect('.entry-card:not(.aside) .amount-row').bottom <= week.top,
-      below: week.bottom <= rect('.entry-today, .entry-usual, .keypad').top,
+      weekHeight: root.querySelector('.entry-week').getBoundingClientRect().height,
+      scroll: [root, root.closest('.page-slot')].some((node) => node.scrollHeight > node.clientHeight || node.scrollTop !== 0),
+      save: save.textContent, bottom: save.getBoundingClientRect().bottom, end: root.getBoundingClientRect().bottom,
+      nav: document.querySelector('.bottom-nav').getBoundingClientRect().top,
     }
   })
+  const details = JSON.stringify(box)
   assert.equal(box.heights.length, 12)
-  assert.ok(box.heights.every((value) => Math.abs(value - expected) < .5), `Клавиши по ${expected} pt · ${JSON.stringify(box)}`)
-  assert.ok(box.weekHeight >= 44 && box.above && box.below, `Положение строки · ${JSON.stringify(box)}`)
+  if (key) assert.ok(box.heights.every((value) => Math.abs(value - key) < .5), `Клавиши по ${key} pt · ${details}`)
+  else assert.ok(box.heights.every((value) => value >= minKey), `Клавиши от ${minKey} pt · ${details}`)
+  assert.ok(box.weekHeight >= 44 && box.rows[1].name === 'entry-week', `Положение строки · ${details}`)
+  for (const [index, row] of box.rows.entries()) {
+    if (index) assert.ok(box.rows[index - 1].bottom <= row.top, `Наложение рядов · ${details}`)
+  }
+  assert.equal(box.scroll, false, `Экран без прокрутки · ${details}`)
   assert.equal(box.save, 'Введите сумму')
-  assert.ok(box.bottom < box.nav, `Сохранение выше капсулы · ${JSON.stringify(box)}`)
+  assert.ok(box.bottom <= box.end && box.bottom < box.nav, `Сохранение целиком выше капсулы · ${details}`)
+}
+
+async function compactLayouts(sasha, zhenya) {
+  const sizes = [
+    { width: 430, height: 739, minKey: 44 },
+    { width: 414, height: 736, minKey: 44 },
+    { width: 375, height: 667, minKey: 36 },
+    { ...sasha.viewportSize(), key: 52 },
+  ]
+  const shown = ['week', 'today', 'usual', 'tags', 'keypad', 'tiles', 'note']
+  await settings('Женя', { entryBlocks: { shown, hidden: [] } })
+  await zhenya.reload()
+  // У Саши теги рядом с заметкой. У Жени ждём загрузки отдельного ряда над клавиатурой.
+  await entry(sasha).locator('.extras-row:has(.extra-note) .tag-strip').waitFor()
+  await entry(zhenya).locator('.extras-row:has(.tag-strip) + .keypad').waitFor()
+  for (const page of [sasha, zhenya]) {
+    await line(page).waitFor()
+    await entry(page).locator('.entry-today').waitFor()
+    await entry(page).locator('.entry-usual').waitFor()
+    for (const { width, height, ...keys } of sizes) {
+      await page.setViewportSize({ width, height })
+      await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height])
+      await geometry(page, keys)
+    }
+  }
 }
 
 // Ждём ответа на личную настройку, чтобы проверить её и после новой загрузки.
@@ -212,23 +249,23 @@ try {
       zhenya = await open('Женя', theme)
       const page = sasha.page
       assert.equal(await label(page), await label(zhenya.page))
-      await geometry(page, 59)
+      await geometry(page, { key: 59 })
       const layout = await toggle(page, 'Как обычно', true)
       assert.ok(layout.waiting.includes('week'))
-      await geometry(page, 59)
+      await geometry(page, { key: 59 })
       await shot(page, theme, '3.1')
       const before = await calculation(page, theme)
       await balance(page, theme)
       await toggle(page, 'Сегодня', true, theme)
       await entry(page).locator('.entry-today').waitFor()
       await entry(page).getByRole('group', { name: 'Как обычно' }).waitFor()
-      await geometry(page, 52)
+      await geometry(page, { key: 52 })
       await shot(page, theme, '3.1-all')
       await checkPersonal(page, zhenya.page)
       await entry(page).getByRole('radio', { name: 'Доход' }).tap()
       assert.equal(await entry(page).locator('.entry-week').count(), 0)
       await entry(page).getByRole('radio', { name: 'Расход' }).tap()
-      await geometry(page, 52)
+      await compactLayouts(page, zhenya.page)
       await offlineExpense(sasha, before)
       console.log(`✓ ${theme} · строка недели, шторка, Итог, личная раскладка и трата без сети`)
     } finally {
