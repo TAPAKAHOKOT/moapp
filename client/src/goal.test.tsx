@@ -76,6 +76,30 @@ describe('Цель в «Итоге»', () => {
     expect(screen.getByText('осталось за февраль')).toBeTruthy()
   })
 
+  it('при смене валюты пространства с RSD на EUR в феврале сохраняет ✓ декабря и оставляет январь без ✓', () => {
+    const view = render(analytics({ ...data, goal }))
+    const before = marks()
+    expect(before).toContain('дек')
+    expect(before).not.toContain('янв')
+    expect(screen.getByText('до цели не хватило 19 000')).toBeTruthy()
+
+    const quote = { RSD: 1, EUR: 200 }
+    const dates = [...incomes, ...expenses].map((item) => item.occurredAt.slice(0, 10))
+    dates.push('2026-08-31', '2026-09-30', '2026-10-31', '2026-11-30', '2026-12-31', '2027-01-31', today)
+    const euro = {
+      ...data, workspace: { ...workspace, currency: 'EUR' }, defaultAnalyticsCurrency: 'EUR',
+      currencies: [...data.currencies, { code: 'EUR', name: 'Евро', symbol: '€', decimals: 2 }],
+      rates: { ...data.rates, ratesToRsd: quote, daily: Object.fromEntries(dates.map((date) => [date, quote])) },
+      goal: { plans: [...goal.plans, { fromMonth: '2027-02', amountMinor: 350_00, currency: 'EUR' }] },
+    }
+    view.rerender(analytics(euro))
+    expect(marks()).toEqual(before)
+    expect(plain(button(/Цель января/))).toContain('200 €')
+    expect(screen.getByText('до цели не хватило 95')).toBeTruthy()
+    view.rerender(analytics(euro, '2027-02'))
+    expect(plain(button(/Цель февраля/))).toContain('350 €')
+  })
+
   it('после отмены предлагает поставить цель, сохраняет ✓ и оставляет без отметки месяц без доходов', () => {
     const removed = { plans: [...goal.plans, { fromMonth: '2027-02', amountMinor: null, currency }] }
     const view = render(analytics({ ...data, goal: removed }, '2027-02'))

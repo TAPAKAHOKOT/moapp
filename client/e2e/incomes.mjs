@@ -791,8 +791,8 @@ async function design(theme) {
       && ['Пришло245000RSD', 'Ушло224000RSD', 'Осталось21000RSD'].every((text) => values.includes(text)), values)
     const gaps = await previous.evaluate((button) => {
       const box = button.getBoundingClientRect()
-      const content = [...button.querySelectorAll('.balance-bars, small')].map((node) => node.getBoundingClientRect())
-      return [content[0].top - box.top, box.bottom - content[1].bottom,
+      const content = [...button.querySelectorAll('.balance-bars, small, .goal-mark')].map((node) => node.getBoundingClientRect())
+      return [content[0].top - box.top, box.bottom - Math.max(...content.map((rect) => rect.bottom)),
         Math.min(...content.map((rect) => rect.left)) - box.left, box.right - Math.max(...content.map((rect) => rect.right))]
     })
     check('подсветка оставляет около 8 pt вокруг столбиков и подписи',
