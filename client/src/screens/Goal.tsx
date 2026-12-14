@@ -139,7 +139,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
   const [history, setHistory] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
-  const [prompt, setPrompt] = useState<'remove' | 'exit' | null>(null)
+  const [prompt, setPrompt] = useState<{ action: 'remove' | 'exit'; height: number } | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const grid = useRef<HTMLDivElement>(null)
   const keyboard = useGoalKeyboard()
@@ -149,11 +149,17 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
   const close = () => {
     if (busy) return
     if (prompt) setPrompt(null)
-    else if (dirty) setPrompt('exit')
+    else if (dirty) ask('exit')
     else onClose()
   }
   const dialogRef = useDialog(close, !busy, prompt)
-  useEffect(() => { if (!online && prompt === 'remove') setPrompt(null) }, [online, prompt])
+  useEffect(() => { if (!online && prompt?.action === 'remove') setPrompt(null) }, [online, prompt])
+
+  function ask(action: 'remove' | 'exit') {
+    const form = dialogRef.current
+    // При уходе клавиатуры сетка возвращает себе её высоту. Подтверждение следует за ней.
+    if (form) setPrompt({ action, height: form.offsetHeight + (saved ? keyboard : 0) })
+  }
 
   const display = (amount: Amount) => amount ? money(amount.amountMinor, amount.currency, currencies, amount.currency !== currency) : '—'
   const initial = (amount: Amount) => amount?.currency === currency ? String(Math.round(amount.amountMinor / scale)) : ''
@@ -225,7 +231,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
     }
   }
 
-  const confirmation = prompt === 'remove'
+  const confirmation = prompt?.action === 'remove'
     ? { title: 'Убрать цель?', message: `Свои суммы с текущего месяца исчезнут. Отметки ✓ у прошлых месяцев останутся.${dirty ? ' Правки не сохранятся.' : ''}`, confirmLabel: 'Убрать', danger: true }
     : { title: 'Выйти без сохранения?', message: 'Правки не сохранятся.', confirmLabel: 'Выйти', danger: true }
   const notice = problem || (!online ? 'Без сети цель не меняется.' : !changes ? 'Укажите целую сумму больше нуля.'
@@ -245,13 +251,14 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
   return <div className="sheet-backdrop goal-backdrop" style={{ '--goal-keyboard': `${keyboard}px` } as React.CSSProperties} onMouseDown={close}>
     <form ref={dialogRef as React.Ref<HTMLFormElement>} aria-modal="true" role={prompt ? 'alertdialog' : 'dialog'}
       aria-labelledby={prompt ? 'confirm-title' : 'goal-title'} aria-describedby={prompt ? 'confirm-message' : undefined}
+      style={prompt ? { height: prompt.height - (saved ? keyboard : 0) } : undefined}
       className={prompt ? 'bottom-sheet confirm-sheet' : `bottom-sheet editor place-sheet goal-sheet${saved ? ' goal-planner' : ''}${keyboard ? ' typing' : ''}`}
       onMouseDown={(event) => event.stopPropagation()}
       onSubmit={(event) => { event.preventDefault(); if (!prompt && canSave) void save(changes) }}>
       {prompt ? <ConfirmSheetContent options={confirmation} onResult={(result) => {
         setPrompt(null)
         if (result === 'confirm') {
-          if (prompt === 'remove') void save('remove')
+          if (prompt.action === 'remove') void save('remove')
           else onClose()
         }
       }}/> : <>
@@ -300,7 +307,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
         <div className="goal-actions">
           <p className="place-error" role={notice ? 'alert' : undefined}>{notice}</p>
           <button className="primary" disabled={!canSave}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
-          {saved && !history && <button type="button" className="danger-link" disabled={!online || busy} onClick={() => setPrompt('remove')}>Убрать цель</button>}
+          {saved && !history && <button type="button" className="danger-link" disabled={!online || busy} onClick={() => ask('remove')}>Убрать цель</button>}
         </div>
       </>}
     </form>

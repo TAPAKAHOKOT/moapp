@@ -23,7 +23,7 @@ const errors = []
 const plain = (value) => value.replace(/\s+/g, ' ').trim()
 const row = (page) => page.locator('.analytics-cards .balance-card').getByRole('button', { name: /^Цель/ })
 const sheet = (page) => page.getByRole('dialog', { name: 'Цель месяца', exact: true })
-const sheetHeight = (page) => sheet(page).evaluate((form) => form.getBoundingClientRect().height)
+const sheetHeight = (dialog) => dialog.evaluate((form) => form.getBoundingClientRect().height)
 const grid = (page) => sheet(page).getByRole('group', { name: 'По месяцам' })
 const shared = (page) => grid(page).getByRole('button', { name: /^Каждый месяц/ })
 const month = (page, offset) => grid(page).getByRole('button').nth(offset + 1)
@@ -98,11 +98,12 @@ async function showGrid(page, amount) {
   assert.ok(sizes.every(([, width, height]) => width >= 44 && height >= 44))
   const rows = sizes.map(([top]) => top)
   assert.deepEqual([...new Set(rows)].map((top) => rows.filter((y) => y === top).length), [2, 3, 3, 3, 3])
-  return sheetHeight(page)
+  return sheetHeight(sheet(page))
 }
 
-async function sameHeight(page, height) {
-  assert.ok(Math.abs(await sheetHeight(page) - height) <= 2, 'Высота шторки не меняется')
+async function sameHeight(page, height, dialog = sheet(page)) {
+  const actual = await sheetHeight(dialog)
+  assert.ok(Math.abs(actual - height) <= 2, `Высота шторки изменилась с ${height} до ${actual}`)
 }
 
 // Меряем относительно шторки, чтобы выезд при открытии не влиял на координаты.
@@ -240,7 +241,9 @@ for (const theme of ['light', 'dark']) {
     const handle = await sheet(page).getByRole('heading', { name: 'Цель месяца' }).boundingBox()
     const from = { x: handle.x + 10, y: handle.y + 10 }
     await touchDrag(page, null, from, { x: from.x, y: from.y + 360 })
+    await sameHeight(page, height, exit(page))
     await exit(page).getByRole('button', { name: 'Отмена' }).tap()
+    await sameHeight(page, height)
     await checkOwn(page, 12, '25 000')
     await close(page).tap()
     await exit(page).getByRole('button', { name: 'Выйти' }).tap()
@@ -288,7 +291,9 @@ for (const theme of ['light', 'dark']) {
 
     // После удаления снова доступна первая постановка, история остаётся.
     await sheet(page).getByRole('button', { name: 'Убрать цель' }).tap()
-    await page.getByRole('alertdialog', { name: 'Убрать цель?' }).getByRole('button', { name: 'Убрать', exact: true }).tap()
+    const remove = page.getByRole('alertdialog', { name: 'Убрать цель?' })
+    await sameHeight(page, height, remove)
+    await remove.getByRole('button', { name: 'Убрать', exact: true }).tap()
     await row(page).filter({ hasText: 'Поставить' }).tap()
     await input(page).waitFor()
     assert.equal(await grid(page).count(), 0)
@@ -297,6 +302,11 @@ for (const theme of ['light', 'dark']) {
     await input(page).fill('40000')
     await sheet(page).getByText('Вышло бы в 4 из 6', { exact: true }).waitFor()
     await shot(page, theme, 'b4')
+    const firstHeight = await sheetHeight(sheet(page))
+    await close(page).tap()
+    await sameHeight(page, firstHeight, exit(page))
+    await exit(page).getByRole('button', { name: 'Отмена' }).tap()
+    await sameHeight(page, firstHeight)
     await saveDraft(page, { amountMinor: 40_000_00 })
     console.log(`✓ ${theme} · Б1–Б4, история, выход, общая сумма и несколько правок, оба участника`)
   } finally {

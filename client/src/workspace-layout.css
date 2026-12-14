@@ -3159,6 +3159,19 @@ button.settings-row:disabled .settings-row-value {
   transform: none;
 }
 
+.goal-backdrop .confirm-sheet {
+  display: flex;
+  flex-direction: column;
+}
+
+.goal-backdrop .confirm-sheet h2 {
+  margin-top: auto;
+}
+
+.goal-backdrop .confirm-sheet .sheet-cancel {
+  margin-bottom: auto;
+}
+
 .goal-sheet {
   display: flex;
   flex-direction: column;
