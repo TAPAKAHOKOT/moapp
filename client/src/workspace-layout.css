@@ -3899,7 +3899,8 @@ button.incomes-card {
 .year-card .goal-step {
   position: absolute;
   left: 0;
-  border-left: 1.5px dashed var(--ink);
+  width: 1.5px;
+  background: repeating-linear-gradient(to bottom, var(--ink) 0 4px, transparent 4px 7px);
 }
 
 .year-card :is(.goal-line, .goal-step) {

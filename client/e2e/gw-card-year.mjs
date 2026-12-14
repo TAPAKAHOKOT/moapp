@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { PNG } from 'pngjs'
 import { goTab, guard, pinClock, pinLocalState, sleep } from './common.mjs'
 import { gwStand, openGwStand } from './gw-stand.mjs'
 import { api, parseArgs } from './perf/common.mjs'
@@ -20,12 +21,67 @@ const settings = async (who) => (await api(port, 'GET', '/api/session', undefine
 const patch = (settings) => api(port, 'PATCH', '/api/me/settings', { settings }, member)
 const currency = (analyticsCurrency) => api(port, 'PATCH', home + '/me/settings', { settings: { analyticsCurrency } }, member)
 const text = async (locator) => (await locator.textContent()).replace(/\s/g, ' ')
-const months = gwMonths().filter((month) => month.finished)
+const calendar = gwMonths()
+const months = calendar.filter((month) => month.finished)
+const current = calendar.at(-1)
 const first = months[0], last = months.at(-1)
 const saved = [38, 41, 47, 30, 55, 12, 43, 46, 52, -8, 44, 21]
 const title = 'Осталось за год'
 const shown = ['balance', 'pace', 'incomes']
 const hidden = ['trend', 'categories', 'tags', 'weekdays', 'top', 'calendar', 'money']
+
+// В WebKit у стыка с одной точкой тоже была верная высота. Проверяем и сами штрихи на снимке.
+async function checkDashes(step) {
+  assert.ok(Math.abs((await step.boundingBox()).height - 26) < 1)
+  const { data, width, height } = PNG.sync.read(await step.screenshot({ scale: 'device' }))
+  const column = Array.from({ length: height }, (_, y) => data[4 * (y * width + Math.floor(width / 2))])
+  for (let part = 0; part < 3; part++) {
+    const pixels = column.slice(part * height / 3, (part + 1) * height / 3)
+    assert.ok(Math.max(...pixels) - Math.min(...pixels) > 30, `в части ${part + 1} ступеньки видны штрих и просвет`)
+  }
+}
+
+async function checkGoalStep(context, sample, bars) {
+  // Сервер принимает цель, пока месяц открыт. На отдельной странице он уже закончился.
+  const page = await context.newPage()
+  await pinClock(page, new Date(current.year, current.month, 15, 12))
+  // До 6-го числа в демо ещё нет зарплаты. Для конца месяца берём остаток 41 000 из того же ряда.
+  const year = (url) => url.pathname === home + '/analytics/balance' && url.searchParams.get('to') === `${current.key}-${current.days}`
+  await page.route(year, async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    const month = json.months.at(-1)
+    month.incomeMinor = sample.incomeMinor
+    month.expenseMinor = sample.expenseMinor
+    await route.fulfill({ response, json })
+  })
+  const put = (amountMinor) => api(port, 'PUT', home + '/goal', { months: [{ month: current.key, amountMinor }], tz: TZ }, member)
+  const previous = original.goal.months.find((item) => item.month === current.key)
+  try {
+    await put(60_000_00)
+    await page.goto(stand.origin)
+    await goTab(page, 'Аналитика')
+    const card = page.locator('.analytics-cards .year-card')
+    const buttons = card.getByRole('group', { name: 'Осталось по месяцам' }).getByRole('button')
+    await card.getByText('424 000 RSD', { exact: true }).waitFor()
+    await card.getByText('7 из 12', { exact: true }).waitFor()
+    const changed = await buttons.evaluateAll((items) => items.map((item) => {
+      const line = item.querySelector('.goal-line')
+      return { checked: item.textContent.includes('✓'),
+        goal: line.parentElement.getBoundingClientRect().bottom - line.getBoundingClientRect().bottom }
+    }))
+    assert.deepEqual(changed.map((bar) => bar.checked), [...bars.slice(1).map((bar) => bar.checked), false])
+    assert.ok(changed.every((bar, index) => Math.abs(bar.goal - (index === 11 ? 78 : bars[index + 1].goal)) < 1))
+
+    assert.equal(await card.locator('.goal-step').count(), 1)
+    await checkDashes(buttons.last().locator('.goal-step'))
+    await buttons.last().tap()
+    assert.match(await text(card.getByRole('status')), /Осталось41 000 RSDЦель60 000 RSD/)
+  } finally {
+    const restored = await put(previous?.amountMinor ?? null)
+    assert.deepEqual(restored.months, original.goal.months, 'цели месяцев возвращены')
+  }
+}
 
 async function scenario(theme) {
   await patch({ analyticsBlocks: null, analyticsPeriod: 'month', theme: null, textSize: null, accent: null })
@@ -116,37 +172,17 @@ async function scenario(theme) {
     assert.equal(await buttons.count(), 0)
     assert.equal((await shot('6.5')).width, 194)
 
-    // PUT /goal закрытый месяц уже не принимает. Подставляем только в ответ этому браузеру
-    // свою цель для второго столбика (41 000), общие записи на стенде не трогаем.
     await patch({ analyticsBlocks: { shown: ['year'], hidden: [...shown, ...hidden] } })
-    const bootstrap = (url) => url.pathname === home + '/bootstrap'
-    await page.route(bootstrap, async (route) => {
-      const response = await route.fetch()
-      const json = await response.json()
-      json.goal.months.push({ month: months[1].key, amountMinor: 60_000_00, currency: 'RSD' })
-      await route.fulfill({ response, json })
-    })
-    await page.reload()
-    await goTab(page, 'Аналитика')
-    await card.getByText('6 из 12', { exact: true }).waitFor()
-    const changed = await buttons.evaluateAll((items) => items.map((item) => {
-      const line = item.querySelector('.goal-line')
-      return { checked: item.textContent.includes('✓'),
-        goal: line.parentElement.getBoundingClientRect().bottom - line.getBoundingClientRect().bottom }
-    }))
-    assert.deepEqual(changed.map((bar) => bar.checked), bars.map((bar, index) => index !== 1 && bar.checked))
-    assert.ok(changed.every((bar, index) => Math.abs(bar.goal - (index === 1 ? 78 : bars[index].goal)) < 1))
-    await page.unroute(bootstrap)
-
     // В первом месяце демо доход уже есть, но ни одного месяца с доходом ещё не закончилось.
     // Сдвигаем только часы следующей страницы. Записи обоих участников остаются на месте.
-    await pinClock(context, new Date(first.year, first.month - 1, 15, 12))
+    await pinClock(page, new Date(first.year, first.month - 1, 15, 12))
     await page.reload()
     await goTab(page, 'Аналитика')
     await card.getByText('Доходы — только за этот месяц').waitFor()
     assert.equal(await text(card), title + 'Доходы — только за этот месяцПокажем, когда закончится первый месяц с доходом. Прошлые доходы можно внести на «Расходе».')
     assert.equal(await card.getByRole('button').count(), 0)
     assert.equal((await shot('6.6')).width, 398)
+    await checkGoalStep(context, series[1], bars)
     assert.deepEqual(errors, [], 'ошибки страницы')
   } finally {
     await close()
