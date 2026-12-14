@@ -418,8 +418,8 @@ analytics currency. The usual rate lookup applies even on days without records.
 
 ## Places
 
-Places are where the money of «Деньги» lies: a card, cash, a wallet, a broker. A place has a name, one currency and one
-amount per day that people update by hand; expenses never touch it. Places belong to the workspace: any member adds,
+Places are where the money of «Деньги» lies: a card, cash, a wallet, a broker. Each place has a name and a currency.
+Members update balances or positions by hand. Expenses never change them. Places belong to the workspace: any member adds,
 renames, updates and deletes them. They change only online, like categories (there are no offline operations).
 
 ```ts
@@ -453,14 +453,16 @@ quantity change up to that amount, `rate` is the cached price on that day in the
 unavailable), and `added` says whether the returned amount was the first one. This keeps the comparison date
 independent of the chart window.
 
-The amount of a place on day `d` includes its last `PlaceAmount` with `day <= d` and the shares held that day.
-There is no amount before the first cash entry.
+On day `d`, a sum place uses the last `PlaceAmount` with `day <= d`. A shares place uses only its positions on that day.
+There is no amount before the first `PlaceAmount` entry.
 A `day` is a calendar date that is not later than the date in UTC+14 (where a day starts first); past days are
 accepted, so a demo or an import can write history. Names are NFKC-normalized, trimmed, 1-80 characters, without
 invisible characters; two places may share a name.
 
-- `POST /api/workspaces/:workspaceId/places` accepts `{id?,name,currency,amountMinor,day?,tz?,kind?,positions?}`.
-  The default `kind` is `"sum"` for fiat or coins. Only fiat supports `"shares"`, where `amountMinor` is free cash.
+- `POST /api/workspaces/:workspaceId/places` accepts `{id?,name,currency,amountMinor?,day?,tz?,kind?,positions?}`.
+  The default `kind` is `"sum"` for fiat or coins and requires `amountMinor`. Only fiat supports `"shares"`.
+  For `"shares"` the server ignores any supplied `amountMinor`, including on retries, and stores zero for the
+  initial `PlaceAmount` to record the day and currency scale. An empty shares place is worth zero.
   The server appends the place to the list and writes the first amount, positions and prices in one transaction.
   All entries use `day`, or today in `tz` (the default time zone if omitted).
   - Only `"shares"` accepts `positions`, an ordered array of `{id,name,shares,price}`. Omitting it is equivalent to
@@ -470,7 +472,7 @@ invisible characters; two places may share a name.
     The arrays contain this place's `PlacePosition` and `PositionDay` records in bootstrap format.
   - `400 VALIDATION` covers an unknown kind, shares in a coin currency, a position list on a sum place,
     a non-array list, an invalid entry, a nested `workspaceId` or duplicate position IDs. No partial write occurs.
-  - Repeating the same place UUID, name, currency, kind, cash amount, `day` (or `tz` if no day) and ordered,
+  - Repeating the same place UUID, name, currency, kind, amount (zero for shares), `day` (or `tz` if no day) and ordered,
     normalized positions returns `200` with the current place, latest amount and, for shares, current positions and
     days. Equivalent decimals such as `500` and `"500.00"` match. A retry never duplicates or rewrites positions.
   - Different creation fields for the same place UUID or a retry after deletion return `409 IDEMPOTENCY_CONFLICT`.
@@ -483,7 +485,8 @@ invisible characters; two places may share a name.
   `Place` with `200`. Repeating it is harmless: an already deleted place answers `200` with the same archived place.
   Its amounts stay in the database.
 - `PUT /api/workspaces/:workspaceId/places/:placeId/amounts/:day` with `{amountMinor}` writes the amount of that day and
-  returns the `PlaceAmount`. The last one who saved wins; a second save on the same day replaces the first.
+  returns the `PlaceAmount`. A second save on the same day replaces the first. A nonzero amount for a shares
+  place returns `400 VALIDATION`.
 
 An unknown or deleted place returns `404 NOT_FOUND` from `PATCH` and `PUT`, an unknown one from `DELETE`.
 

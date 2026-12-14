@@ -10,8 +10,8 @@ import { isUuid, jsonError, isCurrency, minorDigits } from "./validation.js";
 export { isPlaceDay, normalizePlaceName };
 
 /*
- * Места «Денег»: карта, наличные, кошелёк, брокер. По дням хранятся деньги (у брокера — свободные),
- * траты её не трогают. Место общее для пространства: добавляет, меняет и удаляет любой участник. Меняется только
+ * Места «Денег»: карта, наличные, кошелёк, брокер. По дням хранятся суммы (у брокера — ноль).
+ * Траты их не трогают. Место общее для пространства: добавляет, меняет и удаляет любой участник. Меняется только
  * при сети, как категории: offline-операций у мест нет.
  */
 export type PlaceRow = {
@@ -149,13 +149,14 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     if (!name) return reply.code(400).send(jsonError("VALIDATION", "name must contain 1-80 characters"));
     const currency = typeof body.currency === "string" ? body.currency.trim().toUpperCase() : "";
     const scale = isCurrency(currency) ? minorDigits(currency) : COIN_SCALE;
-    if (!isPlaceAmount(body.amountMinor)) return reply.code(400).send(jsonError("VALIDATION", "amountMinor must be a non-negative safe integer"));
-    const amountMinor = body.amountMinor;
-    if (exceedsCoinLimit(scale, amountMinor)) return tooManyCoins(reply);
     const kind = body.kind === undefined ? "sum" : body.kind;
     if (kind !== "sum" && (kind !== "shares" || scale === COIN_SCALE)) {
       return reply.code(400).send(jsonError("VALIDATION", "Only fiat places can hold shares"));
     }
+    // У кошелька с акциями первая сумма задаёт день и масштаб. Сумму от старого клиента игнорируем и при повторе.
+    const amountMinor = kind === "shares" ? 0 : body.amountMinor;
+    if (!isPlaceAmount(amountMinor)) return reply.code(400).send(jsonError("VALIDATION", "amountMinor must be a non-negative safe integer"));
+    if (exceedsCoinLimit(scale, amountMinor)) return tooManyCoins(reply);
     if (body.positions !== undefined && (kind !== "shares" || !Array.isArray(body.positions))) {
       return reply.code(400).send(jsonError("VALIDATION", "Only shares wallets accept a positions list"));
     }
@@ -285,6 +286,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
       if (!hasWorkspaceMembership(app, workspaceId, userId)) return { member: false as const };
       const place = byId(workspaceId, placeId);
       if (!place || place.archived_at) return { member: true as const, missing: true as const };
+      if (place.kind === "shares" && amountMinor !== 0) return { member: true as const, stocksOnly: true as const };
       // Валюта и число знаков закреплены первой суммой, даже если монеты больше нет у источника.
       const scale = latestAmountOf(workspaceId, placeId)!.scale;
       if (exceedsCoinLimit(scale, amountMinor)) return { member: true as const, tooManyCoins: true as const };
@@ -293,6 +295,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     })();
     if (!outcome.member) return sendWorkspaceNotFound(reply);
     if ("missing" in outcome) return notFound(reply);
+    if ("stocksOnly" in outcome) return reply.code(400).send(jsonError("VALIDATION", "Only positions determine the value of a shares wallet"));
     if ("tooManyCoins" in outcome) return tooManyCoins(reply);
     return placeAmountJson(outcome.amount);
   });

@@ -539,8 +539,8 @@ If conversion is unavailable, display the original amount and leave the month un
 
 ## Places
 
-«Деньги» shows where the money lies: cards, cash, wallets, a broker. A place has a name, one currency and one amount per
-day, updated by hand; expenses never touch it.
+«Деньги» shows where the money lies: cards, cash, wallets, a broker. Each place has a name and a currency.
+Members update balances or positions by hand. Expenses never change them.
 
 ```ts
 type Place = { id: string; name: string; currency: string; kind: 'sum' | 'shares'; sortOrder: number; version: number; createdAt: string; createdByUserId: string | null; archivedAt: string | null }
@@ -553,13 +553,14 @@ type PlaceAmount = {
 }
 ```
 
-- `POST /api/workspaces/:workspaceId/places` sends `{id,name,currency,amountMinor,day,kind?,positions?}`.
-  Fiat and coin balances use the default `kind: "sum"`. For stocks the client sends `kind: "shares"`, a fiat
-  currency and free cash in `amountMinor`. It keeps draft positions locally until «Добавить».
+- `POST /api/workspaces/:workspaceId/places` sends `{id,name,currency,amountMinor?,day,kind?,positions?}`.
+  Fiat and coin balances use the default `kind: "sum"` and require `amountMinor`. For stocks the client sends
+  `kind: "shares"` and a fiat currency, omitting `amountMinor`. The server ignores this field for stocks even on
+  retries and returns a zero `PlaceAmount` with the day and scale. Draft positions stay local until «Добавить».
   - Only `"shares"` accepts `positions`, an optional ordered array of `{id,name,shares,price}`. Each entry has
     a distinct UUID, a name of 1–80 characters and non-negative decimal quantities and prices with up to
     6 and 4 decimal places respectively. An empty array and an omitted array are equivalent.
-  - One request creates the place, cash and initial positions with prices on the same phone day. The response is
+  - One request creates the place, first amount and initial positions with prices on the same phone day. The response is
     `201 {place,amount}` for `"sum"` or `201 {place,amount,positions,positionDays}` for `"shares"`. The client applies
     the returned records together. Position and price records use the [bootstrap types below](#positions).
   - An invalid kind, a coin with `"shares"`, positions on a sum place, an invalid list or entry, a nested
@@ -569,20 +570,22 @@ type PlaceAmount = {
     in the same shape, even if another member has since edited a price.
   - Reusing a place UUID with different fields or retrying a deleted place returns `409 IDEMPOTENCY_CONFLICT`
     with the saved state in `details.current`. For a live place the sheet opens the saved positions and carries
-    over edits to the name and compatible cash amount. A position UUID already taken in this workspace on a
+    over edits to the name and, for sum places, a compatible amount. A position UUID already taken in this workspace on a
     new place returns `409 IDEMPOTENCY_CONFLICT` without `details.current`. Neither conflict writes any data.
 - `PATCH /api/workspaces/:workspaceId/places/:placeId` sends `{version,name?,sortOrder?}` and returns the updated
   `Place`. Sending `kind` or `currency` returns `400 VALIDATION`. A stale version returns `409 VERSION_CONFLICT`
   with the current place in `details.current`.
 - `DELETE /api/workspaces/:workspaceId/places/:placeId` with `{}` → `200 Place` (archived); repeating it is harmless.
 - `PUT /api/workspaces/:workspaceId/places/:placeId/amounts/:day` with `{amountMinor}` → `PlaceAmount`; the last one who
-  saved wins, the same day is replaced.
+  saved wins, the same day is replaced. The client skips this request for shares. A nonzero amount for shares
+  returns `400 VALIDATION`.
 
 Places change only online, like categories: without a connection the card and the sheets show the cached data and the
 buttons that change something are disabled. After a change the other device sees it with its next bootstrap (when the app
 comes back to the foreground).
 
-The card counts everything from the amount of a place on a day — its last `PlaceAmount` with `day <= d` plus shares held on that day. The total is
+On day `d`, the card uses the last `PlaceAmount` with `day <= d` for a sum place and only the value of positions
+held that day for a shares place. The total is
 the sum of the latest amounts in the workspace currency at today's rate; a place without a rate stays in its own currency
 and out of the total («без GBP: нет курса»). «▲ с 1-го» compares the same places now and on the 1st (amounts and rates of
 the 1st); a place that had no amount on the 1st is left out of it. The place sheet compares a new amount with the last one
@@ -611,8 +614,8 @@ today and on the last day the quantity changed, starting with the first amount.
 
 ### Positions
 
-A fiat place created with `kind: 'shares'` keeps that kind even when its last position is removed. Free cash
-stays in `placeAmounts`. Bootstrap and the phone cache keep positions of live places
+A fiat place created with `kind: 'shares'` keeps that kind even when its last position is removed. Its value
+then falls to zero. Bootstrap and the phone cache keep positions of live places
 (including archived positions) and 13 months of days plus the last earlier day per position. Older caches
 treat missing arrays as empty. There are no offline writes.
 
@@ -642,7 +645,7 @@ requests (up to 6 and 4 decimal places) and scaled integers in responses.
 
 For each day from creation through the day before removal, use the latest quantity and price on or before
 that day. Add the products as integers at scale 10, then round once to currency minor units, ties away from
-zero. The price change uses the quantities on the last price date before today. New purchases and cash
+zero. The price change uses the quantities on the last price date before today. New purchases
 do not contribute to this change.
 
 ## Tags
