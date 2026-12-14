@@ -1,7 +1,7 @@
-import { stocksOnDay } from './money-math'
+import { moneySeries, placeRate, stocksOnDay } from './money-math'
 import type { Currency, Place, PlaceAmount, PlaceData, RateSnapshot } from './types'
 import { formatAssetAmount, pluralRu } from './format'
-import { cachedDateTimeFormat, cachedNumberFormat, rateToRsd } from './utils'
+import { cachedDateTimeFormat, cachedNumberFormat } from './utils'
 
 /*
  * «Деньги»: где сколько лежит. Всё, что карточка показывает как «было» и «▲ с …», считается по одной вещи —
@@ -75,26 +75,11 @@ export function placeAmountShown(amounts: readonly PlaceAmount[], placeId: strin
   return withStocks(cashShown(amounts, placeId, today), today, data)
 }
 
-// В bootstrap пропуски уже заполнены сервером. Для неполного кэша берём ближайший
-// предыдущий курс, а до первой цены — ближайший следующий.
-function coinRate(rates: RateSnapshot, code: string, day: string) {
-  if (code === 'RSD') return 1
-  const exact = rates.daily?.[day]?.[code]
-  if (exact) return exact
-  const daily = rates.daily ?? {}
-  const dates = Object.keys(daily).filter((date) => daily[date][code])
-  if (rates.date && rates.ratesToRsd[code]) dates.push(rates.date)
-  dates.sort()
-  const date = dates.filter((date) => date <= day).at(-1) ?? dates[0]
-  return rateToRsd(rates, code, date)
-}
-
 /** Сумма в валюте итога по курсу дня. null — для одной из валют нет курса. */
-export function convertMajor(major: number, currency: string, target: string, rates: RateSnapshot, day: string, scale: number): number | null {
+export function convertMajor(major: number, currency: string, target: string, rates: RateSnapshot, day: string): number | null {
   if (currency === target) return major
-  const rate = scale === COIN_SCALE ? coinRate : rateToRsd
-  const source = rate(rates, currency, day)
-  const destination = rate(rates, target, day)
+  const source = placeRate(rates, currency, day)
+  const destination = placeRate(rates, target, day)
   return source && destination ? major * source / destination : null
 }
 
@@ -157,11 +142,11 @@ export function moneySummary({ places, amounts, rates, currency, today, ...stock
     const cash = cashShown(amounts, place.id, today)
     const unit = place.kind === 'shares' ? currency : place.currency
     const amount = withStocks(cash, today, valuation, place, missing)
-    const value = amount ? convertMajor(majorOf(amount), unit, currency, rates, today, amount.scale) : null
+    const value = amount ? convertMajor(majorOf(amount), unit, currency, rates, today) : null
     if (amount && value === null) missing.add(place.currency)
     if (value !== null) total += value
     const then = withStocks(cashOnDay(amounts, place.id, firstDay), firstDay, valuation, place)
-    const thenValue = then ? convertMajor(majorOf(then), unit, currency, rates, firstDay, then.scale) : null
+    const thenValue = then ? convertMajor(majorOf(then), unit, currency, rates, firstDay) : null
     if (value !== null && thenValue !== null) {
       change += value - thenValue
       compared += 1
@@ -169,6 +154,30 @@ export function moneySummary({ places, amounts, rates, currency, today, ...stock
     return { place, cash, amount, value, daysAgo: amount ? Math.max(0, daysBetween(amount.day, today)) : null }
   })
   return { rows, total, missingRates: [...missing], firstDay, change: compared ? change : null }
+}
+
+/** История только живых кошельков. «Сейчас» берём целиком из «Денег», включая правило разных часовых поясов. */
+export function moneyMonths(data: PlaceData & { rates: RateSnapshot }, currency: string, today: string) {
+  const { placeAmounts: amounts = [], positions, positionDays, rates } = data
+  const places = (data.places ?? []).filter((place) => !place.archivedAt)
+  const ids = new Set(places.map((place) => place.id))
+  let first: string | null = null
+  for (const { placeId, day } of amounts) {
+    if (ids.has(placeId) && day <= today && (!first || day < first)) first = day
+  }
+  const valuation = { places, positions, positionDays, rates, currency }
+  const series = first === null ? null : moneySeries(first, today, (day) => {
+    if (day === today) return moneySummary({ ...valuation, amounts, today }).total
+    let total = 0
+    for (const place of places) {
+      const amount = placeAmountOnDay(amounts, place.id, day, valuation)
+      if (!amount) continue
+      const unit = place.kind === 'shares' ? currency : place.currency
+      total += convertMajor(majorOf(amount), unit, currency, rates, day) ?? 0
+    }
+    return total
+  })
+  return { firstMonth: first?.slice(0, 7), series }
 }
 
 export type PlaceHistoryRow = {
@@ -211,7 +220,7 @@ export function placeDraft({ place, amounts, draftMajor, scale, rates, currency,
   currency: string
   today: string
 }) {
-  const value = convertMajor(draftMajor, place.currency, currency, rates, today, scale)
+  const value = convertMajor(draftMajor, place.currency, currency, rates, today)
   if (scale === COIN_SCALE) {
     // Изменение цены относится только к сохранённому количеству. Повторная запись
     // того же количества не начинает отсчёт заново.
@@ -224,7 +233,7 @@ export function placeDraft({ place, amounts, draftMajor, scale, rates, currency,
       base = amount
     }
     const day = base.coinBase?.day ?? base.day
-    const rate = base.coinBase ? base.coinBase.rate : convertMajor(1, place.currency, currency, rates, day, scale)
+    const rate = base.coinBase ? base.coinBase.rate : convertMajor(1, place.currency, currency, rates, day)
     const delta = rate === null ? 0 : Math.round(value - draftMajor * rate)
     return { value, base: delta ? { day, delta } : null }
   }
@@ -243,7 +252,7 @@ export function coinHistory(place: Place, amounts: readonly PlaceAmount[], rates
   const values: number[] = []
   for (let day = from; day <= today; day = shiftDay(day, 1)) {
     const amount = placeAmountOnDay(own, place.id, day)!
-    const value = convertMajor(majorOf(amount), place.currency, currency, rates, day, amount.scale)
+    const value = convertMajor(majorOf(amount), place.currency, currency, rates, day)
     if (value === null) return null
     values.push(value)
   }

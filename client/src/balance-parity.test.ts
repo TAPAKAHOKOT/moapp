@@ -1,7 +1,8 @@
 // @vitest-environment node
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { balancePeriod, fallbackBalance } from './balance'
 import { incomeSourcesByMonth } from './money-math'
+import { moneyMonths } from './places'
 import * as february from './test/fixtures/february-2027'
 import type { BalancePeriod } from './balance'
 import type { BalanceData, Income, WorkspaceBootstrap } from './types'
@@ -87,6 +88,32 @@ const routeBalance = async (who: Member, period: BalancePeriod & { sources?: '6'
   await who.call('GET', `/analytics/balance?${new URLSearchParams({ ...period, currency, tz: TZ })}`) as BalanceData
 const phoneBalance = (data: WorkspaceBootstrap, period: BalancePeriod, currency: string, incomes = data.incomes ?? []) =>
   fallbackBalance({ expenses: data.expenses, incomes, incomeCategories: data.incomeCategories ?? [], currencies: data.currencies, rates: data.rates }, currency, period, TZ)
+
+it('сверяет месяцы из bootstrap с пересчётом сервера для валюты и акций на каждую дату', async () => {
+  const who = await member('Кошельки')
+  const { convertMajor } = await server('src/rates.ts')
+  // Сессия создана по настоящим часам. Сумма и цена были записаны ещё до окна bootstrap.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2024-02-15T09:40:00+01:00') })
+  try {
+    const insert = app.db.prepare("INSERT INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at) VALUES (?,'EUR',?,?,?)")
+    for (const [date, rsd, usd] of [['2023-02-14', 110, 1.1], ['2023-02-28', 115, 1.25], ['2024-02-12', 120, 1.2]]) {
+      insert.run(date, 'RSD', rsd, now)
+      insert.run(date, 'USD', usd, now)
+    }
+    const day = '2021-05-17'
+    await who.call('POST', '/places', { name: 'Евро', currency: 'EUR', amountMinor: 30_00, day })
+    await who.call('POST', '/places', { name: 'Брокер', kind: 'shares', day,
+      positions: [{ id: crypto.randomUUID(), name: 'Фонд', currency: 'USD', shares: 2, price: 50 }] })
+    const bootstrap = await snapshot(who)
+    const { points, change } = moneyMonths(bootstrap, 'RSD', '2024-02-15').series!
+    const total = (date: string) => convertMajor(app, 30, 'EUR', 'RSD', date).amount + convertMajor(app, 100, 'USD', 'RSD', date).amount
+    expect(points).toHaveLength(13)
+    for (const point of points) expect(point.total).toBeCloseTo(total(point.day), 6)
+    expect(change).toBeCloseTo(total('2024-02-15') - total('2023-02-15'), 6)
+  } finally {
+    vi.useRealTimers()
+  }
+})
 
 it('сверяет источники всех шести месяцев на записях сквозного примера', async () => {
   const who = await member('Полгода')

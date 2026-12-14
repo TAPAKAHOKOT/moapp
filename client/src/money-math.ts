@@ -430,6 +430,33 @@ export function positionMinor(sharesE6: number, priceE4: number, scale: number) 
   return roundMinor(product(sharesE6, priceE4), scale)
 }
 
+// В bootstrap пропуски заполнены сервером. В старом кэше у конца месяца может не быть
+// своей строки. Для всех валют кошельков действует одно правило, в том числе для акций.
+export function placeRate(rates: RateSnapshot, code: string, day: string) {
+  if (code === 'RSD') return 1
+  const exact = rates.daily?.[day]?.[code]
+  if (exact) return exact
+  const daily = rates.daily ?? {}
+  const dates = Object.keys(daily).filter((date) => daily[date][code])
+  if (rates.date && rates.ratesToRsd[code]) dates.push(rates.date)
+  dates.sort()
+  return rateToRsd(rates, code, dates.filter((date) => date <= day).at(-1) ?? dates[0])
+}
+
+/** Концы месяцев считаются отдельно от сравнения: год назад могло быть, например, 15-е. */
+export function moneySeries(first: string, today: string, totalOnDay: (day: string) => number) {
+  const ends: string[] = []
+  for (let offset = -12; offset < 0; offset++) {
+    const { to } = monthDateRange(today, offset)
+    if (to >= first) ends.push(to)
+  }
+  if (ends.length < 2) return null
+  const yearAgo = monthDateRange(today, -12).from.slice(0, 7) + (today.endsWith('-02-29') ? '-28' : today.slice(7))
+  const since = first > yearAgo ? first.slice(0, 7) : null
+  const points = [...ends, today].map((day) => ({ day, total: totalOnDay(day) }))
+  return { points, since, change: points.at(-1)!.total - totalOnDay(since ? first : yearAgo) }
+}
+
 // Сохраняем десятичную запись курса из bootstrap, включая малые курсы вида 1.2e-7.
 function decimalRate(rate: number) {
   const [digits, exponent] = rate.toExponential().split('e')
@@ -455,7 +482,7 @@ export function stockTotals(rows: readonly PricedRow[], day: string, scale: numb
     if (previous) sum.change += product(previous.sharesE6, current.priceE4 - previous.priceE4)
     sums.set(code, sum)
   }
-  const rate = (code: string) => rates ? rateToRsd(rates, code, day) : 0
+  const rate = (code: string) => rates ? placeRate(rates, code, day) : 0
   const target = rate(currency)
   const missingRates = new Set<string>()
   let missingChange = false

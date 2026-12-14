@@ -169,7 +169,7 @@ describe('the total and «▲ с 1-го» on our own numbers', () => {
   it('totals in the workspace currency even when it is not the dinar', () => {
     const summary = moneySummary({ places: [place('card', 'Карта', 'RSD', 0)], amounts: [amount('card', today, 11_800)], rates, currency: 'EUR', today })
     expect(summary.total).toBeCloseTo(100)
-    expect(convertMajor(100, 'EUR', 'EUR', rates, today, 2)).toBe(100)
+    expect(convertMajor(100, 'EUR', 'EUR', rates, today)).toBe(100)
   })
 
   it('compares a new amount with the last one before today: today’s own amount is the one being replaced', () => {
