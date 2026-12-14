@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>moapp · Цель месяца · Б. Выбор месяца в сетке</title>
+<style>
+/* Светлая тема из docs/goals-wallets/mockups/index.html */
+:root{color-scheme:light;
+--paper:#f5f2eb;--band:#ece9e1;--card:#fffdf8;--ink:#20251f;--muted:#62685f;--ter:#8a8f86;--line:#d0cec6;--cline:#8f958b;--soft:#e5eae0;--sage:#58704f;--danger:#9b433a;--pending:#895a0b;--income:#3b7a4c;--float:#fffdf8;--navon:#e5eae0;--onink:#ffffff;--key:#fffdf8;--keydim:rgba(255,253,248,.5);--dim:rgba(34,37,31,.32);--bezel:#1d1e1d;--ring:rgba(32,37,31,.09);--sh:rgba(60,55,40,.15);--sh2:rgba(60,55,40,.1);}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:16px}
+/* ——— телефон: iPhone 16 Plus, 430×932 pt, 1:1 ——— */
+.scr{position:relative;width:430px;height:932px;overflow:hidden;border-radius:54px;background:var(--paper);color:var(--ink);font:16px/1.25 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;isolation:isolate;text-align:left}
+.scr svg{flex:none}
+.ic{width:22px;height:22px}
+.scr .ic{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sb{position:absolute;inset:0 0 auto;height:59px;z-index:9;display:flex;justify-content:space-between;align-items:center;padding:4px 34px 0 52px;font-size:17px;font-weight:600;letter-spacing:-.01em}
+.sb .di{position:absolute;left:50%;top:11px;width:126px;height:37px;margin-left:-63px;border-radius:20px;background:#000}
+.sb .r{display:flex;gap:6px;align-items:center}
+.sb .r svg{height:13px;fill:currentColor}
+.home{position:absolute;left:50%;bottom:8px;width:144px;height:5px;margin-left:-72px;border-radius:3px;background:var(--ink);z-index:9}
+.hdr{position:absolute;left:0;right:0;top:59px;height:56px;z-index:4;background:var(--paper);display:flex;justify-content:space-between;align-items:center;padding:0 16px}
+.ws{height:44px;display:inline-flex;align-items:center;gap:6px;padding:0 12px 0 16px;border-radius:999px;background:var(--float);box-shadow:inset 0 0 0 1px var(--ring),0 3px 12px var(--sh2);font-size:16px;font-weight:650}
+.ws svg{width:16px;height:16px;color:var(--muted)}
+.edit{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--float);box-shadow:inset 0 0 0 1px var(--ring),0 3px 12px var(--sh2)}
+.body{position:absolute;left:0;right:0;top:115px;bottom:0}
+.atop{position:relative;padding:20px 20px 0}
+.eye{font-size:11px;font-weight:700;letter-spacing:1.43px;color:var(--sage);text-transform:uppercase}
+.atop h4{margin:5px 0 0;font-size:38px;font-weight:700;letter-spacing:-1.52px;line-height:45px;font-variant-numeric:tabular-nums}
+.atop p{font-size:11px;color:var(--muted);margin-top:4px;line-height:1.45}
+.atop .curo{position:absolute;right:16px;top:34px;height:40px;padding:0 10px 0 12px;border-radius:999px;border:1px solid var(--cline);display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:700}
+.atop .curo svg{width:14px;height:14px}
+.segc{margin:14px 16px 0;height:44px;border-radius:999px;background:#e5eae0;padding:3px;display:grid;grid-template-columns:repeat(3,1fr);gap:3px;font-size:11px;font-weight:700;color:var(--muted);text-align:center}
+.segc span{display:grid;place-items:center;border-radius:999px}
+.segc span.on{background:#fffdf8;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08),inset 0 0 0 1px transparent}
+.ms{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px;margin-top:14px}
+.ms>div{display:flex;flex-direction:column;align-items:center;gap:5px}
+.ms .bb{display:flex;align-items:flex-end;justify-content:center;gap:3px;width:100%;height:56px}
+.ms .bb i{width:8px;border-radius:3px 3px 1px 1px;background:var(--ter);opacity:.55}
+.ms .bb i.in{background:var(--income);opacity:1}
+.ms small{font-size:10px;font-weight:600;color:var(--ter)}
+.ms em{font-style:normal;height:12px;line-height:12px;font-size:12px;font-weight:800;color:var(--income)}
+/* шторки */
+.dim{position:absolute;inset:0;background:var(--dim);z-index:6}
+.sheet{position:absolute;left:8px;right:8px;bottom:8px;z-index:7;background:var(--paper);border-radius:34px;padding:8px 16px 48px;box-shadow:0 -15px 50px rgba(34,34,34,.2),inset 0 0 0 1px transparent}
+.handle{width:38px;height:4px;border-radius:2px;background:var(--cline);opacity:.55;margin:0 auto 6px}
+.stitle{display:flex;justify-content:space-between;align-items:center;min-height:44px}
+.stitle h6{margin:0;font-size:18px;font-weight:700}
+.stitle .x{width:44px;height:44px;display:grid;place-items:center;color:var(--muted);margin-right:-10px}
+.stitle .x svg{width:20px;height:20px}
+.lbl{display:block;font-size:11px;color:var(--muted);margin-top:14px}
+.inp{margin-top:4px;height:45px;border-radius:14px;border:1px solid var(--line);background:var(--card);padding:0 12px;display:flex;align-items:center;justify-content:space-between;font-size:16px}
+.inp.focus{border-color:var(--sage);box-shadow:0 0 0 3px color-mix(in srgb,var(--sage) 22%,transparent)}
+.inp b{font-weight:500;font-variant-numeric:tabular-nums}
+.inp small{font-size:14px;color:var(--muted);font-weight:600}
+.hint{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.4}
+.hint b{color:var(--ink)}
+.pri{margin-top:16px;height:48px;border-radius:999px;background:var(--ink);color:var(--onink);display:grid;place-items:center;font-size:16px;font-weight:600}
+.dl{height:44px;display:grid;place-items:center;font-size:12px;color:var(--danger)}
+.box{margin-top:12px;border-radius:16px;background:var(--card);border:1px solid var(--line);padding:12px 14px}
+.box h6{margin:0;font-size:12px;font-weight:700}
+.grp{margin-top:12px;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+.grp .row{min-height:48px;padding:0 12px 0 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;font-weight:600}
+.grp .row span:last-child{display:flex;align-items:center;gap:4px;font-size:12px;font-weight:500;color:var(--muted);min-width:0;overflow:hidden;white-space:nowrap}
+.grp .row svg{width:16px;height:16px}
+
+/* Статические состояния. Размеры заданы в точках экрана при масштабе 1:1. */
+body{margin:0;background:var(--band);color:var(--ink);font:16px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+p,figure{margin:0}
+main{width:max-content;margin:0 auto;display:grid;grid-template-columns:repeat(4,430px);column-gap:48px;padding:26px 36px 42px}
+figcaption{font-size:16px;font-weight:650;line-height:24px;white-space:nowrap;margin:0 0 24px 3px}
+figcaption b{color:var(--sage);font-weight:800;font-size:13px;letter-spacing:.04em;margin-right:10px}
+.ph{width:430px;height:932px;border-radius:54px;background:var(--bezel);box-shadow:0 0 0 10px var(--bezel),0 0 0 11px var(--line),0 20px 46px rgba(0,0,0,.18)}
+.scr{font-variant-numeric:tabular-nums;--keyboard:302px}
+.sb{font-variant-numeric:normal}
+.sheet{top:116px;display:flex;flex-direction:column}
+.sheet>*{flex-shrink:0}
+.sheet .stitle{height:44px}
+.sheet .handle{flex:none}
+.sheet .inp b{white-space:nowrap}
+.sheet .focus b::after{content:"";position:absolute;display:inline-block;margin-left:2px;width:2px;height:1.25em;border-radius:2px;background:var(--sage)}
+.pri.off{background:var(--soft);color:var(--muted)}
+.typing .sheet{bottom:calc(8px + var(--keyboard));padding-bottom:16px}
+.typing .pri{margin-top:0}
+.advice{flex:1;display:flex;flex-direction:column;justify-content:center}
+.advice .hint{margin:0;text-align:center}
+.reset{height:44px;display:grid;place-items:center;color:var(--sage);font-size:14px;font-weight:650}
+.check{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.check h6,.advice h6{margin:0;font-size:12px;font-weight:700}
+.check .hint{margin:0}
+.ms .bb{height:48px;position:relative}
+.ms .bb i{width:20px;height:var(--h)}
+.ms .bb::after{content:"";position:absolute;left:0;right:0;bottom:var(--goal);border-top:1.5px dashed var(--ink);opacity:.5}
+.ms small{color:var(--muted)}
+.advice .check{display:grid;grid-template-columns:auto 1fr;gap:14px;padding:0 6px}
+.advice .hint b,.check b{font-weight:700}
+.advice .check .hint{text-align:left;line-height:1.4;margin-top:4px}
+.advice .ms{margin:0;gap:4px}
+.advice .ms>div{gap:2px}
+.advice .ms .bb{height:36px}
+.advice .ms .bb i{width:14px}
+.first .sheet{top:auto}
+.first .lbl{margin-top:8px}
+.first .ms{margin-top:8px}
+.first .pri{margin-top:16px}
+.first .box{padding:12px 14px}
+.first .box .hint{white-space:nowrap}
+
+/* Условная системная клавиатура. Кнопка со стрелкой вниз скрывает клавиши. */
+.keys{position:absolute;z-index:8;inset:auto 0 0;height:var(--keyboard);background:#d4d7dc;color:#11141a;box-shadow:inset 0 1px 0 rgba(0,0,0,.12);padding:0 6px}
+.keys .bar{display:flex;align-items:center;justify-content:flex-end;padding-right:8px;height:42px}
+.keys .bar .ic{width:36px;height:28px;background:#f5f6f8;border-radius:15px;padding:3px 7px;box-shadow:0 1px 2px #0001}
+.keys .numbers{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.numbers>span{height:49px;background:#fff;border-radius:10px;display:grid;place-items:center;box-shadow:0 1px 0 rgba(0,0,0,.26);font-size:26px;font-weight:400;line-height:1}
+.numbers .plain{background:none;box-shadow:none}
+.numbers .ic{width:26px;height:26px;stroke-width:1.55}
+@media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+
+
+/* Б. Сумма вводится в одном и том же поле над сеткой. */
+.tabs.segc{margin:6px 0 0;grid-template-columns:1fr 1fr}
+.spot{height:70px;margin:12px 0;display:flex;flex-direction:column;justify-content:center}
+.spot .lbl{margin-top:0}
+.spot .total{height:45px;margin-top:4px;display:flex;align-items:baseline;font-size:26px;line-height:45px;font-weight:800;letter-spacing:-.02em}
+.spot .total small{font-size:13px;color:var(--muted);font-weight:700;letter-spacing:0;margin-left:6px;line-height:1.25}
+.spot .summary{font-size:12px;color:var(--muted)}
+.tiles{display:grid;grid-template-columns:repeat(6,1fr);grid-auto-rows:72px;gap:6px}
+.tile{grid-column:span 2;display:flex;flex-direction:column;justify-content:center;gap:6px;border-radius:14px;border:1px solid var(--line);background:var(--card);padding:0 10px}
+.tile>span{display:flex;align-items:center;justify-content:space-between;gap:3px;font-size:12px;font-weight:600;white-space:nowrap}
+.tile small{font-size:11px;font-weight:500;color:var(--muted)}
+.tile b{font-size:16px;color:var(--muted);font-weight:500;line-height:20px}
+.tile.major{grid-column:span 3;padding:0 13px;border-color:var(--cline)}
+.tile.major b{font-weight:650;color:var(--ink)}
+.tile .ic{width:15px;height:15px;color:var(--sage)}
+.tile:not(.major){align-items:center}
+.tile:not(.major)>span{font-size:13px;gap:4px}
+.tile.repeat>span{font-weight:550}
+.tile.own>span{color:var(--sage);font-weight:650}
+.tile.own{gap:4px}
+.tile:not(.major).active{box-shadow:inset 0 0 0 1px var(--sage)}
+.tile.own b{font-weight:750;color:var(--ink)}
+.tile.active{background:var(--soft);border-color:var(--sage);box-shadow:inset 0 0 0 1px var(--sage)}
+.tile.active>span,.tile.active b{color:var(--sage)}
+
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <defs>
+  <symbol id="i-lay" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M4 10h16M10 10v10"/></symbol>
+  <symbol id="i-dn" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
+  <symbol id="i-r" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></symbol>
+  <symbol id="i-l" viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="i-bk" viewBox="0 0 24 24"><path d="M9 6h10a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 18H9l-5.5-6z"/><path d="M11.5 9.5l5 5M16.5 9.5l-5 5"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19zM14 6l4 4"/></symbol>
+ </defs>
+</svg>
+<main aria-label="Б. Выбор месяца в сетке">
+<figure>
+  <figcaption><b>Б1</b>Цель есть · 15 февраля 2027</figcaption>
+  <div class="ph"><div class="scr">
+<div class="sb" aria-hidden="true"><span>9:40</span><span class="di"></span><span class="r"><svg viewBox="0 0 18 12" width="18"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg viewBox="0 0 16 12" width="16"><path d="M8 11.5l2.4-2.9a3.6 3.6 0 0 0-4.8 0zM3.6 6.3a6.6 6.6 0 0 1 8.8 0l1.3-1.6a8.7 8.7 0 0 0-11.4 0zM.6 2.7a11 11 0 0 1 14.8 0L16.7 1A13 13 0 0 0-.7 1z"/></svg><svg viewBox="0 0 27 13" width="27"><rect x=".5" y=".5" width="23" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="18" height="9" rx="2"/><path d="M25 4.5v4a2 2 0 0 0 0-4z" opacity=".4"/></svg></span></div>
+<div class="hdr" aria-hidden="true"><span class="ws">Дом<svg class="ic"><use href="#i-dn"/></svg></span><span class="edit"><svg class="ic"><use href="#i-lay"/></svg></span></div>
+<div class="body" aria-hidden="true">
+  <div class="atop"><span class="eye">Все расходы</span><h4>128 700</h4><p>8 580 RSD в день</p><span class="curo">RSD<svg class="ic" aria-hidden="true"><use href="#i-dn"/></svg></span></div>
+  <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+</div>
+<div class="dim"></div>
+<section class="sheet" aria-label="Цель месяца">
+<div class="handle"></div>
+<div class="stitle"><h6>Цель месяца</h6><span class="x"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></span></div>
+<div class="segc tabs"><span class="on">Цели</span><span>Прошлые месяцы</span></div>
+<div class="spot">
+  <div class="summary">Пока отложили в феврале</div>
+  <div class="total">81 300 <small>RSD</small></div>
+</div>
+<div class="tiles" role="group" aria-label="По месяцам">
+  <div class="tile major"><span>Каждый месяц<svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg></span><b>40 000</b></div>
+  <div class="tile major"><span>Февраль 2027<svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg></span><b>40 000</b></div>
+  <div class="tile own"><span>Март</span><b>60 000</b></div>
+  <div class="tile repeat"><span>Апрель</span></div>
+  <div class="tile repeat"><span>Май</span></div>
+  <div class="tile own"><span>Июнь</span><b>20 000</b></div>
+  <div class="tile repeat"><span>Июль</span></div>
+  <div class="tile repeat"><span>Август</span></div>
+  <div class="tile repeat"><span>Сентябрь</span></div>
+  <div class="tile repeat"><span>Октябрь</span></div>
+  <div class="tile repeat"><span>Ноябрь</span></div>
+  <div class="tile repeat"><span>Декабрь</span></div>
+  <div class="tile repeat"><span>Январь<small>2028</small></span></div>
+  <div class="tile repeat"><span>Февраль<small>2028</small></span></div>
+</div>
+<div class="grp"><div class="row"><span>Обязательные траты</span><span>≈ 68 700<svg class="ic" aria-hidden="true"><use href="#i-r"/></svg></span></div></div>
+<div class="pri off" aria-disabled="true">Сохранить</div>
+<div class="dl">Убрать цель</div>
+</section>
+<div class="home"></div>
+  </div></div>
+</figure>
+
+<figure>
+  <figcaption><b>Б2</b>На март · с 60 000 на 55 000</figcaption>
+  <div class="ph"><div class="scr typing">
+<div class="sb" aria-hidden="true"><span>9:40</span><span class="di"></span><span class="r"><svg viewBox="0 0 18 12" width="18"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg viewBox="0 0 16 12" width="16"><path d="M8 11.5l2.4-2.9a3.6 3.6 0 0 0-4.8 0zM3.6 6.3a6.6 6.6 0 0 1 8.8 0l1.3-1.6a8.7 8.7 0 0 0-11.4 0zM.6 2.7a11 11 0 0 1 14.8 0L16.7 1A13 13 0 0 0-.7 1z"/></svg><svg viewBox="0 0 27 13" width="27"><rect x=".5" y=".5" width="23" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="18" height="9" rx="2"/><path d="M25 4.5v4a2 2 0 0 0 0-4z" opacity=".4"/></svg></span></div>
+<div class="hdr" aria-hidden="true"><span class="ws">Дом<svg class="ic"><use href="#i-dn"/></svg></span><span class="edit"><svg class="ic"><use href="#i-lay"/></svg></span></div>
+<div class="body" aria-hidden="true">
+  <div class="atop"><span class="eye">Все расходы</span><h4>128 700</h4><p>8 580 RSD в день</p><span class="curo">RSD<svg class="ic" aria-hidden="true"><use href="#i-dn"/></svg></span></div>
+  <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+</div>
+<div class="dim"></div>
+<section class="sheet" aria-label="Цель месяца">
+<div class="handle"></div>
+<div class="stitle"><h6>Цель месяца</h6><span class="x"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></span></div>
+<div class="segc tabs"><span class="on">Цели</span><span>Прошлые месяцы</span></div>
+<div class="spot">
+  <span class="lbl">Только на март 2027</span>
+  <div class="inp focus"><b>55 000</b><small>RSD</small></div>
+</div>
+<div class="tiles" role="group" aria-label="По месяцам">
+  <div class="tile major"><span>Каждый месяц<svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg></span><b>40 000</b></div>
+  <div class="tile major"><span>Февраль 2027<svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg></span><b>40 000</b></div>
+  <div class="tile own active"><span>Март</span><b>55 000</b></div>
+  <div class="tile repeat"><span>Апрель</span></div>
+  <div class="tile repeat"><span>Май</span></div>
+</div>
+<div class="advice">
+  <p class="hint">В среднем оставалось <b>35 100</b>, больше всего <b>55 000</b> в июне</p>
+  <div class="reset">Как в остальные месяцы — 40 000</div>
+</div>
+<div class="pri">Сохранить</div>
+</section>
+<div class="keys" aria-hidden="true">
+  <div class="bar"><svg class="ic" aria-hidden="true"><use href="#i-dn"/></svg></div>
+  <div class="numbers">
+    <span>1</span><span>2</span><span>3</span>
+    <span>4</span><span>5</span><span>6</span>
+    <span>7</span><span>8</span><span>9</span>
+    <span class="plain"></span><span>0</span><span class="plain"><svg class="ic" aria-hidden="true"><use href="#i-bk"/></svg></span>
+  </div>
+</div>
+<div class="home"></div>
+  </div></div>
+</figure>
+
+<figure>
+  <figcaption><b>Б3</b>Каждый месяц · с 40 000 на 45 000</figcaption>
+  <div class="ph"><div class="scr typing">
+<div class="sb" aria-hidden="true"><span>9:40</span><span class="di"></span><span class="r"><svg viewBox="0 0 18 12" width="18"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg viewBox="0 0 16 12" width="16"><path d="M8 11.5l2.4-2.9a3.6 3.6 0 0 0-4.8 0zM3.6 6.3a6.6 6.6 0 0 1 8.8 0l1.3-1.6a8.7 8.7 0 0 0-11.4 0zM.6 2.7a11 11 0 0 1 14.8 0L16.7 1A13 13 0 0 0-.7 1z"/></svg><svg viewBox="0 0 27 13" width="27"><rect x=".5" y=".5" width="23" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="18" height="9" rx="2"/><path d="M25 4.5v4a2 2 0 0 0 0-4z" opacity=".4"/></svg></span></div>
+<div class="hdr" aria-hidden="true"><span class="ws">Дом<svg class="ic"><use href="#i-dn"/></svg></span><span class="edit"><svg class="ic"><use href="#i-lay"/></svg></span></div>
+<div class="body" aria-hidden="true">
+  <div class="atop"><span class="eye">Все расходы</span><h4>128 700</h4><p>8 580 RSD в день</p><span class="curo">RSD<svg class="ic" aria-hidden="true"><use href="#i-dn"/></svg></span></div>
+  <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+</div>
+<div class="dim"></div>
+<section class="sheet" aria-label="Цель месяца">
+<div class="handle"></div>
+<div class="stitle"><h6>Цель месяца</h6><span class="x"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></span></div>
+<div class="segc tabs"><span class="on">Цели</span><span>Прошлые месяцы</span></div>
+<div class="spot">
+  <span class="lbl">Откладывать каждый месяц</span>
+  <div class="inp focus"><b>45 000</b><small>RSD</small></div>
+</div>
+<div class="tiles" role="group" aria-label="По месяцам">
+  <div class="tile major active"><span>Каждый месяц<svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg></span><b>45 000</b></div>
+  <div class="tile major"><span>Февраль 2027<svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg></span><b>45 000</b></div>
+  <div class="tile own"><span>Март</span><b>60 000</b></div>
+  <div class="tile repeat"><span>Апрель</span></div>
+  <div class="tile repeat"><span>Май</span></div>
+</div>
+<div class="advice"><div class="check">
+  <div><h6>Прошлые месяцы</h6><p class="hint">Вышло бы в <b>2 из 6</b></p></div>
+  <div class="ms" style="--goal:25.50px" aria-label="Проверка за август — январь">
+    <div><span class="bb"><i style="--h:24.37px"></i></span><small>авг</small><em></em></div>
+    <div><span class="bb"><i class="in" style="--h:26.07px"></i></span><small>сен</small><em>✓</em></div>
+    <div><span class="bb"><i class="in" style="--h:29.47px"></i></span><small>окт</small><em>✓</em></div>
+    <div><span class="bb"><i style="--h:3.00px"></i></span><small>ноя</small><em></em></div>
+    <div><span class="bb"><i style="--h:24.93px"></i></span><small>дек</small><em></em></div>
+    <div><span class="bb"><i style="--h:11.90px"></i></span><small>янв</small><em></em></div>
+  </div>
+</div></div>
+<div class="pri">Сохранить</div>
+</section>
+<div class="keys" aria-hidden="true">
+  <div class="bar"><svg class="ic" aria-hidden="true"><use href="#i-dn"/></svg></div>
+  <div class="numbers">
+    <span>1</span><span>2</span><span>3</span>
+    <span>4</span><span>5</span><span>6</span>
+    <span>7</span><span>8</span><span>9</span>
+    <span class="plain"></span><span>0</span><span class="plain"><svg class="ic" aria-hidden="true"><use href="#i-bk"/></svg></span>
+  </div>
+</div>
+<div class="home"></div>
+  </div></div>
+</figure>
+
+<figure>
+  <figcaption><b>Б4</b>Первая цель · ввели 40 000</figcaption>
+  <div class="ph"><div class="scr typing first">
+<div class="sb" aria-hidden="true"><span>9:40</span><span class="di"></span><span class="r"><svg viewBox="0 0 18 12" width="18"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg viewBox="0 0 16 12" width="16"><path d="M8 11.5l2.4-2.9a3.6 3.6 0 0 0-4.8 0zM3.6 6.3a6.6 6.6 0 0 1 8.8 0l1.3-1.6a8.7 8.7 0 0 0-11.4 0zM.6 2.7a11 11 0 0 1 14.8 0L16.7 1A13 13 0 0 0-.7 1z"/></svg><svg viewBox="0 0 27 13" width="27"><rect x=".5" y=".5" width="23" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="18" height="9" rx="2"/><path d="M25 4.5v4a2 2 0 0 0 0-4z" opacity=".4"/></svg></span></div>
+<div class="hdr" aria-hidden="true"><span class="ws">Дом<svg class="ic"><use href="#i-dn"/></svg></span><span class="edit"><svg class="ic"><use href="#i-lay"/></svg></span></div>
+<div class="body" aria-hidden="true">
+  <div class="atop"><span class="eye">Все расходы</span><h4>128 700</h4><p>8 580 RSD в день</p><span class="curo">RSD<svg class="ic" aria-hidden="true"><use href="#i-dn"/></svg></span></div>
+  <div class="segc"><span>Неделя</span><span class="on">Месяц</span><span>Даты</span></div>
+</div>
+<div class="dim"></div>
+<section class="sheet" aria-label="Цель месяца">
+<div class="handle"></div>
+<div class="stitle"><h6>Цель месяца</h6><span class="x"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></span></div>
+<span class="lbl">Откладывать каждый месяц</span>
+<div class="inp focus"><b>40 000</b><small>RSD</small></div>
+<div class="box">
+  <div class="check"><h6>Прошлые месяцы</h6><p class="hint">Вышло бы в <b>4 из 6</b></p></div>
+  <div class="ms" style="--goal:29.33px" aria-label="Проверка за август — январь">
+    <div><span class="bb"><i class="in" style="--h:31.53px"></i></span><small>авг</small><em>✓</em></div>
+    <div><span class="bb"><i class="in" style="--h:33.73px"></i></span><small>сен</small><em>✓</em></div>
+    <div><span class="bb"><i class="in" style="--h:38.13px"></i></span><small>окт</small><em>✓</em></div>
+    <div><span class="bb"><i style="--h:3.00px"></i></span><small>ноя</small><em></em></div>
+    <div><span class="bb"><i class="in" style="--h:32.27px"></i></span><small>дек</small><em>✓</em></div>
+    <div><span class="bb"><i style="--h:15.40px"></i></span><small>янв</small><em></em></div>
+  </div>
+</div>
+<div class="grp"><div class="row"><span>Обязательные траты</span><span>≈ 68 700<svg class="ic" aria-hidden="true"><use href="#i-r"/></svg></span></div></div>
+<div class="pri">Сохранить</div>
+</section>
+<div class="keys" aria-hidden="true">
+  <div class="bar"><svg class="ic" aria-hidden="true"><use href="#i-dn"/></svg></div>
+  <div class="numbers">
+    <span>1</span><span>2</span><span>3</span>
+    <span>4</span><span>5</span><span>6</span>
+    <span>7</span><span>8</span><span>9</span>
+    <span class="plain"></span><span>0</span><span class="plain"><svg class="ic" aria-hidden="true"><use href="#i-bk"/></svg></span>
+  </div>
+</div>
+<div class="home"></div>
+  </div></div>
+</figure>
+</main>
+</body>
+</html>
