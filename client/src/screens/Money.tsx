@@ -738,6 +738,7 @@ function PositionSheet({ row, placeId, unit, previousDay, workspaceId, online, t
   row?: StockRow; placeId: string; unit: Currency; previousDay: string; workspaceId: string; online: boolean; today: string
   checkDay: () => void; onSave: SavePosition; onClose: () => void
 }) {
+  const newId = useRef('')
   const [position, setPosition] = useState(row?.position)
   const [name, setName] = useState(position?.name ?? '')
   const [shares, setShares] = useState(row ? assetAmountInput(row.current.sharesE6, 6) : '')
@@ -763,7 +764,8 @@ function PositionSheet({ row, placeId, unit, previousDay, workspaceId, online, t
     setProblem(null)
     try {
       if (!position) {
-        const added = await createPosition(workspaceId, placeId, { id: crypto.randomUUID(), name: trimmed, day, ...values })
+        if (!newId.current) newId.current = crypto.randomUUID()
+        const added = await createPosition(workspaceId, placeId, { id: newId.current, name: trimmed, day, ...values })
         onSave(added.position, added.day)
       } else {
         if (trimmed !== position.name) {

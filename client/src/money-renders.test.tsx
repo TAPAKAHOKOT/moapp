@@ -1350,6 +1350,43 @@ describe('акции и фонды', () => {
     expect(textOf(button(/Пай/))).toBe('Пай0 шт. × 1,2345 €0 €')
   })
 
+  it('после потери ответа повторное сохранение добавляет новую акцию только один раз', async () => {
+    const saved = new Map<string, Awaited<ReturnType<typeof workspaceApi.createPosition>>>()
+    let loseReply = true
+    vi.spyOn(workspaceApi, 'createPosition').mockImplementation(async (_, placeId, item) => {
+      const result = saved.get(item.id) ?? {
+        position: { ...positions[0], placeId, id: item.id, name: item.name, createdDay: item.day },
+        day: { positionId: item.id, day: item.day, sharesE6: 10_000_000, priceE4: 500_0000 },
+      }
+      saved.set(item.id, result)
+      if (loseReply) {
+        loseReply = false
+        throw new TypeError('Load failed')
+      }
+      return result
+    })
+    render(<Harness initial={data}/>)
+    await press(/Брокер/)
+    await press(/Акция или фонд/)
+    fill('Название', 'Проба')
+    fill('Сколько штук', '10')
+    fill('Цена за штуку', '500')
+    await press('Сохранить')
+    expect(textOf(screen.getByRole('alert'))).toContain('Не удалось сохранить акцию')
+    await press('Сохранить')
+    expect(hint()).toMatch(/^Всего 333 700 ₽/)
+
+    // Дубликат с потерянным ответом виден только после загрузки всех акций с сервера.
+    const added = [...saved.values()]
+    refresh({
+      ...data,
+      positions: [...positions, ...added.map(item => item.position)],
+      positionDays: [...oldPrices, ...added.map(item => item.day)],
+    })
+    expect(screen.getAllByRole('button', { name: /Проба/ })).toHaveLength(1)
+    expect(hint()).toMatch(/^Всего 333 700 ₽/)
+  })
+
   it('показывает ошибку и оставляет введённую цену до ответа сервера', async () => {
     vi.spyOn(workspaceApi, 'putPositionDay').mockRejectedValueOnce(new TypeError('Load failed')).mockResolvedValueOnce(newPrices[0])
     render(<Harness initial={data}/>)
