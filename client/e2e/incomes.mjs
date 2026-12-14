@@ -3,7 +3,7 @@
 //   PERF_WORK=… node client/e2e/incomes.mjs first --port=4601 [--shots=<папка>]   стенд без доходов: сразу после `up … --gw`
 //   PERF_WORK=… node client/e2e/incomes.mjs main --port=4601 [--shots=<папка>]    после `demo`
 // first — до первого дохода и сразу после него:
-//   точки входа (переключатель «Расход · Доход», чип «Доходы» с пустым списком, раздел «Доходы» в «Категориях»), «Итога»
+//   точки входа (переключатель «Расход · Доход», переключатель «Расходы · Доходы» с пустым списком, раздел «Доходы» в «Категориях»), «Итога»
 //   нет ни у Саши, ни у Жени; Саша записывает первый доход — «Итог» встаёт сам у Саши сразу, у Жени — когда она
 //   возвращается в приложение (visibilitychange, без перезагрузки), а в раскладку Жени ничего не пишется; Женя убирает
 //   его «−» — после перезагрузки он не возвращается, у Саши стоит; без сети Саша записывает доход, сеть вернулась —
@@ -11,12 +11,12 @@
 //   в приложение, а у самого Саши он со следующей загрузкой — в «Истории» и в снимке на телефоне версией сервера, как
 //   расход в `main`. Снимки: «Итог» месяца без доходов.
 // main — на данных demo:
-//   доход на «Расходе» (зелёная сумма с «+», после сохранения карточка снова «Расход»), удаление на его карточке и
+//   доход на «Расходе» (зелёная сумма с «+», после сохранения карточка остаётся в «Доходе»), удаление на его карточке и
 //   «Вернуть»; «История» → «Доходы»: смахнуть и удалить — строка сворачивается, «Вернуть» возвращает; где стоит сам
 //   тост «Доход удалён · Вернуть» (в «Истории» — прямо над капсулой вкладок, на «Расходе» — у верхнего края); правка из
 //   «Истории» и возврат туда с подсвеченной строкой; «Итог» месяца в плюс и в минус («в минус» цветом --pending, без
 //   красного); «Настройки» → «Категории» → «Доходы».
-//   Снимки в светлой и тёмной теме: «Доход» на «Расходе», «Вернуть» после удаления, «История» с чипом, «Итог»,
+//   Снимки в светлой и тёмной теме: «Доход» на «Расходе», «Вернуть» после удаления, «История» с переключателем, «Итог»,
 //   «Категории».
 // Каждый сценарий пишет на стенд свои записи, поэтому повтор — с нового `up` (main — ещё и после `demo`).
 // Код выхода 1, если хоть одна проверка не прошла; необработанная ошибка страницы (pageerror) — тоже непройденная проверка,
@@ -148,13 +148,13 @@ async function touchBands(page) {
       const box = button.getBoundingClientRect()
       const x = box.left + box.width / 2
       let switchPoints = 0, datePoints = 0
-      for (let y = box.top - 40; y <= box.top + 80; y += 1) {
+      for (let y = box.top - 1; y < box.bottom + 50; y += 1) {
         const hit = document.elementFromPoint(x, y)
         if (hit?.closest('.kind-switch button') === button) switchPoints++
         else if (hit?.closest('.date-chip') && live.contains(hit)) datePoints++
       }
       const date = live.querySelector('.date-chip').getBoundingClientRect()
-      result[button.textContent.trim()] = { switchHeight: switchPoints, width: Math.round(box.width + 8), dateHeight: datePoints, dateBox: Math.round(date.height) }
+      result[button.textContent.trim()] = { switchHeight: switchPoints, width: Math.round(box.width), dateHeight: datePoints, dateBox: Math.round(date.height) }
     }
     return result
   })
@@ -190,10 +190,10 @@ async function historyRow(page, id) {
 }
 async function showIncomesInHistory(page) {
   await tab(page, 'История')
-  const chip = slot(page, HISTORY).getByRole('button', { name: 'Показывать доходы' })
-  if (await chip.getAttribute('aria-pressed') !== 'true') await chip.click()
+  const incomes = slot(page, HISTORY).getByRole('radio', { name: 'Доходы' })
+  if (!await incomes.isChecked()) await incomes.click()
   await sleep(500)
-  return chip
+  return incomes
 }
 
 // Смахнуть строку влево и нажать «Удалить»; кадры сворачивания — высота её копии (history-ghost) по rAF.
@@ -268,13 +268,13 @@ async function first() {
     check('переключатель «Расход · Доход» над суммой до первого дохода', kinds.join('|').toLowerCase() === 'расход|доход' && await liveKind(sasha.page) === 'expense', kinds.join(' · '))
     const bands = await touchBands(sasha.page)
     check('дата над суммой отдаёт касанию все 44 pt, как без переключателя', Object.values(bands).every((band) => band.dateHeight >= 44), JSON.stringify(bands))
-    console.log(`  зона касания переключателя: ${Object.entries(bands).map(([name, band]) => `«${name}» ${band.width}×${band.switchHeight} pt`).join(', ')}`)
-    const chip = await showIncomesInHistory(sasha.page)
-    const empty = await slot(sasha.page, HISTORY).innerText()
-    check('чип «Доходы» в «Истории» до первого дохода, список пуст', await chip.isVisible() && empty.includes('Доходов пока нет'))
-    await chip.click()
+    check('зона касания «Расход · Доход» не меньше 44 pt', Object.values(bands).every((band) => band.width >= 44 && band.switchHeight >= 44), JSON.stringify(bands))
+    const incomes = await showIncomesInHistory(sasha.page)
+    const history = slot(sasha.page, HISTORY)
+    check('в «Истории» до первого дохода доступен пустой список доходов', await incomes.isChecked() && (await history.innerText()).includes('Доходов пока нет'))
+    await history.getByRole('radio', { name: 'Расходы' }).click()
     await sleep(400)
-    check('чип выключается: снова расходы', await chip.getAttribute('aria-pressed') === 'false' && await slot(sasha.page, HISTORY).locator('.history-expense').count() > 0)
+    check('переключатель возвращает расходы', !await incomes.isChecked() && await history.locator('.history-expense').count() > 0)
     await tab(sasha.page, 'Настройки')
     await slot(sasha.page, SETTINGS).getByRole('button', { name: /^Категории/ }).click()
     const sheet = sasha.page.getByRole('dialog', { name: 'Категории' })
@@ -301,7 +301,7 @@ async function first() {
     const operation = await savedOperation(sasha, sent, 210000)
     await sleep(500)
     const said = await slot(sasha.page, ENTRY).locator('p.sr-only[role="status"]').innerText()
-    check('сохранение без ожидания: экранный диктор слышит «Доход добавлен», карточка снова «Расход»', said.trim() === 'Доход добавлен' && await liveKind(sasha.page) === 'expense', `«${said.trim()}», ${await liveKind(sasha.page)}`)
+    check('сохранение без ожидания: экранный диктор слышит «Доход добавлен», карточка остаётся в «Доходе»', said.trim() === 'Доход добавлен' && await liveKind(sasha.page) === 'income', `«${said.trim()}», ${await liveKind(sasha.page)}`)
     await until('доход на сервере', () => serverIncome(operation.payload.id))
 
     await tab(sasha.page, 'Аналитика')
@@ -417,14 +417,14 @@ async function main() {
     const typed = await typeIncome(sasha, { amount: 12500, category: 'Подработка' })
     const operation = await savedOperation(sasha, typed.before, 12500)
     await sleep(500)
-    check('после сохранения дохода карточка снова «Расход», диктор слышит «Доход добавлен»', await liveKind(sasha.page) === 'expense' && (await slot(sasha.page, ENTRY).locator('p.sr-only[role="status"]').innerText()).trim() === 'Доход добавлен')
+    check('после сохранения дохода карточка остаётся в «Доходе», диктор слышит «Доход добавлен»', await liveKind(sasha.page) === 'income' && (await slot(sasha.page, ENTRY).locator('p.sr-only[role="status"]').innerText()).trim() === 'Доход добавлен')
     const stored = await until('доход на сервере', () => serverIncome(operation.payload.id))
     check('доход дошёл до сервера с категорией «Подработка»', stored.amountMinor === 1250000 && stored.categoryId === operation.payload.categoryId && stored.deletedAt === null)
 
     // Удалить его на его карточке: «Доход» → свайп к прошлому → «Удалить доход» → «Вернуть».
-    await slot(sasha.page, ENTRY).locator('.entry-card:not(.aside)').getByRole('radio', { name: 'Доход' }).click()
-    await sleep(300)
-    await touchDrag(sasha.page, null, { x: 70, y: 300 }, { x: 380, y: 300 }, { steps: 12, stepDelay: 16 })
+    const box = await slot(sasha.page, ENTRY).locator('.entry-card:not(.aside)').boundingBox()
+    const y = Math.round(box.y + box.height / 2)
+    await touchDrag(sasha.page, null, { x: box.x + 70, y }, { x: box.x + box.width - 50, y }, { steps: 12, stepDelay: 16 })
     await sleep(700)
     const card = await slot(sasha.page, ENTRY).locator('.entry-card:not(.aside)').innerText()
     // innerText отдаёт подпись так, как она видна: заглавными.
@@ -440,8 +440,8 @@ async function main() {
     check('«Вернуть» возвращает доход и на сервере', back.deletedAt === null, `версия ${stored.version} → ${back.version}`)
 
     // «История» → «Доходы»: смахнуть, удалить, «Вернуть».
-    const chip = await showIncomesInHistory(sasha.page)
-    check('чип «Доходы» включён, доход в списке', await chip.getAttribute('aria-pressed') === 'true' && Boolean(await historyRow(sasha.page, operation.payload.id)))
+    const incomes = await showIncomesInHistory(sasha.page)
+    check('выбраны «Доходы», доход в списке', await incomes.isChecked() && Boolean(await historyRow(sasha.page, operation.payload.id)))
     const amount = await slot(sasha.page, HISTORY).locator(`.history-expense[data-id="${operation.payload.id}"] strong`).first()
     check('сумма дохода в «Истории» зелёная, с «+»', (await amount.innerText()).trim().startsWith('+') && await amount.evaluate((node) => getComputedStyle(node).color) === await varColor(sasha.page, '--income'), (await amount.innerText()).trim())
     const removed = await swipeDelete(sasha.page, operation.payload.id)
@@ -567,17 +567,49 @@ async function design(theme) {
     await pickDate()
     await salary.click()
     const green = await varColor(page, '--income')
+    await until('зелёный фон кнопки сохранения', () => save.evaluate((node, color) => getComputedStyle(node).backgroundColor === color, green))
     check('чип и сохранение зелёные, «Сегодня» нет', await salary.locator('b').evaluate((node) => getComputedStyle(node).color) === green
-      && await save.evaluate((node) => getComputedStyle(node).backgroundColor) === green && !await entry.locator('.entry-today').count())
+      && !await entry.locator('.entry-today').count())
     const box = await save.boundingBox()
     check('сохранение над вкладками', box.y + box.height <= (await page.locator('.bottom-nav').boundingBox()).y)
+    const bands = await touchBands(page)
+    check('переключатель и дата на карточке доступны на 44 pt', Object.values(bands).every((band) => band.switchHeight >= 44 && band.dateHeight >= 44), JSON.stringify(bands))
+    const draftDate = await live.locator('.date-chip').innerText()
     await shot(page, `${theme}-1.1`)
-    await showIncomesInHistory(page)
+    const incomes = await showIncomesInHistory(page)
     const history = slot(page, HISTORY)
+    const expenses = history.getByRole('radio', { name: 'Расходы' })
+    const period = history.getByRole('button', { name: 'Период истории' })
+    const category = history.getByRole('button', { name: 'Категория истории' })
+    const switches = await history.getByRole('radio').evaluateAll((buttons) => buttons.map((button) => {
+      const { x, y, width, height, bottom } = button.getBoundingClientRect()
+      const hits = [y + 0.5, y + 43.5].every((py) => button.contains(document.elementFromPoint(x + width / 2, py)))
+      return { width, height, bottom, hits }
+    }))
+    const dateBox = await period.boundingBox()
+    check('переключатель над датами и категориями, без чипа «Доходы», зоны касания от 44 pt',
+      await incomes.isChecked() && switches.length === 2 && switches.every((item) => item.width >= 44 && item.height >= 44 && item.hits && item.bottom <= dateBox.y)
+      && await category.isVisible() && !await history.locator('.filter-chip', { hasText: 'Доходы' }).count(), JSON.stringify(switches))
     const total = history.locator('.history-total')
     check('итог доходов и итоги дней с плюсом без нулевых копеек', await total.evaluate((node) => getComputedStyle(node).color) === green
       && [await total.innerText(), ...await history.locator('.history-date b').allInnerTexts()].every((text) => text.startsWith('+') && !text.includes(',00')))
     await shot(page, `${theme}-1.2`)
+    await category.click()
+    const options = page.getByRole('dialog', { name: 'Категории' })
+    await options.waitFor()
+    const names = await options.getByRole('option').allInnerTexts()
+    check('фильтр показывает категории доходов', names.length === 3 && names.some((name) => name.includes('Зарплата')) && names.some((name) => name.includes('Подработка')), names.join(', '))
+    await shot(page, `${theme}-1.2-categories`)
+    await options.getByRole('button', { name: 'Закрыть' }).click()
+    await period.click()
+    await page.getByRole('button', { name: 'Этот месяц', exact: true }).click()
+    await expenses.click()
+    check('при переходе к расходам даты сохраняются', await expenses.isChecked() && (await period.innerText()).includes('Этот месяц'))
+    await period.click()
+    await page.getByRole('button', { name: 'Все даты', exact: true }).click()
+    await shot(page, `${theme}-1.2-expenses`)
+    await incomes.click()
+    check('общий период сброшен и у доходов', (await period.innerText()).includes('Даты'))
     await showMonth(page, 1)
     check('два источника за прошлый месяц', await slot(page, ANALYTICS).locator('.balance-sources > div').count() === 2)
     await shot(page, `${theme}-1.3`)
@@ -585,6 +617,26 @@ async function design(theme) {
     const current = await balanceText(page)
     check('итог по сегодня', /по \d+-е/.test(current) && (!current.includes('Зарплата') || current.includes('Пока осталось') && current.includes('месяц ещё идёт')))
     await shot(page, `${theme}-2.5`)
+    const balance = slot(page, ANALYTICS).locator('.balance-card')
+    const chart = balance.getByRole('group', { name: 'По месяцам' })
+    const previous = chart.getByRole('button').nth(-2)
+    const numbers = chart.getByRole('status')
+    const height = (await balance.boundingBox()).height
+    await previous.tap()
+    await numbers.waitFor()
+    const values = (await numbers.innerText()).replace(/\s/g, '')
+    check('за прошлый месяц показаны три суммы и подсвечен столбик', await previous.getAttribute('aria-pressed') === 'true'
+      && ['Пришло245000RSD', 'Ушло224000RSD', 'Осталось21000RSD'].every((text) => values.includes(text)), values)
+    check('плашка не меняет высоту карточки', (await balance.boundingBox()).height === height)
+    await shot(page, `${theme}-2.5-month`)
+    await previous.tap()
+    await numbers.waitFor({ state: 'detached' })
+    check('повторное касание снимает подсветку', await previous.getAttribute('aria-pressed') === 'false')
+    await previous.tap()
+    await numbers.waitFor()
+    await balance.getByRole('heading', { name: 'Итог' }).tap()
+    await numbers.waitFor({ state: 'detached' })
+    check('касание мимо убирает цифры', (await balance.boundingBox()).height === height)
     await page.getByRole('button', { name: 'Настроить экран' }).click()
     await page.getByRole('button', { name: /^Размер «Итог»: большая/ }).click()
     await page.locator('.screen-edit-done').click()
@@ -607,8 +659,7 @@ async function design(theme) {
     // Отключаем сеть до сохранения. Записи остаются только в этом одноразовом контексте.
     await context.setOffline(true)
     await tab(page, 'Расход')
-    await live.getByRole('radio', { name: 'Доход' }).click()
-    await pickDate()
+    check('черновик с датой и суммой сохранился при уходе', await liveKind(page) === 'income' && await save.isEnabled() && await live.locator('.date-chip').innerText() === draftDate)
     const dates = new Set()
     for (let i = 0; i < 12; i++) {
       dates.add(await live.locator('.date-chip').innerText())
