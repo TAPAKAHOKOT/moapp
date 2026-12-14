@@ -114,15 +114,16 @@ export function useQueuedChanges(userId: string, workspaceId: string, enabled: b
  * после неё: когда очередь опустела, итог спрашивается заново, даже если записи и снимок те же — повтор отказанной
  * правки уже принят, а снимок с ним ещё в пути.
  */
-export function useBalance({ userId, workspaceId, online, shown, source, target, period, revision, snapshot, timeZone }: {
-  userId: string; workspaceId: string; online: boolean; shown: boolean; source: BalanceSource; target: string
+export function useBalance({ userId, workspaceId, online, shown, withSources, source, target, period, revision, snapshot, timeZone }: {
+  userId: string; workspaceId: string; online: boolean; shown: boolean; withSources?: boolean; source: BalanceSource; target: string
   period: BalancePeriod; revision: string; snapshot: string; timeZone: string
 }): { data: BalanceData; local: boolean; failed: boolean; waits: boolean; queued: boolean; retry: () => void } | null {
   const { from, to, seriesFrom } = period
+  const sources = withSources ? BALANCE_MONTHS : undefined
   const fallback = useMemo(() => shown ? fallbackBalance(source, target, { from, to, seriesFrom }, timeZone) : null, [shown, source, target, from, to, seriesFrom, timeZone])
   const { queued: queue, version: queueVersion } = useQueuedChanges(userId, workspaceId, shown)
   const settled = queue === false
-  const key = `${queueVersion}:${ratesNumber(source.rates)}:${snapshot}:${revision}:${from}:${to}:${seriesFrom}:${target}:${timeZone}`
+  const key = `${queueVersion}:${ratesNumber(source.rates)}:${snapshot}:${revision}:${from}:${to}:${seriesFrom}:${target}:${timeZone}:${sources ?? 0}`
   // Ответы сервера по ключу — только с последней перемены очереди: прежние не годятся ни для какого периода.
   const cache = useRef({ version: queueVersion, answers: new Map<string, BalanceData>() })
   const [remote, setRemote] = useState<{ key: string; data: BalanceData } | null>(null)
@@ -137,13 +138,13 @@ export function useBalance({ userId, workspaceId, online, shown, source, target,
     if (cached) { setRemote({ key, data: cached }); return }
     const controller = new AbortController()
     const timer = setTimeout(() => { controller.abort(); setFailure(key) }, BALANCE_WAIT_MS)
-    getBalance(workspaceId, { from, to, seriesFrom }, target, controller.signal).then((data) => {
+    getBalance(workspaceId, { from, to, seriesFrom, sources }, target, controller.signal).then((data) => {
       answers.set(key, data)
       if (answers.size > 24) answers.delete(answers.keys().next().value!)
       setRemote({ key, data })
     }).catch(() => { if (!controller.signal.aborted) setFailure(key) }).finally(() => clearTimeout(timer))
     return () => { clearTimeout(timer); controller.abort() }
-  }, [workspaceId, shown, online, settled, key, from, to, seriesFrom, target, attempt, queueVersion])
+  }, [workspaceId, shown, sources, online, settled, key, from, to, seriesFrom, target, attempt, queueVersion])
   const retry = useCallback(() => { setFailure(null); setAttempt((value) => value + 1) }, [])
   if (online && settled && remote?.key === key) return { data: remote.data, local: false, failed: false, waits: false, queued: false, retry }
   return fallback && { data: fallback, local: true, failed: online && settled && failure === key, waits: online && fallback.missingCurrencies.length > 0, queued: online && queue === true, retry }

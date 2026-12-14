@@ -20,6 +20,7 @@ import { BalanceCard, useBalance } from './AnalyticsBalance'
 import { balancePeriod } from '../balance'
 import { goalMonths } from '../money-math'
 import { GoalSheet } from './Goal'
+import { IncomesCard } from './AnalyticsIncomes'
 import { MoneyCard, MoneySheets, MoneySmallCard } from './Money'
 import type { MoneySheet } from './Money'
 
@@ -31,7 +32,7 @@ export type { AnalyticsPeriod }
 
 // Вкладка не размонтируется, пока открыто пространство, поэтому она не должна перерисовываться от чужих изменений
 // состояния приложения — только от своих данных и колбэков (все они стабильны у родителя).
-export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, bootstrap, setBootstrap = () => {}, theme, accent = 'sage', online, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), blocks, period: savedPeriod, range: savedRange, editing = false, onEditScreen = () => {}, onScreensChange = () => {}, checkDay }: { userId: string; workspaceId: string; bootstrap: Bootstrap; setBootstrap?: React.Dispatch<React.SetStateAction<Bootstrap>>; theme: Theme; accent?: Accent; online: boolean; timeZone?: string
+export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, bootstrap, setBootstrap = () => {}, theme, accent = 'sage', online, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), blocks, period: savedPeriod, range: savedRange, editing = false, onEditScreen = () => {}, onScreensChange = () => {}, onNewIncome, checkDay }: { userId: string; workspaceId: string; bootstrap: Bootstrap; setBootstrap?: React.Dispatch<React.SetStateAction<Bootstrap>>; theme: Theme; accent?: Accent; online: boolean; timeZone?: string
   /** Сегодняшний день по календарю телефона. Его ведёт приложение: мемоизированный экран сам после полуночи не
    *  перерисуется, и без этого «Текущая неделя» осталась бы вчерашней. */
   today?: string
@@ -216,11 +217,13 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   // «Итог» — единственное место, где доходы встречаются с тратами. Он ждущий: встаёт сам с первым доходом, а поставленный
   // человеком раньше показывает, что ушло, и «пока ничего» в строке «Пришло».
   const incomes=bootstrap.incomes??NO_INCOMES
+  const incomesShown=isShown(analyticsBlocks,'incomes')
   const balanceShown=isShown(analyticsBlocks,'balance')
+  const needsBalance=balanceShown||incomesShown
   const balanceRange=useMemo(()=>balancePeriod(analyticsTo,today),[analyticsTo,today])
   const balanceSource=useMemo(()=>({expenses:bootstrap.expenses,incomes,incomeCategories:bootstrap.incomeCategories??NO_INCOME_CATEGORIES,currencies:bootstrap.currencies,rates:bootstrap.rates}),[bootstrap.expenses,incomes,bootstrap.incomeCategories,bootstrap.currencies,bootstrap.rates])
-  const incomeRevision=useMemo(()=>balanceShown?expensesRevision(incomes):'',[balanceShown,incomes])
-  const balance=useBalance({userId,workspaceId,online,shown:balanceShown,source:balanceSource,target,period:balanceRange,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone})
+  const incomeRevision=useMemo(()=>needsBalance?expensesRevision(incomes):'',[needsBalance,incomes])
+  const balance=useBalance({userId,workspaceId,online,shown:needsBalance,withSources:incomesShown,source:balanceSource,target,period:balanceRange,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone})
   const [goalOpen,setGoalOpen]=useState(false)
   const hasIncomes=incomes.some((item)=>!item.deletedAt)
   const goals=useMemo(()=>balanceShown&&hasIncomes&&bootstrap.goal?.plans.length
@@ -308,7 +311,9 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     {period==='month'&&<div className="week-navigator"><button type="button" onClick={()=>setMonthOffset((value)=>value-1)} aria-label="Предыдущий месяц">‹</button><div><b>{monthOffset===0?'Текущий месяц':monthOffset===-1?'Прошлый месяц':'Выбранный месяц'}</b><span>{monthLabel}</span></div><button type="button" onClick={()=>setMonthOffset((value)=>Math.min(0,value+1))} disabled={monthOffset===0} aria-label="Следующий месяц">›</button></div>}
     {period==='range'&&<div className="week-navigator"><button type="button" onClick={()=>shiftRange(-1)} aria-label={capitalize(daysAround('предыдущ',periodLength))}>‹</button><button type="button" className="range-dates" aria-haspopup="dialog" aria-label={`Даты: ${rangeLabel}. Выбрать другие`} onClick={()=>{tap(4);setRangeSheet(true)}}><b>{periodLength} {pluralRu(periodLength,['день','дня','дней'])}</b><span>{rangeLabel}<ChevronIcon/></span></button><button type="button" onClick={()=>shiftRange(1)} disabled={selectedRange.to>=today} aria-label={capitalize(daysAround('следующ',periodLength))}>›</button></div>}
     {statusLine&&<div className={`rate-caption${analyticsOffline?' cached':''}`} role="status">{statusLine}</div>}</div>
-    {editing?<AnalyticsBlocksEditor blocks={analyticsBlocks} onChange={(next)=>onScreensChange({analyticsBlocks:toBlockLayout(next)})}/>:<div className="analytics-cards">{analyticsBlocks.shown.map((block)=>block.id==='balance'?balanceCard(isSmall(analyticsBlocks,'balance')):isSmall(analyticsBlocks,block.id)?smallCard(block.id)
+    {editing?<AnalyticsBlocksEditor blocks={analyticsBlocks} onChange={(next)=>onScreensChange({analyticsBlocks:toBlockLayout(next)})}/>:<div className="analytics-cards">{analyticsBlocks.shown.map((block)=>block.id==='balance'?balanceCard(isSmall(analyticsBlocks,'balance'))
+      :block.id==='incomes'?balance&&<IncomesCard key="incomes" data={balance.data} source={balanceSource} timeZone={timeZone} today={today} small={isSmall(analyticsBlocks,'incomes')} onNewIncome={onNewIncome}/>
+      :isSmall(analyticsBlocks,block.id)?smallCard(block.id)
       :block.id==='money'?<MoneyCard key="money" bootstrap={bootstrap} online={online} today={today} onOpen={showMoneySheet}/>
       :block.id==='trend'?<div key="trend" className="chart-card"><div><h2>Динамика</h2><p>{trendCaption}</p></div>{data.convertedCount?<div className="line-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="line" labels={trend.labels} pointLabels={trend.pointLabels} values={trendValues} color={chartColor} fillColor={chart.fill} pointRadius={trendValues.length<=14?3:0} target={target} currencies={bootstrap.currencies} textColor={chartText} gridColor={chartGrid} maxTicksLimit={period==='week'?7:6}/></Suspense></div>:<AnalyticsEmpty>{data.expenseCount?'Нет курса для выбранной валюты':emptyPeriod}</AnalyticsEmpty>}</div>
       :block.id==='categories'?<div key="categories" className={`chart-card${byCategory.length?' split':''}`}><div><h2>Категории</h2><p>{categoryId?'Только эта категория':tagId?`Только ${focusedTagLabel}`:periodCaption}</p></div>{byCategory.length?<><div className="donut-wrap"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="doughnut" labels={donut.map((x)=>x.name)} values={donut.map((x)=>x.value)} colors={donut.map((x)=>x.color)} target={target} total={groups.length?groupTotal:total} currencies={bootstrap.currencies}/></Suspense><span>{formatCompactNumber(total)}</span></div><div className="legend"><LegendRows items={byCategory.map((x)=>{const focused=categoryId===x.categoryId;const rows=focused?categoryDetails.filter(({expense})=>inGroup(expense)):[];const shown=allDetails?rows:rows.slice(0,LEGEND_DETAIL_LIMIT);return {key:x.categoryId,node:<div className={`legend-item${focused?' open':''}`}><button type="button" className="legend-row" aria-expanded={focused} onClick={()=>focus(x.categoryId)}><i style={{background:x.color||'#a9afa5'}}/><span>{x.name}</span><span className="legend-value"><b>{formatAnalyticsAmount(x.value,target)}</b><small className={focused?'ghost':undefined} aria-hidden={focused||undefined}>{Math.round(x.value/total*100)||0}%</small></span>{focused?<span className="legend-close" aria-hidden="true">×</span>:<ChevronIcon/>}</button><GlideSlot view={focused?`${activeGroup??''}:${allDetails}`:null} className="legend-details-slot">{focused&&<div className="legend-details">{groups.length>0&&<div className="legend-groups" role="group" aria-label="Из чего сложилась категория">{groups.map((group,index)=><button key={group.key} type="button" className={`legend-group${activeGroup===group.key?' selected':''}${activeGroup&&activeGroup!==group.key?' dim':''}`} aria-pressed={activeGroup===group.key} onClick={()=>pickGroup(group.key)}><i style={{background:groupColors[index]}}/><span>{group.label}{group.count>1&&<small> · {group.count}</small>}</span><span className="legend-value"><b>{formatAnalyticsAmount(group.value,target)}</b><small>{Math.round(group.value/(groupTotal||1)*100)}%</small></span></button>)}</div>}{rows.length?<>{shown.map((item)=>detailRow(item,detailCaption(item.expense)))}{rows.length>shown.length&&<button type="button" className="legend-more" onClick={()=>setAllDetails(true)}>Показать все · {rows.length}</button>}</>:<p className="legend-empty">На этом устройстве нет записей этой категории за период.</p>}</div>}</GlideSlot></div>}})}/><GlideSlot view={categoryId?'shown':null} className="legend-all-slot">{categoryId&&<button type="button" className="legend-all" onClick={()=>focus(categoryId)}>Все категории</button>}</GlideSlot></div></>:<AnalyticsEmpty>{emptyPeriod}</AnalyticsEmpty>}</div>
@@ -392,6 +397,7 @@ const NO_INCOME_CATEGORIES:IncomeCategory[]=[]
 // Значки свёрнутых карточек: по ним карточку узнают, пока графики спрятаны на время настройки.
 const BLOCK_ICONS:Record<string,React.ReactNode>={
   balance:<path d="M6.5 16V4.5M3.5 7.5l3-3 3 3M13.5 4v11.5M10.5 12.5l3 3 3-3"/>,
+  incomes:<path d="M10 3.5v9M6.25 8.75 10 12.5l3.75-3.75M4 16.25h12"/>,
   money:<><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5H15v2"/><rect x="3.5" y="7.5" width="13" height="9" rx="2.2"/><circle cx="13.2" cy="12" r="1" fill="currentColor" stroke="none"/></>,
   trend:<path d="M3 14l4.2-4.2 3.3 3 6.5-6.8"/>,
   categories:<><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5V10l4.6 4.6"/></>,

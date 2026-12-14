@@ -456,8 +456,9 @@ export async function getAnalytics(workspaceId: string, from: string, to: string
 }
 /** Пришло и ушло за период `from`…`to` и по месяцам с `seriesFrom`: дни считаются по календарю телефона. Как и
  *  аналитика, запрос ждёт, пока уйдут изменения, сделанные до него. */
-export async function getBalance(workspaceId: string, period: { from: string; to: string; seriesFrom: string }, currency: string, signal?: AbortSignal) {
+export async function getBalance(workspaceId: string, period: { from: string; to: string; seriesFrom: string; sources?: 6 }, currency: string, signal?: AbortSignal) {
   const query = new URLSearchParams({ from: period.from, to: period.to, seriesFrom: period.seriesFrom, currency, tz: appTimeZone() })
+  if (period.sources) query.set('sources', String(period.sources))
   const sending = afterSends(workspaceId, signal)
   if (sending) await sending
   return request<BalanceData>(workspacePath(workspaceId, `/analytics/balance?${query}`), { signal })

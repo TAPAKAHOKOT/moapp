@@ -236,9 +236,9 @@ test("a block put with «＋» is not made waiting again by a device that has no
  * её убрали «−». Сервер принимает все три как есть.
  */
 test("the layouts the app sends for «Деньги» pass the check: put with «＋», stood by itself and made small, removed", async () => {
-  const putWithPlus = { shown: ["money", "trend", "categories", "tags", "weekdays"], hidden: ["pace", "top", "calendar"] };
-  const stoodBySelfAndSmall = { shown: ["money", "trend", "categories", "tags", "weekdays"], hidden: ["pace", "top", "calendar"], small: ["money"], waiting: ["money"] };
-  const removed = { shown: ["trend", "categories", "tags", "weekdays"], hidden: ["money", "pace", "top", "calendar"] };
+  const putWithPlus = { shown: ["money", "trend", "categories", "tags", "weekdays"], hidden: ["pace", "top", "calendar", "incomes"] };
+  const stoodBySelfAndSmall = { shown: ["money", "trend", "categories", "tags", "weekdays"], hidden: ["pace", "top", "calendar", "incomes"], small: ["money"], waiting: ["money"] };
+  const removed = { shown: ["trend", "categories", "tags", "weekdays"], hidden: ["money", "pace", "top", "calendar", "incomes"] };
   for (const layout of [putWithPlus, stoodBySelfAndSmall, removed]) {
     const phone = person("Женя");
     const saved = await saveAccount(phone, { analyticsBlocks: layout });

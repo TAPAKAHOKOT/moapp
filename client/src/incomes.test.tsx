@@ -1182,3 +1182,95 @@ describe('«Итог» in the analytics', () => {
     }
   })
 })
+
+describe('«Доходы» в аналитике', () => {
+  const today = localDateKey(february.now, february.timeZone)
+  const bootstrap = bootstrapWith({ incomes: february.incomes, incomeCategories: [salary, freelance] })
+  const blocks = { shown: ['incomes'], hidden: ['balance', 'trend', 'categories', 'tags', 'weekdays'] }
+  const props = { ...historyProps, bootstrap, today, timeZone: february.timeZone, theme: 'light' as const, online: false, blocks }
+
+  it('показывает шесть месяцев без сети, по касанию января — обе суммы, в маленьком виде — только февраль', () => {
+    const { rerender } = render(<AnalyticsView {...props}/>)
+    expect(screen.getByText('За февраль и полгода по источникам')).toBeTruthy()
+    expect(plain(screen.getByText('Зарплата').parentElement?.textContent)).toBe('Зарплата · 5-го+210 000')
+    expect(plain(screen.getByText('Подработка').parentElement?.textContent)).toBe('Подработка · в феврале не было0')
+    expect(plain(screen.getByText(/В среднем/).textContent)).toBe('В среднем 215 800 в месяц за полгода')
+    const chart = screen.getByRole('group', { name: 'Доходы по месяцам' })
+    expect(within(chart).getAllByRole('button').map((item) => item.textContent)).toEqual(['сен', 'окт', 'ноя', 'дек', 'янв', 'фев'])
+    fireEvent.click(within(chart).getByRole('button', { name: 'январь 2027' }))
+    expect(plain(within(chart).getByRole('status').textContent)).toBe('январь 2027Зарплата210 000 RSDПодработка35 000 RSD')
+    rerender(<AnalyticsView {...props} theme="dark" blocks={{ ...blocks, small: ['incomes'] }}/>)
+    expect(plain(screen.getByRole('heading', { name: 'Доходы' }).parentElement?.textContent)).toBe('Доходыза февраль+210 000Зарплата')
+  })
+
+  it('разделяет плашки «Итога» и «Доходов», оставляет ✓ только у месяцев «Итога»', () => {
+    const data = { ...bootstrap, expenses: february.expenses, goal: february.goal }
+    render(<AnalyticsView {...props} bootstrap={data} blocks={{ shown: ['balance', 'incomes'], hidden: [] }}/>)
+    const balance = within(screen.getByRole('group', { name: 'По месяцам' }))
+    const incomes = within(screen.getByRole('group', { name: 'Доходы по месяцам' }))
+    const december = balance.getByRole('button', { name: 'декабрь 2026, цель вышла' })
+    expect(december.textContent).toContain('✓')
+    expect(incomes.getByRole('button', { name: 'декабрь 2026' }).textContent).toBe('дек')
+    fireEvent.click(december)
+    expect(plain(balance.getByRole('status').textContent)).toBe('декабрь 2026Пришло210 000 RSDУшло166 000 RSDОсталось44 000 RSD')
+    fireEvent.click(incomes.getByRole('button', { name: 'январь 2027' }))
+    expect(balance.queryByRole('status')).toBeNull()
+    expect(plain(incomes.getByRole('status').textContent)).toBe('январь 2027Зарплата210 000 RSDПодработка35 000 RSD')
+    fireEvent.click(balance.getByRole('button', { name: 'январь 2027' }))
+    expect(incomes.queryByRole('status')).toBeNull()
+    expect(plain(balance.getByRole('status').textContent)).toContain('Осталось21 000 RSD')
+    expect(december.textContent).toContain('✓')
+  })
+
+  it('берёт месяц конца недели и своих дат, обрезанных по сегодня, и не добавляет ожидаемое', () => {
+    // Неделя 29 марта — 4 апреля. В месяце окончания ещё ничего не записано.
+    const { rerender } = render(<AnalyticsView {...props} period="week" today="2027-04-05"/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Предыдущая неделя' }))
+    expect(screen.getByText('За апрель и полгода по источникам')).toBeTruthy()
+    rerender(<AnalyticsView {...props} period="month" today="2027-02-02"/>)
+    expect(plain(screen.getByText('Зарплата').parentElement?.textContent)).toBe('Зарплата · в феврале не было0')
+    rerender(<AnalyticsView {...props} period="range" range={{ from: '2026-12-29', to: '2027-01-07' }}/>)
+    expect(screen.getByText('За январь и полгода по источникам')).toBeTruthy()
+    expect(plain(screen.getByText('Подработка').parentElement?.textContent)).toBe('Подработка+35 000')
+    rerender(<AnalyticsView {...props} period="range" range={{ from: '2027-02-10', to: '2027-03-09' }}/>)
+    expect(screen.getByText('За февраль и полгода по источникам')).toBeTruthy()
+  })
+
+  it('не выдаёт непереведённую зарплату за отсутствие записи', () => {
+    const data = { ...bootstrap, incomes: [{ ...february.record('2027-02-01', 'salary', 100), currency: 'GBP' }] }
+    const { rerender } = render(<AnalyticsView {...props} bootstrap={data}/>)
+    expect(screen.getByText('Не все суммы удалось перевести в RSD')).toBeTruthy()
+    expect(screen.queryByText(/не было/)).toBeNull()
+    rerender(<AnalyticsView {...props} bootstrap={data} blocks={{ ...blocks, small: ['incomes'] }}/>)
+    expect(screen.getByText('Посчитано не всё')).toBeTruthy()
+    expect(screen.getByText('—')).toBeTruthy()
+  })
+
+  it('при добавлении к «Итогу» запрашивает источники заново, без сети возвращается к данным телефона', async () => {
+    const base = fallbackBalance({ ...bootstrap, incomes: [], incomeCategories: [] }, 'RSD', balancePeriod(today, today), february.timeZone)
+    vi.spyOn(workspaceApi, 'getAnalytics').mockResolvedValue({ currency: 'RSD', from: today, to: today, totalMinor: 0, expenseCount: 0, convertedCount: 0, rateDate: null, missingCurrencies: [], daily: [], categories: [], tags: [], weekdays: [], calendar: [] })
+    const get = vi.spyOn(workspaceApi, 'getBalance').mockResolvedValueOnce(base).mockResolvedValue({
+      ...base, complete: true, sourcesByMonth: base.months.map(({ month }) => ({
+        month, sources: month === '2027-02' ? [{ categoryId: 'salary', amountMinor: 310_000_00, lastDay: 7 }] : [],
+      })),
+    })
+    const both = { shown: ['balance', 'incomes'], hidden: [] }
+    const { rerender } = render(<AnalyticsView {...props} blocks={undefined} online/>)
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+    expect(get.mock.calls[0]?.[1].sources).toBeUndefined()
+    expect(screen.queryByRole('heading', { name: 'Доходы' })).toBeNull()
+    rerender(<AnalyticsView {...props} blocks={both} online/>)
+    await screen.findByText('+310 000')
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(get.mock.calls[1]?.[1]).toMatchObject({ sources: 6, from: '2027-02-01', to: today, seriesFrom: '2026-09-01' })
+    rerender(<AnalyticsView {...props} blocks={both}/>)
+    expect(screen.getByText('+210 000')).toBeTruthy()
+    expect(screen.queryByText('+310 000')).toBeNull()
+
+    // Даже шесть пустых месяцев сервера не заменяют записи телефона при неполном ответе.
+    get.mockResolvedValueOnce({ ...base, complete: false, sourcesByMonth: base.months.map(({ month }) => ({ month, sources: [] })) })
+    rerender(<AnalyticsView {...props} blocks={both} bootstrap={{ ...bootstrap, serverTime: february.now.toISOString() }} online/>)
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(3))
+    expect(screen.getByText('+210 000')).toBeTruthy()
+  })
+})

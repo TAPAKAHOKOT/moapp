@@ -212,7 +212,7 @@ on every member's phone once anyone records the first income. Put there by «+»
 |---|---|---|
 | «Расход» | `today`* and `usual`*, `keypad` and `tiles` (cannot be removed), `note`, `tags` | the amount and «Сохранить» |
 | «История» | `filters`, `total`, `day-totals` (stays by the dates) | the list, reminders, card review |
-| «Аналитика» (cards can be small) | `balance`*, `money`*, `trend`, `pace`*, `categories`, `top`*, `tags`, `weekdays` (month only), `calendar`* | the total and the period switch |
+| «Аналитика» (cards can be small) | `balance`*, `money`*, `trend`, `pace`*, `categories`, `top`*, `tags`, `weekdays` (month only), `calendar`*, `incomes`* | the total and the period switch |
 
 \* Optional blocks, off until the person adds them. `today` shows what was spent today in the totals currency; `usual`
 offers up to four expenses repeated at least three times in the last 90 days (same category, amount, currency and tags),
@@ -422,8 +422,17 @@ shown, the server counts; offline it is shown with «Не все суммы уд
 (the small card says «Посчитано не всё»). An answer the server did not give within 15 s reads «Не удалось посчитать итог
 за этот период» with «Повторить». «Осталось» and its share of the income come from the whole `incomeMinor −
 expenseMinor`, divided once before formatting: 1 000,04 − 499,54 RSD reads 501, not 500. A month where more went out
-than came in reads «Осталось −8 000 RSD» with «в минус» in the warning colour (`--pending`). The analytics total and the
-other cards stay expense-only.
+than came in reads «Осталось −8 000 RSD» with «в минус» in the warning colour (`--pending`). The analytics total stays expense-only.
+
+«Доходы» (`incomes`) is optional even after the first income. When visible it adds `sources=6` to the same
+`GET /analytics/balance` request (also when «Итог» is hidden). The parameter is part of the cache key.
+`to` selects the month by the same rules as «Итог». The response adds `complete` (all records available) and
+`sourcesByMonth`, six entries in chronological order including empty months. Each entry has `month` (YYYY-MM)
+and `sources` with `categoryId`, `amountMinor` in the analytics currency, `lastDay` in the phone calendar and
+`missingRate: true` if a rate was unavailable. Names and colours come from the bootstrap income categories.
+Offline, while sending changes, or without a complete series, `incomeSourcesByMonth` in `money-math.ts` uses
+all incomes on the phone and the same rate conversion as «Итог». Only recorded incomes through `to` count.
+The average covers months with income and rounds to the nearest hundred. Tapping an empty card opens income entry.
 
 ## Income categories
 

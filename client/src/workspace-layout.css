@@ -3406,15 +3406,67 @@ button.settings-row:disabled .settings-row-value {
   text-underline-offset: 3px;
 }
 
-.balance-card.small .pace-value {
+.balance-card.small .pace-value,
+.incomes-card.small .pace-value {
   font-size: calc(20px * var(--text-scale));
   font-weight: 800;
   line-height: 1.1;
 }
 
-.balance-card.small .pace-value + .mini-empty:not(.balance-minus) {
+.balance-card.small .pace-value + .mini-empty:not(.balance-minus),
+.incomes-card.small .pace-value + .mini-empty {
   margin-top: 5px;
   color: var(--muted);
+}
+
+/* «Доходы»: те же строки и полоса месяцев, внутри столбика — источники снизу вверх. */
+button.incomes-card {
+  text-align: left;
+}
+
+.incomes-card .balance-empty {
+  margin-top: 8px;
+  font-size: calc(12px * var(--text-scale));
+  line-height: 1.45;
+}
+
+.incomes-card.small h2 {
+  font-size: calc(12px * var(--text-scale));
+}
+
+.incomes-card.small .pace-value,
+.incomes-card.small .mini-empty {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.incomes-card.small .pace-value {
+  color: var(--income);
+}
+
+.incomes-card.small .pace-value.quiet {
+  color: var(--text-tertiary);
+}
+
+.incomes-card .balance-months {
+  /* Ещё по 8 px над столбиками и под подписями даёт сама кнопка месяца. */
+  margin-top: 6px;
+}
+
+.incomes-card .balance-bars {
+  flex-direction: column-reverse;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 2px;
+}
+
+.incomes-card .balance-bars i {
+  width: 14px;
+}
+
+.incomes-card p b {
+  color: var(--ink);
 }
 
 /* «Деньги»: всё вместе по курсу на сегодня, рост с 1-го и места — сумма в валюте пространства и когда обновляли.
