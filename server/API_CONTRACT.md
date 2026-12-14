@@ -191,6 +191,11 @@ type WorkspaceBootstrap = {
 }
 ```
 
+`PATCH /api/workspaces/:workspaceId/me/settings` accepts `settings.incomeCategoryOrder` for the member's income tiles,
+independently of expense tiles (`categoryOrder`). Both use `{shown: string[], more: string[]}` with at most 20 and 100
+ids respectively, without overlap. Send `null` to restore the starting layout. Bootstrap returns only this member's
+settings. Changing the layout leaves the shared income categories and their `sortOrder` intact.
+
 `ratesToRsd` is the number of RSD per major unit of the source currency and always contains `RSD: 1`. `defaultAnalyticsCurrency` equals `workspace.currency`; the field keeps its historical name so cached bootstraps stay readable. The day rates (`rates.daily`, by the calendar of `timeZone`) are given for the days that have an income or an expense of the loaded window; days of older expenses fetched later are not in it. They come from the rates already stored: bootstrap never downloads rates. Each day carries RSD, EUR and USD, the workspace currency, the analytics currency of the member asking (`settings.analyticsCurrency`) and the record currencies of the loaded window, so the offline totals match the server's in that analytics currency, including one nobody records in. Other currencies are not in `daily`, to keep bootstrap small: a currency picked as the analytics currency offline has no day rates until the next bootstrap, and the client has to treat its totals as incomplete or take the server's. A day is listed only when an RSD rate is stored (on that day, before it or, before the first one, after it), and inside a day a currency appears only when its own rate is stored (EUR, the base, always does); with an empty rate cache `daily` is `{}`. A client that does not know incomes ignores `incomeCategories` and `incomes`.
 
 The bootstrap also carries the places of «Деньги» (see [Places](#places)): `places` lists the live places of the workspace

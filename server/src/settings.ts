@@ -160,6 +160,7 @@ const MEMBER_SETTINGS: Readonly<Record<string, Normalize>> = {
   analyticsCurrency: normalizeCurrencyCode,
   historyFilters,
   categoryOrder: screenOrder,
+  incomeCategoryOrder: screenOrder,
   tagOrder: screenOrder
 };
 

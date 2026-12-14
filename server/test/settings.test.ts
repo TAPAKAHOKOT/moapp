@@ -370,9 +370,11 @@ test("tiles and tags on «Расход» are a member's own, and a stale referen
   const member = person("Уля");
   const workspaceId = workspaceOf(owner, member);
   const categoryOrder = { shown: ["eating-out", "products", "gone"], more: ["home", "other"] };
-  const saved = await saveMember(owner, workspaceId, { categoryOrder, tagOrder: { shown: [], more: ["t1", "t1", "t2"] } });
+  const incomeCategoryOrder = { shown: ["side", "salary"], more: ["other"] };
+  const saved = await saveMember(owner, workspaceId, { categoryOrder, incomeCategoryOrder, tagOrder: { shown: [], more: ["t1", "t1", "t2"] } });
   assert.equal(saved.statusCode, 200, saved.body);
-  assert.deepEqual(saved.json().settings, { categoryOrder, tagOrder: { shown: [], more: ["t1", "t2"] } }, "an id of a removed category may stay");
+  assert.deepEqual(saved.json().settings, { categoryOrder, incomeCategoryOrder, tagOrder: { shown: [], more: ["t1", "t2"] } }, "an id of a removed category may stay");
+  assert.deepEqual((await bootstrap(device(owner.userId), workspaceId)).json().settings.incomeCategoryOrder, incomeCategoryOrder);
   assert.deepEqual((await bootstrap(member, workspaceId)).json().settings, {}, "another member keeps the shared layout");
 
   for (const order of [
@@ -383,10 +385,15 @@ test("tiles and tags on «Расход» are a member's own, and a stale referen
     { shown: [""], more: [] },
     ["products"]
   ]) {
-    const refused = await saveMember(owner, workspaceId, { categoryOrder: order });
-    assert.equal(refused.statusCode, 400, JSON.stringify(order));
-    assert.equal(refused.json().error.details.key, "categoryOrder");
+    for (const key of ["categoryOrder", "incomeCategoryOrder"]) {
+      const refused = await saveMember(owner, workspaceId, { [key]: order });
+      assert.equal(refused.statusCode, 400, JSON.stringify(order));
+      assert.equal(refused.json().error.details.key, key);
+    }
   }
+  const reset = (await saveMember(owner, workspaceId, { incomeCategoryOrder: null })).json().settings;
+  assert.equal(reset.incomeCategoryOrder, undefined);
+  assert.deepEqual(reset.categoryOrder, categoryOrder);
   assert.equal((await saveMember(owner, workspaceId, { categoryOrder: null })).json().settings.categoryOrder, undefined, "null returns the shared layout");
 });
 
