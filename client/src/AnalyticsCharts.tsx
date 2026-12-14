@@ -246,7 +246,8 @@ function selectionStyle({ chart, id, x, y }: ChartHit, compact = false) {
   if (point instanceof BarElement) {
     // Под буквами на холсте уже есть около 2 px в маленькой карточке и 5 px в большой.
     const bar = point.getProps(['width', 'y'], true)
-    const width = bar.width + 2 * pad
+    const paddedWidth = bar.width + 2 * pad
+    const width = compact ? Math.min(paddedWidth, chart.chartArea.width / points.length) : paddedWidth
     return { left: x - width / 2, width, top: (bar.y ?? y) - pad, bottom: (compact ? 2 : 5) - pad }
   }
 

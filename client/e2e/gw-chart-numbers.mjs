@@ -101,6 +101,15 @@ async function checkChart(page, id, tag, prefix) {
     assert.equal(value(amount), value(rows[index][1]))
     if (id === 'calendar') assert.equal(plain(await card.locator('[aria-pressed=true]').getAttribute('aria-label')), title)
     else await card.locator('.chart-selection').waitFor()
+    if (id === 'weekdays' && await card.locator('.mini-chart').count()) {
+      // В маленькой карточке нет шкалы слева, семь дней занимают весь холст.
+      const canvas = await card.locator('canvas').boundingBox()
+      const frame = await card.locator('.chart-selection').boundingBox()
+      const step = canvas.width / weekdays.length
+      const left = canvas.x + index * step
+      assert.ok(frame.x >= left - .5 && frame.x + frame.width <= left + step + .5,
+        'рамка выбранного дня не заходит на соседние столбики')
+    }
   }
   assert.ok(amount.includes(new Intl.NumberFormat('ru-RU', { style: 'currency', currency }).formatToParts(1).find((part) => part.type === 'currency').value))
   await page.screenshot({ path: join(shots, `${prefix}-${id}.png`), scale: 'css' })
