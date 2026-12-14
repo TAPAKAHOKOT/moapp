@@ -429,7 +429,7 @@ const placePath = (workspaceId: string, placeId = '', suffix = '') => workspaceP
  * создание: с номером отправки.
  */
 type PriceInput = { shares: string; price: string }
-type NewPosition = PriceInput & { id: string; name: string }
+type NewPosition = PriceInput & { id: string; name: string; currency: string }
 type SavedPlace = { place: Place; amount: PlaceAmount | null } & Pick<PlaceData, 'positions' | 'positionDays'>
 export type CreatedPlace = SavedPlace & { conflict: boolean }
 type NewPlace = { id: string; name: string; currency: string; day: string } & (

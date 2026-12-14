@@ -21,6 +21,7 @@ export const PLACE_COINS: Currency[] = [
 export const STALE_AFTER_DAYS = 30
 
 // В кэш попадают только исходные числа. У вычисленной суммы даже копейки могут выйти за пределы Number.
+type ValuedPlaces = PlaceData & { currency?: string; rates?: RateSnapshot }
 type PlaceValue = Omit<PlaceAmount, 'amountMinor'> & { amountMinor: number | bigint }
 export const majorOf = (amount: Pick<PlaceValue, 'amountMinor' | 'scale'>) => Number(amount.amountMinor) / 10 ** amount.scale
 
@@ -34,18 +35,24 @@ function cashOnDay(amounts: readonly PlaceAmount[], placeId: string, day: string
   return found
 }
 
-export function placeAmountOnDay(amounts: readonly PlaceAmount[], placeId: string, day: string, data: PlaceData = {}): PlaceValue | undefined {
+export function placeAmountOnDay(amounts: readonly PlaceAmount[], placeId: string, day: string, data: ValuedPlaces = {}): PlaceValue | undefined {
   return withStocks(cashOnDay(amounts, placeId, day), day, data)
 }
 
-function withStocks(cash: PlaceAmount | undefined, day: string, data: PlaceData, kind?: Place['kind']): PlaceValue | undefined {
+function withStocks(cash: PlaceAmount | undefined, day: string, data: ValuedPlaces, wallet?: Place, missing?: Set<string>): PlaceValue | undefined {
   if (!cash) return undefined
-  const type = kind ?? data.places?.find((place) => place.id === cash.placeId)?.kind
-  const shares = type ? type === 'shares' : data.positions?.some((position) => position.placeId === cash.placeId)
+  const place = wallet ?? data.places?.find((item) => item.id === cash.placeId)
+  const shares = place ? place.kind === 'shares' : data.positions?.some((item) => item.placeId === cash.placeId)
   if (!shares) return cash
+  const currency = data.currency ?? place?.currency
+  if (!currency) return undefined
   // В старом кэше может оставаться ненулевая сумма. У кошелька «Акции» учитываем только бумаги.
-  const stocks = stocksOnDay(data, cash.placeId, day > cash.day ? day : cash.day, cash.scale)
+  const stocks = stocksOnDay({ ...data, currency }, cash.placeId, day > cash.day ? day : cash.day, cash.scale)
   const minor = stocks.totalMinor
+  if (minor === null) {
+    for (const code of stocks.missingRates) missing?.add(code)
+    return undefined
+  }
   return { ...cash, day: stocks.lastDay > cash.day ? stocks.lastDay : cash.day,
     amountMinor: minor <= Number.MAX_SAFE_INTEGER ? Number(minor) : minor }
 }
@@ -64,7 +71,7 @@ function cashShown(amounts: readonly PlaceAmount[], placeId: string, today: stri
   return first
 }
 
-export function placeAmountShown(amounts: readonly PlaceAmount[], placeId: string, today: string, data: PlaceData = {}) {
+export function placeAmountShown(amounts: readonly PlaceAmount[], placeId: string, today: string, data: ValuedPlaces = {}) {
   return withStocks(cashShown(amounts, placeId, today), today, data)
 }
 
@@ -141,18 +148,20 @@ export function moneySummary({ places, amounts, rates, currency, today, ...stock
   today: string
 }): MoneySummary {
   const firstDay = firstOfMonth(today)
+  const valuation = { ...stocks, currency, rates }
   const missing = new Set<string>()
   let total = 0
   let change = 0
   let compared = 0
   const rows = orderPlaces(places).map((place): MoneyRow => {
     const cash = cashShown(amounts, place.id, today)
-    const amount = withStocks(cash, today, stocks, place.kind)
-    const value = amount ? convertMajor(majorOf(amount), place.currency, currency, rates, today, amount.scale) : null
+    const unit = place.kind === 'shares' ? currency : place.currency
+    const amount = withStocks(cash, today, valuation, place, missing)
+    const value = amount ? convertMajor(majorOf(amount), unit, currency, rates, today, amount.scale) : null
     if (amount && value === null) missing.add(place.currency)
     if (value !== null) total += value
-    const then = withStocks(cashOnDay(amounts, place.id, firstDay), firstDay, stocks, place.kind)
-    const thenValue = then ? convertMajor(majorOf(then), place.currency, currency, rates, firstDay, then.scale) : null
+    const then = withStocks(cashOnDay(amounts, place.id, firstDay), firstDay, valuation, place)
+    const thenValue = then ? convertMajor(majorOf(then), unit, currency, rates, firstDay, then.scale) : null
     if (value !== null && thenValue !== null) {
       change += value - thenValue
       compared += 1
@@ -175,7 +184,7 @@ export type PlaceHistoryRow = {
  * «Раньше»: дни, когда место обновляли, — не позже сегодняшнего дня телефона, новые сверху. Сумма каждого дня и
  * разница с прошлым разом учитывают и цены, и день удаления акции.
  */
-export function placeHistory(amounts: readonly PlaceAmount[], placeId: string, today: string, data: PlaceData = {}, limit = 5): PlaceHistoryRow[] {
+export function placeHistory(amounts: readonly PlaceAmount[], placeId: string, today: string, data: ValuedPlaces = {}, limit = 5): PlaceHistoryRow[] {
   const days = new Set(amounts.filter((amount) => amount.placeId === placeId).map((amount) => amount.day))
   const positions = data.positions?.filter((item) => item.placeId === placeId) ?? []
   const ids = new Set(positions.map((item) => item.id))
@@ -219,7 +228,7 @@ export function placeDraft({ place, amounts, draftMajor, scale, rates, currency,
     const delta = rate === null ? 0 : Math.round(value - draftMajor * rate)
     return { value, base: delta ? { day, delta } : null }
   }
-  const base = placeAmountOnDay(amounts, place.id, shiftDay(today, -1), stocks)
+  const base = placeAmountOnDay(amounts, place.id, shiftDay(today, -1), { ...stocks, rates, currency: place.currency })
   const delta = base ? draftMajor - majorOf(base) : null
   return { value, base: base && delta ? { day: base.day, delta } : null }
 }

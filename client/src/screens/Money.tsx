@@ -1,14 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { assetAmountInput, type Bootstrap } from '../format'
-import { positionMinor, positionsMinor, stocksOnDay, type StockRow } from '../money-math'
+import { positionMinor, stockTotals, stocksOnDay, type StockRow } from '../money-math'
 import type { Currency, Place, PlaceAmount, PlacePosition, PositionDay } from '../types'
 import { WorkspaceApiError as ApiError, type CreatedPlace, createPlace, deletePlace, forgetPlace, getSessionContext, isObjectNotFound, isPlaceGone, isSameSession, putPlaceAmount, updatePlace } from '../workspace-api'
 import { createPosition, deletePosition, putPositionDay, updatePosition } from '../workspace-api'
-import { amountToMinor, formatAmountInput, localDateKey, workspaceCurrency } from '../utils'
+import { PINNED_CURRENCIES, amountToMinor, cachedNumberFormat, formatAmountInput, localDateKey, workspaceCurrency } from '../utils'
 import { ChevronIcon, CurrencySheet, GlideSlot, keepLeaving, tap, useConfirm, useDialog } from '../ui'
 import { sanitizeAmount } from './Split'
 import {
-  COIN_SCALE, PLACE_COINS, coinHistory, convertMajor, currencyInWords, formatPrice, formatPriceChange,
+  COIN_SCALE, PLACE_COINS, coinHistory, currencyInWords, formatPrice, formatPriceChange,
   changeTone, formatChange, formatCompactChange, formatDayMonth, formatDaysAgo, formatMoneyCompact, formatPlaceChange, formatPlaceDelta, formatPlaceMoney,
   formatWhole, isStale, moneySummary, placeDraft, placeHistory, totalCaption, withPlace, withPlaceAmount, withoutPlace,
 } from '../places'
@@ -179,8 +179,8 @@ function PlaceRow({ row, currency, onOpen }: { row: MoneyRow; currency: string; 
   const own = amount ? formatPlaceMoney(amount.amountMinor, amount.scale, place.currency) : ''
   const when = daysAgo === null ? '' : formatDaysAgo(daysAgo)
   // В своей валюте сумма стоит справа, если её не перевести: курса нет — в итог место не входит.
-  const right = value === null ? own : formatWhole(value)
-  const line = place.currency === currency || value === null ? when : `${own} · ${when}`
+  const right = value === null ? (place.kind === 'shares' ? '—' : own) : formatWhole(value)
+  const line = place.kind === 'shares' || place.currency === currency || value === null ? when : `${own} · ${when}`
   return <button type="button" className="money-place" onClick={onOpen}>
     <span>{place.name}</span>
     <b>{right}</b>
@@ -357,7 +357,7 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
 }) {
   const { place, cash: shown } = row
   const [editing, setEditing] = useState<StockRow | 'new' | null>(null)
-  const unit = currencyInfo(bootstrap, place.currency, shown?.scale)
+  const unit = currencyInfo(bootstrap, place.kind === 'shares' ? currency : place.currency, shown?.scale)
   const coin = unit.decimals === COIN_SCALE
   // Тронутые поля: введённая сумма; название — с именем и версией места, от которых человек начал (с ней уходит PATCH).
   const [amountDraft, setAmountDraft] = useState<string | null>(carry?.amount ?? null)
@@ -382,9 +382,9 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
   const draft = amountDraft ?? amountText(shown)
   const name = nameEdit ? nameEdit.draft : place.name
   const minor = place.kind === 'shares' ? 0 : draftMinor(draft, unit)
-  const { placeAmounts, positions, positionDays } = bootstrap
-  const stocks = useMemo(() => place.kind === 'shares' ? stocksOnDay({ positions, positionDays }, place.id, today, unit.decimals) : null,
-    [place.kind, place.id, positions, positionDays, today, unit.decimals])
+  const { placeAmounts, positions, positionDays, rates } = bootstrap
+  const stocks = useMemo(() => place.kind === 'shares' ? stocksOnDay({ positions, positionDays, currency, rates }, place.id, today, unit.decimals) : null,
+    [place.kind, place.id, positions, positionDays, today, unit.decimals, currency, rates])
   const history = useMemo(() => stocks ? [] : placeHistory(placeAmounts ?? [], place.id, today, { positions, positionDays }),
     [placeAmounts, positions, positionDays, place.id, today, stocks])
   // Удалённое место держит последнюю историю: шторка не прыгает, пока человек читает «Кошелёк уже удалён».
@@ -494,7 +494,8 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
       setBusy(false)
     }
   }
-  if (editing) return <PositionSheet row={editing === 'new' ? undefined : editing} placeId={place.id} unit={unit}
+  if (editing) return <PositionSheet row={editing === 'new' ? undefined : editing} placeId={place.id}
+    bootstrap={bootstrap} defaultCurrency={stocks?.rows.at(-1)?.position.currency ?? currency}
     previousDay={stocks?.previousDay ?? ''} workspaceId={workspaceId} online={online} today={today} checkDay={checkDay}
     onSave={onPosition} onClose={() => setEditing(null)}/>
   const nameField = <label>Название<input maxLength={80} aria-invalid={!trimmed} value={name} disabled={locked}
@@ -502,9 +503,9 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
   return <><PlaceEditor title={place.name} busy={busy} onClose={onClose} onSave={save}>
     {stocks ? <>
       {nameField}
-      <PositionList rows={stocks.rows} unit={unit} locked={locked} online={online} onEdit={setEditing}/>
+      <PositionList rows={stocks.rows} bootstrap={bootstrap} locked={locked} online={online} onEdit={setEditing}/>
       <p className="place-hint wallet with-change" role="status">
-        <StockTotal stocks={stocks} unit={unit} rates={bootstrap.rates} currency={currency} today={today}/>
+        <StockTotal stocks={stocks} unit={unit} today={today}/>
       </p>
     </> : <>
       <AmountField value={draft} currency={unit} focus disabled={locked}
@@ -599,12 +600,11 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
     return {
       sum: { unit: fiat, draft: '' },
       crypto: { unit: currencyInfo(bootstrap, firstCoin.code, COIN_SCALE), draft: '' },
-      shares: { unit: fiat, draft: '' },
     }
   })
-  const { unit, draft } = fields[type]
+  const { unit, draft } = shares ? { unit: currencyInfo(bootstrap, currency), draft: '' } : fields[type]
   const { code } = unit
-  const unitLabel = coin ? 'Монета' : shares ? 'Валюта счёта' : 'Валюта'
+  const unitLabel = coin ? 'Монета' : 'Валюта'
   const [currencyOpen, setCurrencyOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -655,7 +655,8 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
       setBusy(false)
     }
   }
-  if (editing) return <PositionSheet row={editing === 'new' ? undefined : editing} unit={unit} online={online}
+  if (editing) return <PositionSheet row={editing === 'new' ? undefined : editing} online={online}
+    bootstrap={bootstrap} defaultCurrency={positions.current.at(-1)?.position.currency ?? currency}
     onClose={() => setEditing(null)} onDraft={(next) => {
       const rows = positions.current
       if (!next) positions.current = rows.filter((row) => row !== editing)
@@ -671,17 +672,15 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
         {placeTypes.map(({ value, label }) => <button key={value} type="button" disabled={busy} aria-pressed={type === value}
           className={type === value ? 'selected' : ''} onClick={() => { setProblem(null); setType(value) }}>{label}</button>)}
       </div>
-      <label>{unitLabel}<button type="button" className="select-trigger" aria-label={unitLabel} aria-haspopup="dialog" aria-expanded={currencyOpen} disabled={busy} onClick={() => setCurrencyOpen(true)}>
-        <span>{code}{unit.name ? ` · ${unit.name}` : ''}</span><ChevronIcon/>
-      </button></label>
+      {!shares && <CurrencyField label={unitLabel} unit={unit} open={currencyOpen} busy={busy} onOpen={() => setCurrencyOpen(true)}/>}
       {shares
-        ? <PositionList rows={positions.current} unit={unit} locked={busy} online={online} onEdit={setEditing}/>
+        ? <PositionList rows={positions.current} bootstrap={bootstrap} locked={busy} online={online} onEdit={setEditing}/>
         : <AmountField label={coin ? 'Сколько монет' : undefined} value={draft} currency={unit} disabled={busy}
             onChange={(value) => { setProblem(null); setFields({ ...fields, [type]: { unit, draft: value } }) }}/>}
       <p className="place-hint wallet" role="status">
         {shares
-          ? positions.current.length > 0 && <StockTotal unit={unit} rates={bootstrap.rates} currency={currency} today={today}
-              stocks={{ totalMinor: positionsMinor(positions.current, unit.decimals), changeMinor: 0n, previousDay: '' }}/>
+          ? positions.current.length > 0 && <StockTotal unit={unit} today={today}
+              stocks={stockTotals(positions.current, today, unit.decimals, { currency, rates: bootstrap.rates })}/>
           : <DraftHint place={{ id: id.current, currency: code }} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>}
       </p>
       <OfflineNote online={online}/>
@@ -715,17 +714,26 @@ function PlaceEditor({ title, busy, onClose, onSave, children }: {
   </div>
 }
 
+function CurrencyField({ label, unit, open, busy, onOpen }: {
+  label: string; unit: Currency; open: boolean; busy: boolean; onOpen?: () => void
+}) {
+  return <label>{label}<button type="button" className="select-trigger" aria-label={label} disabled={busy || !onOpen}
+    aria-haspopup={onOpen ? 'dialog' : undefined} aria-expanded={onOpen && open} onClick={onOpen}>
+    <span>{unit.code}{unit.name ? ` · ${unit.name}` : ''}</span>{onOpen && <ChevronIcon/>}
+  </button></label>
+}
+
 type DraftRow = {
-  position: Pick<PlacePosition, 'id' | 'name'>
+  position: Pick<PlacePosition, 'id' | 'name' | 'currency'>
   current: Pick<PositionDay, 'sharesE6' | 'priceE4'>
 }
 
-function PositionList<T extends DraftRow>({ rows, unit, locked, online, onEdit }: {
-  rows: T[]; unit: Currency; locked: boolean; online: boolean; onEdit: (row: T | 'new') => void
+function PositionList<T extends DraftRow>({ rows, bootstrap, locked, online, onEdit }: {
+  rows: T[]; bootstrap: Bootstrap; locked: boolean; online: boolean; onEdit: (row: T | 'new') => void
 }) {
   return <>
     {rows.length > 0 && <div className="place-history stocks">
-      {rows.map((item) => <PositionRow key={item.position.id} row={item} unit={unit} disabled={locked} onOpen={() => onEdit(item)}/>)}
+      {rows.map((item) => <PositionRow key={item.position.id} row={item} unit={currencyInfo(bootstrap, item.position.currency)} disabled={locked} onOpen={() => onEdit(item)}/>)}
     </div>}
     <button type="button" className="sheet-cancel add-position" disabled={locked || !online} onClick={() => onEdit('new')}>＋ Акция или фонд</button>
   </>
@@ -741,31 +749,37 @@ function PositionRow({ row, unit, disabled, onOpen }: { row: DraftRow & Pick<Sto
   </button>
 }
 
-function StockTotal({ stocks, unit, currency, rates, today }: {
-  stocks: Pick<ReturnType<typeof stocksOnDay>, 'totalMinor' | 'changeMinor' | 'previousDay'>; unit: Currency; currency: string; rates: Bootstrap['rates']; today: string
+function StockTotal({ stocks, unit, today }: {
+  stocks: ReturnType<typeof stockTotals> & { previousDay?: string }; unit: Currency; today: string
 }) {
-  const { totalMinor: total, changeMinor: change, previousDay } = stocks
-  const value = unit.code === currency ? null : convertMajor(Number(total) / 10 ** unit.decimals, unit.code, currency, rates, today, unit.decimals)
+  const { totalMinor: total, changeMinor: change, previousDay, missingRates } = stocks
+  if (total === null) return <>Нет курса {missingRates.join(', ')}</>
+  const display = (minor: bigint) => {
+    const value = Number(minor) / 10 ** unit.decimals
+    return value < 1 ? cachedNumberFormat('ru-RU', { maximumFractionDigits: unit.decimals }).format(value) : formatWhole(value)
+  }
   return <>
-    Всего <b>{formatPlaceMoney(total, unit.decimals, unit.code)}</b>
-    {value !== null && ` ≈ ${formatWhole(value)} ${currency}`}
-    {change !== 0n && <>{'\n'}<span className={tone(Number(change))}>{change > 0n ? '▲' : '▼'} {formatPlaceMoney(change < 0n ? -change : change, unit.decimals, unit.code)}</span> с {formatDayMonth(previousDay, today)}</>}
+    Всего ≈ <b>{display(total)}</b> {unit.code}
+    {previousDay && change !== null && change !== 0n && <>{'\n'}<span className={tone(Number(change))}>{change > 0n ? '▲' : '▼'} ≈ {display(change < 0n ? -change : change)} {unit.code}</span> с {formatDayMonth(previousDay, today)}</>}
   </>
 }
 
 type SavePosition = (position: PlacePosition | null, day?: PositionDay) => void
 
-type PositionSheetProps = { unit: Currency; online: boolean; onClose: () => void } & (
+type PositionSheetProps = { bootstrap: Bootstrap; defaultCurrency: string; online: boolean; onClose: () => void } & (
   | { row?: DraftRow; onDraft: (next: DraftRow | null) => void }
   | { row?: StockRow; placeId: string; previousDay: string; workspaceId: string; today: string; checkDay: () => void; onSave: SavePosition }
 )
 
 function PositionSheet(props: PositionSheetProps) {
-  const { unit, row, online, onClose } = props
+  const { bootstrap, defaultCurrency, row, online, onClose } = props
   const isDraft = 'onDraft' in props
   const newId = useRef('')
   const [position, setPosition] = useState(isDraft ? undefined : props.row?.position)
   const item = position ?? row?.position
+  const [code, setCode] = useState(item?.currency ?? defaultCurrency)
+  const [currencyOpen, setCurrencyOpen] = useState(false)
+  const unit = currencyInfo(bootstrap, code)
   const [name, setName] = useState(item?.name ?? '')
   const [shares, setShares] = useState(row ? assetAmountInput(row.current.sharesE6, 6) : '')
   const [price, setPrice] = useState(row ? assetAmountInput(row.current.priceE4, 4) : '')
@@ -785,7 +799,7 @@ function PositionSheet(props: PositionSheetProps) {
     if (!online || busy || !valid) return
     if (!item && !newId.current) newId.current = crypto.randomUUID()
     if (isDraft) {
-      props.onDraft({ position: { id: item?.id ?? newId.current, name: trimmed }, current: { sharesE6: count, priceE4: cost } })
+      props.onDraft({ position: { id: item?.id ?? newId.current, name: trimmed, currency: code }, current: { sharesE6: count, priceE4: cost } })
       onClose()
       return
     }
@@ -797,7 +811,7 @@ function PositionSheet(props: PositionSheetProps) {
     setProblem(null)
     try {
       if (!position) {
-        const added = await createPosition(workspaceId, placeId, { id: newId.current, name: trimmed, day, ...values })
+        const added = await createPosition(workspaceId, placeId, { id: newId.current, name: trimmed, currency: code, day, ...values })
         onSave(added.position, added.day)
       } else {
         if (trimmed !== position.name) {
@@ -847,6 +861,7 @@ function PositionSheet(props: PositionSheetProps) {
   }
   return <><PlaceEditor title={item?.name ?? 'Акция или фонд'} busy={busy} onClose={onClose} onSave={save}>
     <label>Название<input maxLength={80} value={name} disabled={busy} onChange={(event) => setName(event.target.value)}/></label>
+    <CurrencyField label="Валюта" unit={unit} busy={busy} open={currencyOpen} onOpen={item ? undefined : () => setCurrencyOpen(true)}/>
     <AmountField label="Сколько штук" value={shares} currency={quantityUnit} disabled={busy} onChange={setShares}/>
     <AmountField label="Цена за штуку" value={price} currency={priceUnit} focus disabled={busy} onChange={setPrice}/>
     {count !== null && cost !== null && <p className="place-hint" role="status">
@@ -858,5 +873,9 @@ function PositionSheet(props: PositionSheetProps) {
     <ProblemLine problem={invalid ? 'Проверьте количество и цену.' : problem}/>
     <button className="primary" disabled={!online || busy || !valid}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
     {item && <button type="button" className="danger-link" disabled={!online || busy} onClick={remove}>Убрать акцию</button>}
-  </PlaceEditor>{confirmation}</>
+  </PlaceEditor>
+    {currencyOpen && <CurrencySheet currencies={bootstrap.currencies} used={PINNED_CURRENCIES}
+      selected={code} onClose={() => setCurrencyOpen(false)} onSelect={(next) => { setCode(next); setCurrencyOpen(false) }}/>}
+    {confirmation}
+  </>
 }

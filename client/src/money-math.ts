@@ -1,7 +1,7 @@
 import { BALANCE_MONTHS, balanceConverter, balanceMonths, phoneBalance } from './balance'
 import type { BalanceSource } from './balance'
-import type { Category, Income, IncomeCategory, IncomeMonth, IncomeSource, PlaceData, PlacePosition, PositionDay, WorkspaceBootstrap } from './types'
-import { localDateKey, monthDateRange, shiftDateKey } from './utils'
+import type { Category, Income, IncomeCategory, IncomeMonth, IncomeSource, PlaceData, PlacePosition, PositionDay, RateSnapshot, WorkspaceBootstrap } from './types'
+import { localDateKey, monthDateRange, rateToRsd, shiftDateKey } from './utils'
 
 type RecurringIncome = Pick<Income, 'categoryId' | 'amountMinor' | 'currency'> & { day: number }
 
@@ -421,8 +421,8 @@ function product(sharesE6: number, priceE4: number) {
 }
 
 // Округляем один раз после сложения, ровно половину — от нуля.
-function roundMinor(value: bigint, scale: number) {
-  const divisor = 10n ** BigInt(10 - scale)
+function roundMinor(value: bigint, scale: number, denominator = 1n) {
+  const divisor = 10n ** BigInt(10 - scale) * denominator
   return (value + (value < 0n ? -1n : 1n) * (divisor / 2n)) / divisor
 }
 
@@ -430,9 +430,67 @@ export function positionMinor(sharesE6: number, priceE4: number, scale: number) 
   return roundMinor(product(sharesE6, priceE4), scale)
 }
 
-// Итог черновика и записанного кошелька округляется один раз, после сложения всех произведений.
-export function positionsMinor(rows: readonly { current: Pick<PositionDay, 'sharesE6' | 'priceE4'> }[], scale: number) {
-  return roundMinor(rows.reduce((sum, { current }) => sum + product(current.sharesE6, current.priceE4), 0n), scale)
+// Сохраняем десятичную запись курса из bootstrap, включая малые курсы вида 1.2e-7.
+function decimalRate(rate: number) {
+  const [digits, exponent] = rate.toExponential().split('e')
+  const integer = digits.replace('.', '')
+  return { value: BigInt(integer), power: Number(exponent) - integer.length + 1 }
+}
+
+type Valuation = { currency: string; rates?: RateSnapshot }
+type PricedRow = {
+  position: Pick<PlacePosition, 'currency'>
+  current: Pick<PositionDay, 'sharesE6' | 'priceE4'>
+  previous?: PositionDay
+}
+
+// Сначала складываем произведения в каждой валюте. Затем приводим курсы к общему
+// масштабу и делим на курс валюты пространства только при округлении всего кошелька.
+export function stockTotals(rows: readonly PricedRow[], day: string, scale: number, { currency, rates }: Valuation) {
+  const sums = new Map<string, { total: bigint; change: bigint }>()
+  for (const { position, current, previous } of rows) {
+    const code = position.currency
+    const sum = sums.get(code) ?? { total: 0n, change: 0n }
+    sum.total += product(current.sharesE6, current.priceE4)
+    if (previous) sum.change += product(previous.sharesE6, current.priceE4 - previous.priceE4)
+    sums.set(code, sum)
+  }
+  const rate = (code: string) => rates ? rateToRsd(rates, code, day) : 0
+  const target = rate(currency)
+  const missingRates = new Set<string>()
+  let missingChange = false
+  const own = sums.get(currency)
+  sums.delete(currency)
+  const base = decimalRate(target || 1)
+  const foreign = []
+  let power = base.power
+  for (const [code, sum] of sums) {
+    if (!sum.total && !sum.change) continue
+    const source = rate(code)
+    if (!source || !target) {
+      // При нуле штук цена может понадобиться только для изменения, сама сумма известна.
+      if (sum.total) missingRates.add(source ? currency : code)
+      if (sum.change) missingChange = true
+      continue
+    }
+    const quote = decimalRate(source)
+    power = Math.min(power, quote.power)
+    foreign.push({ ...sum, quote })
+  }
+  const scaled = (quote: ReturnType<typeof decimalRate>) => quote.value * 10n ** BigInt(quote.power - power)
+  const divisor = scaled(base)
+  let total = (own?.total ?? 0n) * divisor
+  let change = (own?.change ?? 0n) * divisor
+  for (const item of foreign) {
+    const factor = scaled(item.quote)
+    total += item.total * factor
+    change += item.change * factor
+  }
+  return {
+    totalMinor: missingRates.size ? null : roundMinor(total, scale, divisor),
+    changeMinor: missingChange ? null : roundMinor(change, scale, divisor),
+    missingRates: [...missingRates],
+  }
 }
 
 export type StockRow = { position: PlacePosition; current: PositionDay; previous?: PositionDay }
@@ -440,7 +498,7 @@ export type StockRow = { position: PlacePosition; current: PositionDay; previous
 /** На день d берём последние штуки и цену, для сравнения — последние строго до d.
  * Дата сравнения общая для места: к ней остальные цены переносятся вперёд без изменений.
  * Дата самой суммы учитывает и удаление. Нынешний способ ведения места на историю не влияет. */
-export function stocksOnDay({ positions = [], positionDays = [] }: PlaceData, placeId: string, day: string, scale: number) {
+export function stocksOnDay({ positions = [], positionDays = [], currency, rates }: PlaceData & Valuation, placeId: string, day: string, scale: number) {
   const own = positions.filter((item) => item.placeId === placeId && item.createdDay <= day)
   const ids = new Set(own.map((item) => item.id))
   const current = new Map<string, PositionDay>()
@@ -457,7 +515,6 @@ export function stocksOnDay({ positions = [], positionDays = [] }: PlaceData, pl
       if (entry.day > (previous.get(id)?.day ?? '')) previous.set(id, entry)
     }
   }
-  let change = 0n
   const rows: StockRow[] = []
   for (const position of own) {
     if (position.archivedDay && position.archivedDay <= day) {
@@ -467,9 +524,8 @@ export function stocksOnDay({ positions = [], positionDays = [] }: PlaceData, pl
     const value = current.get(position.id)
     if (!value) continue
     const before = previous.get(position.id)
-    if (before) change += product(before.sharesE6, value.priceE4 - before.priceE4)
     rows.push({ position, current: value, previous: before })
   }
   rows.sort((a, b) => a.position.sortOrder - b.position.sortOrder)
-  return { rows, lastDay, previousDay, totalMinor: positionsMinor(rows, scale), changeMinor: roundMinor(change, scale) }
+  return { rows, lastDay, previousDay, ...stockTotals(rows, day, scale, { currency, rates }) }
 }

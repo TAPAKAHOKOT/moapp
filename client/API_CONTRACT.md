@@ -128,8 +128,9 @@ type WorkspaceBootstrap = {
 Bootstrap contains active expenses, both active and archived categories, and every tag. It also holds every active income (incomes are few, so they have no twelve-month window) and both active and archived income categories. The client treats a missing `tags`, `incomes` or `incomeCategories` array (older cached bootstraps) as empty; without an open income category it offers no way to write an income (see «Incomes»). `ratesToRsd` is RSD per major unit of each source currency and always contains `RSD: 1`.
 The live places of the workspace and their day amounts come along too (see [Places](#places)); a missing `places`
 array means there are none. `rates.daily` holds rates to RSD by calendar day: the days that have expenses or incomes and, when
-there are places, today and the 1st of the month for the place currencies. Coins add each day from the first amount
-within the 13-month window. Missing quotes use the last known rate or the nearest later one before the first quote.
+there are places, today and the 1st of the month for place and position currencies. Coins and foreign stocks
+add each day from the first holding within the 13-month window. Missing quotes use the last known rate or
+the nearest later one before the first quote.
 The latest `ratesToRsd` also provides prices for coins without a place yet.
 
 The client rejects a bootstrap whose `workspaceId` differs from the requested workspace. IndexedDB bootstrap records use the compound key `(userId, workspaceId)`. Outbox records use `(userId, workspaceId, operationId)`, and their stored `userId`/`workspaceId` must match the requested storage scope. Offline fallback reads only the current authenticated user's cache for the requested workspace.
@@ -555,10 +556,11 @@ type PlaceAmount = {
 
 - `POST /api/workspaces/:workspaceId/places` sends `{id,name,currency,amountMinor?,day,kind?,positions?}`.
   Fiat and coin balances use the default `kind: "sum"` and require `amountMinor`. For stocks the client sends
-  `kind: "shares"` and a fiat currency, omitting `amountMinor`. The server ignores this field for stocks even on
-  retries and returns a zero `PlaceAmount` with the day and scale. Draft positions stay local until «Добавить».
-  - Only `"shares"` accepts `positions`, an optional ordered array of `{id,name,shares,price}`. Each entry has
-    a distinct UUID, a name of 1–80 characters and non-negative decimal quantities and prices with up to
+  `kind: "shares"` and the workspace currency, omitting `amountMinor`. The server derives the place currency from
+  the workspace and follows subsequent workspace currency changes. It ignores a supplied fiat currency and amount
+  for stocks even on retries and returns a zero `PlaceAmount` with the day and scale. Drafts stay local until «Добавить».
+  - Only `"shares"` accepts `positions`, an optional ordered array of `{id,name,currency,shares,price}`. Each entry has
+    a distinct UUID, a name of 1–80 characters, a fiat currency and non-negative quantities and prices with up to
     6 and 4 decimal places respectively. An empty array and an omitted array are equivalent.
   - One request creates the place, first amount and initial positions with prices on the same phone day. The response is
     `201 {place,amount}` for `"sum"` or `201 {place,amount,positions,positionDays}` for `"shares"`. The client applies
@@ -624,6 +626,7 @@ type PlacePosition = {
   id: string
   placeId: string
   name: string
+  currency: string // immutable ISO 4217 price currency
   sortOrder: number
   version: number
   createdAt: string
@@ -635,18 +638,24 @@ type PositionDay = { positionId: string; day: string; sharesE6: number; priceE4:
 ```
 
 Paths below are relative to `/api/workspaces/:workspaceId`. Quantity and price are decimal strings in
-requests (up to 6 and 4 decimal places) and scaled integers in responses.
+requests (up to 6 and 4 decimal places) and scaled integers in responses. Both creation routes require
+a fiat `currency` for each position. A missing, invalid or coin code returns `400 VALIDATION`, as does
+sending `currency` to PATCH a position or PUT a day. The picker defaults to the last position’s currency
+in that wallet or the workspace currency for the first position.
 
-- `POST /places/:placeId/positions` with `{id,name,shares,price,day}` → `201 {position,day}`.
+- `POST /places/:placeId/positions` with `{id,name,currency,shares,price,day}` → `201 {position,day}`.
   Reusing an id with the same fields returns 200. Different fields return 409.
 - `PATCH /positions/:positionId` with `{version,name}` → updated position or 409 with `details.current`.
 - `PUT /positions/:positionId/days/:day` with `{shares,price}` → saved day, replacing any entry for that day.
 - `DELETE /positions/:positionId` with `{tz}` → archived position. A repeat returns the same position.
 
 For each day from creation through the day before removal, use the latest quantity and price on or before
-that day. Add the products as integers at scale 10, then round once to currency minor units, ties away from
-zero. The price change uses the quantities on the last price date before today. New purchases
-do not contribute to this change.
+that day. Position prices and subtotals use the position currency. Group integer products at scale 10 by
+currency, convert at that day's rates and round the sum once to workspace minor units, ties away from zero.
+Show only the workspace total on the card. If a required rate is missing, omit the wallet from the total
+and show the missing currency. The price change uses the quantities on the last price date before today
+times each price difference, converted at today's rates. New purchases and exchange rate changes do not
+contribute to this figure.
 
 ## Tags
 
