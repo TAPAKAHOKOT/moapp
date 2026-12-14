@@ -10,6 +10,7 @@ import { noStore, workspaceContext } from "./tenant-domain-guard.js";
 import { jsonError } from "./validation.js";
 import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
 import { getWorkspaceSummary } from "./workspaces.js";
+import { bootstrapPositions, registerPositionRoutes } from "./positions.js";
 import { bootstrapPlaces, coinStarts, fallbackCoins, registerPlaceRoutes } from "./places.js";
 import { readGoal, registerGoalRoutes } from "./goals.js";
 import { readMemberSettings } from "./settings.js";
@@ -136,6 +137,7 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
       goal,
       places,
       placeAmounts,
+      ...bootstrapPositions(app, workspaceId, today),
       currencies: currencyList(),
       placeCoins: catalogue?.current ?? fallbackCoins(coins.keys()),
       rates: { ...bootstrapRates(app.db), daily: dailyRates(app, [...expenses, ...incomes], timeZone, [analyticsCurrency, workspace.currency, ...goalCurrencies], placeCurrencies, extraDays, coins) },
@@ -174,6 +176,7 @@ export async function registerTenantDomainRoutes(app: FastifyInstance): Promise<
   await registerCategoryRoutes(app);
   await registerTagRoutes(app);
   await registerPlaceRoutes(app);
+  await registerPositionRoutes(app);
   await registerGoalRoutes(app);
   await registerExpenseRoutes(app);
   await registerIncomeRoutes(app);

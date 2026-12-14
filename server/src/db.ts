@@ -816,6 +816,33 @@ export function openDatabase(path: string): Database.Database {
             FOREIGN KEY(workspace_id, place_id) REFERENCES places(workspace_id, id) ON DELETE CASCADE
           );
         `);
+        else if (version === 20) db.exec(`
+          CREATE TABLE place_positions (
+            workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+            id TEXT NOT NULL,
+            place_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            version INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            created_day TEXT NOT NULL,
+            archived_at TEXT,
+            archived_day TEXT,
+            create_request TEXT NOT NULL,
+            PRIMARY KEY(workspace_id, id),
+            FOREIGN KEY(workspace_id, place_id) REFERENCES places(workspace_id, id) ON DELETE CASCADE
+          );
+          CREATE INDEX place_positions_place_idx ON place_positions(workspace_id, place_id, sort_order);
+          CREATE TABLE position_days (
+            workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+            position_id TEXT NOT NULL,
+            day TEXT NOT NULL,
+            shares_e6 INTEGER NOT NULL CHECK(shares_e6 >= 0),
+            price_e4 INTEGER NOT NULL CHECK(price_e4 >= 0),
+            PRIMARY KEY(workspace_id, position_id, day),
+            FOREIGN KEY(workspace_id, position_id) REFERENCES place_positions(workspace_id, id) ON DELETE CASCADE
+          );
+        `);
         else if (version === 21) db.exec(`
           CREATE TABLE goal_plans (
             workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
@@ -841,8 +868,6 @@ export function openDatabase(path: string): Database.Database {
         else if (version === 23) db.exec(`
           ALTER TABLE categories ADD COLUMN obligatory INTEGER NOT NULL DEFAULT 0 CHECK(obligatory IN (0,1));
         `);
-        // В этой ветке пока нет миграции 20 (акции). Не отмечаем пропущенную миграцию выполненной.
-        else continue;
         db.prepare("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)").run(version, appliedAt);
       }
     });

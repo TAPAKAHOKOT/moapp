@@ -62,6 +62,8 @@ const bootstrap = async (person: Person = owner, workspace = workspaceId) => {
   assert.equal(response.statusCode, 200, response.body);
   return response.json() as {
     places: Array<{ id: string; name: string; currency: string; version: number; sortOrder: number }>
+    positions: Array<{ id: string; placeId: string; name: string; archivedDay: string | null }>
+    positionDays: Array<{ positionId: string; day: string; sharesE6: number; priceE4: number }>
     placeAmounts: Array<{ placeId: string; day: string; amountMinor: number; scale: number }>
     rates: { daily?: Record<string, Record<string, number>> }
   };
@@ -372,4 +374,105 @@ test("fiat places still accept safe integers above the coin limit", async () => 
   assert.equal(added.json().amount.amountMinor, amountMinor);
   const updated = await api("PUT", `/places/${id}/amounts/${today}`, { amountMinor: amountMinor + 1 });
   assert.deepEqual(updated.json(), { placeId: id, day: today, amountMinor: amountMinor + 1, scale: 2 });
+});
+
+test("switching keeps all cash, shares are shared, and switching back requires removing them", async () => {
+  await at("2026-02-14T23:40:00Z", async () => {
+    const placeId = randomUUID();
+    const id = randomUUID();
+    const path = `/places/${placeId}`;
+    const position = `/positions/${id}`;
+    const create = { id, name: " Акция A ", shares: 100, price: 1802, day: "2026-02-12" };
+    assert.equal((await api("POST", "/places", { id: placeId, name: "Брокер", currency: "RUB", amountMinor: 25_000, day: "2026-02-01" })).statusCode, 201);
+    assert.equal((await api("POST", `${path}/positions`, create)).statusCode, 400);
+    const switched = await call(partner, "PATCH", path, { version: 1, kind: "shares" });
+    assert.equal(switched.json().kind, "shares");
+    assert.equal((await api("PATCH", path, { version: 1, kind: "sum" })).statusCode, 409);
+    assert.deepEqual(amountsOf(placeId), [{ day: "2026-02-01", amount_minor: 25_000 }]);
+    const added = await api("POST", `${path}/positions`, create);
+    assert.equal(added.statusCode, 201, added.body);
+    assert.equal(added.json().position.name, "Акция A");
+    assert.equal(added.json().position.createdDay, "2026-02-12");
+    assert.deepEqual(added.json().day, { positionId: id, day: "2026-02-12", sharesE6: 100_000_000, priceE4: 18_020_000 });
+    assert.equal((await api("PATCH", path, { version: 2, kind: "sum" })).statusCode, 409);
+    const renamed = await call(partner, "PATCH", position, { version: 1, name: "Фонд", sortOrder: 3 });
+    assert.equal(renamed.json().version, 2);
+    assert.equal(renamed.json().sortOrder, 3);
+    const stale = await api("PATCH", position, { version: 1, name: "A" });
+    assert.equal(stale.statusCode, 409);
+    assert.deepEqual(stale.json().error.details.current, renamed.json());
+    const put = `${position}/days/2026-02-15`;
+    assert.equal((await api("PUT", put, { shares: 100, price: 1840 })).statusCode, 200);
+    const update = await call(partner, "PUT", put, { shares: "110.123456", price: "1840.0001" });
+    assert.deepEqual(update.json(), { positionId: id, day: "2026-02-15", sharesE6: 110_123_456, priceE4: 18_400_001 });
+    const retry = await api("POST", `${path}/positions`, create);
+    assert.equal(retry.statusCode, 200);
+    assert.deepEqual(retry.json(), { position: renamed.json(), day: update.json() });
+    assert.equal((await api("POST", `${path}/positions`, { ...create, price: 1840 })).statusCode, 409);
+    const days = (await bootstrap()).positionDays.filter((day) => day.positionId === id);
+    assert.deepEqual(days, [added.json().day, update.json()]);
+    const removed = await call(partner, "DELETE", position, { tz: timeZone });
+    assert.equal(removed.json().archivedDay, "2026-02-15", "the 15th on the phone, still the 14th in UTC");
+    assert.deepEqual((await api("DELETE", position, {})).json(), removed.json());
+    assert.equal((await api("PUT", put, { shares: 0, price: 10 })).statusCode, 404);
+    assert.equal((await api("PATCH", position, { version: 3, name: "C" })).statusCode, 404);
+    assert.equal((await api("PATCH", path, { version: 2, kind: "sum" })).json().kind, "sum");
+    const data = await bootstrap(partner);
+    assert.deepEqual(data.positions.find((item) => item.id === id), removed.json());
+    assert.deepEqual(data.positionDays.filter((day) => day.positionId === id), days);
+    assert.deepEqual(amountsOf(placeId), [{ day: "2026-02-01", amount_minor: 25_000 }]);
+    await api("DELETE", path, {});
+    const after = await bootstrap();
+    assert.ok(!after.positions.some((item) => item.id === id));
+    assert.ok(!after.positionDays.some((day) => day.positionId === id));
+  });
+});
+
+test("only fiat places take shares, quantities and prices keep up to six and four decimals", async () => {
+  const name = "Фонд";
+  const id = randomUUID();
+  const coin = await api("POST", "/places", { name, currency: "BTC", amountMinor: 1 });
+  assert.equal((await api("PATCH", `/places/${coin.json().place.id}`, { version: 1, kind: "shares" })).statusCode, 400);
+  assert.equal((await api("POST", "/places", { name, currency: "BTC", amountMinor: 1, kind: "shares" })).statusCode, 400);
+  const broker = await api("POST", "/places", { id, name, currency: "EUR", amountMinor: 0, kind: "shares" });
+  assert.equal(broker.json().place.kind, "shares");
+  const path = `/places/${id}/positions`;
+  const create = { id: randomUUID(), name, shares: 0, price: 0.0001, day: today };
+  for (const bad of [{ shares: -1 }, { price: -1 }, { shares: 0.0000001 }, { price: "0.00001" }, { shares: "9007199255" },
+    { price: null }, { day: shift(today, 3) }, { name: "" }, { workspaceId }]) {
+    assert.equal((await api("POST", path, { ...create, ...bad })).statusCode, 400, JSON.stringify(bad));
+  }
+  const result = await api("POST", path, create);
+  assert.equal(result.statusCode, 201);
+  assert.deepEqual(result.json().day, { positionId: create.id, day: today, sharesE6: 0, priceE4: 1 });
+  const put = `/positions/${create.id}/days/${today}`;
+  const big = { shares: 10_000.000001, price: 10_000.0001 };
+  assert.equal((await api("PUT", put, { ...big, price: "1.12345" })).statusCode, 400);
+  assert.deepEqual((await api("PUT", put, big)).json(), { positionId: create.id, day: today, sharesE6: 10_000_000_001, priceE4: 100_000_001 });
+  assert.equal((await call(stranger, "PUT", put, big, otherWorkspaceId)).statusCode, 404);
+  assert.equal((await call(stranger, "POST", path, create, otherWorkspaceId)).statusCode, 404);
+  assert.equal((await call(stranger, "DELETE", `/positions/${create.id}`, {}, otherWorkspaceId)).statusCode, 404);
+  assert.deepEqual((await bootstrap(stranger, otherWorkspaceId)).positions, []);
+  assert.notEqual((await call(stranger, "POST", path, create)).statusCode, 201);
+});
+
+test("bootstrap keeps the last day before the 13 months for each position, including one left untouched", async () => {
+  await at("2026-02-15T08:40:00Z", async () => {
+    const placeId = randomUUID();
+    const first = randomUUID();
+    const second = randomUUID();
+    const day = "2024-10-01";
+    await api("POST", "/places", { id: placeId, name: "Брокер", currency: "RUB", amountMinor: 0, kind: "shares", day });
+    for (const id of [first, second]) {
+      const result = await api("POST", `/places/${placeId}/positions`, { id, name: "Фонд", shares: 10, price: 500, day });
+      assert.equal(result.statusCode, 201, result.body);
+    }
+    for (const date of ["2025-01-31", "2025-02-01", "2026-02-12"]) {
+      assert.equal((await api("PUT", `/positions/${first}/days/${date}`, { shares: 10, price: 501 })).statusCode, 200);
+    }
+    const data = await bootstrap(partner);
+    const dates = (id: string) => data.positionDays.filter((item) => item.positionId === id).map((item) => item.day);
+    assert.deepEqual(dates(first), ["2025-01-31", "2025-02-01", "2026-02-12"]);
+    assert.deepEqual(dates(second), [day]);
+  });
 });

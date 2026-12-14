@@ -6,7 +6,7 @@ import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOri
 import { hasHiddenCharacters, isCalendarDate, isUuid, jsonError, isCurrency, minorDigits } from "./validation.js";
 
 /*
- * Места «Денег»: карта, наличные, кошелёк, брокер. У места имя, валюта и одна сумма на день — её обновляют руками,
+ * Места «Денег»: карта, наличные, кошелёк, брокер. По дням хранятся деньги (у брокера — свободные),
  * траты её не трогают. Место общее для пространства: добавляет, меняет и удаляет любой участник. Меняется только
  * при сети, как категории: offline-операций у мест нет.
  */
@@ -49,7 +49,7 @@ export function placeAmountJson(row: PlaceAmountRow) {
   return { placeId: row.place_id, day: row.day, amountMinor: row.amount_minor, scale: row.scale };
 }
 
-function normalizePlaceName(value: unknown): string | undefined {
+export function normalizePlaceName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const normalized = value.normalize("NFKC").trim();
   const length = Array.from(normalized).length;
@@ -164,8 +164,13 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     if (!isPlaceAmount(body.amountMinor)) return reply.code(400).send(jsonError("VALIDATION", "amountMinor must be a non-negative safe integer"));
     const amountMinor = body.amountMinor;
     if (exceedsCoinLimit(scale, amountMinor)) return tooManyCoins(reply);
+    const kind = body.kind === undefined ? "sum" : body.kind;
+    if (kind !== "sum" && (kind !== "shares" || scale === COIN_SCALE)) {
+      return reply.code(400).send(jsonError("VALIDATION", "Only fiat places can hold shares"));
+    }
+    // У прежних мест отпечаток запроса сохраняется без изменений.
     const createRequest = JSON.stringify([name, currency, amountMinor, body.day ?? null,
-      body.day === undefined && typeof body.tz === "string" ? body.tz : null]);
+      body.day === undefined && typeof body.tz === "string" ? body.tz : null, ...(kind === "shares" ? [kind] : [])]);
     const now = new Date();
     // Первая сумма ложится на сегодняшний день телефона; без day — на сегодня по поясу tz (или поясу по умолчанию).
     const day = body.day === undefined ? localDateKey(now, requestTimeZone(body.tz)) : body.day;
@@ -187,7 +192,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
       const { next } = app.db.prepare("SELECT COALESCE(MAX(sort_order)+1,0) next FROM places WHERE workspace_id=?")
         .get(workspaceId) as { next: number };
       app.db.prepare(`INSERT INTO places(workspace_id,id,name,currency,kind,sort_order,version,created_at,created_by_user_id,create_request)
-        VALUES (?,?,?,?,'sum',?,1,?,?,?)`).run(workspaceId, id, name, currency, next, now.toISOString(), userId, createRequest);
+        VALUES (?,?,?,?,?,?,1,?,?,?)`).run(workspaceId, id, name, currency, kind, next, now.toISOString(), userId, createRequest);
       writeAmount(workspaceId, id, day, amountMinor, scale);
       return { member: true as const, place: byId(workspaceId, id)!, amount: amountOf(workspaceId, id, day)! };
     })();
@@ -211,8 +216,9 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     if (typeof body.version !== "number" || !Number.isInteger(body.version)) {
       return reply.code(400).send(jsonError("VALIDATION", "version is required"));
     }
-    if (body.currency !== undefined || body.kind !== undefined) {
-      return reply.code(400).send(jsonError("VALIDATION", "currency and kind of a place cannot be changed"));
+    const kind = body.kind;
+    if (body.currency !== undefined || (kind !== undefined && kind !== "sum" && kind !== "shares")) {
+      return reply.code(400).send(jsonError("VALIDATION", "Invalid kind or change of currency"));
     }
     const name = body.name === undefined ? undefined : normalizePlaceName(body.name);
     if (body.name !== undefined && !name) return reply.code(400).send(jsonError("VALIDATION", "name must contain 1-80 characters"));
@@ -225,13 +231,23 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
       const current = byId(workspaceId, placeId);
       if (!current || current.archived_at) return { member: true as const, missing: true as const };
       if (current.version !== body.version) return { member: true as const, conflict: current };
-      app.db.prepare(`UPDATE places SET name=?,sort_order=?,version=version+1
+      if (kind === "shares" && latestAmountOf(workspaceId, placeId)!.scale === COIN_SCALE) {
+        return { member: true as const, coin: true };
+      }
+      if (kind === "sum" && app.db.prepare(`SELECT 1 FROM place_positions
+        WHERE workspace_id=? AND place_id=? AND archived_at IS NULL`).get(workspaceId, placeId)) {
+        return { member: true as const, holdings: true };
+      }
+      // Суммы не копируем и не переписываем: теперь это свободные деньги на те же дни.
+      app.db.prepare(`UPDATE places SET name=?,sort_order=?,kind=?,version=version+1
         WHERE workspace_id=? AND id=? AND version=?`)
-        .run(name ?? current.name, sortOrder ?? current.sort_order, workspaceId, placeId, body.version);
+        .run(name ?? current.name, sortOrder ?? current.sort_order, kind ?? current.kind, workspaceId, placeId, body.version);
       return { member: true as const, row: byId(workspaceId, placeId)! };
     })();
     if (!outcome.member) return sendWorkspaceNotFound(reply);
     if ("missing" in outcome) return notFound(reply);
+    if ("coin" in outcome) return reply.code(400).send(jsonError("VALIDATION", "Only fiat places can hold shares"));
+    if ("holdings" in outcome) return reply.code(409).send(jsonError("POSITIONS_REMAIN", "Remove all positions first"));
     if ("conflict" in outcome) return reply.code(409).send(jsonError("VERSION_CONFLICT", "Place was changed", { current: placeJson(outcome.conflict) }));
     return placeJson(outcome.row);
   });

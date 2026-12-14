@@ -225,6 +225,8 @@ type WorkspaceBootstrap = {
   goal: Goal
   places: Place[]
   placeAmounts: PlaceAmount[]
+  positions: PlacePosition[]
+  positionDays: PositionDay[]
   rates: { base: 'RSD'; date: string | null; ratesToRsd: Record<string, number>; daily: Record<string, Record<string, number>> }
 }
 ```
@@ -425,7 +427,7 @@ type Place = {
   id: string
   name: string
   currency: string // ISO 4217 fiat or a coin from placeCoins at creation
-  kind: 'sum'
+  kind: 'sum' | 'shares'
   sortOrder: number
   version: number
   createdAt: string
@@ -451,21 +453,23 @@ quantity change up to that amount, `rate` is the cached price on that day in the
 unavailable), and `added` says whether the returned amount was the first one. This keeps the comparison date
 independent of the chart window.
 
-The amount of a place on day `d` is its last `PlaceAmount` with `day <= d`; there is no amount before the first one.
+The amount of a place on day `d` includes its last `PlaceAmount` with `day <= d` and the shares held that day.
+There is no amount before the first cash entry.
 A `day` is a calendar date that is not later than the date in UTC+14 (where a day starts first); past days are
 accepted, so a demo or an import can write history. Names are NFKC-normalized, trimmed, 1-80 characters, without
 invisible characters; two places may share a name.
 
-- `POST /api/workspaces/:workspaceId/places` accepts `{id?,name,currency,amountMinor,day?,tz?}` and creates the place
+- `POST /api/workspaces/:workspaceId/places` accepts `{id?,name,currency,amountMinor,day?,tz?,kind?}` and creates the place
   together with its first amount in one transaction, returning `201 {place,amount}`. Without `day` the amount lands on
   today in `tz` (or the default time zone). New places go to the end (`sortOrder`). The place remembers the request
-  that created it: a retry of the same request — the same UUID, name, currency, amount and `day` (without `day`, the
+  that created it: a retry of the same request — the same UUID, name, currency, kind (default `sum`), amount and `day` (without `day`, the
   same `tz`) — returns `200 {place,amount}` whenever it comes, after midnight or after newer amounts included. Any other
   request with that UUID, or a retry for a deleted place, returns `409 IDEMPOTENCY_CONFLICT` with
   `details.current = {place,amount}`. Both answer with the place as it is now and its latest amount.
-- `PATCH /api/workspaces/:workspaceId/places/:placeId` accepts `{version,name?,sortOrder?}` and returns the updated
+- `PATCH /api/workspaces/:workspaceId/places/:placeId` accepts `{version,name?,sortOrder?,kind?}` and returns the updated
   `Place`. A stale `version` returns `409 VERSION_CONFLICT` with the current place in `details.current`. The currency
-  and kind of a place cannot change (`400 VALIDATION`).
+  is fixed. Only fiat places can have `kind: "shares"`. Returning to `sum` with any live positions returns
+  `409 POSITIONS_REMAIN`. Changing kind leaves cash and history intact.
 - `DELETE /api/workspaces/:workspaceId/places/:placeId` with a JSON body (`{}`) archives the place and returns the
   `Place` with `200`. Repeating it is harmless: an already deleted place answers `200` with the same archived place.
   Its amounts stay in the database.
@@ -473,6 +477,41 @@ invisible characters; two places may share a name.
   returns the `PlaceAmount`. The last one who saved wins; a second save on the same day replaces the first.
 
 An unknown or deleted place returns `404 NOT_FOUND` from `PATCH` and `PUT`, an unknown one from `DELETE`.
+
+### Positions
+
+```ts
+type PlacePosition = {
+  id: string
+  placeId: string
+  name: string
+  sortOrder: number
+  version: number
+  createdAt: string
+  createdDay: string
+  archivedAt: string | null
+  archivedDay: string | null
+}
+type PositionDay = { positionId: string; day: string; sharesE6: number; priceE4: number }
+```
+
+Any member can write while online. Paths below are relative to `/api/workspaces/:workspaceId`.
+Send `shares` and `price` in units and major currency units as non-negative decimals (numbers or decimal
+strings, up to 6 and 4 places respectively). Returned values are safe integers scaled by 10⁶ and 10⁴.
+
+- `POST /places/:placeId/positions` takes `{id?,name,shares,price,day?,tz?}` for a shares place and creates
+  the position and first day atomically. It returns `201 {position,day}`. Dates and retries follow place
+  creation, including `200` with the latest day on a match and `409 IDEMPOTENCY_CONFLICT` otherwise.
+- `PATCH /positions/:positionId` takes `{version,name?,sortOrder?}` and returns the updated position.
+  A stale version returns `409 VERSION_CONFLICT` with the current position in `details.current`.
+- `PUT /positions/:positionId/days/:day` takes `{shares,price}` and returns the saved `PositionDay`.
+  The date cannot precede creation. Saving twice on the same day replaces that day.
+- `DELETE /positions/:positionId` takes `{tz?}` and returns the archived position, including on repeat.
+  `archivedDay` is today in that time zone, independent of the UTC timestamp.
+
+Bootstrap includes archived positions for live places. Each position contributes from `createdDay` inclusive
+to `archivedDay` exclusive, regardless of current place kind. The days cover the same 13 months as cash
+plus the last earlier record for each position.
 
 ## Offline synchronization
 

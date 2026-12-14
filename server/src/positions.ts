@@ -1,0 +1,162 @@
+import { randomUUID } from "node:crypto";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
+import { isPlaceDay, normalizePlaceName } from "./places.js";
+import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, workspaceContext } from "./tenant-domain-guard.js";
+import { isUuid, jsonError } from "./validation.js";
+
+type PositionRow = {
+  id: string;
+  place_id: string;
+  name: string;
+  sort_order: number;
+  version: number;
+  created_at: string;
+  created_day: string;
+  archived_at: string | null;
+  archived_day: string | null;
+  create_request: string;
+};
+
+type DayRow = { position_id: string; day: string; shares_e6: number; price_e4: number };
+
+function positionJson(row: PositionRow) {
+  return {
+    id: row.id, placeId: row.place_id, name: row.name, sortOrder: row.sort_order, version: row.version,
+    createdAt: row.created_at, createdDay: row.created_day, archivedAt: row.archived_at, archivedDay: row.archived_day
+  };
+}
+
+function dayJson(row: DayRow) {
+  return { positionId: row.position_id, day: row.day, sharesE6: row.shares_e6, priceE4: row.price_e4 };
+}
+
+// В истории нужны и убранные акции, даже если само место уже вернули к одной сумме.
+export function bootstrapPositions(app: FastifyInstance, workspaceId: string, today: string) {
+  const since = bootstrapWindowStart(today);
+  const positions = app.db.prepare(`SELECT p.* FROM place_positions p
+    JOIN places m ON m.workspace_id=p.workspace_id AND m.id=p.place_id
+    WHERE p.workspace_id=? AND m.archived_at IS NULL ORDER BY p.place_id,p.sort_order,p.created_at,p.id`)
+    .all(workspaceId) as PositionRow[];
+  const days = app.db.prepare(`SELECT d.* FROM position_days d
+    JOIN place_positions p ON p.workspace_id=d.workspace_id AND p.id=d.position_id
+    JOIN places m ON m.workspace_id=p.workspace_id AND m.id=p.place_id
+    WHERE d.workspace_id=? AND m.archived_at IS NULL AND (d.day>=? OR d.day=(
+      SELECT MAX(prev.day) FROM position_days prev
+      WHERE prev.workspace_id=d.workspace_id AND prev.position_id=d.position_id AND prev.day<?))
+    ORDER BY d.position_id,d.day`).all(workspaceId, since, since) as DayRow[];
+  return { positions: positions.map(positionJson), positionDays: days.map(dayJson) };
+}
+
+// Разбираем десятичную запись целиком, без умножения дробного Number и округлений.
+function scaled(value: unknown, digits: number) {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const match = /^(\d+)(?:[.,](\d+))?$/.exec(String(value));
+  if (!match || (match[2]?.length ?? 0) > digits) return null;
+  const integer = Number(match[1] + (match[2] ?? "").padEnd(digits, "0"));
+  return Number.isSafeInteger(integer) ? integer : null;
+}
+
+function fields(body: Record<string, unknown>) {
+  const shares = scaled(body.shares, 6);
+  const price = scaled(body.price, 4);
+  return shares === null || price === null ? null : { shares, price };
+}
+
+const invalid = (message: string) => ({ status: 400, body: jsonError("VALIDATION", message) });
+const missing = { status: 404, body: jsonError("NOT_FOUND", "Position or place not found") };
+type Result = { status: number; body: unknown };
+
+export async function registerPositionRoutes(app: FastifyInstance): Promise<void> {
+  const root = "/api/workspaces/:workspaceId";
+  const path = `${root}/positions/:positionId`;
+  const guard = (request: FastifyRequest, reply: FastifyReply) => requireMutationOrigin(app, request, reply);
+  const options = { preHandler: [app.requireWorkspaceMember, guard], onSend: noStore };
+
+  // Проверки места, акции и запись проходят вместе. Ответ отправляется после фиксации.
+  function change(write: (workspaceId: string, params: Record<string, string>, body: Record<string, unknown>) => Result) {
+    return async (request: FastifyRequest, reply: FastifyReply) => {
+      const { workspaceId, userId } = workspaceContext(request);
+      const result = app.db.transaction(() => {
+        if (!hasWorkspaceMembership(app, workspaceId, userId)) return { status: 404, body: jsonError("WORKSPACE_NOT_FOUND", "Workspace not found") };
+        if (rejectsWorkspaceId(request.body)) return invalid("workspaceId is defined by the route");
+        return write(workspaceId, request.params as Record<string, string>, request.body as Record<string, unknown>);
+      })();
+      return reply.code(result.status).send(result.body);
+    };
+  }
+
+  const byId = (workspaceId: string, id: string) => app.db.prepare(`SELECT p.* FROM place_positions p
+    JOIN places m ON m.workspace_id=p.workspace_id AND m.id=p.place_id
+    WHERE p.workspace_id=? AND p.id=? AND m.archived_at IS NULL`).get(workspaceId, id) as PositionRow | undefined;
+  function writeDay(workspaceId: string, id: string, day: string, { shares, price }: { shares: number; price: number }) {
+    const row = app.db.prepare(`INSERT INTO position_days(workspace_id,position_id,day,shares_e6,price_e4) VALUES (?,?,?,?,?)
+      ON CONFLICT(workspace_id,position_id,day) DO UPDATE SET shares_e6=excluded.shares_e6,price_e4=excluded.price_e4
+      RETURNING *`).get(workspaceId, id, day, shares, price) as DayRow;
+    return dayJson(row);
+  }
+
+  app.post(`${root}/places/:placeId/positions`, options, change((workspaceId, { placeId }, body) => {
+    const id = body.id === undefined ? randomUUID() : body.id;
+    const name = normalizePlaceName(body.name);
+    const values = fields(body);
+    if (!isUuid(id) || !name || !values) return invalid("Expected a UUID, name, shares (up to 6 decimals) and price (up to 4)");
+    const now = new Date();
+    const day = body.day === undefined ? localDateKey(now, requestTimeZone(body.tz)) : body.day;
+    if (!isPlaceDay(day, now)) return invalid("Invalid day");
+    const place = app.db.prepare("SELECT kind FROM places WHERE workspace_id=? AND id=? AND archived_at IS NULL")
+      .get(workspaceId, placeId) as { kind: string } | undefined;
+    if (!place) return missing;
+    const createRequest = JSON.stringify([placeId, name, values.shares, values.price, body.day ?? null, body.day === undefined ? body.tz : null]);
+    const existing = app.db.prepare("SELECT * FROM place_positions WHERE workspace_id=? AND id=?").get(workspaceId, id) as PositionRow | undefined;
+    if (existing) {
+      const last = app.db.prepare("SELECT * FROM position_days WHERE workspace_id=? AND position_id=? ORDER BY day DESC LIMIT 1")
+        .get(workspaceId, id) as DayRow;
+      const current = { position: positionJson(existing), day: dayJson(last) };
+      return !existing.archived_at && existing.create_request === createRequest
+        ? { status: 200, body: current }
+        : { status: 409, body: jsonError("IDEMPOTENCY_CONFLICT", "Position id already exists", { current }) };
+    }
+    if (place.kind !== "shares") return invalid("The place must hold shares");
+    const next = app.db.prepare("SELECT COALESCE(MAX(sort_order)+1,0) FROM place_positions WHERE workspace_id=? AND place_id=?")
+      .pluck().get(workspaceId, placeId);
+    const row = app.db.prepare(`INSERT INTO place_positions(workspace_id,id,place_id,name,sort_order,created_at,created_day,create_request)
+      VALUES (?,?,?,?,?,?,?,?) RETURNING *`).get(workspaceId, id, placeId, name, next, now.toISOString(), day, createRequest) as PositionRow;
+    return { status: 201, body: { position: positionJson(row), day: writeDay(workspaceId, id, day, values) } };
+  }));
+
+  app.patch(path, options, change((workspaceId, params, body) => {
+    const current = byId(workspaceId, params.positionId!);
+    if (!current || current.archived_at) return missing;
+    const name = body.name === undefined ? current.name : normalizePlaceName(body.name);
+    const order = body.sortOrder === undefined ? current.sort_order : body.sortOrder;
+    if (!name || !Number.isSafeInteger(order) || (order as number) < 0 || !Number.isSafeInteger(body.version)) {
+      return invalid("Invalid name, sortOrder or version");
+    }
+    if (current.version !== body.version) {
+      return { status: 409, body: jsonError("VERSION_CONFLICT", "Position was changed", { current: positionJson(current) }) };
+    }
+    const row = app.db.prepare(`UPDATE place_positions SET name=?,sort_order=?,version=version+1
+      WHERE workspace_id=? AND id=? RETURNING *`).get(name, order, workspaceId, current.id) as PositionRow;
+    return { status: 200, body: positionJson(row) };
+  }));
+
+  app.put(`${path}/days/:day`, options, change((workspaceId, params, body) => {
+    const current = byId(workspaceId, params.positionId!);
+    if (!current || current.archived_at) return missing;
+    const values = fields(body);
+    if (!values || !isPlaceDay(params.day) || params.day < current.created_day) return invalid("Invalid day, shares or price");
+    return { status: 200, body: writeDay(workspaceId, current.id, params.day, values) };
+  }));
+
+  app.delete(path, options, change((workspaceId, params, body) => {
+    const current = byId(workspaceId, params.positionId!);
+    if (!current) return missing;
+    if (current.archived_at) return { status: 200, body: positionJson(current) };
+    const now = new Date();
+    const row = app.db.prepare(`UPDATE place_positions SET archived_at=?,archived_day=?,version=version+1
+      WHERE workspace_id=? AND id=? RETURNING *`)
+      .get(now.toISOString(), localDateKey(now, requestTimeZone(body.tz)), workspaceId, current.id) as PositionRow;
+    return { status: 200, body: positionJson(row) };
+  }));
+}
