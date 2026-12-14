@@ -23,7 +23,7 @@ export default async function stocks(ctx) {
     } else if (existing) {
       await ctx.zhenya('PUT', `/positions/${id}/days/${day}`, { shares, price })
     } else {
-      await ctx.zhenya('POST', `${path}/positions`, { id, name, shares, price, day })
+      await ctx.zhenya('POST', `${path}/positions`, { id, name, currency: 'RUB', shares, price, day })
     }
   }
   ctx.log(`Брокер · цены на ${day}`)

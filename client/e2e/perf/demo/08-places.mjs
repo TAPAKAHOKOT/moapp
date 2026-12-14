@@ -68,11 +68,11 @@ export default async function places(ctx) {
     if (place.kind !== 'shares') history.push([last, place.amount])
     for (const [day] of history) if (day >= today) throw new Error(`${place.name}: день ${day} не в прошлом (сегодня ${today})`)
     const [first] = history
-    const stock = place.kind === 'shares' ? { id: ctx.uuid('position:a'), name: 'Акция A', shares: 100 } : null
-    const initial = stock ? { kind: 'shares', positions: [{ ...stock, price: first[1] / stock.shares }] } : { amountMinor: minor(first[1]) }
+    const stock = place.kind === 'shares' ? { id: ctx.uuid('position:a'), name: 'Акция A', currency: place.currency, shares: 100 } : null
+    const initial = stock ? { kind: 'shares', positions: [{ ...stock, price: first[1] / stock.shares }] } : { currency: place.currency, amountMinor: minor(first[1]) }
     let answer, existing = null
     try {
-      answer = await call('POST', '/places', { id, name: place.name, currency: place.currency, day: first[0], ...initial })
+      answer = await call('POST', '/places', { id, name: place.name, day: first[0], ...initial })
       // Узнанный повтор (200) отвечает местом, каким оно стало, с последней суммой — она не на первый день истории.
       if (answer.place.version !== 1 || answer.amount?.day !== first[0]) existing = answer.place
     } catch (error) {
