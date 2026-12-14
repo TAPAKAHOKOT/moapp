@@ -59,11 +59,11 @@ export function amountSize(amount: string) {
   return digits > 10 ? 'long' : digits > 7 ? 'medium' : 'normal'
 }
 
-export function money(amountMinor: number, currency: string, currencies: Currency[]) {
+export function money(amountMinor: number, currency: string, currencies: Currency[], withCurrency = true) {
   const decimals = currencies.find((item) => item.code === currency)?.decimals ?? 2
   const divisor = 10 ** decimals
   const minimumFractionDigits = amountMinor % divisor === 0 ? 0 : decimals
-  return cachedNumberFormat('ru-RU', { style: 'currency', currency, minimumFractionDigits, maximumFractionDigits: decimals }).format(amountMinor / divisor)
+  return cachedNumberFormat('ru-RU', { style: withCurrency ? 'currency' : 'decimal', currency, minimumFractionDigits, maximumFractionDigits: decimals }).format(amountMinor / divisor)
 }
 
 export function amountNumber(amountMinor: number, currency: string, currencies: Currency[]) {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildHistoryCsv, defaultHistoryPreferences, filterHistoryExpenses, historyDateRange, historyTotals, parseHistoryPreferences, type HistoryFilters } from './history'
+import * as february from './test/fixtures/february-2027'
+import { buildHistoryCsv, combinedHistoryTotals, defaultHistoryPreferences, filterHistoryExpenses, historyDateRange, historyTotals, parseHistoryPreferences, type HistoryFilters } from './history'
 import type { Category, Currency, Expense, RateSnapshot, Tag } from './types'
 
 const categories: Category[] = [
@@ -196,5 +197,26 @@ describe('relative history periods', () => {
     // «Прошлая неделя» и «прошлый месяц» больше не пресеты, а диапазоны из календаря: сохранённый режим сбрасывается.
     expect(parseHistoryPreferences(JSON.stringify({ period: 'last-week' }), '2026-09-03').period).toBe('all')
     expect(parseHistoryPreferences(JSON.stringify({ period: 'fortnight' }), '2026-09-03').period).toBe('all')
+  })
+})
+
+describe('итоги «Всех»', () => {
+  const date = '2027-02-05'
+  const rates: RateSnapshot = { base: 'RSD', date, ratesToRsd: { RSD: 1, EUR: 117 } }
+  const pay = february.record(date, 'salary', 210_000)
+  const total = (items: Expense[]) => combinedHistoryTotals(items, new Set([pay]), currencies, rates, 'RSD')
+
+  it('считает обе части без отменённых платежей и не повторяет валюту', () => {
+    const groceries = february.record(date, 'products', 12.50)
+    const cancelled = { ...february.record(date, 'phone', 500), voidedAt: february.now.toISOString() }
+    expect(total([pay, groceries, cancelled]).label?.replace(/\s/g, ' ')).toBe('+210 000 · −12,50 RSD')
+    expect(total([cancelled]).label).toBeNull()
+  })
+
+  it('в нескольких валютах использует общий курс, сохраняя обе исходные суммы', () => {
+    const groceries = { ...february.record(date, 'products', 10), currency: 'EUR' }
+    const { label, parts } = total([pay, groceries])
+    expect(label?.replace(/\s/g, ' ')).toBe('≈ +210 000 · −1 170 RSD')
+    expect(parts.replace(/\s/g, ' ')).toBe('+210 000 RSD · −10 €')
   })
 })

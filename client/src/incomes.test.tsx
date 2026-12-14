@@ -560,7 +560,7 @@ describe('incomes in the history', () => {
     expect(amounts().some((text) => text?.includes('150 000'))).toBe(false)
   })
 
-  it('shows the «Расходы · Доходы» switch before the first income, with a list of its own', () => {
+  it('shows the «Расходы · Доходы · Все» switch before the first income, with a list of its own', () => {
     render(<HistoryView {...historyProps} bootstrap={bootstrapWith({ expenses: [spent('a', 1_000_00, new Date().toISOString())] })} setBootstrap={vi.fn()}/>)
     fireEvent.click(screen.getByRole('radio', { name: 'Доходы' }))
     const empty = screen.getByRole('status', { name: '' })
@@ -571,10 +571,10 @@ describe('incomes in the history', () => {
     expect(screen.queryByText('Доходов пока нет')).toBeNull()
   })
 
-  it('shows the «Расходы · Доходы» switch alone in a workspace with no records at all, unless the person removed the filters', () => {
+  it('shows the «Расходы · Доходы · Все» switch alone in a workspace with no records at all, unless the person removed the filters', () => {
     const { container, unmount } = render(<HistoryView {...historyProps} bootstrap={bootstrapWith()} setBootstrap={vi.fn()}/>)
     const incomeRadio = screen.getByRole('radio', { name: 'Доходы' })
-    expect([...container.querySelectorAll('.history-toolbar button')]).toEqual([screen.getByRole('radio', { name: 'Расходы', checked: true }), incomeRadio])
+    expect([...container.querySelectorAll('.history-toolbar button')]).toEqual([screen.getByRole('radio', { name: 'Расходы', checked: true }), incomeRadio, screen.getByRole('radio', { name: 'Все' })])
     expect(container.querySelector('.history-total-line')).toBeNull()
     expect(screen.getByText('История пока пуста')).not.toBeNull()
     fireEvent.click(incomeRadio)
@@ -586,7 +586,7 @@ describe('incomes in the history', () => {
     expect(screen.queryByRole('radio', { name: 'Доходы' })).toBeNull()
   })
 
-  it('has no «Расходы · Доходы» switch where the workspace knows no income categories, like an old copy of the data', () => {
+  it('has no «Расходы · Доходы · Все» switch where the workspace knows no income categories, like an old copy of the data', () => {
     render(<HistoryView {...historyProps} bootstrap={bootstrapWith({ expenses: [spent('a', 1_000_00, new Date().toISOString())], incomeCategories: undefined, incomes: undefined })} setBootstrap={vi.fn()}/>)
     expect(screen.queryByRole('radio', { name: 'Доходы' })).toBeNull()
   })
@@ -621,6 +621,9 @@ describe('incomes in the history', () => {
     expect(plain(screen.getByLabelText(/Сумма показанных расходов/).textContent)).toBe('128 700 RSD')
     fireEvent.click(screen.getByRole('radio', { name: 'Доходы' }))
     expect(plain(screen.getByLabelText(/Сумма показанных доходов/).textContent)).toBe('+210 000 RSD')
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Доходы' }), { key: 'ArrowRight' })
+    expect(screen.getByRole('radio', { name: 'Все', checked: true })).toBeTruthy()
+    expect(plain(screen.getByLabelText(/Сумма показанных записей/).textContent)).toBe('+210 000 · −128 700 RSD')
     choosePeriod('Сегодня')
     expect(save).toHaveBeenLastCalledWith('user-a', 'workspace-a', expect.objectContaining({ historyFilters: expect.objectContaining({ period: 'today' }) }))
     fireEvent.click(screen.getByRole('radio', { name: 'Расходы' }))
@@ -630,6 +633,75 @@ describe('incomes in the history', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Сбросить' }))
     fireEvent.click(screen.getByRole('radio', { name: 'Расходы' }))
     expect(screen.getByRole('button', { name: 'Период истории' }).textContent).toBe('Даты')
+  })
+
+  it('во «Всех» группирует оба вида по дням, открывает записи и не показывает нулевую часть', () => {
+    const pay = february.record('2027-02-05', 'salary', 210_000)
+    const groceries = { ...february.record('2027-02-05', 'products', 500), occurredAt: '2027-02-05T08:00:00Z' }
+    const bootstrap = bootstrapWith({
+      expenses: [groceries, february.record('2027-02-07', 'products', 400)],
+      incomes: [pay, february.record('2027-02-01', 'freelance', 150)],
+    })
+    const edit = vi.fn()
+    const { container } = render(<HistoryView {...historyProps} edit={edit} today="2027-02-15" timeZone={february.timeZone} bootstrap={bootstrap} setBootstrap={vi.fn()}/>)
+    expect(screen.getAllByRole('radio').map((node) => node.textContent)).toEqual(['Расходы', 'Доходы', 'Все'])
+    fireEvent.click(screen.getByRole('radio', { name: 'Все' }))
+    expect(plain(screen.getByLabelText(/Сумма показанных записей/).textContent)).toBe('+210 150 · −900 RSD')
+    expect(screen.getByText('· 4 записи')).toBeTruthy()
+    expect([...container.querySelectorAll('.history-date b')].map((day) => plain(day.textContent)))
+      .toEqual(['−400 RSD', '+210 000 · −500 RSD', '+150 RSD'])
+    const rows = container.querySelectorAll('.history-row')
+    expect([...rows].map((row) => plain(row.querySelector('strong')?.textContent))).toEqual(['400 RSD', '+210 000 RSD', '500 RSD', '+150 RSD'])
+    fireEvent.click(rows[1]!)
+    fireEvent.click(rows[2]!)
+    expect(edit.mock.calls).toEqual([[pay.id], [groceries.id]])
+  })
+
+  it('во «Всех» различает категории разных видов с одним id, а выбор помнит только в этом списке', () => {
+    const save = vi.spyOn(workspaceApi, 'saveMemberSettings').mockImplementation(() => {})
+    const bootstrap = bootstrapWith({
+      expenses: [february.record('2027-02-05', 'products', 500)],
+      incomes: [february.record('2027-02-01', 'products', 150)],
+      incomeCategories: [{ ...salary, id: 'products' }],
+    })
+    const { container } = render(<HistoryView {...historyProps} today="2027-02-15" bootstrap={bootstrap} setBootstrap={vi.fn()}/>)
+    const pick = (name: string) => fireEvent.click(screen.getByRole('radio', { name }))
+    pick('Все')
+    fireEvent.click(screen.getByRole('button', { name: 'Категория истории' }))
+    const sheet = screen.getByRole('dialog', { name: 'Категории' })
+    expect([...sheet.querySelectorAll('[role="option"], h3')].map((node) => node.textContent))
+      .toEqual(['Все категории', 'Продукты', 'Доходы', '💼 Зарплата'])
+    fireEvent.click(within(sheet).getByRole('option', { name: '💼 Зарплата' }))
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Готово' }))
+    expect(plain(container.querySelector('.history-total')?.textContent)).toBe('+150 RSD')
+    pick('Расходы')
+    expect(screen.getByRole('button', { name: 'Категория истории' }).textContent).toBe('Категория')
+    pick('Все')
+    expect(container.querySelectorAll('.history-row')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Категория истории' }).textContent).toContain('Зарплата')
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('удаляет смешанный выбор и возвращает обе записи одной кнопкой', async () => {
+    const submit = vi.spyOn(workspaceApi, 'submitExpenseOperations').mockResolvedValue([null])
+    vi.spyOn(workspaceApi, 'undoExpenseDeletions').mockImplementation(async (_u, _w, _p, items) => items.map((kept) => ({ kept })))
+    vi.spyOn(workspaceApi, 'undoIncomeDeletions').mockImplementation(async (_u, _w, _p, items) => items.map((kept) => ({ kept })))
+    function Harness() {
+      const [bootstrap, setBootstrap] = useState(bootstrapWith({
+        expenses: [february.record('2027-02-05', 'products', 500)], incomes: [february.record('2027-02-05', 'salary', 210_000)],
+      }))
+      return <HistoryView {...historyProps} today="2027-02-15" bootstrap={bootstrap} setBootstrap={setBootstrap}/>
+    }
+    render(<Harness/>)
+    fireEvent.click(screen.getByRole('radio', { name: 'Все' }))
+    for (const name of ['Выбрать доход Зарплата', 'Выбрать расход Продукты']) {
+      fireEvent.click(within(screen.getByLabelText(name)).getByRole('checkbox'))
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить выбранные записи: 2' }))
+    expect(submit.mock.calls.map((call) => [call[2], call[3][0]?.categoryId])).toEqual([['deleteExpense', 'products'], ['deleteIncome', 'salary']])
+    expect(screen.queryByLabelText(/Сумма показанных записей/)).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Вернуть' })) })
+    expect(plain(screen.getByLabelText(/Сумма показанных записей/).textContent)).toBe('+210 000 · −500 RSD')
   })
 
   it('keeps income categories apart from the saved categories of spending', () => {
@@ -650,7 +722,7 @@ describe('incomes in the history', () => {
     expect(save).not.toHaveBeenCalled()
   })
 
-  it('deletes an income by its swipe button with «Вернуть», which returns it as an income', async () => {
+  it.each(['Доходы', 'Все'])('удаляет доход свайпом и возвращает в тот же список — %s', async (name) => {
     let answer!: (value: null) => void
     const submit = vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
     const undo = vi.spyOn(workspaceApi, 'undoIncomeDeletion').mockImplementation(async (_userId, _workspaceId, deletion, _operationId, original, updatedAt) => {
@@ -665,8 +737,8 @@ describe('incomes in the history', () => {
       return <HistoryView {...historyProps} bootstrap={bootstrap} setBootstrap={setBootstrap}/>
     }
     const { container } = render(<Harness/>)
-    fireEvent.click(screen.getByRole('radio', { name: 'Доходы' }))
-    const row = container.querySelector('.history-expense')!
+    fireEvent.click(screen.getByRole('radio', { name }))
+    const row = container.querySelector('.history-expense[data-id="pay"]')!
     fireEvent.pointerDown(row, { pointerType: 'mouse', button: 0, clientX: 300, clientY: 20 })
     fireEvent.pointerMove(row, { pointerType: 'mouse', clientX: 200, clientY: 20 })
     fireEvent.pointerUp(row, { pointerType: 'mouse', clientX: 200, clientY: 20 })

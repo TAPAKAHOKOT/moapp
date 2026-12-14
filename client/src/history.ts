@@ -1,3 +1,4 @@
+import { money } from './format'
 import type { Category, Currency, Expense, RateSnapshot, Tag } from './types'
 import { appTimeZone, convertExpense, hasRate, localDateKey, monthDateRange, weekDateRange } from './utils'
 
@@ -62,13 +63,13 @@ export function historyDateRange(filters: HistoryFilters, today = localDateKey(n
   return { from: filters.from || undefined, to: filters.to || undefined }
 }
 
-export function filterHistoryExpenses(expenses: Expense[], filters: HistoryFilters, today = localDateKey(new Date())) {
+export function filterHistoryExpenses(expenses: Expense[], filters: HistoryFilters, today = localDateKey(new Date()), categoryKey = (item: Expense) => item.categoryId) {
   const { from, to } = historyDateRange(filters, today)
   // У «Всех дат» границ нет — день записи не нужен, и его не считаем.
   const bounded = Boolean(from || to)
   return expenses.filter((expense) => {
     if (expense.deletedAt) return false
-    if (filters.categoryIds.length && !filters.categoryIds.includes(expense.categoryId)) return false
+    if (filters.categoryIds.length && !filters.categoryIds.includes(categoryKey(expense))) return false
     if (filters.tagIds.length && !(expense.tagIds ?? []).some((id) => filters.tagIds.includes(id))) return false
     if (filters.currencies.length && !filters.currencies.includes(expense.currency)) return false
     if (!bounded) return true
@@ -142,4 +143,26 @@ export function historyTotals(shown: Expense[], currencies: Currency[], rates: R
     target,
     missing,
   }
+}
+
+// Во «Всех» валюта общая для двух сумм. Одну валюту складываем без пересчёта,
+// для нескольких сохраняем расшифровку в исходных валютах, в том числе если не хватило курса.
+export function combinedHistoryTotals(items: Expense[], incomes: ReadonlySet<Expense>, currencies: Currency[], rates: RateSnapshot, target: string) {
+  const incoming = historyTotals(items.filter((item) => incomes.has(item)), currencies, rates, target)
+  const outgoing = historyTotals(items.filter((item) => !incomes.has(item)), currencies, rates, target)
+  const codes = new Set([...incoming.byCurrency, ...outgoing.byCurrency].map((part) => part.currency))
+  const multiple = codes.size > 1
+  const currency = multiple ? target : [...codes][0] ?? target
+  const missing = [...new Set([...incoming.missing, ...outgoing.missing])]
+  const parts = multiple ? [incoming, outgoing].flatMap((totals, index) => totals.byCurrency.map((part) =>
+    (index ? '−' : '+') + money(part.amountMinor, part.currency, currencies))).join(' · ') : ''
+  if (multiple && missing.length) return { label: parts, parts: '', missing }
+  const divisor = 10 ** (currencies.find((item) => item.code === currency)?.decimals ?? 2)
+  const minor = (totals: HistoryTotals) => multiple ? Math.round(totals.converted! * divisor) : totals.byCurrency[0]?.amountMinor ?? 0
+  const earned = minor(incoming), spent = minor(outgoing)
+  const label = [
+    earned ? '+' + money(earned, currency, currencies, !spent) : '',
+    spent ? '−' + money(spent, currency, currencies) : '',
+  ].filter(Boolean).join(' · ')
+  return { label: label ? (multiple ? '≈ ' : '') + label : null, parts, missing }
 }

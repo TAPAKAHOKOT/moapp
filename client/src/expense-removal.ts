@@ -89,7 +89,12 @@ export function removeExpense<T extends Expense | Income>(actions: ExpenseAction
   })
 }
 
-export function removeExpenses<T extends Expense | Income>(actions: ExpenseActions<T>, targets: T[], options: { onFailed?: (ids: Set<string>) => void; onUndo?: () => void } = {}) {
+export function removeExpenses<T extends Expense | Income>(actions: ExpenseActions<T>, targets: T[], options: {
+  onFailed?: (ids: Set<string>) => void
+  onUndo?: () => void
+  /** Для смешанного выбора в истории у обеих групп одно «Вернуть». */
+  onRemoved?: (undo: () => void) => void
+} = {}) {
   const { userId, workspaceId, kind = 'expense', update, notify, refreshPending } = actions
   const words = WORDS[kind]
   const deletedAt = new Date().toISOString()
@@ -116,7 +121,8 @@ export function removeExpenses<T extends Expense | Income>(actions: ExpenseActio
       else if (results.some((result) => result?.status === 'conflict')) say(RESTORE_CONFLICT)
     })
   } }
-  notify(`${words.removedMany}: ${targets.length}`, undo, false, owner)
+  if (options.onRemoved) options.onRemoved(undo.run)
+  else notify(`${words.removedMany}: ${targets.length}`, undo, false, owner)
   void sent.then((results) => {
     const failed = new Set<string>()
     const stored = new Map<string, T>()

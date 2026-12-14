@@ -1867,6 +1867,11 @@ button.settings-row:disabled .settings-row-value {
   max-height: calc(100dvh - max(8px, env(safe-area-inset-top)));
 }
 
+.select-options h3 {
+  padding-left: 8px;
+}
+
+.select-options h3,
 .list-sheet h3 {
   margin: 12px 4px 4px;
   color: var(--text-tertiary);

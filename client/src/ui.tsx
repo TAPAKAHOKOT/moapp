@@ -4,24 +4,33 @@ import type { Category, Currency, RecordKind } from './types'
 
 export type Theme = 'light' | 'dark'
 
-const RECORD_KINDS = ['expense', 'income'] as const
+type KindSwitchProps =
+  | { history: true; value: RecordKind | 'all'; onChange: (kind: RecordKind | 'all') => void }
+  | { history?: false; categories?: boolean; value: RecordKind; onChange?: (kind: RecordKind) => void }
 
-export function KindSwitch({ value, onChange, history = false, categories = false }: { value: RecordKind; history?: boolean; categories?: boolean; onChange?: (kind: RecordKind) => void }) {
-  const labels = history || categories ? { expense: 'Расходы', income: 'Доходы' } : { expense: 'Расход', income: 'Доход' }
+export function KindSwitch(props: KindSwitchProps) {
+  const { value, history, onChange } = props
+  const categories = !history && props.categories
+  const kinds: (RecordKind | 'all')[] = history ? ['expense', 'income', 'all'] : ['expense', 'income']
+  const labels = history || categories ? { expense: 'Расходы', income: 'Доходы', all: 'Все' } : { expense: 'Расход', income: 'Доход', all: '' }
+  const choose = (kind: RecordKind | 'all') => {
+    tap(4)
+    if (history) props.onChange(kind)
+    else if (kind !== 'all') props.onChange?.(kind)
+  }
   // Как у обычной группы переключателей: в неё попадают одной табуляцией, а вид меняют стрелками.
   const arrows = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0
     if (!step || !onChange) return
     event.preventDefault()
-    const next = RECORD_KINDS[(RECORD_KINDS.indexOf(value) + step + RECORD_KINDS.length) % RECORD_KINDS.length]!
-    tap(4)
-    onChange(next)
+    const next = kinds[(kinds.indexOf(value) + step + kinds.length) % kinds.length]!
+    choose(next)
     event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[data-kind="${next}"]`)?.focus()
   }
   return <div className="eyebrow kind-switch" role="radiogroup" aria-label={categories ? 'Вид категорий' : history ? 'Что показывать' : 'Что записываем'}>
-    {RECORD_KINDS.map((kind, index) => <Fragment key={kind}>
+    {kinds.map((kind, index) => <Fragment key={kind}>
       {index > 0 && <span aria-hidden="true">·</span>}
-      <button type="button" role="radio" data-kind={kind} aria-checked={value === kind} tabIndex={onChange ? value === kind ? 0 : -1 : -1} className={value === kind ? 'selected' : undefined} onKeyDown={arrows} onClick={() => { if (value !== kind && onChange) { tap(4); onChange(kind) } }}>
+      <button type="button" role="radio" data-kind={kind} aria-checked={value === kind} tabIndex={onChange ? value === kind ? 0 : -1 : -1} className={value === kind ? 'selected' : undefined} onKeyDown={arrows} onClick={() => { if (value !== kind && onChange) choose(kind) }}>
         <span>{labels[kind]}</span>
       </button>
     </Fragment>)}
@@ -493,7 +502,7 @@ export const ChevronIcon = () => <svg className="chevron" viewBox="0 0 16 16" fi
 
 export const CheckIcon = () => <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>
 
-export type SelectOption = { value: string; label: string; hint?: string }
+export type SelectOption = { value: string; label: string; hint?: string; group?: string }
 
 // Замена нативного <select>: системный список вариантов не стилизуется и выбивается из интерфейса,
 // поэтому варианты открываются в той же нижней шторке, что валюта и категории.
@@ -578,7 +587,13 @@ export function MultiSelectSheet({ title, values, options, allLabel, onClose, on
       {searchable && <input className="search" type="search" placeholder="Поиск" aria-label={`Поиск: ${title}`} value={query} onChange={(event) => setQuery(event.target.value)}/>}
       <div className="select-options" role="listbox" aria-label={title} aria-multiselectable="true">
         {!normalized && <button type="button" role="option" aria-selected={values.length === 0} className="select-option" onClick={() => { if (values.length) { tap(4); onChange([]) } }}><span><b>{allLabel}</b></span>{values.length === 0 && <CheckIcon/>}</button>}
-        {filtered.map((option) => { const active = values.includes(option.value); return <button type="button" role="option" key={option.value} aria-selected={active} aria-label={option.hint ? `${option.label}, ${option.hint}` : undefined} className="select-option" onClick={() => toggle(option.value)}><span><b>{option.label}</b>{option.hint && <small>{option.hint}</small>}</span>{active && <CheckIcon/>}</button> })}
+        {filtered.map((option, index) => {
+          const active = values.includes(option.value)
+          return <Fragment key={option.value}>
+            {option.group && option.group !== filtered[index - 1]?.group && <h3>{option.group}</h3>}
+            <button type="button" role="option" aria-selected={active} aria-label={option.hint ? `${option.label}, ${option.hint}` : undefined} className="select-option" onClick={() => toggle(option.value)}><span><b>{option.label}</b>{option.hint && <small>{option.hint}</small>}</span>{active && <CheckIcon/>}</button>
+          </Fragment>
+        })}
       </div>
       {!filtered.length && <p className="sheet-empty" role="status">По запросу «{query}» ничего не найдено.</p>}
       <button type="button" className="primary sheet-done" onClick={onClose}>Готово</button>
