@@ -751,6 +751,16 @@ describe('«Итог» in the analytics', () => {
   const view = (bootstrap: WorkspaceBootstrap, blocks?: { shown: string[]; hidden: string[]; small?: string[] }) => render(<AnalyticsView userId="user-a" workspaceId="workspace-a" bootstrap={bootstrap} theme="light" online={false} blocks={blocks}/>)
   const titles = (container: HTMLElement) => [...container.querySelectorAll('.chart-card h2')].map((node) => node.textContent)
 
+  it('с первым местом «Деньги» встают сразу после «Итога»', () => {
+    const bootstrap = bootstrapWith({ expenses: february.expenses, incomes: february.incomes, incomeCategories: february.incomeCategories })
+    const props = { ...historyProps, today: '2027-02-15', timeZone: february.timeZone, theme: 'light' as const, online: false }
+    const { container, rerender } = render(<AnalyticsView {...props} bootstrap={bootstrap}/>)
+    expect(titles(container)).not.toContain('Деньги')
+    const places: WorkspaceBootstrap['places'] = [{ id: 'cash', name: 'Наличные', currency: 'RSD', kind: 'sum', sortOrder: 0, version: 1, createdAt: at, createdByUserId: null, archivedAt: null }]
+    rerender(<AnalyticsView {...props} bootstrap={{ ...bootstrap, places }}/>)
+    expect(titles(container).slice(0, 2)).toEqual(['Итог', 'Деньги'])
+  })
+
   it('в «Датах» показывает весь последний месяц, в феврале — один источник в строке и остаток без плюса', () => {
     const bootstrap = bootstrapWith({ expenses: february.expenses, incomes: february.incomes, incomeCategories: february.incomeCategories })
     const props = { ...historyProps, bootstrap, today: '2027-02-15', timeZone: february.timeZone, theme: 'light' as const, online: false }

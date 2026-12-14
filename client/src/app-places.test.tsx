@@ -398,7 +398,7 @@ describe('an expense and a setting confirmed before a late snapshot', () => {
     expect(plain(document.querySelector('.analytics .currency-choice')?.textContent)).toBe('EUR')
     expect(cardAmount()).toBe('444')
     await goTo('История')
-    expect([...document.querySelectorAll('.history-row strong')].map((node) => plain(node.textContent))).toEqual(['1,00 RSD'])
+    expect([...document.querySelectorAll('.history-row strong')].map((node) => plain(node.textContent))).toEqual(['1 RSD'])
     expect(bootstrapRequests()).toBe(1)
   })
 })
