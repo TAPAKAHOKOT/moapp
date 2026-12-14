@@ -1,6 +1,6 @@
 import { BALANCE_MONTHS, balanceConverter, balanceMonths, phoneBalance } from './balance'
 import type { BalanceSource } from './balance'
-import type { Category, Income, IncomeCategory, IncomeMonth, IncomeSource, WorkspaceBootstrap } from './types'
+import type { Category, Income, IncomeCategory, IncomeMonth, IncomeSource, PlaceData, PlacePosition, PositionDay, WorkspaceBootstrap } from './types'
 import { localDateKey, monthDateRange, shiftDateKey } from './utils'
 
 type RecurringIncome = Pick<Income, 'categoryId' | 'amountMinor' | 'currency'> & { day: number }
@@ -414,3 +414,59 @@ export function weekFromMonth(plan: CurrentMonth) {
 }
 
 export type WeekLine = NonNullable<ReturnType<typeof weekLine>>
+
+// Штуки × цена в масштабе 10¹⁰. До округления даже 10 000 × 10 000 не помещается в безопасное целое Number.
+function product(sharesE6: number, priceE4: number) {
+  return BigInt(sharesE6) * BigInt(priceE4)
+}
+
+// Округляем один раз после сложения, ровно половину — от нуля.
+function roundMinor(value: bigint, scale: number) {
+  const divisor = 10n ** BigInt(10 - scale)
+  return (value + (value < 0n ? -1n : 1n) * (divisor / 2n)) / divisor
+}
+
+export function positionMinor(sharesE6: number, priceE4: number, scale: number) {
+  return roundMinor(product(sharesE6, priceE4), scale)
+}
+
+export type StockRow = { position: PlacePosition; current: PositionDay; previous?: PositionDay }
+
+/** На день d берём последние штуки и цену, для сравнения — последние строго до d.
+ * Дата сравнения общая для места: к ней остальные цены переносятся вперёд без изменений.
+ * Дата самой суммы учитывает и удаление. Нынешний способ ведения места на историю не влияет. */
+export function stocksOnDay({ positions = [], positionDays = [] }: PlaceData, placeId: string, day: string, scale: number) {
+  const own = positions.filter((item) => item.placeId === placeId && item.createdDay <= day)
+  const ids = new Set(own.map((item) => item.id))
+  const current = new Map<string, PositionDay>()
+  const previous = new Map<string, PositionDay>()
+  let lastDay = ''
+  let previousDay = ''
+  for (const entry of positionDays) {
+    const id = entry.positionId
+    if (!ids.has(id) || entry.day > day) continue
+    if (entry.day > lastDay) lastDay = entry.day
+    if (entry.day > (current.get(id)?.day ?? '')) current.set(id, entry)
+    if (entry.day < day) {
+      if (entry.day > previousDay) previousDay = entry.day
+      if (entry.day > (previous.get(id)?.day ?? '')) previous.set(id, entry)
+    }
+  }
+  let total = 0n
+  let change = 0n
+  const rows: StockRow[] = []
+  for (const position of own) {
+    if (position.archivedDay && position.archivedDay <= day) {
+      if (position.archivedDay > lastDay) lastDay = position.archivedDay
+      continue
+    }
+    const value = current.get(position.id)
+    if (!value) continue
+    const before = previous.get(position.id)
+    total += product(value.sharesE6, value.priceE4)
+    if (before) change += product(before.sharesE6, value.priceE4 - before.priceE4)
+    rows.push({ position, current: value, previous: before })
+  }
+  rows.sort((a, b) => a.position.sortOrder - b.position.sortOrder)
+  return { rows, lastDay, previousDay, totalMinor: roundMinor(total, scale), changeMinor: roundMinor(change, scale) }
+}

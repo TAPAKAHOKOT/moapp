@@ -1,10 +1,11 @@
+import { placeData, withoutPlace } from './places'
 import { cacheBootstrap, queueMutation, queueMutations, readCachedBootstrap, readOutbox, removeMutation } from './workspace-offline'
 import { appTimeZone } from './utils'
 import { dropMemberSettings, queueAccountSettings, queueMemberSettings, queuedAccountSettings, queuedMemberSettings, settleAccountSettings, settleMemberSettings, withMemberSettings, workspacesWithQueuedSettings } from './settings'
 import type { SettingsPatch } from './settings'
 import type {
   AccountSettings, AnalyticsData, AuthenticatedSession, BalanceData, BybitCardStatus, BybitRegion, CardTransaction, Category, DeviceLinkMetadata, DeviceLinkPreview, DeviceSession, Expense, InvitationMetadata,
-  InvitationPreview, MemberSettings, Participant, Place, PlaceAmount, RecoveryPrepareResponse, RecoveryPreview, SessionState, SyncResult, UserProfile, WorkspaceBootstrap,
+  InvitationPreview, MemberSettings, Participant, Place, PlaceAmount, PlaceData, PlacePosition, PositionDay, RecoveryPrepareResponse, RecoveryPreview, SessionState, SyncResult, UserProfile, WorkspaceBootstrap,
   Tag, ExpenseSplitPart, Goal, Income, IncomeCategory, RecordKind, TbankStatementResult, WorkspaceMod, WorkspaceOutboxItem, WorkspaceSummary,
 } from './types'
 
@@ -33,6 +34,7 @@ const SERVER_ERROR_MESSAGES: Record<string, string> = {
   MOD_NOT_ADDED: 'Этот мод уже убрали из пространства. Добавьте его снова в «Модах».',
   MOD_NOT_FOUND: 'Такого мода нет. Обновите приложение.',
   NOT_FOUND: 'Запрошенные данные не найдены.',
+  POSITIONS_REMAIN: 'Сначала уберите все акции и фонды.',
   OWNER_CANNOT_LEAVE: 'Сначала передайте владение пространством другому участнику.',
   RATES_UNAVAILABLE: 'Курсы валют временно недоступны.',
   RATE_MISSING: 'Для одной из валют пока нет курса.',
@@ -260,7 +262,6 @@ export async function legacyClaim(pin: string, displayName: string, attemptToken
  * её ответ ничего не трогает, ни номеров, ни данных. Две вкладки с общим кэшем друг друга не видят — принятое
  * ограничение.
  */
-type PlaceData = Pick<WorkspaceBootstrap, 'places' | 'placeAmounts'>
 let placeClock = 0
 const placesLanded = new Map<string, number>()
 const gonePlaces = new Map<string, Set<string>>()
@@ -306,7 +307,8 @@ export const isPlaceGone = (workspaceId: string, placeId: string) => gonePlaces.
 function withoutGone<T extends PlaceData>(workspaceId: string, data: T): T {
   const gone = gonePlaces.get(workspaceId)
   if (!gone?.size || (!(data.places ?? []).some((place) => gone.has(place.id)) && !(data.placeAmounts ?? []).some((amount) => gone.has(amount.placeId)))) return data
-  return { ...data, places: data.places?.filter((place) => !gone.has(place.id)), placeAmounts: data.placeAmounts?.filter((amount) => !gone.has(amount.placeId)) }
+  for (const id of gone) data = { ...data, ...withoutPlace(data, id) }
+  return data
 }
 /** Места загрузки, но место, которое телефон уже знает в более новой версии, остаётся своим. */
 function keepNewerVersions(current: PlaceData['places'], incoming: PlaceData['places']) {
@@ -320,7 +322,7 @@ function keepNewerVersions(current: PlaceData['places'], incoming: PlaceData['pl
  */
 export function withLoadedPlaces<T extends PlaceData>(workspaceId: string, ticket: number, current: PlaceData | null | undefined, incoming: T): T {
   const landed = placesLanded.get(workspaceId) ?? 0
-  if (current && ticket < landed) return withoutGone(workspaceId, { ...incoming, places: current.places, placeAmounts: current.placeAmounts })
+  if (current && ticket < landed) return withoutGone(workspaceId, { ...incoming, ...placeData(current) })
   placesLandedAt(workspaceId, ticket)
   return withoutGone(workspaceId, { ...incoming, places: keepNewerVersions(current?.places, incoming.places) })
 }
@@ -329,7 +331,7 @@ export function withLoadedPlaces<T extends PlaceData>(workspaceId: string, ticke
  * копия их только заполняет, если на экране их ещё нет.
  */
 export function withPhonePlaces<T extends PlaceData>(workspaceId: string, current: PlaceData | null | undefined, incoming: T): T {
-  return withoutGone(workspaceId, current?.places ? { ...incoming, places: current.places, placeAmounts: current.placeAmounts } : incoming)
+  return withoutGone(workspaceId, current?.places ? { ...incoming, ...placeData(current) } : incoming)
 }
 
 /** `ticket` — номер мест этой загрузки (withLoadedPlaces); у копии телефона (offline) он не нужен. */
@@ -428,12 +430,12 @@ const placePath = (workspaceId: string, placeId = '', suffix = '') => workspaceP
  * создание: с номером отправки.
  */
 export type CreatedPlace = { place: Place; amount: PlaceAmount | null; conflict: boolean }
-export function createPlace(workspaceId: string, input: { id: string; name: string; currency: string; amountMinor: number; day: string }, signal?: AbortSignal): Promise<PlaceAnswer<CreatedPlace>> {
+export function createPlace(workspaceId: string, input: { id: string; name: string; currency: string; amountMinor: number; day: string; kind?: Place['kind'] }, signal?: AbortSignal): Promise<PlaceAnswer<CreatedPlace>> {
   assertMutationsAllowed()
-  const { id, name, currency, amountMinor, day } = input
+  const { id, name, currency, amountMinor, day, kind } = input
   return directChange(workspaceId, signal, async () => {
     try {
-      return { ...await request<{ place: Place; amount: PlaceAmount }>(placePath(workspaceId), { method: 'POST', body: JSON.stringify({ id, name, currency, amountMinor, day }), signal }), conflict: false }
+      return { ...await request<{ place: Place; amount: PlaceAmount }>(placePath(workspaceId), { method: 'POST', body: JSON.stringify({ id, name, currency, amountMinor, day, kind }), signal }), conflict: false }
     } catch (error) {
       const current = error instanceof WorkspaceApiError && error.code === 'IDEMPOTENCY_CONFLICT' ? (error.details as { current?: { place: Place; amount: PlaceAmount | null } } | undefined)?.current : undefined
       if (current) return { ...current, conflict: true }
@@ -442,7 +444,7 @@ export function createPlace(workspaceId: string, input: { id: string; name: stri
   })
 }
 // Название сверяет версия, удалённое место сервер не возвращает: этим ответам `fresh` не нужен.
-export function updatePlace(workspaceId: string, placeId: string, update: { name?: string; sortOrder?: number; version: number }, signal?: AbortSignal): Promise<Place> {
+export function updatePlace(workspaceId: string, placeId: string, update: { name?: string; sortOrder?: number; kind?: Place['kind']; version: number }, signal?: AbortSignal): Promise<Place> {
   assertMutationsAllowed()
   return directChange(workspaceId, signal, () => request<Place>(placePath(workspaceId, placeId), { method: 'PATCH', body: JSON.stringify(update), signal })).then((answer) => answer.value)
 }
@@ -454,6 +456,26 @@ export function putPlaceAmount(workspaceId: string, placeId: string, day: string
   assertMutationsAllowed()
   return directChange(workspaceId, signal, () => request<PlaceAmount>(placePath(workspaceId, placeId, `/amounts/${encodeURIComponent(day)}`), { method: 'PUT', body: JSON.stringify({ amountMinor }), signal }))
 }
+// В запросе — десятичная запись из полей ввода. В ответе и кэше — целые sharesE6, priceE4.
+type PriceInput = { shares: string; price: string }
+function changePosition<T>(workspaceId: string, path: string, method: string, body: object) {
+  assertMutationsAllowed()
+  return directChange(workspaceId, undefined, () => request<T>(workspacePath(workspaceId, path), { method, body: JSON.stringify(body) }))
+    .then((answer) => answer.value)
+}
+export function createPosition(workspaceId: string, placeId: string, input: PriceInput & { id: string; name: string; day: string }) {
+  return changePosition<{ position: PlacePosition; day: PositionDay }>(workspaceId, `/places/${encodeURIComponent(placeId)}/positions`, 'POST', input)
+}
+export function updatePosition(workspaceId: string, id: string, input: { version: number; name: string }) {
+  return changePosition<PlacePosition>(workspaceId, `/positions/${encodeURIComponent(id)}`, 'PATCH', input)
+}
+export function putPositionDay(workspaceId: string, id: string, day: string, input: PriceInput) {
+  return changePosition<PositionDay>(workspaceId, `/positions/${encodeURIComponent(id)}/days/${encodeURIComponent(day)}`, 'PUT', input)
+}
+export function deletePosition(workspaceId: string, id: string) {
+  return changePosition<PlacePosition>(workspaceId, `/positions/${encodeURIComponent(id)}`, 'DELETE', { tz: appTimeZone() })
+}
+
 // Аналитику сервер считает по тому, что уже получил, поэтому запрос ждёт, пока уйдут изменения, сделанные до него.
 export async function getAnalytics(workspaceId: string, from: string, to: string, currency: string, filter: { categoryId?: string; tagId?: string } = {}, signal?: AbortSignal) {
   const query = new URLSearchParams({ from, to, currency, tz: appTimeZone() }); if (filter.categoryId) query.set('categoryId', filter.categoryId); if (filter.tagId) query.set('tagId', filter.tagId)

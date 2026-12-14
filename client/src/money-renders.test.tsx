@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AnalyticsBlocksEditor, AnalyticsView } from './screens/Analytics'
 import { MoneyCard, MoneySheets } from './screens/Money'
 import type { MoneySheet } from './screens/Money'
+import { broker, brokerCash, newPrices, oldPrices, positions } from './test/fixtures/february-2027'
 import { screenBlocks } from './screen-blocks'
 import * as workspaceApi from './workspace-api'
 import type { Place, PlaceAmount, WorkspaceBootstrap } from './types'
@@ -184,7 +185,7 @@ describe('the sheet of a place', () => {
     // ▼ — нейтральный, не красный.
     expect(history.querySelector('.money-down')).toBeTruthy()
     expect((within(sheet).getByLabelText('Название') as HTMLInputElement).value).toBe('Т-Банк')
-    expect(within(sheet).queryByText(/акциям/)).toBeNull()
+    expect(within(sheet).getByRole('button', { name: 'Вести по акциям в штуках' })).toBeTruthy()
   })
 
   it('saves the new amount on today, and the card shows it at once', async () => {
@@ -1044,6 +1045,7 @@ describe('coin places', () => {
     expect([...choice.querySelectorAll('button b')].map(textOf)).toEqual(['RSD', 'EUR', 'RUB', 'USD', 'BTC', 'ETH', 'USDT', 'USDC', 'SOL'])
     fireEvent.click(within(choice).getByRole('button', { name: /BTC/ }))
     expect(textOf(currency)).toBe('BTC · биткоин')
+    expect(sheet.queryByText(/Вести по акциям/)).toBeNull()
     const input = sheet.getByLabelText('Сколько сейчас') as HTMLInputElement
     fireEvent.change(input, { target: { value: '0,12' } })
     expect(textOf(sheet.getByRole('status'))).toBe('≈ 620 359 RSD по курсу на сегодня. Дальше сумма в динарах пересчитывается каждый день сама.')
@@ -1170,6 +1172,7 @@ describe('coin places', () => {
     const sheet = within(screen.getByRole('dialog', { name: 'Холодный кошелёк' }))
     expect(textOf(sheet.getByRole('status'))).toBe('≈ 620 359 RSD по курсу на сегодня · ▲ 20 359 с 26 января — выросла цена BTC')
     expect(sheet.getByRole('img', { name: 'В динарах, с 26 января' })).toBeTruthy()
+    expect(sheet.queryByText(/Вести по акциям/)).toBeNull()
     expect(textOf(sheet.getByRole('group', { name: 'Раньше' }))).toBe('Раньше26 января · место добавлено0,12 BTC')
     expect((sheet.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
   })
@@ -1214,5 +1217,162 @@ describe('coin places', () => {
     fireEvent.click(row('Биржа'))
     expect(screen.queryByRole('img')).toBeNull()
     expect(textOf(screen.getByRole('group', { name: 'Раньше' }))).toContain('1 500 USDC')
+  })
+})
+
+describe('акции и фонды', () => {
+  const data = workspace({ places: [broker], placeAmounts: brokerCash, positions, positionDays: oldPrices })
+  const updated = { ...data, positionDays: [...oldPrices, ...newPrices] }
+  const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
+  const input = (name: string) => screen.getByLabelText(name) as HTMLInputElement
+  const fill = (name: string, value: string) => fireEvent.change(input(name), { target: { value } })
+  const press = (name: string | RegExp) => act(async () => { fireEvent.click(button(name)) })
+  const hint = () => textOf(screen.getByRole('status'))
+
+  it('показывает 5.4 и 5.5, цена в фокусе, свободные деньги меняют только сумму', async () => {
+    const cash = vi.spyOn(workspaceApi, 'putPlaceAmount').mockImplementation(written)
+    render(<Harness initial={updated}/>)
+    await press(/Брокер/)
+    expect(input('Свободные рубли на счёте').value).toBe('0')
+    expect(screen.queryByLabelText('Сколько сейчас')).toBeNull()
+    expect(screen.queryByText('Вести одной суммой')).toBeNull()
+    expect(textOf(button(/Акция A/))).toContain('100 шт. × 1 840 ₽184 000 ₽▲ 2,1%')
+    expect(textOf(button(/Акция B/))).toContain('40 шт. × 2 410 ₽96 400 ₽▼ 0,8%')
+    expect(textOf(button(/Фонд C/))).toContain('1 900 шт. × 27,10 ₽51 490 ₽▲ 0,4%')
+    expect(hint()).toBe('Всего 331 890 ₽ ≈ 436 948 RSD · ▲ 3 190 ₽ с 12 февраля')
+    fill('Свободные рубли на счёте', '200')
+    await press(/Акция A/)
+    await waitFor(() => expect(document.activeElement).toBe(input('Цена за штуку')))
+    expect(input('Название').value).toBe('Акция A')
+    expect(hint()).toBe('= 184 000 ₽ · 12 февраля было 1 802 ₽ · ▲ 2,1%')
+    await press('Закрыть')
+    expect(hint()).toMatch(/^Всего 332 090 ₽ .*▲ 3 190 ₽ с 12 февраля$/)
+    await press('Сохранить')
+    expect(cash).toHaveBeenCalledWith('workspace-a', broker.id, today, 200_00, signal)
+    expect(textOf(row('Брокер'))).toContain('332 090 ₽ · сегодня')
+  })
+
+  it('считает рост при вводе цены, а докупка его не меняет', async () => {
+    vi.spyOn(workspaceApi, 'putPositionDay').mockImplementation(async (_, positionId, day, values) => ({
+      positionId, day, sharesE6: Number(values.shares) * 1e6, priceE4: Number(values.price) * 1e4,
+    }))
+    render(<Harness initial={data}/>)
+    await press(/Брокер/)
+    expect(hint()).toBe('Всего 328 700 ₽ ≈ 432 748 RSD')
+    await press(/Акция A/)
+    fill('Цена за штуку', '1840')
+    expect(hint()).toBe('= 184 000 ₽ · 12 февраля было 1 802 ₽ · ▲ 2,1%')
+    await press('Сохранить')
+    expect(hint()).toMatch(/^Всего 332 500 ₽ .*▲ 3 800 ₽ с 12 февраля$/)
+    await press(/Акция A/)
+    fill('Сколько штук', '110')
+    await press('Сохранить')
+    expect(hint()).toMatch(/^Всего 350 900 ₽ .*▲ 3 800 ₽ с 12 февраля$/)
+    expect(textOf(row('Брокер'))).toContain('350 900 ₽ · сегодня')
+  })
+
+  it('переводит место, добавляет акцию, после подтверждения убирает её и возвращает место к одной сумме', async () => {
+    vi.spyOn(workspaceApi, 'updatePlace').mockImplementation(async (_, id, update) => ({
+      ...PLACES[1], id, version: update.version + 1, kind: update.kind!,
+    }))
+    vi.spyOn(workspaceApi, 'createPosition').mockImplementation(async (_, placeId, item) => ({
+      position: { ...positions[0], placeId, id: item.id, name: item.name, createdDay: today },
+      day: { positionId: item.id, day: today, sharesE6: 10_000_000, priceE4: 500_0000 },
+    }))
+    const remove = vi.spyOn(workspaceApi, 'deletePosition').mockImplementation(async (_, id) => ({
+      ...positions[0], id, placeId: 'tbank', archivedDay: today, archivedAt: MORNING.toISOString(),
+    }))
+    render(<Harness initial={workspace()}/>)
+    await press(/Т-Банк/)
+    await press('Вести по акциям в штуках')
+    expect(plain(input('Свободные рубли на счёте').value)).toBe('44 960')
+    await press(/Акция или фонд/)
+    for (const field of ['Название', 'Сколько штук', 'Цена за штуку']) expect(input(field).value).toBe('')
+    expect(button('Сохранить').disabled).toBe(true)
+    fill('Название', 'Фонд')
+    fill('Сколько штук', '10')
+    fill('Цена за штуку', '500')
+    expect(hint()).toBe('= 5 000 ₽')
+    await press('Сохранить')
+    expect(hint()).toMatch(/^Всего 49 960 ₽ ≈ [\d ]+ RSD$/)
+    await press(/^Фонд/)
+    await press('Убрать акцию')
+    await press('Отмена')
+    expect(remove).not.toHaveBeenCalled()
+    await press('Убрать акцию')
+    await press('Убрать')
+    expect(hint()).toBe('Всего 44 960 ₽ ≈ 59 192 RSD')
+    await press('Вести одной суммой')
+    expect(plain(input('Сколько сейчас').value)).toBe('44 960')
+    expect(textOf(screen.getByRole('group', { name: 'Раньше' }))).toContain('6 февраля44 960 ₽')
+  })
+
+  it('сохраняет введённое название при переходе к списку акций', async () => {
+    vi.spyOn(workspaceApi, 'updatePlace').mockImplementation(async (_, id, update) => ({
+      ...PLACES[1], id, version: update.version + 1, name: update.name ?? PLACES[1].name, kind: update.kind!,
+    }))
+    render(<Harness initial={workspace()}/>)
+    await press(/Т-Банк/)
+    fill('Название', 'Счёт в рублях')
+    await press('Вести по акциям в штуках')
+    expect(screen.getByRole('dialog', { name: 'Счёт в рублях' })).toBeTruthy()
+    expect(plain(input('Свободные рубли на счёте').value)).toBe('44 960')
+  })
+
+  it('начинает новое место в евро по штукам, сохраняет шесть и четыре знака и ноль штук', async () => {
+    vi.spyOn(workspaceApi, 'createPlace').mockImplementation(async (_, item) => created(
+      { ...broker, id: item.id, name: item.name, currency: item.currency, kind: item.kind! },
+      { placeId: item.id, day: item.day, amountMinor: item.amountMinor, scale: 2 },
+    ))
+    const add = vi.spyOn(workspaceApi, 'createPosition').mockImplementation(async (_, placeId, item) => ({
+      position: { ...positions[0], id: item.id, placeId, name: item.name, createdDay: today },
+      day: { positionId: item.id, day: item.day, sharesE6: 123456, priceE4: 12345 },
+    }))
+    vi.spyOn(workspaceApi, 'putPositionDay').mockImplementation(async (_, id) => ({ positionId: id, day: today, sharesE6: 0, priceE4: 12345 }))
+    render(<Harness initial={workspace()}/>)
+    await press('Добавить место')
+    fill('Название', 'Фонды')
+    await press('Валюта')
+    await press(/EUR/)
+    await press('Вести по акциям в штуках')
+    expect(input('Свободные евро на счёте').value).toBe('0')
+    await press(/Акция или фонд/)
+    fill('Название', 'Пай')
+    fill('Сколько штук', '0,1234567')
+    fill('Цена за штуку', '1,23456')
+    expect(hint()).toBe('= 0,15 €')
+    await press('Сохранить')
+    expect(add.mock.calls[0][2]).toMatchObject({ shares: '0.123456', price: '1.2345', day: today })
+    expect(textOf(button(/Пай/))).toContain('0,123456 шт. × 1,2345 €')
+    await press(/Пай/)
+    fill('Сколько штук', '0')
+    await press('Сохранить')
+    expect(textOf(button(/Пай/))).toBe('Пай0 шт. × 1,2345 €0 €')
+  })
+
+  it('показывает ошибку и оставляет введённую цену до ответа сервера', async () => {
+    vi.spyOn(workspaceApi, 'putPositionDay').mockRejectedValueOnce(new TypeError('Load failed')).mockResolvedValueOnce(newPrices[0])
+    render(<Harness initial={data}/>)
+    await press(/Брокер/)
+    await press(/Акция A/)
+    fill('Цена за штуку', '1840')
+    await press('Сохранить')
+    expect(textOf(screen.getByRole('alert'))).toContain('Не удалось сохранить акцию')
+    expect(plain(input('Цена за штуку').value)).toBe('1 840')
+    expect(textOf(row('Брокер'))).toContain('328 700 ₽')
+    await press('Сохранить')
+    expect(textOf(row('Брокер'))).toContain('332 500 ₽')
+  })
+
+  it('без сети показывает акции и не даёт записывать изменения', async () => {
+    render(<Harness initial={updated} online={false}/>)
+    await press(/Брокер/)
+    expect(hint()).toContain('331 890 ₽')
+    expect(button(/Акция или фонд/).disabled).toBe(true)
+    expect(button('Сохранить').disabled).toBe(true)
+    await press(/Акция B/)
+    expect(hint()).toContain('▼ 0,8%')
+    expect(button('Сохранить').disabled).toBe(true)
+    expect(button('Убрать акцию').disabled).toBe(true)
   })
 })

@@ -1,10 +1,11 @@
-import type { Currency, Place, PlaceAmount, RateSnapshot } from './types'
+import { stocksOnDay } from './money-math'
+import type { Currency, Place, PlaceAmount, PlaceData, RateSnapshot } from './types'
 import { formatAssetAmount, pluralRu } from './format'
 import { cachedDateTimeFormat, cachedNumberFormat, rateToRsd } from './utils'
 
 /*
  * «Деньги»: где сколько лежит. Всё, что карточка показывает как «было» и «▲ с …», считается по одной вещи —
- * сумме места на день: последней записи с днём не позже этого дня. Других источников истории нет.
+ * сумме места на день: последние свободные деньги и стоимость акций на этот день.
  */
 
 // Монеты доступны только в шторке места. Общий каталог валют остаётся фиатным.
@@ -19,10 +20,12 @@ export const PLACE_COINS: Currency[] = [
 
 export const STALE_AFTER_DAYS = 30
 
-export const majorOf = (amount: Pick<PlaceAmount, 'amountMinor' | 'scale'>) => amount.amountMinor / 10 ** amount.scale
+// В кэш попадают только исходные числа. У вычисленной суммы даже копейки могут выйти за пределы Number.
+type PlaceValue = Omit<PlaceAmount, 'amountMinor'> & { amountMinor: number | bigint }
+export const majorOf = (amount: Pick<PlaceValue, 'amountMinor' | 'scale'>) => Number(amount.amountMinor) / 10 ** amount.scale
 
 /** Сумма места на день: последняя запись с day ≤ d. До первой записи места ещё не было — суммы нет. */
-export function placeAmountOnDay(amounts: readonly PlaceAmount[], placeId: string, day: string): PlaceAmount | undefined {
+function cashOnDay(amounts: readonly PlaceAmount[], placeId: string, day: string): PlaceAmount | undefined {
   let found: PlaceAmount | undefined
   for (const amount of amounts) {
     if (amount.placeId !== placeId || amount.day > day) continue
@@ -31,18 +34,35 @@ export function placeAmountOnDay(amounts: readonly PlaceAmount[], placeId: strin
   return found
 }
 
+export function placeAmountOnDay(amounts: readonly PlaceAmount[], placeId: string, day: string, data: PlaceData = {}): PlaceValue | undefined {
+  return withStocks(cashOnDay(amounts, placeId, day), day, data)
+}
+
+function withStocks(cash: PlaceAmount | undefined, day: string, data: PlaceData): PlaceValue | undefined {
+  if (!cash || !data.positions?.length) return cash
+  const stocks = stocksOnDay(data, cash.placeId, day > cash.day ? day : cash.day, cash.scale)
+  if (!stocks.lastDay) return cash
+  const minor = BigInt(cash.amountMinor) + stocks.totalMinor
+  return { ...cash, day: stocks.lastDay > cash.day ? stocks.lastDay : cash.day,
+    amountMinor: minor <= Number.MAX_SAFE_INTEGER ? Number(minor) : minor }
+}
+
 /*
  * Сумма, которую карточка показывает на сегодня, — сумма места на сегодняшний день телефона. Одно исключение: у места
  * все записи ещё впереди (второй участник в UTC+14 уже живёт завтрашним днём и только что завёл место). Пустой строки
  * без суммы и даты тогда не бывает — первая запись показывается как сегодняшняя. Записи, которые впереди у места с
  * прошлыми суммами, ждут своего дня: карточка показывает сумму на сегодня, «Раньше» их не видит.
  */
-export function placeAmountShown(amounts: readonly PlaceAmount[], placeId: string, today: string): PlaceAmount | undefined {
-  const onDay = placeAmountOnDay(amounts, placeId, today)
+function cashShown(amounts: readonly PlaceAmount[], placeId: string, today: string): PlaceAmount | undefined {
+  const onDay = cashOnDay(amounts, placeId, today)
   if (onDay) return onDay
   let first: PlaceAmount | undefined
   for (const amount of amounts) if (amount.placeId === placeId && (!first || amount.day < first.day)) first = amount
   return first
+}
+
+export function placeAmountShown(amounts: readonly PlaceAmount[], placeId: string, today: string, data: PlaceData = {}) {
+  return withStocks(cashShown(amounts, placeId, today), today, data)
 }
 
 // В bootstrap пропуски уже заполнены сервером. Для неполного кэша берём ближайший
@@ -78,8 +98,10 @@ export function firstOfMonth(day: string) {
 
 export type MoneyRow = {
   place: Place
-  /** Сумма места на сегодня (placeAmountShown). */
-  amount: PlaceAmount | undefined
+  /** Свободные деньги из ответа сервера, без акций. */
+  cash: PlaceAmount | undefined
+  /** Сумма места на сегодня. */
+  amount: PlaceValue | undefined
   /** В валюте итога по курсу на сегодня; null — курса нет, место показывается в своей валюте и в итог не входит. */
   value: number | null
   /** Сколько дней назад обновляли; null — сумм у места нет. Запись, которая ещё впереди, — «сегодня». */
@@ -108,7 +130,7 @@ export function orderPlaces(places: readonly Place[]) {
  * иначе само добавление выглядело бы ростом. Место, которое не обновляли годами, входит и туда и туда — его последняя
  * сумма до окна приходит в bootstrap.
  */
-export function moneySummary({ places, amounts, rates, currency, today }: {
+export function moneySummary({ places, amounts, rates, currency, today, ...stocks }: Pick<PlaceData, 'positions' | 'positionDays'> & {
   places: readonly Place[]
   amounts: readonly PlaceAmount[]
   rates: RateSnapshot
@@ -121,17 +143,18 @@ export function moneySummary({ places, amounts, rates, currency, today }: {
   let change = 0
   let compared = 0
   const rows = orderPlaces(places).map((place): MoneyRow => {
-    const amount = placeAmountShown(amounts, place.id, today)
+    const cash = cashShown(amounts, place.id, today)
+    const amount = withStocks(cash, today, stocks)
     const value = amount ? convertMajor(majorOf(amount), place.currency, currency, rates, today, amount.scale) : null
     if (amount && value === null) missing.add(place.currency)
     if (value !== null) total += value
-    const then = placeAmountOnDay(amounts, place.id, firstDay)
+    const then = placeAmountOnDay(amounts, place.id, firstDay, stocks)
     const thenValue = then ? convertMajor(majorOf(then), place.currency, currency, rates, firstDay, then.scale) : null
     if (value !== null && thenValue !== null) {
       change += value - thenValue
       compared += 1
     }
-    return { place, amount, value, daysAgo: amount ? Math.max(0, daysBetween(amount.day, today)) : null }
+    return { place, cash, amount, value, daysAgo: amount ? Math.max(0, daysBetween(amount.day, today)) : null }
   })
   return { rows, total, missingRates: [...missing], firstDay, change: compared ? change : null }
 }
@@ -140,23 +163,26 @@ export type PlaceHistoryRow = {
   /** День, когда место обновляли. */
   day: string
   /** Сумма места на этот день. */
-  amount: PlaceAmount
+  amount: PlaceValue
   /** Разница с суммой на день раньше, в валюте места; null — раньше суммы не было. */
   delta: number | null
 }
 
 /*
  * «Раньше»: дни, когда место обновляли, — не позже сегодняшнего дня телефона, новые сверху. Сумма каждого дня и
- * разница с прошлым разом берутся из суммы места на день, как всё «было» в карточке: на этапе акций она считается
- * иначе, а история за ней следует сама.
+ * разница с прошлым разом учитывают и цены, и день удаления акции.
  */
-export function placeHistory(amounts: readonly PlaceAmount[], placeId: string, today: string, limit = 5): PlaceHistoryRow[] {
-  const days = [...new Set(amounts.filter((amount) => amount.placeId === placeId && amount.day <= today).map((amount) => amount.day))]
-    .sort().reverse().slice(0, limit)
-  return days.map((day) => {
-    const amount = placeAmountOnDay(amounts, placeId, day)!
-    const before = placeAmountOnDay(amounts, placeId, shiftDay(day, -1))
-    return { day, amount, delta: before ? majorOf(amount) - majorOf(before) : null }
+export function placeHistory(amounts: readonly PlaceAmount[], placeId: string, today: string, data: PlaceData = {}, limit = 5): PlaceHistoryRow[] {
+  const days = new Set(amounts.filter((amount) => amount.placeId === placeId).map((amount) => amount.day))
+  const positions = data.positions?.filter((item) => item.placeId === placeId) ?? []
+  const ids = new Set(positions.map((item) => item.id))
+  for (const item of positions) if (item.archivedDay) days.add(item.archivedDay)
+  for (const item of data.positionDays ?? []) if (ids.has(item.positionId)) days.add(item.day)
+  return [...days].filter((day) => day <= today).sort().reverse().slice(0, limit).flatMap((day) => {
+    const amount = placeAmountOnDay(amounts, placeId, day, data)
+    if (!amount) return []
+    const before = placeAmountOnDay(amounts, placeId, shiftDay(day, -1), data)
+    return { day, amount, delta: before ? Number(BigInt(amount.amountMinor) - BigInt(before.amountMinor)) / 10 ** amount.scale : null }
   })
 }
 
@@ -164,7 +190,7 @@ export function placeHistory(amounts: readonly PlaceAmount[], placeId: string, t
  * Подсказка под «Сколько сейчас»: сколько это в валюте итога по курсу на сегодня и на сколько сумма изменилась с
  * прошлого раза. Для фиата сравниваем с последней суммой до сегодняшнего дня, для монет — с ценой в день покупки.
  */
-export function placeDraft({ place, amounts, draftMajor, scale, rates, currency, today }: {
+export function placeDraft({ place, amounts, draftMajor, scale, rates, currency, today, ...stocks }: Pick<PlaceData, 'positions' | 'positionDays'> & {
   place: Pick<Place, 'id' | 'currency'>
   amounts: readonly PlaceAmount[]
   draftMajor: number
@@ -190,7 +216,7 @@ export function placeDraft({ place, amounts, draftMajor, scale, rates, currency,
     const delta = rate === null ? 0 : Math.round(value - draftMajor * rate)
     return { value, base: delta ? { day, delta } : null }
   }
-  const base = placeAmountOnDay(amounts, place.id, shiftDay(today, -1))
+  const base = placeAmountOnDay(amounts, place.id, shiftDay(today, -1), stocks)
   const delta = base ? draftMajor - majorOf(base) : null
   return { value, base: base && delta ? { day: base.day, delta } : null }
 }
@@ -255,15 +281,34 @@ export function formatChange(value: number) {
 export const changeTone = (value: number) => (value > 0 ? 'up' : value < 0 ? 'down' : 'flat')
 
 /** Сумма места в своей валюте: «44 960 ₽», «800 €», «1 500,50 $» — копейки только если они есть. */
-export function formatPlaceMoney(amountMinor: number, scale: number, currency: string) {
-  if (scale === COIN_SCALE) return formatAssetAmount(amountMinor, scale, currency)
-  const major = amountMinor / 10 ** scale
-  const fraction = amountMinor % 10 ** scale ? scale : 0
+export function formatPlaceMoney(amountMinor: number | bigint, scale: number, currency: string) {
+  if (scale === COIN_SCALE) return formatAssetAmount(Number(amountMinor), scale, currency)
+  const value = BigInt(amountMinor)
+  const divisor = 10n ** BigInt(scale)
+  const fraction = value % divisor
+  const digits = fraction ? scale : 0
+  // Делим целые и подставляем копейки отдельно, включая случаи, когда сумма не помещается в Number.
+  const options = { minimumFractionDigits: digits, maximumFractionDigits: digits }
+  const parts = (format: Intl.NumberFormat) => format.formatToParts(value / divisor)
+    .map((part) => part.type === 'fraction' ? String(fraction).padStart(scale, '0') : part.value).join('')
   try {
-    return cachedNumberFormat('ru-RU', { style: 'currency', currency, minimumFractionDigits: fraction, maximumFractionDigits: fraction }).format(major)
+    return parts(cachedNumberFormat('ru-RU', { style: 'currency', currency, ...options }))
   } catch {
-    return `${cachedNumberFormat('ru-RU', { minimumFractionDigits: fraction, maximumFractionDigits: fraction }).format(major)} ${currency}`
+    return `${parts(cachedNumberFormat('ru-RU', options))} ${currency}`
   }
+}
+
+export function formatPrice(priceE4: number, currency: string) {
+  if (priceE4 % 100 === 0) return formatPlaceMoney(priceE4 / 100, 2, currency)
+  if (priceE4 % 10 === 0) return formatPlaceMoney(priceE4 / 10, 3, currency)
+  return formatPlaceMoney(priceE4, 4, currency)
+}
+
+export function formatPriceChange(price: number, previous?: number) {
+  if (!previous || previous === price) return ''
+  const percent = cachedNumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+    .format(Math.abs(price - previous) / previous * 100)
+  return `${price > previous ? '▲' : '▼'} ${percent}%`
 }
 
 /** Разница в своей валюте: «▲ 7 340 ₽». */
@@ -325,9 +370,17 @@ export function withPlaceAmount(data: { places?: Place[]; placeAmounts?: PlaceAm
 }
 
 /** Удалённое место уходит из карточки вместе со своими суммами. */
-export function withoutPlace(data: { places?: Place[]; placeAmounts?: PlaceAmount[] }, placeId: string) {
+export function withoutPlace(data: PlaceData, placeId: string) {
+  const ids = new Set(data.positions?.filter((item) => item.placeId === placeId).map((item) => item.id))
   return {
     places: (data.places ?? []).filter((place) => place.id !== placeId),
     placeAmounts: (data.placeAmounts ?? []).filter((amount) => amount.placeId !== placeId),
+    positions: data.positions?.filter((item) => item.placeId !== placeId),
+    positionDays: data.positionDays?.filter((item) => !ids.has(item.positionId)),
   }
+}
+
+/** Кэш и экран всегда получают места вместе с исходными суммами и ценами. */
+export function placeData({ places, placeAmounts, positions, positionDays }: PlaceData): PlaceData {
+  return { places, placeAmounts, positions, positionDays }
 }

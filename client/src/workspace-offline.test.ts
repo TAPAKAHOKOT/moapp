@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto'
+import { broker, brokerCash, newPrices, oldPrices, positions } from './test/fixtures/february-2027'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   WORKSPACE_DB_NAME, cacheBootstrap, cachePlaces, clearUserOfflineData, clearWorkspaceOfflineData, migrateLegacyOfflineData, outboxStats, queueMutation, queueMutations, readCachedBootstrap, readOutbox,
@@ -167,6 +168,16 @@ describe('a cached snapshot that missed a place change', () => {
     // Копии ещё нет — класть некуда.
     await cachePlaces('user-a', 'workspace-b', { places: [place], placeAmounts: [] })
     expect(await readCachedBootstrap('user-a', 'workspace-b')).toBeUndefined()
+  })
+
+  it('сохраняет в копии телефона и свободные деньги, и историю акций', async () => {
+    const data = bootstrap('workspace-a')
+    const shares = { places: [broker], placeAmounts: brokerCash, positions, positionDays: [...oldPrices, ...newPrices] }
+    await cacheBootstrap('user-a', 'workspace-a', data)
+    await cachePlaces('user-a', 'workspace-a', shares)
+    await cacheBootstrap('user-a', 'workspace-a', data, { keepPlaces: true })
+    expect(await readCachedBootstrap('user-a', 'workspace-a')).toMatchObject(shares)
+    expect(await readOutbox('user-a', 'workspace-a')).toEqual([])
   })
 
   it('is stored whole when nothing is cached yet', async () => {

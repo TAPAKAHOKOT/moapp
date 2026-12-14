@@ -4118,6 +4118,97 @@ button.incomes-card {
   color: var(--pending);
 }
 
+.place-kind {
+  gap: 2px;
+  margin: 2px 0 12px;
+  border-top: 0;
+}
+
+.place-hint:has(+ .place-kind) {
+  margin-bottom: 0;
+}
+
+.place-kind .chevron,
+.position .chevron {
+  width: 16px;
+  height: 16px;
+  transform: rotate(-90deg);
+}
+
+.place-history.stocks {
+  padding-block: 12px;
+  margin-bottom: 0;
+  border-radius: 16px;
+}
+
+.place-history-row.position {
+  grid-template-columns: minmax(0, 1fr) auto 84px;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.position + .position {
+  border-top: 1px solid var(--line);
+}
+
+.position > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.position > span b {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.position > span small {
+  font-size: calc(11px * var(--text-scale));
+}
+
+.position > em {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+}
+
+.position .chevron {
+  flex: 0 0 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+}
+
+.sheet-cancel.add-position {
+  min-height: 48px;
+  margin: 10px 0 6px;
+  border: 1px solid var(--control-line);
+  color: var(--ink);
+}
+
+@media (max-width: 380px) {
+  .place-history-row.position {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    gap: 2px 6px;
+  }
+
+  .position > span {
+    grid-row: span 2;
+  }
+
+  .position > b {
+    text-align: right;
+  }
+}
+
 /* «Крупные траты»: пять строк — категория, дата с пометками, сумма. */
 .top-list {
   display: flex;

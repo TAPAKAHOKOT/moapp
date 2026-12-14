@@ -354,7 +354,7 @@ export type Place = {
   id: string
   name: string
   currency: string
-  kind: 'sum'
+  kind: 'sum' | 'shares'
   sortOrder: number
   version: number
   createdAt: string
@@ -362,7 +362,26 @@ export type Place = {
   archivedAt: string | null
 }
 
-/** Сумма места на день телефона. `scale` — число знаков после запятой у `amountMinor`. */
+export type PlacePosition = {
+  id: string
+  placeId: string
+  name: string
+  sortOrder: number
+  version: number
+  createdAt: string
+  createdDay: string
+  archivedAt: string | null
+  archivedDay: string | null
+}
+
+export type PositionDay = {
+  positionId: string
+  day: string
+  sharesE6: number
+  priceE4: number
+}
+
+/** Сумма места на день телефона (у брокера — свободные деньги). `scale` — число знаков после запятой у `amountMinor`. */
 export type PlaceAmount = {
   placeId: string
   day: string
@@ -400,6 +419,9 @@ export type WorkspaceBootstrap = {
   places?: Place[]
   /** Суммы мест за 13 месяцев и последняя сумма каждого места до них. */
   placeAmounts?: PlaceAmount[]
+  /** Включая убранные акции для прошлых дней. В старом кэше полей нет. */
+  positions?: PlacePosition[]
+  positionDays?: PositionDay[]
   /** Монеты для создания мест. В старом кэше есть только пять встроенных. */
   placeCoins?: Pick<Currency, 'code' | 'name'>[]
   currencies: Currency[]
@@ -409,6 +431,8 @@ export type WorkspaceBootstrap = {
   settings?: MemberSettings
   serverTime: string
 }
+
+export type PlaceData = Pick<WorkspaceBootstrap, 'places' | 'placeAmounts' | 'positions' | 'positionDays'>
 
 export type WorkspaceOutboxItem = {
   userId: string

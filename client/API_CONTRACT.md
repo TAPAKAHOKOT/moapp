@@ -114,6 +114,8 @@ type WorkspaceBootstrap = {
   goal?: Goal // absent from caches before «Цель месяца»
   places?: Place[] // absent in caches written before «Деньги»
   placeAmounts?: PlaceAmount[]
+  positions?: PlacePosition[]
+  positionDays?: PositionDay[]
   placeCoins?: { code: string; name: string }[] // absent from caches before coin search
   currencies: Currency[]
   rates: { base: 'RSD'; date: string | null; ratesToRsd: Record<string, number>; daily?: Record<string, Record<string, number>> }
@@ -541,7 +543,7 @@ If conversion is unavailable, display the original amount and leave the month un
 day, updated by hand; expenses never touch it.
 
 ```ts
-type Place = { id: string; name: string; currency: string; kind: 'sum'; sortOrder: number; version: number; createdAt: string; createdByUserId: string | null; archivedAt: string | null }
+type Place = { id: string; name: string; currency: string; kind: 'sum' | 'shares'; sortOrder: number; version: number; createdAt: string; createdByUserId: string | null; archivedAt: string | null }
 type PlaceAmount = {
   placeId: string
   day: string
@@ -551,14 +553,14 @@ type PlaceAmount = {
 }
 ```
 
-- `POST /api/workspaces/:workspaceId/places` with `{id,name,currency,amountMinor,day}` → `201 {place,amount}` (a retry of
+- `POST /api/workspaces/:workspaceId/places` with `{id,name,currency,amountMinor,day,kind?}` → `201 {place,amount}` (a retry of
   the same request → `200`, any other request with that id or a deleted place → `409 IDEMPOTENCY_CONFLICT` with
   `details.current = {place,amount}`; both carry the place as it is now and its latest amount).
   The client sends today's phone day (a repeat of an amount already sent keeps that attempt's day) and keeps one id per
   open sheet, so a retry after a lost answer is harmless. A retry with other fields that meets `409` puts the saved
   place on the screen and turns the sheet into that place's own sheet with what the person changed since; nothing more
   is sent until the next «Сохранить», which goes as ordinary `PATCH`/`PUT`.
-- `PATCH /api/workspaces/:workspaceId/places/:placeId` with `{version,name?,sortOrder?}` → `Place`; a stale version →
+- `PATCH /api/workspaces/:workspaceId/places/:placeId` with `{version,name?,sortOrder?,kind?}` → `Place`; a stale version →
   `409 VERSION_CONFLICT` with the current place.
 - `DELETE /api/workspaces/:workspaceId/places/:placeId` with `{}` → `200 Place` (archived); repeating it is harmless.
 - `PUT /api/workspaces/:workspaceId/places/:placeId/amounts/:day` with `{amountMinor}` → `PlaceAmount`; the last one who
@@ -568,7 +570,7 @@ Places change only online, like categories: without a connection the card and th
 buttons that change something are disabled. After a change the other device sees it with its next bootstrap (when the app
 comes back to the foreground).
 
-The card counts everything from the amount of a place on a day — its last `PlaceAmount` with `day <= d`. The total is
+The card counts everything from the amount of a place on a day — its last `PlaceAmount` with `day <= d` plus shares held on that day. The total is
 the sum of the latest amounts in the workspace currency at today's rate; a place without a rate stays in its own currency
 and out of the total («без GBP: нет курса»). «▲ с 1-го» compares the same places now and on the 1st (amounts and rates of
 the 1st); a place that had no amount on the 1st is left out of it. The place sheet compares a new amount with the last one
@@ -594,6 +596,42 @@ Coin places store eight decimal places and show
 the code after the quantity, omitting trailing fractional zeros. Their update date never gets a warning. The chart
 uses each day's quantity at that day's price in the workspace currency. The price change compares the same quantity
 today and on the last day the quantity changed, starting with the first amount.
+
+### Positions
+
+Only fiat places offer `kind: 'shares'`. The existing cash amounts stay in `placeAmounts`. Returning to
+`sum` requires removing all positions first. Bootstrap and the phone cache keep positions of live places
+(including archived positions) and 13 months of days plus the last earlier day per position. Older caches
+treat missing arrays as empty. There are no offline writes.
+
+```ts
+type PlacePosition = {
+  id: string
+  placeId: string
+  name: string
+  sortOrder: number
+  version: number
+  createdAt: string
+  createdDay: string
+  archivedAt: string | null
+  archivedDay: string | null
+}
+type PositionDay = { positionId: string; day: string; sharesE6: number; priceE4: number }
+```
+
+Paths below are relative to `/api/workspaces/:workspaceId`. Quantity and price are decimal strings in
+requests (up to 6 and 4 decimal places) and scaled integers in responses.
+
+- `POST /places/:placeId/positions` with `{id,name,shares,price,day}` → `201 {position,day}`.
+  Reusing an id with the same fields returns 200. Different fields return 409.
+- `PATCH /positions/:positionId` with `{version,name}` → updated position or 409 with `details.current`.
+- `PUT /positions/:positionId/days/:day` with `{shares,price}` → saved day, replacing any entry for that day.
+- `DELETE /positions/:positionId` with `{tz}` → archived position. A repeat returns the same position.
+
+For each day from creation through the day before removal, use the latest quantity and price on or before
+that day. Add the products as integers at scale 10, then round once to currency minor units, ties away from
+zero. The price change uses the quantities on the last price date before today. New purchases and cash
+do not contribute to this change.
 
 ## Tags
 

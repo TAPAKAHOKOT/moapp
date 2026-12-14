@@ -49,3 +49,22 @@ export const goal = {
     { month: '2027-06', amountMinor: 20_000_00, currency },
   ],
 }
+
+// «Деньги» до и после ввода цен 15 февраля. Штуки и цены — в точности как в bootstrap.
+export const broker = {
+  id: 'broker', name: 'Брокер', kind: 'shares' as const, currency: 'RUB', sortOrder: 3,
+  createdAt: start, createdByUserId: null, archivedAt: null, version: 1,
+}
+export const brokerCash = [{ placeId: broker.id, day: '2027-02-12', amountMinor: 0, scale: 2 }]
+export const positions = ['Акция A', 'Акция B', 'Фонд C'].map((name, index) => ({
+  id: ['a', 'b', 'c'][index], placeId: broker.id, name, sortOrder: index, version: 1,
+  createdDay: '2027-02-12', createdAt: '2027-02-12T08:00:00.000Z', archivedAt: null, archivedDay: null,
+}))
+export const oldPrices = [
+  { positionId: 'a', day: '2027-02-12', sharesE6: 100_000_000, priceE4: 18_020_000 },
+  { positionId: 'b', day: '2027-02-12', sharesE6: 40_000_000, priceE4: 24_300_000 },
+  { positionId: 'c', day: '2027-02-12', sharesE6: 1_900_000_000, priceE4: 270_000 },
+]
+export const newPrices = oldPrices.map((entry, index) => ({
+  ...entry, day: '2027-02-15', priceE4: [18_400_000, 24_100_000, 271_000][index],
+}))

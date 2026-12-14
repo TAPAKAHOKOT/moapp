@@ -1,4 +1,5 @@
-import type { OutboxStats, SessionState, WorkspaceBootstrap, WorkspaceOutboxItem } from './types'
+import { placeData } from './places'
+import type { OutboxStats, PlaceData, SessionState, WorkspaceBootstrap, WorkspaceOutboxItem } from './types'
 
 export const WORKSPACE_DB_NAME = 'moapp-offline'
 export const WORKSPACE_DB_VERSION = 3
@@ -107,19 +108,19 @@ export async function cacheBootstrap(userId: string, workspaceId: string, data: 
     const stored = store.get(workspaceKey(userId, workspaceId))
     stored.onsuccess = () => {
       const kept = (stored.result as CachedWorkspace | undefined)?.data
-      store.put(row(kept ? { ...data, places: kept.places, placeAmounts: kept.placeAmounts } : data))
+      store.put(row(kept ? { ...data, ...placeData(kept) } : data))
     }
   })
 }
 
 /** Только места и суммы пространства: остальное в копии телефона не трогается. Копии ещё нет — класть некуда. */
-export async function cachePlaces(userId: string, workspaceId: string, data: Pick<WorkspaceBootstrap, 'places' | 'placeAmounts'>): Promise<void> {
+export async function cachePlaces(userId: string, workspaceId: string, data: PlaceData): Promise<void> {
   await transaction('workspace-cache', 'readwrite', (tx) => {
     const store = tx.objectStore('workspace-cache')
     const stored = store.get(workspaceKey(userId, workspaceId))
     stored.onsuccess = () => {
       const row = stored.result as CachedWorkspace | undefined
-      if (row) store.put({ ...row, data: { ...row.data, places: data.places, placeAmounts: data.placeAmounts } })
+      if (row) store.put({ ...row, data: { ...row.data, ...placeData(data) } })
     }
   })
 }
