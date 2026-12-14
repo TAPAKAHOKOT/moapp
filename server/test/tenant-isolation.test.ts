@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
 import { createSession, sessionCookieName } from "../src/auth.js";
+import { bootstrapWindowStart, localDateKey } from "../src/calendar.js";
+import { EXPENSE_SELECT, expenseJson, type ExpenseRow } from "../src/expenses.js";
 import { seedWorkspaceCategories } from "../src/db.js";
 import { registerTenantDomainRoutes } from "../src/tenant-domain.js";
 import { createUser } from "../src/users.js";
@@ -385,4 +387,73 @@ test("bootstrap covers the last twelve months and older expenses are counted and
   assert.equal(older.statusCode, 200, older.body);
   assert.deepEqual(older.json().expenses.map((row: { id: string }) => row.id), [oldId]);
   assert.equal(older.json().nextCursor, null);
+});
+
+test("date windows preserve complete reports and the bootstrap boundary with 15,000 older expenses", async () => {
+  const id = randomUUID();
+  const tags = [randomUUID(), randomUUID()].sort();
+  const zones = ["Pacific/Kiritimati", "Etc/GMT+12", "Europe/Belgrade"];
+  const day = "2026-03-29"; // смена времени в Белграде
+  const insert = app.db.prepare(`INSERT INTO expenses
+    (workspace_id,id,amount_minor,currency,category_id,occurred_at,version,created_at,updated_at,deleted_at,voided_at)
+    VALUES (?,?,?,'RSD',?,?,1,?,?,?,?)`);
+  const link = app.db.prepare("INSERT INTO expense_tags(workspace_id,expense_id,tag_id) VALUES (?,?,?)");
+  function add(at: string, index: number, status?: "deleted" | "voided") {
+    const expense = randomUUID();
+    insert.run(id, expense, 101 + index, index % 2 ? "products" : "other", at, now, now,
+      status === "deleted" ? now : null, status === "voided" ? now : null);
+    if (index % 3) for (const tag of tags) link.run(id, expense, tag);
+  }
+  const get = async (path: string) => {
+    const result = await app.inject({ method: "GET", url: `/api/workspaces/${id}/${path}`, headers: identityA.headers });
+    assert.equal(result.statusCode, 200, result.body);
+    return result.json();
+  };
+  app.db.transaction(() => {
+    app.db.prepare("INSERT INTO workspaces(id,name,owner_user_id,version,created_at,updated_at) VALUES (?,?,?,1,?,?)")
+      .run(id, "Даты", identityA.user.id, now, now);
+    app.db.prepare("INSERT INTO memberships(workspace_id,user_id,joined_at) VALUES (?,?,?)").run(id, identityA.user.id, now);
+    seedWorkspaceCategories(app.db, id);
+    for (const tag of tags) app.db.prepare("INSERT INTO tags(workspace_id,id,name,name_key,sort_order,created_at,updated_at) VALUES (?,?,?,?,1,?,?)")
+      .run(id, tag, tag.slice(0, 12), tag.slice(0, 12), now, now);
+    coverRates(app, "2026-03-20", day);
+    for (let hour = -24; hour < 48; hour++) add(new Date(Date.parse(day) + hour * 3600000).toISOString(), hour + 24);
+    add(`${day}T09:00:00.000Z`, 100, "voided");
+    add(`${day}T09:00:00.000Z`, 101, "deleted");
+    for (const zone of zones) {
+      const start = bootstrapWindowStart(localDateKey(new Date(), zone));
+      for (let hour = -24; hour <= 24; hour++) add(new Date(Date.parse(start) + hour * 3600000).toISOString(), hour + 24);
+    }
+  })();
+
+  const reports = async (zone: string) => {
+    const path = `analytics?from=${day}&to=${day}&tz=${encodeURIComponent(zone)}`;
+    return [await get(path), await get(path + "&categoryId=products"), await get(path + "&tagId=" + tags[0]), await get(path + "&tagId=none")];
+  };
+  const before = await Promise.all(zones.map(reports));
+  app.db.transaction(() => {
+    for (let i = 0; i < 15_000; i++) add(new Date(Date.UTC(2000, 0, 1) + i * 3600000).toISOString(), i,
+      i % 11 === 0 ? "deleted" : i % 7 === 0 ? "voided" : undefined);
+  })();
+
+  // Эталон первичной загрузки — прежняя полная выборка и отсев в календаре телефона.
+  const all = app.db.prepare(`${EXPENSE_SELECT} WHERE e.workspace_id=? AND e.deleted_at IS NULL
+    ORDER BY e.occurred_at DESC,e.id DESC`).all(id) as ExpenseRow[];
+  for (const [index, zone] of zones.entries()) {
+    const after = await reports(zone);
+    assert.deepEqual(after, before[index]);
+    const daily = all.filter((row) => !row.voided_at && localDateKey(row.occurred_at, zone) === day);
+    assert.equal(after[0].expenseCount, daily.length);
+    assert.equal(after[0].totalMinor, daily.reduce((sum, row) => sum + row.amount_minor, 0));
+    assert.equal(after[2].totalMinor, daily.reduce((sum, row) => sum + (row.tag_ids ? Math.round(row.amount_minor / 100 * 0.5 * 100) : 0), 0));
+    const snapshot = await get(`bootstrap?tz=${encodeURIComponent(zone)}`);
+    const since = bootstrapWindowStart(localDateKey(new Date(), zone));
+    const recent = all.filter((row) => localDateKey(row.occurred_at, zone) >= since);
+    assert.equal(snapshot.expensesSince, since);
+    assert.deepEqual(snapshot.expenses, recent.map(expenseJson));
+    assert.equal(snapshot.olderExpenses, all.length - recent.length);
+    const older = all.slice(recent.length);
+    const page = await get(`expenses?to=${older[0]!.occurred_at}&limit=200`);
+    assert.deepEqual(page.expenses, older.slice(0, 200).map(expenseJson));
+  }
 });

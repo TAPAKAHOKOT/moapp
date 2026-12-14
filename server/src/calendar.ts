@@ -40,3 +40,11 @@ export function bootstrapWindowStart(today: string, months = 12): string {
   const shifted = new Date(Date.UTC(year, month - 1 - months, 1));
   return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}-01`;
 }
+
+// В базе момент в UTC. Для любого пояса берём с запасом в сутки с обеих сторон,
+// точную календарную дату (включая перевод часов) проверяет localDateKey.
+export function utcBound(day: string, shift: number): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + shift);
+  return date.toISOString();
+}

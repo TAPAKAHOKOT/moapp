@@ -1,9 +1,9 @@
 import type { FastifyInstance } from "fastify";
-import type { ExpenseRow } from "./expenses.js";
+import { EXPENSE_TAG_IDS, parseTagIds, type ExpenseRow } from "./expenses.js";
 import { buildRateLookup, convertMajor, ensureRates } from "./rates.js";
 import { hasWorkspaceMembership, noStore, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
 import { isCalendarDate, isCurrency, jsonError, minorDigits, repeatedQueryError } from "./validation.js";
-import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
+import { bootstrapWindowStart, localDateKey, requestTimeZone, utcBound } from "./calendar.js";
 import { getWorkspaceCurrency } from "./workspaces.js";
 
 type Point = { amountMinor: number; count: number };
@@ -14,10 +14,13 @@ const UNTAGGED = "none";
 /* «Итог» строит ряд по месяцам; двадцати лет хватает любому периоду, который можно выбрать в календаре. */
 const MAX_BALANCE_MONTHS = 240;
 
-function shiftDay(date: string, days: number): string {
-  const shifted = new Date(`${date}T12:00:00Z`);
-  shifted.setUTCDate(shifted.getUTCDate() + days);
-  return shifted.toISOString().slice(0, 10);
+function dateWindow(from: string, to: string) {
+  const lower = utcBound(from, -1);
+  const after = utcBound(to, 2);
+  // У самого конца 9999 года верхней границы нет: +010000 сортируется раньше любой записи.
+  return after.startsWith("+")
+    ? { window: "occurred_at >= ?", bounds: [lower] }
+    : { window: "occurred_at >= ? AND occurred_at < ?", bounds: [lower, after] };
 }
 
 function monthsBetween(from: string, to: string): string[] {
@@ -69,27 +72,13 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       return reply.code(400).send(jsonError("VALIDATION", "Tag not found"));
     }
 
-    // Timestamps are UTC instants while filters are calendar dates in the
-    // client's zone. SQL establishes tenant/deletion/category scope before the
-    // calendar conversion is applied in memory.
-    const rows = (app.db.prepare(`SELECT * FROM expenses
-      WHERE workspace_id=? AND deleted_at IS NULL AND voided_at IS NULL ${categoryId ? "AND category_id=?" : ""}
-      ORDER BY occurred_at`).all(...(categoryId ? [workspaceId, categoryId] : [workspaceId])) as ExpenseRow[])
-      .filter((row) => {
-        const date = localDateKey(row.occurred_at, timeZone);
-        return date >= from && date <= to;
-      });
-    const tagsOf = new Map<string, string[]>();
-    for (const link of app.db.prepare("SELECT expense_id,tag_id FROM expense_tags WHERE workspace_id=?")
-      .all(workspaceId) as Array<{ expense_id: string; tag_id: string }>) {
-      tagsOf.set(link.expense_id, [...(tagsOf.get(link.expense_id) ?? []), link.tag_id]);
-    }
-    // Запись с несколькими тегами делится между ними поровну: доли тегов складываются в итог,
-    // а в фокусе на теге он получает только свою долю каждой записи.
-    const scoped = tagId
-      ? rows.filter((row) => tagId === UNTAGGED ? !tagsOf.get(row.id)?.length : tagsOf.get(row.id)?.includes(tagId))
-      : rows;
-    const share = (row: ExpenseRow) => tagId && tagId !== UNTAGGED ? 1 / tagsOf.get(row.id)!.length : 1;
+    const { window, bounds } = dateWindow(from, to);
+    const rows = app.db.prepare(`SELECT e.amount_minor,e.currency,e.category_id,e.occurred_at,${EXPENSE_TAG_IDS}
+      FROM expenses e WHERE e.workspace_id=? AND e.deleted_at IS NULL AND e.voided_at IS NULL
+      AND ${window} ${categoryId ? "AND e.category_id=?" : ""} ORDER BY e.occurred_at`)
+      .all(workspaceId, ...bounds, ...(categoryId ? [categoryId] : [])) as
+      Pick<ExpenseRow, "amount_minor" | "currency" | "category_id" | "occurred_at" | "tag_ids">[];
+    let expenseCount = 0;
     const tags = new Map<string, Point>();
     const categories = new Map<string, Point>();
     const daily = new Map<string, Point>();
@@ -99,12 +88,18 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
     let convertedCount = 0;
     let oldestRateDate: string | undefined;
     const targetDigits = minorDigits(target);
-    for (const row of scoped) {
+    for (const row of rows) {
       const date = localDateKey(row.occurred_at, timeZone);
+      if (date < from || date > to) continue;
+      const ids = parseTagIds(row.tag_ids);
+      if (tagId && (tagId === UNTAGGED ? ids.length : !ids.includes(tagId))) continue;
+      expenseCount++;
+      // В фокусе на теге берём только его долю. Без фокуса делим уже округлённую сумму.
+      const share = tagId && tagId !== UNTAGGED ? 1 / ids.length : 1;
       const sourceDigits = minorDigits(row.currency);
       const converted = convertMajor(app, row.amount_minor / 10 ** sourceDigits, row.currency, target, date);
       if (!converted) { missing.add(row.currency); continue; }
-      const amountMinor = Math.round(converted.amount * share(row) * 10 ** targetDigits);
+      const amountMinor = Math.round(converted.amount * share * 10 ** targetDigits);
       convertedCount++;
       totalMinor += amountMinor;
       oldestRateDate = !oldestRateDate || converted.rateDate < oldestRateDate ? converted.rateDate : oldestRateDate;
@@ -116,7 +111,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       category.amountMinor += amountMinor;
       category.count++;
       categories.set(row.category_id, category);
-      const rowTags = tagId ? [tagId] : tagsOf.get(row.id)?.length ? tagsOf.get(row.id)! : [UNTAGGED];
+      const rowTags = tagId ? [tagId] : ids.length ? ids : [UNTAGGED];
       for (const id of rowTags) {
         const tag = tags.get(id) ?? { amountMinor: 0, count: 0 };
         tag.amountMinor += Math.round(amountMinor / rowTags.length);
@@ -137,7 +132,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       from,
       to,
       totalMinor,
-      expenseCount: scoped.length,
+      expenseCount,
       convertedCount,
       rateDate: oldestRateDate ?? null,
       missingCurrencies: [...missing],
@@ -192,12 +187,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
     // ensureRates ходит в сеть: членство проверяется ещё раз, прежде чем читать данные пространства.
     if (!hasWorkspaceMembership(app, workspaceId, userId)) return sendWorkspaceNotFound(reply);
 
-    const lower = `${shiftDay(readFrom, -1)}T00:00:00.000Z`;
-    // Верхняя граница — двое суток после `to`, но не дальше поддерживаемых лет: дата 10000 года пишется с «+» и при
-    // сравнении строк оказалась бы раньше любой записи. У самого конца 9999 года верхней границы нет.
-    const after = shiftDay(to, 2);
-    const window = isCalendarDate(after) ? "occurred_at >= ? AND occurred_at < ?" : "occurred_at >= ?";
-    const bounds = isCalendarDate(after) ? [lower, `${after}T00:00:00.000Z`] : [lower];
+    const { window, bounds } = dateWindow(readFrom, to);
     const expenses = app.db.prepare(`SELECT amount_minor,currency,occurred_at FROM expenses
       WHERE workspace_id=? AND deleted_at IS NULL AND voided_at IS NULL AND ${window}`)
       .all(workspaceId, ...bounds) as Array<{ amount_minor: number; currency: string; occurred_at: string }>;

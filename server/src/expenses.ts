@@ -69,8 +69,9 @@ export type ExpenseSplitPart = {
 
 // Теги хранятся в таблице связей, но наружу расход всегда уходит вместе со списком их id,
 // поэтому каждая выборка расходов идёт через этот SELECT с алиасом `e`.
-export const EXPENSE_SELECT = `SELECT e.*, (SELECT group_concat(et.tag_id) FROM expense_tags et
-  WHERE et.workspace_id=e.workspace_id AND et.expense_id=e.id) AS tag_ids FROM expenses e`;
+export const EXPENSE_TAG_IDS = `(SELECT group_concat(et.tag_id) FROM expense_tags et
+  WHERE et.workspace_id=e.workspace_id AND et.expense_id=e.id) AS tag_ids`;
+export const EXPENSE_SELECT = `SELECT e.*, ${EXPENSE_TAG_IDS} FROM expenses e`;
 
 export function parseTagIds(value: string | null | undefined): string[] {
   return value ? value.split(",").sort() : [];
