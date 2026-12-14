@@ -3141,10 +3141,65 @@ button.settings-row:disabled .settings-row-value {
   font-weight: 800;
 }
 
+.goal-backdrop {
+  padding-inline: 8px;
+  padding-bottom: calc(8px + var(--goal-keyboard));
+}
+
+.goal-backdrop > .bottom-sheet {
+  max-height: 100%;
+  border-radius: var(--radius-sheet);
+}
+
+.goal-backdrop .bottom-sheet button {
+  transition: none;
+}
+
+.goal-backdrop .bottom-sheet button:active {
+  transform: none;
+}
+
+.goal-sheet {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-sheet > * {
+  flex: none;
+}
+
+.goal-sheet .sheet-handle {
+  margin-bottom: 6px;
+}
+
+.goal-sheet .sheet-title h2,
+.goal-sheet .goal-check h3,
+.goal-sheet .place-hint {
+  margin: 0;
+}
+
+.goal-sheet .sheet-title button {
+  margin-right: -10px;
+}
+
+.goal-sheet input:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sage) 22%, transparent);
+}
+
 .goal-sheet .goal-check {
-  margin-bottom: 16px;
+  margin: 0;
   padding-bottom: 12px;
   border-radius: 16px;
+}
+
+.goal-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
 }
 
 .goal-check .balance-months {
@@ -3169,111 +3224,268 @@ button.settings-row:disabled .settings-row-value {
   opacity: .5;
 }
 
-.goal-check .place-hint {
-  margin: 6px 0 0;
-  white-space: nowrap;
+.goal-sheet .settings-rows {
+  margin-top: 12px;
+  border-radius: 16px;
 }
 
-.goal-sheet input:focus {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sage) 22%, transparent);
+.goal-planner .goal-actions {
+  padding-top: 16px;
+}
+
+.goal-sheet .goal-actions .place-error {
+  min-height: 18px;
+  margin: 0;
+  text-align: center;
 }
 
 .goal-sheet .danger-link {
   font-size: calc(12px * var(--text-scale));
 }
 
-/* При правке цели проверка вместе с ошибкой занимает место списка:
-   шапка, семь строк, отступы и граница коробки. */
-.goal-preview {
-  --goal-rows-height: calc(7 * 44px);
+/* Верх шторки остаётся на месте. По высоте клавиатуры сокращается только область сетки. */
+.goal-planner {
+  height: calc(808px - var(--goal-keyboard));
+  padding-bottom: max(48px, env(safe-area-inset-bottom));
+}
+
+.goal-planner .analytics-period {
+  grid-template-columns: 1fr 1fr;
+  margin: 6px 0 0;
+}
+
+.goal-planner .analytics-period button {
+  min-height: 38px;
+}
+
+.goal-spot {
   display: flex;
   flex-direction: column;
-  min-height: calc(20px + var(--goal-rows-height) + 2 * (12px + 1px));
-  margin-bottom: 16px;
-}
-
-.goal-preview .goal-check {
-  flex: 1;
-  margin-bottom: 0;
-}
-
-.goal-months-header,
-.goal-months .settings-row > span:first-child {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 74px;
-  align-items: center;
-}
-
-.goal-months-header {
-  grid-template-columns: minmax(0, 1fr) 74px 104px;
-  min-height: 20px;
+  justify-content: center;
+  height: 70px;
+  margin: 12px 0;
   color: var(--muted);
-  font-size: calc(11px * var(--text-scale));
-  font-weight: 500;
-  text-align: right;
+  font-size: calc(12px * var(--text-scale));
 }
 
-.goal-months .goal-months-header h3 {
-  margin: 0;
+.goal-spot strong {
+  margin-top: 4px;
   color: var(--ink);
-  text-align: left;
+  font-size: calc(26px * var(--text-scale));
+  font-weight: 800;
+  line-height: 45px;
+  letter-spacing: -.02em;
 }
 
-.goal-months [role="group"] {
-  position: relative;
-  max-height: var(--goal-rows-height);
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
-}
-
-.goal-months .settings-row {
-  min-height: 44px;
-  padding: 0;
-  gap: 0;
-  border-top: 1px solid var(--line);
-  border-bottom: 0;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-
-.goal-months .settings-row > span:first-child {
-  flex: 1;
-}
-
-.goal-month-amount {
-  text-align: right;
-}
-
-.goal-month-year,
-.goal-month-amount {
+.goal-spot small {
   color: var(--muted);
-  font-weight: 400;
-}
-
-.goal-months .settings-row-value {
-  flex: 0 0 104px;
-  justify-content: flex-end;
-  text-align: right;
-}
-
-.goal-months .settings-row-value > span {
-  white-space: normal;
-}
-
-.goal-month-amount strong,
-.goal-months .settings-row-value b {
-  color: var(--ink);
   font-size: calc(13px * var(--text-scale));
   font-weight: 700;
 }
 
-.goal-months .goal-mark {
-  color: var(--sage);
+.goal-spot label {
+  margin: 0;
 }
 
-.goal-months .chevron {
+.goal-sheet .place-amount input {
+  height: 45px;
+  margin-top: 4px;
+  font-size: 16px;
+}
+
+.goal-grid,
+.goal-history {
+  flex: 1;
+  min-height: 56px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.goal-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-rows: repeat(5, minmax(56px, 1fr));
+  gap: 6px;
+}
+
+.goal-grid button {
+  grid-column: span 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.goal-grid .major {
+  grid-column: span 3;
+  gap: 6px;
+  padding: 0 12px;
+  align-items: stretch;
+  border-color: var(--control-line);
+  text-align: left;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 600;
+}
+
+.goal-grid .major span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.goal-grid small,
+.goal-history small {
+  color: var(--muted);
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 500;
+}
+
+.goal-grid b {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: calc(16px * var(--text-scale));
+  font-weight: 500;
+}
+
+.goal-grid .major b,
+.goal-grid .own b {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.goal-grid .own b {
+  font-weight: 750;
+}
+
+.goal-grid .own span,
+.goal-grid svg,
+.goal-grid [aria-pressed="true"] b {
+  color: var(--sage);
+  font-weight: 650;
+}
+
+.goal-grid [aria-pressed="true"] {
+  color: var(--sage);
+  background: var(--soft);
+  border-color: var(--sage);
+  box-shadow: inset 0 0 0 1px var(--sage);
+}
+
+.goal-advice {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 86px;
+  text-align: center;
+}
+
+.goal-advice .sheet-cancel {
+  min-height: 44px;
+  margin-top: 0;
+  color: var(--sage);
+  font-size: calc(14px * var(--text-scale));
+  font-weight: 650;
+}
+
+.goal-advice .goal-check {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.goal-advice .goal-result {
+  display: grid;
+  max-width: 44%;
+}
+
+.goal-advice .balance-months {
+  flex: 1;
+  gap: 4px;
+  margin: 0;
+}
+
+.goal-advice .goal-check .balance-months > div {
+  gap: 2px;
+}
+
+.goal-advice .balance-bars {
+  height: 36px;
+}
+
+.goal-advice .balance-bars i:not(.goal-line) {
   width: 14px;
-  height: 14px;
+}
+
+.goal-history {
+  margin-top: 12px;
+}
+
+.goal-history table {
+  width: 100%;
+  border-spacing: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  font-size: calc(13px * var(--text-scale));
+  text-align: right;
+}
+
+.goal-history th,
+.goal-history td {
+  height: 44px;
+  padding: 0 10px;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.goal-history tbody th,
+.goal-history td {
+  border-top: 1px solid var(--line);
+}
+
+.goal-history thead th {
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+
+.goal-history th:first-child {
+  text-align: left;
+}
+
+.goal-sheet.typing {
+  padding-bottom: 16px;
+}
+
+.goal-planner.typing .goal-grid {
+  min-height: 72px;
+  grid-template-rows: repeat(5, 72px);
+}
+
+.goal-planner.typing .settings-rows,
+.goal-planner.typing .danger-link {
+  display: none;
+}
+
+.goal-planner.typing .goal-actions {
+  padding-top: 0;
 }
 
 .balance-sources {

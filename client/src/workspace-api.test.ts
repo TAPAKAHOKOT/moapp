@@ -5,7 +5,7 @@ vi.mock('./workspace-offline', () => ({
 }))
 
 import { cacheBootstrap, queueMutation, queueMutations, readCachedBootstrap, readOutbox, removeMutation } from './workspace-offline'
-import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, deleteGoal, putGoal, putGoalMonth, discardOutboxIssues, flushSettings, getAnalytics, getBootstrap, getSession, getSessionContext, forgetPlace, prepareRecovery, previewInvitation, putPlaceAmount, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, SEND_WAIT_MS, sendTimeout, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, undoExpenseDeletion, undoExpenseDeletions, updateCategory, updateExpense, withLoadedPlaces, withPhonePlaces, createPlace, isServerReachable, probeServer, updatePlace } from './workspace-api'
+import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, deleteGoal, putGoal, discardOutboxIssues, flushSettings, getAnalytics, getBootstrap, getSession, getSessionContext, forgetPlace, prepareRecovery, previewInvitation, putPlaceAmount, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, SEND_WAIT_MS, sendTimeout, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, undoExpenseDeletion, undoExpenseDeletions, updateCategory, updateExpense, withLoadedPlaces, withPhonePlaces, createPlace, isServerReachable, probeServer, updatePlace } from './workspace-api'
 import { queueMemberSettings, queuedAccountSettings, queuedMemberSettings } from './settings'
 import type { AuthenticatedSession, Expense, SyncResult, WorkspaceBootstrap, WorkspaceOutboxItem } from './types'
 
@@ -33,7 +33,7 @@ describe('workspace api identity context', () => {
     const send = vi.fn().mockResolvedValueOnce(response(goal)).mockResolvedValueOnce(response(removed))
     vi.stubGlobal('fetch', send)
     const tz = 'Europe/Belgrade'
-    expect(await putGoal('home', 40_000_00, tz)).toEqual(goal)
+    expect(await putGoal('home', { amountMinor: 40_000_00 }, tz)).toEqual(goal)
     expect(await deleteGoal('home', tz)).toEqual(removed)
     expect(send.mock.calls[0][0]).toBe('/api/workspaces/home/goal')
     expect(send.mock.calls[0][1].method).toBe('PUT')
@@ -43,19 +43,19 @@ describe('workspace api identity context', () => {
     expect(queueMutation).not.toHaveBeenCalled()
   })
 
-  it('saves and resets a single goal month directly, even when the amount equals the plan', async () => {
+  it('sends the shared amount, individual amounts and resets together without queuing', async () => {
     setSessionContext(session)
     const tz = 'Europe/Belgrade'
-    const plans = [{ fromMonth: '0000-01', amountMinor: 40_000_00, currency: 'RSD' }]
-    const saved = { plans, months: [{ month: '2027-03', amountMinor: 40_000_00, currency: 'RSD' }] }
-    const reset = { plans, months: [] }
-    const send = vi.fn().mockResolvedValueOnce(response(saved)).mockResolvedValueOnce(response(reset))
+    const changes = { amountMinor: 45_000_00, months: [
+      { month: '2027-03', amountMinor: 45_000_00 }, { month: '2027-06', amountMinor: null },
+    ] }
+    const saved = { plans: [{ fromMonth: '2027-02', amountMinor: changes.amountMinor, currency: 'RSD' }],
+      months: [{ ...changes.months[0], currency: 'RSD' }] }
+    const send = vi.fn().mockResolvedValueOnce(response(saved))
     vi.stubGlobal('fetch', send)
-    expect(await putGoalMonth('home', '2027-03', 40_000_00, tz)).toEqual(saved)
-    expect(await putGoalMonth('home', '2027-03', null, tz)).toEqual(reset)
+    expect(await putGoal('home', changes, tz)).toEqual(saved)
     expect(send.mock.calls.map(([url, init]) => [url, init.method, JSON.parse(init.body)])).toEqual([
-      ['/api/workspaces/home/goal/months/2027-03', 'PUT', { amountMinor: 40_000_00, tz }],
-      ['/api/workspaces/home/goal/months/2027-03', 'PUT', { amountMinor: null, tz }],
+      ['/api/workspaces/home/goal', 'PUT', { ...changes, tz }],
     ])
     expect(queueMutation).not.toHaveBeenCalled()
   })

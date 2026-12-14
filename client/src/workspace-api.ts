@@ -384,14 +384,15 @@ export function splitExpense(workspaceId: string, expenseId: string, version: nu
   const parts: ExpenseSplitPart[] = amounts.map((amountMinor) => ({ amountMinor }))
   return request<{ expenses: Expense[] }>(workspacePath(workspaceId, `/expenses/${encodeURIComponent(expenseId)}/split`), { method: 'POST', body: JSON.stringify({ version, parts }), signal })
 }
-export function putGoal(workspaceId: string, amountMinor: number, tz = appTimeZone()) {
-  assertMutationsAllowed()
-  return request<Goal>(workspacePath(workspaceId, '/goal'), { method: 'PUT', body: JSON.stringify({ amountMinor, tz }) })
+
+export type GoalChanges = {
+  amountMinor?: number
+  months?: { month: string; amountMinor: number | null }[]
 }
 
-export function putGoalMonth(workspaceId: string, month: string, amountMinor: number | null, tz = appTimeZone()) {
+export function putGoal(workspaceId: string, changes: GoalChanges, tz = appTimeZone()) {
   assertMutationsAllowed()
-  return request<Goal>(workspacePath(workspaceId, `/goal/months/${encodeURIComponent(month)}`), { method: 'PUT', body: JSON.stringify({ amountMinor, tz }) })
+  return request<Goal>(workspacePath(workspaceId, '/goal'), { method: 'PUT', body: JSON.stringify({ ...changes, tz }) })
 }
 
 export function deleteGoal(workspaceId: string, tz = appTimeZone()) {

@@ -453,14 +453,20 @@ export function ConfirmSheet({ options, onResult }: { options: ConfirmOptions; o
   const dialogRef = useDialog(() => onResult(false))
   return <div className="sheet-backdrop" onMouseDown={() => onResult(false)}>
     <section ref={dialogRef} className="bottom-sheet confirm-sheet" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message" onMouseDown={(event) => event.stopPropagation()}>
-      <div className="sheet-handle"/>
-      <h2 id="confirm-title">{options.title}</h2>
-      <p id="confirm-message">{options.message}</p>
-      <button type="button" className={`primary${options.danger ? ' danger' : ''}`} onClick={() => onResult('confirm')}>{options.confirmLabel}</button>
-      {options.secondaryLabel && <button type="button" className="sheet-cancel danger" onClick={() => onResult('secondary')}>{options.secondaryLabel}</button>}
-      <button type="button" className="sheet-cancel" data-dialog-initial-focus onClick={() => onResult(false)}>Отмена</button>
+      <ConfirmSheetContent options={options} onResult={onResult}/>
     </section>
   </div>
+}
+
+export function ConfirmSheetContent({ options, onResult }: { options: ConfirmOptions; onResult: (result: ConfirmResult) => void }) {
+  return <>
+    <div className="sheet-handle"/>
+    <h2 id="confirm-title">{options.title}</h2>
+    <p id="confirm-message">{options.message}</p>
+    <button type="button" className={`primary${options.danger ? ' danger' : ''}`} onClick={() => onResult('confirm')}>{options.confirmLabel}</button>
+    {options.secondaryLabel && <button type="button" className="sheet-cancel danger" onClick={() => onResult('secondary')}>{options.secondaryLabel}</button>}
+    <button type="button" className="sheet-cancel" data-dialog-initial-focus onClick={() => onResult(false)}>Отмена</button>
+  </>
 }
 
 export type Confirm = {

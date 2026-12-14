@@ -1,16 +1,22 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { monthName, shortMonth } from '../balance'
 import { money } from '../format'
 import type { Bootstrap } from '../format'
 import { checkGoal, goalEstimate, goalReached, monthsList, sharedGoalFor } from '../money-math'
-import { SettingsRow, useConfirm, useDialog } from '../ui'
+import { ConfirmSheetContent, SettingsRow, useDialog } from '../ui'
 import { formatAmountInput, localDateKey, workspaceCurrency } from '../utils'
-import { deleteGoal, putGoal, putGoalMonth, WorkspaceApiError } from '../workspace-api'
+import { deleteGoal, putGoal, WorkspaceApiError } from '../workspace-api'
+import type { GoalChanges } from '../workspace-api'
 
 type Months = ReturnType<typeof monthsList>
+type Amount = Months[number]['goal']
+const inMonth = (month: string) => ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'][Number(month.slice(5)) - 1]
+const title = (month: string) => monthName(month)[0].toUpperCase() + monthName(month).slice(1)
+const year = (month: string) => month.slice(0, 4)
 
-function GoalCheck({ bootstrap, today, timeZone, months, amountMinor }: {
-  bootstrap: Bootstrap; today: string; timeZone: string; months: Months; amountMinor: number | null
+function GoalCheck({ bootstrap, today, timeZone, months, amountMinor, compact }: {
+  bootstrap: Bootstrap; today: string; timeZone: string; months: Months; amountMinor: number | null; compact: boolean
 }) {
   const { results, reached, total } = checkGoal(amountMinor ?? 0, months)
   if (!total) {
@@ -26,9 +32,14 @@ function GoalCheck({ bootstrap, today, timeZone, months, amountMinor }: {
   }
   const top = Math.max(amountMinor ?? 0, ...results.map((item) => item.leftMinor), 1)
   const step = 10 ** Math.floor(Math.log10(top))
-  const height = (value: number) => 44 * value / (Math.ceil(top / step) * step)
+  const height = (value: number) => (compact ? 34 : 44) * value / (Math.ceil(top / step) * step)
   return <div className="place-history goal-check">
-    <h3>Прошлые месяцы</h3>
+    <div className="goal-result">
+      <h3>Прошлые месяцы</h3>
+      <p className="place-hint" aria-live="polite">{amountMinor
+        ? <>Вышло бы в <b>{reached} из {total}</b></>
+        : 'Впишите сумму, чтобы проверить.'}</p>
+    </div>
     <div className="balance-months" aria-hidden="true">
       {results.map((item) => <div key={item.month}>
         <span className="balance-bars">
@@ -39,136 +50,258 @@ function GoalCheck({ bootstrap, today, timeZone, months, amountMinor }: {
         <span className="goal-mark">{amountMinor && item.reached && '✓'}</span>
       </div>)}
     </div>
-    <p className="place-hint" aria-live="polite">{amountMinor
-      ? <>Вышло бы в <b>{reached} из {total}</b></>
-      : 'Впишите сумму, чтобы проверить.'}</p>
   </div>
 }
 
-function GoalList({ months, currencies, onSelect }: {
-  months: Months; currencies: Bootstrap['currencies']; onSelect: (month: string) => void
-}) {
-  const list = useRef<HTMLDivElement>(null)
-  const current = months.findIndex((item) => !item.closed)
-  // При открытии видны два прошлых месяца и четыре следующих. Правка не сбрасывает прокрутку.
+function GoalHistory({ months, currencies }: { months: Months; currencies: Bootstrap['currencies'] }) {
+  const past = months.filter((item) => item.closed).reverse()
+  return <div className="goal-history">
+    {past.length ? <table aria-label="Прошлые месяцы">
+      <thead><tr><th>Месяц</th><th>Отложили</th><th>Цель</th></tr></thead>
+      <tbody>{past.map((item) => {
+        const { month, goal, currency, recordedLeftMinor } = item
+        return <tr key={month}>
+          <th scope="row">{title(month)} <small>{year(month)}</small></th>
+          <td><b>{recordedLeftMinor === null ? '—' : money(recordedLeftMinor, currency, currencies, false)}</b>
+            {goalReached(item) && <span className="goal-mark"> ✓</span>}</td>
+          <td>{goal ? money(goal.amountMinor, goal.currency, currencies, goal.currency !== currency) : '—'}</td>
+        </tr>
+      })}</tbody>
+    </table> : <p className="place-hint">Доходов за прошлые месяцы нет.</p>}
+  </div>
+}
+
+const Pencil = () => <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+  <path d="M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19zM14 6l4 4"/>
+</svg>
+
+// На iPhone клавиатура сокращает видимую часть экрана, но не высоту окна.
+function useGoalKeyboard() {
+  const [keyboard, setKeyboard] = useState(0)
   useLayoutEffect(() => {
-    const node = list.current
-    const first = node?.children[Math.max(0, current - 2)]
-    if (node && first instanceof HTMLElement) node.scrollTop = first.offsetTop
-  }, [current])
-
-  return <div className="place-history goal-check goal-months">
-    <div className="goal-months-header"><h3 id="goal-months-title">По месяцам</h3><span>цель</span><span>отложили</span></div>
-    <div ref={list} role="group" aria-labelledby="goal-months-title">
-      {months.map((item, index) => {
-        const { month, closed, currency, goal, recordedLeftMinor, own } = item
-        const name = monthName(month)
-        const year = month.slice(0, 4)
-        const showYear = index === 0 || month.endsWith('-01')
-        const amount = goal ? money(goal.amountMinor, goal.currency, currencies, goal.currency !== currency) : '—'
-        const left = recordedLeftMinor === null ? '—' : money(recordedLeftMinor, currency, currencies, false)
-        return <SettingsRow key={month} label={<>
-          <span>{name[0].toUpperCase() + name.slice(1)}
-            {showYear && <span className="goal-month-year"> {year}</span>}
-            <span className="sr-only">{!showYear && ` ${year}`}, {own ? 'своя цель' : 'цель'}</span>
-          </span>
-          <span className="goal-month-amount">{own ? <strong>{amount}</strong> : amount}</span>
-        </>} value={closed ? <b>{left}{goalReached(item) && <span className="goal-mark"> ✓</span>}</b>
-          : index === current ? `пока ${left}` : undefined}
-          onClick={closed ? undefined : () => onSelect(month)}/>
-      })}
-    </div>
-  </div>
+    const viewport = window.visualViewport
+    if (!viewport) return
+    const measure = () => {
+      const bottom = window.innerHeight - viewport.height - viewport.offsetTop
+      setKeyboard(bottom > 80 ? bottom : 0)
+    }
+    measure()
+    viewport.addEventListener('resize', measure)
+    viewport.addEventListener('scroll', measure)
+    return () => {
+      viewport.removeEventListener('resize', measure)
+      viewport.removeEventListener('scroll', measure)
+    }
+  }, [])
+  return keyboard
 }
-
-const inMonth = (month: string) => ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'][Number(month.slice(5)) - 1]
 
 type GoalSheetProps = {
   bootstrap: Bootstrap; setBootstrap: React.Dispatch<React.SetStateAction<Bootstrap>>; online: boolean
   today: string; timeZone: string; onClose: () => void
 }
 
-export function GoalSheet(props: GoalSheetProps) {
-  const { bootstrap, today, timeZone } = props
-  const [month, setMonth] = useState<string | null>(null)
-  const months = useMemo(() => monthsList(bootstrap, workspaceCurrency(bootstrap), today, timeZone), [bootstrap, today, timeZone])
-  const selected = months.find((item) => item.month === month)
-  return <>
-    <GoalEditor {...props} months={months}>
-      <GoalList months={months} currencies={bootstrap.currencies} onSelect={setMonth}/>
-    </GoalEditor>
-    {selected && <GoalEditor {...props} months={months} selected={selected} onClose={() => setMonth(null)}/>}
-  </>
+// В черновике только правки. Отсутствие ключа сохраняет прежнее значение, null возвращает общую сумму.
+type Draft = Partial<Record<string, string | null>>
+const shared = 'shared'
+function amountMinor(value: string, scale: number) {
+  const minor = Number(value) * scale
+  return /^\d+$/.test(value) && Number.isSafeInteger(minor) && minor > 0 ? minor : null
 }
 
-function GoalEditor({ bootstrap, setBootstrap, online, today, timeZone, onClose, months, selected, children }: GoalSheetProps & {
-  months: Months; selected?: Months[number]; children?: React.ReactNode
-}) {
+function goalChanges(draft: Draft, scale: number) {
+  const changes: GoalChanges = {}
+  for (const [key, value] of Object.entries(draft)) {
+    if (value === undefined) continue
+    const minor = value === null ? null : amountMinor(value, scale)
+    if (value !== null && minor === null) return null
+    if (key === shared) {
+      if (minor === null) return null
+      changes.amountMinor = minor
+    } else {
+      changes.months ??= []
+      changes.months.push({ month: key, amountMinor: minor })
+    }
+  }
+  return changes
+}
+
+export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, onClose }: GoalSheetProps) {
+  const { currencies } = bootstrap
   const currency = workspaceCurrency(bootstrap)
-  const scale = 10 ** (bootstrap.currencies.find((item) => item.code === currency)?.decimals ?? 2)
-  const month = selected?.month
-  const shared = sharedGoalFor(month ?? today.slice(0, 7), bootstrap, currency, today)
-  const saved = selected ? selected.goal : shared
-  const titleId = month ? 'goal-month-title' : 'goal-title'
-  const estimate = month && goalEstimate(months, scale)
-  const [draft, setDraft] = useState<string | null>(null)
+  const scale = 10 ** (currencies.find((item) => item.code === currency)?.decimals ?? 2)
+  const months = useMemo(() => monthsList(bootstrap, currency, today, timeZone), [bootstrap, currency, today, timeZone])
+  const upcoming = months.filter((item) => !item.closed)
+  const current = upcoming[0]
+  const saved = sharedGoalFor(current.month, bootstrap, currency, today)
+  const [draft, setDraft] = useState<Draft>({})
+  const [selected, setSelected] = useState<string | null>(null)
+  const [history, setHistory] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
-  const dialogRef = useDialog(onClose, !busy)
-  const { confirm, confirmation, dismiss } = useConfirm()
-  useEffect(() => { if (!online) dismiss() }, [online, dismiss])
-  const initial = saved?.currency === currency ? String(Math.round(saved.amountMinor / scale)) : ''
-  const value = draft ?? initial
-  const showList = !month && saved !== null && value === initial
-  const minor = Number(value) * scale
-  const valid = /^\d+$/.test(value) && Number.isSafeInteger(minor) && minor > 0
-  const invalid = Boolean(value) && !valid
-  const save = async (action: 'save' | 'remove' | 'reset') => {
-    if (!online || busy || (action === 'save' && !valid)) return
-    const remove = action === 'remove'
-    if (remove && !await confirm({ title: 'Убрать цель?', message: 'Отметки ✓ у прошлых месяцев останутся.', confirmLabel: 'Убрать', danger: true })) return
+  const [prompt, setPrompt] = useState<'remove' | 'exit' | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const grid = useRef<HTMLDivElement>(null)
+  const keyboard = useGoalKeyboard()
+  const dirty = Object.keys(draft).length > 0
+  const changes = goalChanges(draft, scale)
+  const canSave = online && !busy && dirty && changes !== null
+  const close = () => {
+    if (busy) return
+    if (prompt) setPrompt(null)
+    else if (dirty) setPrompt('exit')
+    else onClose()
+  }
+  const dialogRef = useDialog(close, !busy, prompt)
+  useEffect(() => { if (!online && prompt === 'remove') setPrompt(null) }, [online, prompt])
+
+  const display = (amount: Amount) => amount ? money(amount.amountMinor, amount.currency, currencies, amount.currency !== currency) : '—'
+  const initial = (amount: Amount) => amount?.currency === currency ? String(Math.round(amount.amountMinor / scale)) : ''
+  const common = draft[shared] ?? initial(saved)
+  const formatted = (value: string) => /^\d*$/.test(value) ? formatAmountInput(value) : value
+  const commonText = draft[shared] === undefined ? display(saved) : formatted(common) || '—'
+  const own = (item: Months[number]) => draft[item.month] === undefined ? item.own : draft[item.month] !== null
+  const month = upcoming.find((item) => item.month === selected)
+  const editing = !saved || selected === shared || Boolean(month)
+  const original = month && own(month) ? month.goal : saved
+  const value = month && own(month) ? draft[month.month] ?? initial(month.goal) : common
+  const estimate = month && goalEstimate(months, scale)
+
+  function edit(next: string | null) {
+    if (!online || busy) return
+    const key = month?.month ?? shared
+    const before = month ? (month.own ? initial(month.goal) : null) : initial(saved)
+    const updated = { ...draft }
+    if (next === before) delete updated[key]
+    else updated[key] = next
+    setDraft(updated)
+    setProblem('')
+  }
+
+  function select(key: string) {
+    // На iOS переводим фокус в поле в самом обработчике касания.
+    flushSync(() => setSelected(key))
+    input.current?.focus({ preventScroll: true })
+    input.current?.select()
+  }
+
+  useLayoutEffect(() => {
+    const node = grid.current
+    const tile = node?.querySelector<HTMLElement>('[aria-pressed="true"]')
+    if (!node || !tile) return
+    const reveal = () => {
+      const bottom = tile.offsetTop + tile.offsetHeight
+      if (tile.offsetTop < node.scrollTop) node.scrollTop = tile.offsetTop
+      else if (bottom > node.scrollTop + node.clientHeight) node.scrollTop = bottom - node.clientHeight
+    }
+    reveal()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(reveal)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [selected, history, prompt])
+
+  async function save(action: GoalChanges | 'remove') {
+    if (!online || busy) return
     setBusy(true)
     setProblem('')
     try {
-      const goal = month ? await putGoalMonth(bootstrap.workspaceId, month, action === 'reset' ? null : minor, timeZone)
-        : remove ? await deleteGoal(bootstrap.workspaceId, timeZone) : await putGoal(bootstrap.workspaceId, minor, timeZone)
+      const goal = action === 'remove' ? await deleteGoal(bootstrap.workspaceId, timeZone)
+        : await putGoal(bootstrap.workspaceId, action, timeZone)
       setBootstrap((data) => ({ ...data, goal }))
       onClose()
     } catch (error) {
-      setProblem(error instanceof WorkspaceApiError && error.code === 'GOAL_MONTH_CLOSED' ? 'Этот месяц уже закончился.'
-        : remove ? 'Не удалось убрать цель. Попробуйте ещё раз.' : 'Не удалось сохранить цель. Попробуйте ещё раз.')
+      if (error instanceof WorkspaceApiError && error.code === 'GOAL_MONTH_CLOSED') {
+        const closed = (error.details as { month: string } | undefined)?.month ?? current.month
+        const remaining = { ...draft }
+        delete remaining[closed]
+        setDraft(remaining)
+        if (selected === closed) setSelected(null)
+        setProblem('Этот месяц уже закончился.')
+      } else {
+        setProblem(action === 'remove' ? 'Не удалось убрать цель. Попробуйте ещё раз.' : 'Не удалось сохранить цель. Попробуйте ещё раз.')
+      }
       setBusy(false)
     }
   }
 
-  const preview = <>
-    {((!month && !saved) || invalid) && <p className="place-error" style={{ visibility: invalid ? 'visible' : 'hidden' }}>Укажите целую сумму больше нуля.</p>}
-    {showList ? children : !month && <GoalCheck bootstrap={bootstrap} today={today} timeZone={timeZone} months={months} amountMinor={valid ? minor : null}/>}
-  </>
+  const confirmation = prompt === 'remove'
+    ? { title: 'Убрать цель?', message: `Свои суммы с текущего месяца исчезнут. Отметки ✓ у прошлых месяцев останутся.${dirty ? ' Правки не сохранятся.' : ''}`, confirmLabel: 'Убрать', danger: true }
+    : { title: 'Выйти без сохранения?', message: 'Правки не сохранятся.', confirmLabel: 'Выйти', danger: true }
+  const notice = problem || (!online ? 'Без сети цель не меняется.' : !changes ? 'Укажите целую сумму больше нуля.'
+    : editing && original && original.currency !== currency ? `Сейчас цель — ${display(original)}. Нет курса для пересчёта в ${currency}.` : '')
+  const field = <label>{month ? `Только на ${monthName(month.month)} ${year(month.month)}` : 'Откладывать каждый месяц'}
+    <span className="place-amount">
+      <input ref={input} inputMode="numeric" autoComplete="off" placeholder="0" readOnly={!online} disabled={busy}
+        autoFocus={!saved && online} data-dialog-initial-focus={!saved && online || undefined} value={formatted(value)}
+        aria-invalid={Boolean(value) && !amountMinor(value, scale)}
+        onChange={(event) => edit(event.target.value.replace(/\s/g, '').replace(/^0+(?=\d+$)/, ''))}/>
+      <small aria-hidden="true">{currency}</small>
+    </span>
+  </label>
+  const check = <GoalCheck bootstrap={bootstrap} today={today} timeZone={timeZone} months={months}
+    amountMinor={amountMinor(common, scale)} compact={Boolean(saved)}/>
 
-  return <><div className="sheet-backdrop" onMouseDown={() => { if (!busy) onClose() }}>
-    <form ref={dialogRef as React.Ref<HTMLFormElement>} className="bottom-sheet editor place-sheet goal-sheet"
-      role="dialog" aria-modal="true" aria-labelledby={titleId} onMouseDown={(event) => event.stopPropagation()}
-      onSubmit={(event) => { event.preventDefault(); void save('save') }}>
-      <div className="sheet-handle"/>
-      <div className="sheet-title"><h2 id={titleId}>{month ? `Цель на ${monthName(month)}` : 'Цель месяца'}</h2><button type="button" className="icon-button" aria-label="Закрыть" disabled={busy} onClick={onClose}>×</button></div>
-      {month && <p className="sheet-copy">Только на {monthName(month)} {month.slice(0, 4)}.</p>}
-      {saved && saved.currency !== currency && <p className="sheet-copy">Сейчас цель — {money(saved.amountMinor, saved.currency, bootstrap.currencies)}. Нет курса для пересчёта в {currency}.</p>}
-      <label>{month ? `Отложить в ${inMonth(month)}` : 'Откладывать каждый месяц'}<span className="place-amount">
-        <input inputMode="numeric" autoComplete="off" placeholder="0" disabled={busy} data-dialog-initial-focus={Boolean(month) || !saved || undefined}
-          value={/^\d*$/.test(value) ? formatAmountInput(value) : value} aria-invalid={invalid}
-          onChange={(event) => { setDraft(event.target.value.replace(/\s/g, '')); setProblem('') }}/>
-        <small aria-hidden="true">{currency}</small>
-      </span></label>
-      {!month && saved ? <div className="goal-preview">{preview}</div> : preview}
-      {estimate && <p className="place-hint">В среднем оставалось <b>{money(estimate.averageMinor, currency, bootstrap.currencies, false)}</b>, больше всего — <b>{money(estimate.bestMinor, currency, bootstrap.currencies, false)}</b> в {inMonth(estimate.month)}.</p>}
-      {!online && <p className="sheet-copy place-offline">Без сети цель не меняется.</p>}
-      {problem && <p className="place-error" role="alert">{problem}</p>}
-      <button className="primary" disabled={!online || busy || !valid}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
-      {selected?.own && shared && <button type="button" className="sheet-cancel" disabled={!online || busy} onClick={() => void save('reset')}>
-        Как в остальные месяцы — {money(shared.amountMinor, shared.currency, bootstrap.currencies, shared.currency !== currency)}
-      </button>}
-      {!month && saved && <button type="button" className="danger-link" disabled={!online || busy} onClick={() => void save('remove')}>Убрать цель</button>}
+  return <div className="sheet-backdrop goal-backdrop" style={{ '--goal-keyboard': `${keyboard}px` } as React.CSSProperties} onMouseDown={close}>
+    <form ref={dialogRef as React.Ref<HTMLFormElement>} aria-modal="true" role={prompt ? 'alertdialog' : 'dialog'}
+      aria-labelledby={prompt ? 'confirm-title' : 'goal-title'} aria-describedby={prompt ? 'confirm-message' : undefined}
+      className={prompt ? 'bottom-sheet confirm-sheet' : `bottom-sheet editor place-sheet goal-sheet${saved ? ' goal-planner' : ''}${keyboard ? ' typing' : ''}`}
+      onMouseDown={(event) => event.stopPropagation()}
+      onSubmit={(event) => { event.preventDefault(); if (!prompt && canSave) void save(changes) }}>
+      {prompt ? <ConfirmSheetContent options={confirmation} onResult={(result) => {
+        setPrompt(null)
+        if (result === 'confirm') {
+          if (prompt === 'remove') void save('remove')
+          else onClose()
+        }
+      }}/> : <>
+        <div className="sheet-handle"/>
+        <div className="sheet-title"><h2 id="goal-title">Цель месяца</h2><button type="button" className="icon-button" aria-label="Закрыть" disabled={busy} onClick={close}>×</button></div>
+        {saved && <div className="analytics-period" role="group" aria-label="Цель месяца">
+          <button type="button" className={!history ? 'selected' : ''} aria-pressed={!history} onClick={() => setHistory(false)}>Цели</button>
+          <button type="button" className={history ? 'selected' : ''} aria-pressed={history} onClick={() => setHistory(true)}>Прошлые месяцы</button>
+        </div>}
+        {!saved ? <>{field}{check}</> : history ? <GoalHistory months={months} currencies={currencies}/> : <>
+          <div className="goal-spot">
+            {editing ? field : <>
+              <span>Пока отложили в {inMonth(current.month)}</span>
+              <strong>{current.recordedLeftMinor === null ? '—' : <>{money(current.recordedLeftMinor, currency, currencies, false)} <small>{currency}</small></>}</strong>
+            </>}
+          </div>
+          <div ref={grid} className="goal-grid" role="group" aria-label="По месяцам">
+            <button type="button" className="major" aria-pressed={selected === shared} disabled={busy} onClick={() => select(shared)}>
+              <span>Каждый месяц<Pencil/></span><b>{commonText}</b>
+            </button>
+            {upcoming.map((item, index) => {
+              const { month: key, goal } = item
+              const custom = own(item)
+              const edited = draft[key]
+              const amount = !custom ? commonText : edited == null ? display(goal) : formatted(edited) || '—'
+              const showYear = !index || key.endsWith('-01') || year(key) !== year(current.month)
+              return <button key={key} type="button" className={`${index ? '' : 'major'}${custom ? ' own' : ''}`}
+                aria-label={`${title(key)} ${year(key)}, ${custom ? 'своя цель' : 'общая цель'} ${amount}`}
+                aria-pressed={selected === key} disabled={busy} onClick={() => select(key)}>
+                <span>{title(key)}{showYear && (index ? <small> {year(key)}</small> : ` ${year(key)}`)}{!index && <Pencil/>}</span>
+                {(!index || custom || (selected === shared && draft[shared] !== undefined)) && <b>{amount}</b>}
+              </button>
+            })}
+          </div>
+          {editing && <div className="goal-advice">
+            {!month ? check : <>
+              {estimate && <p className="place-hint">В среднем оставалось <b>{money(estimate.averageMinor, currency, currencies, false)}</b>, больше всего — <b>{money(estimate.bestMinor, currency, currencies, false)}</b> в {inMonth(estimate.month)}.</p>}
+              {own(month) && <button type="button" className="sheet-cancel" disabled={!online || busy} onClick={() => edit(null)}>
+                Как в остальные месяцы — {commonText}
+              </button>}
+            </>}
+          </div>}
+        </>}
+        {(!saved || !history) && <div className="settings-rows"><SettingsRow label="Обязательные траты" value="не отмечены"/></div>}
+        <div className="goal-actions">
+          {(notice || !saved) && <p className="place-error" role={notice ? 'alert' : undefined}>{notice}</p>}
+          <button className="primary" disabled={!canSave}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
+          {saved && !history && <button type="button" className="danger-link" disabled={!online || busy} onClick={() => setPrompt('remove')}>Убрать цель</button>}
+        </div>
+      </>}
     </form>
-  </div>{confirmation}</>
+  </div>
 }
