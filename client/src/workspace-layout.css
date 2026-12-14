@@ -231,8 +231,6 @@ textarea,
 /* Sheets follow the visual viewport, including an open mobile keyboard. */
 .sheet-backdrop {
   padding-top: max(8px, env(safe-area-inset-top));
-  padding-left: env(safe-area-inset-left);
-  padding-right: env(safe-area-inset-right);
   overscroll-behavior: contain;
 }
 
@@ -1027,7 +1025,6 @@ textarea,
   .bottom-sheet.tall,
   .access-sheet {
     max-height: calc(100dvh - max(2px, env(safe-area-inset-top)));
-    border-radius: var(--radius-sheet);
     padding-top: 4px;
     padding-bottom: max(10px, env(safe-area-inset-bottom));
   }
@@ -2233,24 +2230,14 @@ button.settings-row:disabled .settings-row-value {
 }
 
 @media (min-width: 700px) {
-  /* На широком экране шит — центрированный диалог, а не лист, выезжающий из-под нижнего края окна. */
-  .sheet-backdrop {
-    align-items: center;
-    padding: 24px;
-  }
-
+  /* На широком экране шторка тоже занимает всю колонку. Движение при открытии и закрытии прежнее. */
   .bottom-sheet,
   .access-sheet {
-    max-width: 520px;
-    max-height: calc(100dvh - 48px);
-    border-radius: var(--radius-sheet);
-    padding-bottom: 22px;
     animation: dialog-in .22s cubic-bezier(.22, .75, .25, 1);
   }
 
   .bottom-sheet.tall {
     height: min(78dvh, 640px);
-    max-height: calc(100dvh - 48px);
   }
 
   .sheet-handle {
