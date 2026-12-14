@@ -638,9 +638,9 @@ describe('incomes in the history', () => {
 
 const member = (id: string, displayName: string, sessionId: string): AuthenticatedSession => ({ authenticated: true, user: { id, displayName, recoveryConfigured: true, recoveryGeneration: 1 }, currentSessionId: sessionId, currentSessionExpiresAt: '2030-01-01T00:00:00.000Z', serverTime: at, restrictedToRecovery: false, workspaces: [bootstrapWith().workspace], legacyWorkspaceId: null })
 const sasha = member('user-a', 'Саша', 'session-a')
-function SettingsHarness({ initial }: { initial: WorkspaceBootstrap }) {
+function SettingsHarness({ initial, online = true }: { initial: WorkspaceBootstrap; online?: boolean }) {
   const [bootstrap, setBootstrap] = useState(initial)
-  return <SettingsView user={sasha} workspace={bootstrap.workspace} workspaceId={bootstrap.workspaceId} bootstrap={bootstrap} setBootstrap={setBootstrap} pendingCount={0} refreshPending={vi.fn()} onLogout={vi.fn()} onSession={vi.fn()} online/>
+  return <SettingsView user={sasha} workspace={bootstrap.workspace} workspaceId={bootstrap.workspaceId} bootstrap={bootstrap} setBootstrap={setBootstrap} pendingCount={0} refreshPending={vi.fn()} onLogout={vi.fn()} onSession={vi.fn()} online={online}/>
 }
 
 describe('income categories in the settings', () => {
@@ -675,6 +675,45 @@ describe('income categories in the settings', () => {
     fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить' }))
     await waitFor(() => expect(create).toHaveBeenCalledWith('workspace-a', expect.objectContaining({ name: 'Кешбэк', sortOrder: 2 })))
     await waitFor(() => expect(names(sheet)).toContain('Кешбэк'))
+  })
+
+  it('при повторной отправке новой категории сохраняет её id для каждого вида до закрытия редактора', async () => {
+    quietAccess()
+    const expense = vi.spyOn(workspaceApi, 'createCategory').mockRejectedValue(new Error())
+    const income = vi.spyOn(workspaceApi, 'createIncomeCategory').mockRejectedValue(new Error())
+    render(<SettingsHarness initial={bootstrapWith()}/>)
+    fireEvent.click(screen.getByRole('button', { name: /^Категории/ }))
+    const open = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Новая категория' }))
+      const editor = within(screen.getByRole('dialog', { name: 'Новая категория' }))
+      fireEvent.change(editor.getByLabelText('Название'), { target: { value: 'Кешбэк' } })
+      return editor
+    }
+    const editor = open()
+    for (const kind of ['Расход', 'Доход', 'Расход', 'Доход']) {
+      fireEvent.click(editor.getByRole('radio', { name: kind }))
+      await act(async () => { fireEvent.click(editor.getByRole('button', { name: 'Сохранить' })) })
+    }
+    const ids = expense.mock.calls.map((call) => call[1].id)
+    const earnings = income.mock.calls.map((call) => call[1].id)
+    expect(ids).toEqual([expect.any(String), ids[0]])
+    expect(earnings).toEqual([expect.any(String), earnings[0]])
+    expect(earnings[0]).not.toBe(ids[0])
+    fireEvent.click(editor.getByRole('button', { name: 'Закрыть' }))
+    const next = open()
+    await act(async () => { fireEvent.click(next.getByRole('button', { name: 'Сохранить' })) })
+    expect(expense.mock.calls[2]![1].id).not.toBe(ids[0])
+  })
+
+  it('объясняет недоступность категорий только без сети', () => {
+    quietAccess()
+    const initial = bootstrapWith()
+    const { rerender } = render(<SettingsHarness initial={initial} online={false}/>)
+    fireEvent.click(screen.getByRole('button', { name: /^Категории/ }))
+    expect(screen.getByText('Без сети категории не меняются')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Новая категория' }).hasAttribute('disabled')).toBe(true)
+    rerender(<SettingsHarness initial={initial}/>)
+    expect(screen.queryByText('Без сети категории не меняются')).toBeNull()
   })
 
   it('shows no income group where the workspace knows no income categories', () => {

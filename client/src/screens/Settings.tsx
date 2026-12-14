@@ -323,7 +323,7 @@ export type SettingsSheet = 'categories' | 'tags' | 'appearance' | 'screens' | n
 export const SettingsView = memo(function SettingsView({ user, workspace, workspaceId, bootstrap, setBootstrap, pendingCount, refreshPending, onLogout, appearance=DEFAULT_APPEARANCE, onAppearanceChange=()=>{}, onEditScreen=()=>{}, onSession, online, mods=null, onOpenMods=()=>{}, loadOlderExpenses }: { user: AuthenticatedSession; workspace:WorkspaceSummary; workspaceId:string; bootstrap:Bootstrap; setBootstrap:React.Dispatch<React.SetStateAction<Bootstrap>>; pendingCount:number; refreshPending:()=>void;onLogout:()=>void;appearance?:Appearance;onAppearanceChange?:(patch:Partial<Appearance>)=>void;onEditScreen?:(screen:BlockScreen)=>void;onSession:(session:SessionState)=>Promise<void>;online:boolean;mods?:WorkspaceMod[]|null;onOpenMods?:()=>void;loadOlderExpenses?:()=>Promise<Expense[]> }) {
   const [sheet,setSheet]=useState<SettingsSheet>(null)
   const [editing,setEditing]=useState<Category|null>(null)
-  const [adding,setAdding]=useState(false)
+  const [adding,setAdding]=useState<{expense:Category;income:IncomeCategory}|null>(null)
   const [editingTag,setEditingTag]=useState<Tag|null>(null)
   const [addingTag,setAddingTag]=useState(false)
   const [editingIncome,setEditingIncome]=useState<IncomeCategory|null>(null)
@@ -344,7 +344,7 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
         if(optimistic&&!matchesOptimistic(optimistic))return b
         return{...b,categories:[saved,...b.categories.filter((x)=>x.id!==category.id&&x.id!==saved.id)]}
       })
-      setEditing(null);setAdding(false)
+      setEditing(null);setAdding(null)
       setNotice(category.archivedAt?'Категория скрыта'
         :restored?`Категория «${saved.name}» вернулась вместе со старыми расходами`
         :previous?.archivedAt?`Категория «${saved.name}» вернулась`
@@ -379,7 +379,7 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
         if(optimistic&&!matchesOptimistic(optimistic))return b
         return{...b,incomeCategories:[saved,...list.filter((x)=>x.id!==category.id&&x.id!==saved.id)]}
       })
-      setEditingIncome(null);setAdding(false)
+      setEditingIncome(null);setAdding(null)
       setNotice(category.archivedAt?'Категория скрыта'
         :restored?`Категория «${saved.name}» вернулась вместе со старыми доходами`
         :previous?.archivedAt?`Категория «${saved.name}» вернулась`
@@ -452,6 +452,7 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
       <a className="settings-row" href="https://t.me/tapakahokot" target="_blank" rel="noopener noreferrer" onClick={()=>tap(4)}><span>Telegram</span><span className="settings-row-value"><span>@tapakahokot</span><ChevronIcon/></span></a>
     </div><p className="settings-caption">Если что-то не работает или есть идея — напишите, прочитаю.</p></div>
     {sheet==='categories'&&<ListSheet title="Категории" onClose={()=>setSheet(null)}>
+      {!online&&<p className="sheet-copy">Без сети категории не меняются</p>}
       {activeCount>0?<div className="drag-list category-list">{activeCategories.map((category)=><div className="drag-row" key={category.id}>
         <CategoryMark category={category}/>
         <button type="button" className="category-name" disabled={!online} onClick={()=>setEditing(category)}>{category.name}</button>
@@ -476,7 +477,7 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
             <button type="button" disabled={!online} onClick={()=>void saveIncomeCategory({...category,archivedAt:null},{archivedAt:null})}>Вернуть</button>
           </div>)}</>}
       </>}
-      <button type="button" className="primary sheet-action" disabled={!online} onClick={()=>setAdding(true)}>Новая категория</button>
+      <button type="button" className="primary sheet-action" disabled={!online} onClick={()=>setAdding({expense:blankSpendingCategory(),income:blankIncomeCategory()})}>Новая категория</button>
     </ListSheet>}
     {sheet==='tags'&&<ListSheet title="Теги" onClose={()=>setSheet(null)}>
       {tags.length>0&&<div className="drag-list">{orderedTags.map((tag)=><div className="drag-row" key={tag.id}>
@@ -498,10 +499,10 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
       <p className="sheet-copy">Экран откроется в режиме настройки: «−» убирает блок, пунктир возвращает. Видно только вам — на любом вашем устройстве.</p>
     </ListSheet>}
     {(editing||editingIncome||adding)&&<CategoryEditor category={editing??editingIncome} kind={editingIncome?'income':'expense'} workspaceName={workspace.name}
-      onClose={()=>{setEditing(null);setEditingIncome(null);setAdding(false)}}
+      onClose={()=>{setEditing(null);setEditingIncome(null);setAdding(null)}}
       onSave={(fields,kind)=>kind==='income'
-        ?saveIncomeCategory({...(editingIncome??blankIncomeCategory()),...fields},editingIncome?changedIncomeFields(fields,editingIncome):undefined)
-        :save({...(editing??blankSpendingCategory()),...fields})}/>}
+        ?saveIncomeCategory({...(editingIncome??adding!.income),...fields},editingIncome?changedIncomeFields(fields,editingIncome):undefined)
+        :save({...(editing??adding!.expense),...fields})}/>}
     {(editingTag||addingTag)&&<TagEditor tag={editingTag} onClose={()=>{setEditingTag(null);setAddingTag(false)}} onSave={saveTag} onDelete={editingTag?()=>removeTag(editingTag):undefined}/>}
     {notice&&<Toast toast={notice} onDismiss={hideNotice}/>}
   </section>
