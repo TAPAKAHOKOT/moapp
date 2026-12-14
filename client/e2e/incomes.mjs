@@ -1,4 +1,5 @@
-// Этап 01 «Доходы» в WebKit на стенде «Целей и кошельков», 430×932 (openGwStand), Саша и Женя.
+// Этапы 01 и 02 «Доходы» в WebKit на стенде «Целей и кошельков», 430×932 (openGwStand), Саша и Женя.
+//   PERF_WORK=… node client/e2e/incomes.mjs design --port=4602 --shots=<папка>   этап 02, сразу после demo
 //   PERF_WORK=… node client/e2e/incomes.mjs first --port=4601 [--shots=<папка>]   стенд без доходов: сразу после `up … --gw`
 //   PERF_WORK=… node client/e2e/incomes.mjs main --port=4601 [--shots=<папка>]    после `demo`
 // first — до первого дохода и сразу после него:
@@ -28,11 +29,11 @@ import { api, parseArgs, readGwMember, readGwProfile } from './perf/common.mjs'
 guard(10 * 60_000, 'incomes.mjs')
 const { positional, flags } = parseArgs(process.argv.slice(2))
 const scenario = positional[0]
-if (!['first', 'main'].includes(scenario)) {
-  console.error('incomes.mjs first|main --port=N [--shots=<папка>]')
+if (!['first', 'main', 'design'].includes(scenario)) {
+  console.error('incomes.mjs first|main|design --port=N [--shots=<папка>]')
   process.exit(2)
 }
-const port = Number(flags.port ?? 4601)
+const port = Number(flags.port ?? (scenario === 'design' ? 4602 : 4601))
 const shots = typeof flags.shots === 'string' ? `${flags.shots.replace(/\/$/, '')}/` : null
 if (shots) mkdirSync(shots, { recursive: true })
 const { workspaceId } = readGwProfile()
@@ -109,7 +110,7 @@ async function setVisibility(page, state) {
 async function shot(page, name) {
   if (!shots) return
   await sleep(450)
-  await page.screenshot({ path: `${shots}${name}.png` })
+  await page.screenshot({ path: `${shots}${name}.png`, scale: scenario === 'design' ? 'css' : 'device' })
   console.log(`  снимок ${name}.png`)
 }
 
@@ -545,8 +546,89 @@ async function mainShots(theme) {
   } finally { await stand.close() }
 }
 
+// Этап 02. Снимаем демо до ввода прошлых зарплат. Временные настройки аналитики возвращаем после прогона.
+async function design(theme) {
+  const { analyticsPeriod = null, analyticsBlocks = null } = await accountSettings(SASHA)
+  const stand = await open(undefined, theme)
+  const { page, context } = stand
+  const entry = slot(page, ENTRY)
+  const live = entry.locator('.entry-card:not(.aside)')
+  const salary = entry.getByRole('button', { name: /^Как обычно: \+210\s000, Зарплата/ })
+  const save = entry.getByRole('button', { name: /^Сохранить 210\s000 RSD/ })
+  const pickDate = async () => {
+    await live.locator('.date-chip').click()
+    await page.getByRole('button', { name: 'Другая дата' }).click()
+    const calendar = page.getByRole('dialog', { name: 'Другая дата' })
+    await calendar.getByRole('button', { name: 'Предыдущий месяц' }).click()
+    await calendar.locator('.calendar-grid button:not(.other)').filter({ hasText: /^5$/ }).click()
+  }
+  try {
+    await live.getByRole('radio', { name: 'Доход' }).click()
+    await pickDate()
+    await salary.click()
+    const green = await varColor(page, '--income')
+    check('чип и сохранение зелёные, «Сегодня» нет', await salary.locator('b').evaluate((node) => getComputedStyle(node).color) === green
+      && await save.evaluate((node) => getComputedStyle(node).backgroundColor) === green && !await entry.locator('.entry-today').count())
+    const box = await save.boundingBox()
+    check('сохранение над вкладками', box.y + box.height <= (await page.locator('.bottom-nav').boundingBox()).y)
+    await shot(page, `${theme}-1.1`)
+    await showIncomesInHistory(page)
+    const history = slot(page, HISTORY)
+    const total = history.locator('.history-total')
+    check('итог доходов и итоги дней с плюсом без нулевых копеек', await total.evaluate((node) => getComputedStyle(node).color) === green
+      && [await total.innerText(), ...await history.locator('.history-date b').allInnerTexts()].every((text) => text.startsWith('+') && !text.includes(',00')))
+    await shot(page, `${theme}-1.2`)
+    await showMonth(page, 1)
+    check('два источника за прошлый месяц', await slot(page, ANALYTICS).locator('.balance-sources > div').count() === 2)
+    await shot(page, `${theme}-1.3`)
+    await showMonth(page, 0)
+    const current = await balanceText(page)
+    check('итог по сегодня', /по \d+-е/.test(current) && (!current.includes('Зарплата') || current.includes('Пока осталось') && current.includes('месяц ещё идёт')))
+    await shot(page, `${theme}-2.5`)
+    await page.getByRole('button', { name: 'Настроить экран' }).click()
+    await page.getByRole('button', { name: /^Размер «Итог»: большая/ }).click()
+    await page.locator('.screen-edit-done').click()
+    await slot(page, ANALYTICS).locator('.balance-card.small').waitFor()
+    await shot(page, `${theme}-6.5`)
+    await tab(page, 'Настройки')
+    await slot(page, SETTINGS).getByRole('button', { name: /^Категории/ }).click()
+    const sheet = page.getByRole('dialog', { name: 'Категории' })
+    const add = sheet.getByRole('button', { name: 'Новая категория', exact: true })
+    await add.scrollIntoViewIfNeeded()
+    check('одна кнопка, нет ручек перестановки', await add.count() === 1 && !await sheet.locator('.drag-handle').count())
+    await shot(page, `${theme}-1.4`)
+    await add.click()
+    const editor = page.getByRole('dialog', { name: 'Новая категория' })
+    await editor.getByRole('radio', { name: 'Доход' }).click()
+    check('можно создать категорию дохода', await editor.getByRole('radio', { name: 'Доход' }).isChecked())
+    await editor.getByRole('button', { name: 'Закрыть' }).click()
+    await sheet.getByRole('button', { name: 'Закрыть' }).click()
+
+    // Отключаем сеть до сохранения. Записи остаются только в этом одноразовом контексте.
+    await context.setOffline(true)
+    await tab(page, 'Расход')
+    await live.getByRole('radio', { name: 'Доход' }).click()
+    await pickDate()
+    const dates = new Set()
+    for (let i = 0; i < 12; i++) {
+      dates.add(await live.locator('.date-chip').innerText())
+      await salary.click()
+      await save.click()
+      await entry.locator('.entry-lower-preview').waitFor({ state: 'detached' })
+    }
+    check('12 разных дат без повторного выбора режима', dates.size === 12 && await liveKind(page) === 'income')
+    await tab(page, 'История')
+    await tab(page, 'Расход')
+    check('после смены вкладки снова расход', await liveKind(page) === 'expense')
+  } finally {
+    await stand.close()
+    await api(port, 'PATCH', '/api/me/settings', { settings: { analyticsPeriod, analyticsBlocks } }, SASHA)
+  }
+}
+
 try {
-  if (scenario === 'first') await first()
+  if (scenario === 'design') for (const theme of ['light', 'dark']) await design(theme)
+  else if (scenario === 'first') await first()
   else await main()
 } catch (error) {
   console.error(`✗ сценарий ${scenario} оборвался: ${error.message}`)
