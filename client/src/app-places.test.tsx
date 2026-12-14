@@ -55,6 +55,7 @@ function snapshot(): WorkspaceBootstrap {
     categories: [{ id: 'products', name: 'Продукты', color: '#758d69', placement: 'main' as const, sortOrder: 0, createdAt: at, updatedAt: at, archivedAt: null, version: 1 }],
     tags: [],
     currencies: [{ code: 'RSD', name: 'сербский динар', symbol: 'RSD', decimals: 2 }, { code: 'EUR', name: 'евро', symbol: '€', decimals: 2 }],
+    placeCoins: [{ code: 'ADA', name: 'Cardano' }, { code: 'USDT', name: 'Tether' }],
     rates: { base: 'RSD', date: TODAY, ratesToRsd: { RSD: 1, EUR: 117 } },
     // Удалённые места снимок, как настоящий сервер, не отдаёт.
     expenses: server.expenses, places: server.places.filter((place) => !place.archivedAt),
@@ -1398,4 +1399,9 @@ it('keeps coins out of the expense picker even with a four-letter place currency
   fireEvent.click(chooser.getByRole('button', { name: 'Другая валюта…' }))
   expect(chooser.queryByText('USDT')).toBeNull()
   expect(chooser.queryByText('BTC')).toBeNull()
+  for (const value of ['ADA', 'Cardano']) {
+    fireEvent.change(chooser.getByLabelText('Поиск валюты'), { target: { value } })
+    expect(chooser.getByText(/валют не найдено/)).toBeTruthy()
+    expect(chooser.queryByText('Крипта')).toBeNull()
+  }
 })

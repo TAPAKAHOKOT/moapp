@@ -1062,6 +1062,71 @@ describe('coin places', () => {
     expect((screen.getByLabelText('Сколько сейчас') as HTMLInputElement).value).toBe('0,00000001')
   })
 
+  it('searches the source catalogue by code and name, keeping the short list and the Russian labels', async () => {
+    const create = vi.spyOn(workspaceApi, 'createPlace').mockImplementation(async (_, input) => created(
+      place(input.id, input.name, input.currency, 2),
+      { placeId: input.id, day: input.day, amountMinor: input.amountMinor, scale: 8 },
+    ))
+    render(<Harness initial={{ ...coins,
+      placeCoins: [{ code: 'ADA', name: 'Cardano' }, { code: 'BTC', name: 'Bitcoin' }, { code: 'LINK', name: 'Chainlink' }],
+      rates: { ...rates, ratesToRsd: { ...rates.ratesToRsd, ADA: 60 } },
+    }}/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
+    const sheet = within(screen.getByRole('dialog', { name: 'Новое место' }))
+    fireEvent.change(sheet.getByLabelText('Название'), { target: { value: 'Запас' } })
+    const currency = sheet.getByRole('button', { name: 'Валюта' })
+    fireEvent.click(currency)
+    const picker = within(screen.getByRole('dialog', { name: 'Валюта' }))
+    expect(picker.queryByText('ADA')).toBeNull()
+    expect(picker.getByText('биткоин')).toBeTruthy()
+    expect((picker.getByRole('button', { name: /SOL/ }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(picker.getByRole('button', { name: 'Другая валюта…' }))
+    const search = (value: string) => fireEvent.change(picker.getByLabelText('Поиск валюты'), { target: { value } })
+    search('Bitcoin')
+    expect(picker.getByText('биткоин')).toBeTruthy()
+    search('биткоин')
+    expect(picker.getByText('BTC')).toBeTruthy()
+    search('ADA')
+    expect(picker.getByText('Cardano')).toBeTruthy()
+    search('cardano')
+    fireEvent.click(picker.getByRole('button', { name: /ADA/ }))
+    expect(textOf(currency)).toBe('ADA · Cardano')
+    const input = sheet.getByLabelText('Сколько сейчас') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '10000000' } })
+    fireEvent.change(input, { target: { value: '10000000,00000001' } })
+    expect(plain(input.value)).toBe('10 000 000')
+    fireEvent.change(input, { target: { value: '1,500000019' } })
+    expect(input.value).toBe('1,50000001')
+    expect(textOf(sheet.getByRole('status'))).toBe('≈ 90 RSD по курсу на сегодня. Дальше сумма в динарах пересчитывается каждый день сама.')
+    await act(async () => { fireEvent.click(sheet.getByRole('button', { name: 'Добавить' })) })
+    expect(create).toHaveBeenCalledWith('workspace-a', expect.objectContaining({ currency: 'ADA', amountMinor: 150_000_001 }), signal)
+    expect(textOf(row('Запас'))).toBe('Запас901,50000001 ADA · сегодня')
+  })
+
+  it('keeps the chart, formatting and editing for a delisted four-letter coin but cannot add it again', async () => {
+    const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockResolvedValue(answered({ placeId: 'old', day: today, amountMinor: 1, scale: 8 }))
+    render(<Harness initial={workspace({
+      placeCoins: [{ code: 'BTC', name: 'Bitcoin' }],
+      places: [place('old', 'Запас', 'LINK', 0)],
+      placeAmounts: [{ placeId: 'old', day: '2027-01-05', amountMinor: 200_000_000, scale: 8 }],
+      rates: { base: 'RSD', date: today, ratesToRsd: { RSD: 1, LINK: 150 }, daily: { '2027-01-05': { LINK: 110 } } },
+    })}/>)
+    expect(textOf(row('Запас'))).toBe('Запас3002 LINK · 41 день назад')
+    expect(row('Запас').querySelector('small')!.className).toBe('')
+    fireEvent.click(row('Запас'))
+    const sheet = within(screen.getByRole('dialog', { name: 'Запас' }))
+    expect(textOf(sheet.getByRole('status'))).toContain('▲ 80 с 5 января — выросла цена LINK')
+    expect(sheet.getByRole('img', { name: 'В динарах, с 5 января' })).toBeTruthy()
+    fireEvent.change(sheet.getByLabelText('Сколько сейчас'), { target: { value: '0,00000001' } })
+    await act(async () => { fireEvent.click(sheet.getByRole('button', { name: 'Сохранить' })) })
+    expect(put).toHaveBeenCalledWith('workspace-a', 'old', today, 1, signal)
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Валюта' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Другая валюта…' }))
+    fireEvent.change(screen.getByLabelText('Поиск валюты'), { target: { value: 'LINK' } })
+    expect(screen.getByText(/валют не найдено/)).toBeTruthy()
+  })
+
   it('keeps the fiat range but only accepts up to ten million coins in a new place', () => {
     render(<Harness initial={coins}/>)
     fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))

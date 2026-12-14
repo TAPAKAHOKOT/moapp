@@ -113,6 +113,7 @@ type WorkspaceBootstrap = {
   incomeCategories?: IncomeCategory[] // absent in caches written before incomes
   places?: Place[] // absent in caches written before «Деньги»
   placeAmounts?: PlaceAmount[]
+  placeCoins?: { code: string; name: string }[] // absent from caches before coin search
   currencies: Currency[]
   rates: { base: 'RSD'; date: string | null; ratesToRsd: Record<string, number>; daily?: Record<string, Record<string, number>> }
   defaultAnalyticsCurrency: string
@@ -531,7 +532,14 @@ quantity change up to that amount, `rate` is the cached price on that day in the
 unavailable), and `added` says whether the returned amount was the first one. This keeps the comparison date
 independent of the chart window.
 
-Only the place currency sheet offers BTC, ETH, USDT, USDC and SOL. Coin places store eight decimal places and show
+Only the place currency sheet offers coins. It pins BTC, ETH, USDT, USDC and SOL under «Крипта» with Russian
+labels. «Другая валюта…» searches both fiat and `placeCoins` by code and name, including the Russian labels.
+The server refreshes the Frankfurter list every 24 hours on demand. Until the first successful download it
+offers the five pinned coins and those in active places in this workspace. Older caches know only the pins.
+A coin removed by the source cannot be selected for a new place, even if pinned. Its existing places remain
+editable at the stored scale and use the last available quotes. The shared `currencies` array stays fiat-only.
+
+Coin places store eight decimal places and show
 the code after the quantity, omitting trailing fractional zeros. Their update date never gets a warning. The chart
 uses each day's quantity at that day's price in the workspace currency. The price change compares the same quantity
 today and on the last day the quantity changed, starting with the first amount.

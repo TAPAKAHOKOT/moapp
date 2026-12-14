@@ -6,7 +6,7 @@ import { amountToMinor, formatAmountInput, localDateKey, workspaceCurrency } fro
 import { ChevronIcon, CurrencySheet, GlideSlot, keepLeaving, tap, useConfirm, useDialog } from '../ui'
 import { sanitizeAmount } from './Split'
 import {
-  PLACE_COINS, coinHistory, currencyInWords, isCoin,
+  COIN_SCALE, PLACE_COINS, coinHistory, currencyInWords,
   changeTone, formatChange, formatCompactChange, formatDayMonth, formatDaysAgo, formatMoneyCompact, formatPlaceChange, formatPlaceDelta, formatPlaceMoney,
   formatWhole, isStale, moneySummary, placeDraft, placeHistory, totalCaption, withPlace, withPlaceAmount, withoutPlace,
 } from '../places'
@@ -169,20 +169,23 @@ function PlaceRow({ row, currency, onOpen }: { row: MoneyRow; currency: string; 
   return <button type="button" className="money-place" onClick={onOpen}>
     <span>{place.name}</span>
     <b>{right}</b>
-    <small className={!isCoin(place.currency) && isStale(daysAgo) ? 'stale' : undefined}>{line}</small>
+    <small className={amount?.scale !== COIN_SCALE && isStale(daysAgo) ? 'stale' : undefined}>{line}</small>
   </button>
 }
 
-function currencyInfo(bootstrap: Bootstrap, code: string) {
-  const known = PLACE_COINS.find((coin) => coin.code === code) ?? bootstrap.currencies.find((item) => item.code === code)
-  return { code, symbol: known?.symbol ?? code, decimals: known?.decimals ?? 2, name: known?.name ?? '' }
+function currencyInfo(bootstrap: Bootstrap, code: string, scale?: number): Currency {
+  const fiat = bootstrap.currencies.find((item) => item.code === code)
+  if (fiat && scale !== COIN_SCALE) return fiat
+  // У места остаются восемь знаков и после удаления монеты из каталога.
+  const coin = PLACE_COINS.find((item) => item.code === code) ?? bootstrap.placeCoins?.find((item) => item.code === code)
+  return { code, symbol: code, decimals: scale ?? (coin ? COIN_SCALE : 2), name: coin && coin.name !== code ? coin.name : '' }
 }
 
 /** Строка поля суммы → минорные единицы; null — поле пустое или сумма не читается. */
-function draftMinor(draft: string, currency: string, bootstrap: Bootstrap) {
+function draftMinor(draft: string, currency: Currency) {
   if (!draft) return null
   try {
-    const minor = amountToMinor(draft, currency, isCoin(currency) ? PLACE_COINS : bootstrap.currencies)
+    const minor = amountToMinor(draft, currency.code, [currency])
     return Number.isSafeInteger(minor) && minor >= 0 ? minor : null
   } catch {
     return null
@@ -197,11 +200,11 @@ const phoneToday = () => localDateKey(new Date())
 
 function placeInput(value: string, currency: Currency) {
   const draft = sanitizeAmount(value, currency.decimals)
-  return isCoin(currency.code) && Number(draft) > 10_000_000 ? null : draft
+  return currency.decimals === COIN_SCALE && Number(draft) > 10_000_000 ? null : draft
 }
 
 function AmountField({ value, currency, focus = false, disabled, onChange }: { value: string; currency: Currency; focus?: boolean; disabled: boolean; onChange: (value: string) => void }) {
-  return <label>Сколько сейчас<span className={isCoin(currency.code) ? 'place-amount coin' : 'place-amount'}>
+  return <label>Сколько сейчас<span className={currency.decimals === COIN_SCALE ? 'place-amount coin' : 'place-amount'}>
     <input
       inputMode="decimal"
       autoComplete="off"
@@ -222,10 +225,10 @@ function AmountField({ value, currency, focus = false, disabled, onChange }: { v
 /** «≈ 68 855 RSD по курсу на сегодня · ▲ 7 340 ₽ с 6 февраля». */
 function DraftHint({ place, minor, decimals, bootstrap, currency, today }: { place: Pick<Place, 'id' | 'currency'>; minor: number | null; decimals: number; bootstrap: Bootstrap; currency: string; today: string }) {
   if (minor === null) return null
-  const draft = placeDraft({ place, amounts: bootstrap.placeAmounts ?? [], draftMajor: minor / 10 ** decimals, rates: bootstrap.rates, currency, today })
+  const draft = placeDraft({ place, amounts: bootstrap.placeAmounts ?? [], draftMajor: minor / 10 ** decimals, scale: decimals, rates: bootstrap.rates, currency, today })
   const converted = place.currency !== currency && draft.value !== null
   if (!converted && !draft.base) return null
-  if (isCoin(place.currency)) {
+  if (decimals === COIN_SCALE) {
     const base = draft.base
     const adding = !bootstrap.places?.some((item) => item.id === place.id)
     return <p className="place-hint" role="status">
@@ -343,7 +346,8 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
   onClose: () => void; onPlace: (place: Place) => void; onAmount: (amount: PlaceAmount) => void; onGone: (placeId: string) => void
 }) {
   const { place, amount: shown } = row
-  const unit = currencyInfo(bootstrap, place.currency)
+  const unit = currencyInfo(bootstrap, place.currency, shown?.scale)
+  const coin = unit.decimals === COIN_SCALE
   // Тронутые поля: введённая сумма; название — с именем и версией места, от которых человек начал (с ней уходит PATCH).
   const [amountDraft, setAmountDraft] = useState<string | null>(carry?.amount ?? null)
   const [nameEdit, setNameEdit] = useState<{ draft: string; from: string; version: number } | null>(() => (
@@ -367,7 +371,7 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
   useEffect(() => { if (!online || removed || (asked.current !== null && asked.current !== place.name)) dismiss() }, [online, removed, place.name, dismiss])
   const draft = amountDraft ?? amountText(shown)
   const name = nameEdit ? nameEdit.draft : place.name
-  const minor = draftMinor(draft, place.currency, bootstrap)
+  const minor = draftMinor(draft, unit)
   const history = useMemo(() => placeHistory(bootstrap.placeAmounts ?? [], place.id, today), [bootstrap.placeAmounts, place.id, today])
   // Удалённое место держит последнюю историю: шторка не прыгает, пока человек читает «Место уже удалено».
   const keptHistory = useRef(history)
@@ -484,11 +488,11 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
       <AmountField value={draft} currency={unit} focus disabled={locked}
         onChange={(value) => { setProblem(null); setAmountDraft(value) }}/>
       {!removed && <DraftHint place={place} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>}
-      {isCoin(place.currency) && <CoinChart place={place} bootstrap={bootstrap} currency={currency} today={today}/>}
-      {shownHistory.length > 0 && <div className={isCoin(place.currency) ? 'place-history coin' : 'place-history'} role="group" aria-labelledby="place-history-title">
+      {coin && <CoinChart place={place} bootstrap={bootstrap} currency={currency} today={today}/>}
+      {shownHistory.length > 0 && <div className={coin ? 'place-history coin' : 'place-history'} role="group" aria-labelledby="place-history-title">
         <h3 id="place-history-title">Раньше</h3>
         {shownHistory.map(({ day, amount, delta }) => <div key={day} className="place-history-row">
-          <span>{formatDayMonth(day, today)}{isCoin(place.currency) && delta === null && (amount.coinBase?.added ?? true) && ' · место добавлено'}</span>
+          <span>{formatDayMonth(day, today)}{coin && delta === null && (amount.coinBase?.added ?? true) && ' · место добавлено'}</span>
           <b>{formatPlaceMoney(amount.amountMinor, amount.scale, place.currency)}</b>
           {delta ? <em className={tone(delta)}>{formatPlaceDelta(delta, amount.scale)}</em> : null}
         </div>)}
@@ -552,15 +556,17 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
   // Попытки без ответа — каждая могла записать место.
   const attempts = useRef<Attempt[]>([])
   const [name, setName] = useState('')
-  const [code, setCode] = useState(currency)
+  const [unit, setUnit] = useState(() => currencyInfo(bootstrap, currency))
+  const { code } = unit
   const [draft, setDraft] = useState('')
   const [currencyOpen, setCurrencyOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const own = useOwnSave(workspaceId)
   const dialogRef = useDialog(onClose, !busy)
-  const unit = currencyInfo(bootstrap, code)
-  const minor = draftMinor(draft, code, bootstrap)
+  const available = bootstrap.placeCoins ?? PLACE_COINS
+  const listed = unit.decimals !== COIN_SCALE || available.some((item) => item.code === code)
+  const minor = listed ? draftMinor(draft, unit) : null
   const trimmed = name.trim()
   const valid = minor !== null && trimmed.length > 0
   // Место из прошлой попытки уже удалили: на телефоне его больше нет, «Добавить» заведёт новое с новым id.
@@ -616,12 +622,13 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
       <button className="primary" disabled={busy || !online || !valid}>{busy ? 'Добавляем…' : 'Добавить'}</button>
     </form>
     {currencyOpen && <div className="sheet-layer" onMouseDown={(event) => event.stopPropagation()}>
-      <CurrencySheet currencies={bootstrap.currencies} used={['RSD', 'EUR', 'RUB', 'USD']} coins={PLACE_COINS} selected={code} onClose={() => setCurrencyOpen(false)}
+      <CurrencySheet currencies={bootstrap.currencies} used={['RSD', 'EUR', 'RUB', 'USD']} coins={{ pinned: PLACE_COINS, all: available }} selected={code} onClose={() => setCurrencyOpen(false)}
         onSelect={(next) => {
           setCurrencyOpen(false)
           if (next === code) return
-          setCode(next)
-          setDraft((value) => placeInput(value, currencyInfo(bootstrap, next)) ?? '')
+          const nextUnit = currencyInfo(bootstrap, next)
+          setUnit(nextUnit)
+          setDraft((value) => placeInput(value, nextUnit) ?? '')
         }}/>
     </div>}
   </div>

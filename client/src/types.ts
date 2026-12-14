@@ -385,6 +385,8 @@ export type WorkspaceBootstrap = {
   places?: Place[]
   /** Суммы мест за 13 месяцев и последняя сумма каждого места до них. */
   placeAmounts?: PlaceAmount[]
+  /** Монеты для создания мест. В старом кэше есть только пять встроенных. */
+  placeCoins?: Pick<Currency, 'code' | 'name'>[]
   currencies: Currency[]
   rates: RateSnapshot
   defaultAnalyticsCurrency: string

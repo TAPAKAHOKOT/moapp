@@ -68,7 +68,7 @@ describe('the February 2027 example', () => {
   })
 
   it('a new Т-Банк amount of 52 300 ₽ is about 68 855 RSD and ▲ 7 340 ₽ since 6 February', () => {
-    const draft = placeDraft({ place: places[1]!, amounts, draftMajor: 52_300, rates, currency: 'RSD', today })
+    const draft = placeDraft({ place: places[1]!, amounts, scale: 2, draftMajor: 52_300, rates, currency: 'RSD', today })
     expect(plain(formatWhole(draft.value!))).toBe('68 855')
     expect(draft.base).toEqual({ day: '2027-02-06', delta: 7_340 })
     expect(plain(formatPlaceChange(draft.base!.delta, 2, 'RUB'))).toBe('▲ 7 340 ₽')
@@ -169,17 +169,17 @@ describe('the total and «▲ с 1-го» on our own numbers', () => {
   it('totals in the workspace currency even when it is not the dinar', () => {
     const summary = moneySummary({ places: [place('card', 'Карта', 'RSD', 0)], amounts: [amount('card', today, 11_800)], rates, currency: 'EUR', today })
     expect(summary.total).toBeCloseTo(100)
-    expect(convertMajor(100, 'EUR', 'EUR', rates, today)).toBe(100)
+    expect(convertMajor(100, 'EUR', 'EUR', rates, today, 2)).toBe(100)
   })
 
   it('compares a new amount with the last one before today: today’s own amount is the one being replaced', () => {
     const amounts = [amount('cash', '2026-12-05', 1_000), amount('cash', today, 1_100)]
-    const draft = placeDraft({ place: { id: 'cash', currency: 'EUR' }, amounts, draftMajor: 1_250, rates, currency: 'RSD', today })
+    const draft = placeDraft({ place: { id: 'cash', currency: 'EUR' }, amounts, scale: 2, draftMajor: 1_250, rates, currency: 'RSD', today })
     expect(draft.base).toEqual({ day: '2026-12-05', delta: 250 })
     expect(draft.value).toBe(1_250 * 118)
-    const unchanged = placeDraft({ place: { id: 'cash', currency: 'EUR' }, amounts, draftMajor: 1_000, rates, currency: 'RSD', today })
+    const unchanged = placeDraft({ place: { id: 'cash', currency: 'EUR' }, amounts, scale: 2, draftMajor: 1_000, rates, currency: 'RSD', today })
     expect(unchanged.base).toBeNull()
-    const first = placeDraft({ place: { id: 'cash', currency: 'EUR' }, amounts: [amount('cash', today, 5)], draftMajor: 7, rates, currency: 'RSD', today })
+    const first = placeDraft({ place: { id: 'cash', currency: 'EUR' }, amounts: [amount('cash', today, 5)], scale: 2, draftMajor: 7, rates, currency: 'RSD', today })
     expect(first.base).toBeNull()
   })
 
@@ -307,7 +307,7 @@ describe('coin places', () => {
   })
 
   it('counts only price movement since the last real quantity change, even after saving the same amount', () => {
-    const input = { place: wallet, amounts, draftMajor: 3, rates, currency: 'RSD', today }
+    const input = { place: wallet, amounts, scale: 8, draftMajor: 3, rates, currency: 'RSD', today }
     expect(placeDraft(input)).toEqual({ value: 3_900, base: { day: '2027-02-13', delta: 600 } })
     expect(placeDraft({ ...input, draftMajor: 2 })).toEqual({ value: 2_600, base: null })
     expect(placeDraft({ ...input, draftMajor: 4 })).toEqual({ value: 5_200, base: null })
@@ -317,7 +317,7 @@ describe('coin places', () => {
 
   it('compares at the original price even if the last purchase predates the chart', () => {
     const old = { ...amount('w', '2025-12-20', 2, 8), coinBase: { day: '2025-11-01', rate: 800, added: false } }
-    const input = { place: wallet, amounts: [old], draftMajor: 2, rates, currency: 'RSD', today }
+    const input = { place: wallet, amounts: [old], scale: 8, draftMajor: 2, rates, currency: 'RSD', today }
     expect(placeDraft(input).base).toEqual({ day: '2025-11-01', delta: 1_000 })
     expect(placeDraft({ ...input, amounts: [old, amount('w', '2027-02-13', 3, 8)], draftMajor: 3 }).base)
       .toEqual({ day: '2027-02-13', delta: 600 })
@@ -325,7 +325,7 @@ describe('coin places', () => {
 
   it('uses the workspace currency at each date and omits an unavailable series', () => {
     const fx = { ...rates, daily: { '2027-02-13': { ETH: 1_100, EUR: 100 }, [today]: { ETH: 1_300, EUR: 130 } } }
-    expect(placeDraft({ place: wallet, amounts, draftMajor: 3, rates: fx, currency: 'EUR', today })).toEqual({
+    expect(placeDraft({ place: wallet, amounts, scale: 8, draftMajor: 3, rates: fx, currency: 'EUR', today })).toEqual({
       value: 30, base: { day: '2027-02-13', delta: -3 },
     })
     expect(coinHistory({ ...wallet, currency: 'SOL' }, amounts, rates, 'RSD', today)).toBeNull()
