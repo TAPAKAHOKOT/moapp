@@ -63,6 +63,9 @@ export default async function places(ctx) {
         const monthsBack = (Number(today.slice(0, 4)) - Number(day.slice(0, 4))) * 12 + Number(today.slice(5, 7)) - Number(day.slice(5, 7))
         return [day, Math.max(0, Math.round((place.amount - step * monthsBack) / place.round) * place.round)]
       })
+    // «За год» сравнивает с тем же числом, которое обычно раньше первого конца месяца.
+    // Начинаем с 1-го, сохраняя суммы и цены всех 12 месячных точек.
+    history.unshift([`${ends[0].slice(0, 7)}-01`, history[0][1]])
     if (place.key === 'tbank') history.push(...tbankHistory.slice(0, -1))
     // Последние цены «Брокера» вписывает 10-stocks. До этого те же суммы на конец месяца дают 100 штук A.
     if (place.kind !== 'shares') history.push([last, place.amount])

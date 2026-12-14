@@ -30,7 +30,7 @@ export async function launch(kind = 'webkit', { colorScheme = 'light', viewport 
   return { browser, context, page, statePath }
 }
 
-// Часы страницы: каждый документ начинается сегодня в 12:34:00.000 по местному времени — одно и то же время у всех
+// Часы страницы: если не передана дата, каждый документ начинается сегодня в 12:34:00.000 по местному времени у всех
 // прогонов одного дня (база стенда привязана к «сегодня 12:00», все её траты уже в прошлом). Дальше часы идут с
 // обычной скоростью, поэтому на карточке «Расхода» 12:34 держится минуту после каждой загрузки или перезагрузки, а снимки
 // «Расхода» снимаются в первые ~15 с.
@@ -44,7 +44,7 @@ export function pinnedNow() {
   now.setHours(12, 34, 0, 0)
   return now
 }
-export async function pinClock(context) {
+export async function pinClock(context, date = pinnedNow()) {
   await context.addInitScript((start) => {
     const RealDate = Date
     const shift = start - RealDate.now()
@@ -58,7 +58,7 @@ export async function pinClock(context) {
     PinnedDate.UTC = RealDate.UTC
     Object.defineProperty(PinnedDate, 'name', { value: 'Date' })
     globalThis.Date = PinnedDate
-  }, pinnedNow().getTime())
+  }, date.getTime())
 }
 
 // Первый запуск: node e2e/<script>.mjs 'http://localhost:5173/#/device/<token>' — ссылка из «Другие устройства».
