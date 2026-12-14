@@ -175,6 +175,7 @@ export function BalanceCard({ data, goals = [], onGoal, local, failed = false, w
   const selected = goals.find((item) => item.month === current)
   const goal = selected?.goal
   const goalAmount = goal && money(goal.amountMinor, goal.currency, currencies)
+  const smallGoal = goal && `цель ${goal.currency === target ? money(goal.amountMinor, target, currencies, false) : goalAmount}`
   const shortfall = selected && goalShortfall(selected)
   const caption = balanceCaption(data, today, !small)
   const lower = caption.toLowerCase()
@@ -196,9 +197,12 @@ export function BalanceCard({ data, goals = [], onGoal, local, failed = false, w
       ? <>
         <p className={minus ? 'balance-minus' : undefined}>{minus ? 'в минус' : ongoing ? 'пока осталось' : 'осталось'}</p>
         <p className="pace-value small">{minus ? '−' : ''}{Math.abs(net) >= 1_000_000 ? formatCompactNumber(Math.abs(net)) : number.format(Math.abs(net))}</p>
-        <p className="mini-empty">{goal ? <>цель {goal.currency === target ? money(goal.amountMinor, target, currencies, false) : goalAmount}</> : <>{ongoing && !minus ? 'осталось ' : ''}{lower}</>}</p>
+        <p className="mini-empty">{smallGoal ?? `${ongoing && !minus ? 'осталось ' : ''}${lower}`}</p>
       </>
-      : <p className="mini-empty">{data.expenseCount ? `Доходов ${lower} нет` : 'Пока пусто'}</p>}{incomplete}</>}
+      : <>
+        <p className="mini-empty">{data.expenseCount ? `Доходов ${lower} нет` : 'Пока пусто'}</p>
+        {smallGoal && <p className="mini-empty">{smallGoal}</p>}
+      </>}{incomplete}</>}
   </div>
   const sources = data.incomeCategories.filter((item) => item.amountMinor > 0)
   const months = data.months.filter((month) => !local || !onPhoneFrom || month.month >= onPhoneFrom.slice(0, 7)).slice(-BALANCE_MONTHS)
@@ -228,7 +232,8 @@ export function BalanceCard({ data, goals = [], onGoal, local, failed = false, w
   }
   const amount = (minor: number) => money(minor, target, currencies)
   const netHint = shortfall != null
-    ? <small>{shortfall === 0 ? 'цель вышла ✓' : `до цели не хватило ${money(shortfall, target, currencies, false)}`}</small>
+    ? <>{minus && <small className="balance-minus">в минус</small>}
+      <small>{shortfall === 0 ? 'цель вышла ✓' : `до цели не хватило ${money(shortfall, target, currencies, false)}`}</small></>
     : minus ? <small className="balance-minus">в минус{ongoing && ' · месяц ещё идёт'}</small>
     : ongoing ? <small>месяц ещё идёт</small> : share > 0 && <small>{share}% дохода</small>
   return <div className="chart-card balance-card">

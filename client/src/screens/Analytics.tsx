@@ -222,9 +222,10 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const incomeRevision=useMemo(()=>balanceShown?expensesRevision(incomes):'',[balanceShown,incomes])
   const balance=useBalance({userId,workspaceId,online,shown:balanceShown,source:balanceSource,target,period:balanceRange,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone})
   const [goalOpen,setGoalOpen]=useState(false)
-  const goals=useMemo(()=>balanceShown&&bootstrap.goal?.plans.length
-    ?goalMonths({...balanceSource,goal:bootstrap.goal},target,today,timeZone):[],[balanceShown,balanceSource,bootstrap.goal,target,today,timeZone])
-  const canOpenGoal=incomes.some((item)=>!item.deletedAt)&&balanceRange.from>=monthDateRange(today,-12).from
+  const hasIncomes=incomes.some((item)=>!item.deletedAt)
+  const goals=useMemo(()=>balanceShown&&hasIncomes&&bootstrap.goal?.plans.length
+    ?goalMonths({...balanceSource,goal:bootstrap.goal},target,today,timeZone):[],[balanceShown,hasIncomes,balanceSource,bootstrap.goal,target,today,timeZone])
+  const canOpenGoal=hasIncomes&&balanceRange.from>=monthDateRange(today,-12).from
   const balanceCard=(small:boolean)=>balance&&<BalanceCard key="balance" goals={goals} onGoal={canOpenGoal?()=>setGoalOpen(true):undefined} data={balance.data} local={balance.local} failed={balance.failed} waits={balance.waits} queued={balance.queued} onRetry={balance.retry} onPhoneFrom={bootstrap.olderExpenses&&bootstrap.expensesSince?bootstrap.expensesSince:null} online={online} small={small} today={today} currencies={bootstrap.currencies} categories={bootstrap.incomeCategories??NO_INCOME_CATEGORIES}/>
   // Удержание любой карточки открывает настройку экрана — и в пустом пространстве: «Деньгам» записи не нужны.
   const holdRef=useHold(!editing?()=>onEditScreen('analytics','hold'):undefined,(target)=>Boolean(target.closest('.chart-card')))
