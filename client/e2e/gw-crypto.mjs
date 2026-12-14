@@ -24,6 +24,20 @@ const row = (page, name) => page.locator('.money-place', { has: page.getByText(n
 const dialog = (page, name) => page.getByRole('dialog', { name, exact: true })
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 
+// В одной строке прямоугольники текста пересекаются по вертикали даже при разных начертаниях.
+async function assertOneLine(locator, count) {
+  const rows = await locator.evaluateAll((nodes) => nodes.map((node) => {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    const rects = [...range.getClientRects()].filter((rect) => rect.width && rect.height)
+    const top = Math.max(...rects.map((rect) => rect.top))
+    const bottom = Math.min(...rects.map((rect) => rect.bottom))
+    return { text: node.textContent, singleLine: rects.length > 0 && top < bottom }
+  }))
+  assert.equal(rows.length, count)
+  for (const row of rows) assert.ok(row.singleLine, `Текст «${plain(row.text)}» должен помещаться в одну строку`)
+}
+
 async function open(as, theme) {
   const opened = await openGwStand({
     stand, as, theme,
@@ -97,6 +111,7 @@ for (const theme of ['light', 'dark']) {
     assert.equal(await text(button(sheet, 'Валюта')), 'BTC · биткоин')
     await button(sheet, 'Валюта').click()
     assert.equal(await btc.getAttribute('aria-pressed'), 'true')
+    await assertOneLine(picker.locator('.currency-list small'), 9)
     await shot(page, theme, '5.1')
     await btc.click()
 
@@ -133,12 +148,20 @@ for (const theme of ['light', 'dark']) {
 
     await row(page, wallet).click()
     const detail = dialog(page, wallet)
-    assert.equal(await detail.getByLabel('Сколько сейчас').inputValue(), '0,12')
-    assert.match(await text(detail.locator('.place-hint')), /RSD по курсу на сегодня · ▲ [\d ]+ с .+ — выросла цена BTC$/)
+    const quantity = detail.getByLabel('Сколько сейчас')
+    const hint = detail.locator('.place-hint')
+    const savedHint = await text(hint)
+    assert.equal(await quantity.inputValue(), '0,12')
+    assert.match(savedHint, /RSD по курсу на сегодня · ▲ [\d ]+ с .+ — выросла цена BTC$/)
     await detail.getByRole('img', { name: /^В динарах, с / }).waitFor()
     assert.match(await text(detail.getByRole('group', { name: 'Раньше' })), /место добавлено\s*0,12 BTC/)
-    await detail.getByLabel('Сколько сейчас').blur()
+    await quantity.blur()
     await shot(page, theme, '5.3')
+    await quantity.fill('0,24')
+    assert.equal(await quantity.inputValue(), '0,24')
+    assert.match(await text(hint), /^≈ [\d ]+ RSD по курсу на сегодня\.$/)
+    await quantity.fill('0,12')
+    assert.equal(await text(hint), savedHint)
     await button(detail, 'Закрыть').click()
     await detail.waitFor({ state: 'detached' })
 
@@ -146,7 +169,9 @@ for (const theme of ['light', 'dark']) {
     const exchange = dialog(partner, 'Биржа')
     assert.equal(plain(await exchange.getByLabel('Сколько сейчас').inputValue()), '1 500')
     await exchange.getByRole('img', { name: /^В динарах, с / }).waitFor()
-    assert.match(await text(exchange.getByRole('group', { name: 'Раньше' })), /1 500 USDT/)
+    const added = exchange.getByRole('group', { name: 'Раньше' }).locator('.place-history-row').filter({ hasText: 'место добавлено' })
+    assert.match(await text(added), /место добавлено\s*1 500 USDT$/)
+    await assertOneLine(added, 1)
     await button(exchange, 'Закрыть').click()
 
     await page.locator('.bottom-nav button:has-text("Расход")').click()
