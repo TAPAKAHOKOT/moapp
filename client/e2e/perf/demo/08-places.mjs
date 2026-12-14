@@ -21,7 +21,7 @@ const PLACES = [
   { key: 'card', name: 'Карта в динарах', currency: 'RSD', amount: 182_300, round: 100, daysAgo: 2 },
   { key: 'tbank', name: 'Т-Банк', currency: 'RUB', amount: 44_960, round: 10 },
   { key: 'cash', name: 'Наличные', currency: 'EUR', amount: 800, round: 10, daysAgo: 41 },
-  { key: 'broker', name: 'Брокер', currency: 'RUB', amount: 328_700, round: 100, daysAgo: 3, by: 'zhenya' },
+  { key: 'broker', name: 'Брокер', kind: 'shares', currency: 'RUB', amount: 328_700, round: 100, daysAgo: 3, by: 'zhenya' },
 ]
 
 const shift = (day, days) => {
@@ -64,12 +64,13 @@ export default async function places(ctx) {
         return [day, Math.max(0, Math.round((place.amount - step * monthsBack) / place.round) * place.round)]
       })
     if (place.key === 'tbank') history.push(...tbankHistory.slice(0, -1))
-    history.push([last, place.amount])
+    // С этого дня стоимость «Брокера» дают акции из 10-stocks, свободных денег нет.
+    history.push([last, place.kind === 'shares' ? 0 : place.amount])
     for (const [day] of history) if (day >= today) throw new Error(`${place.name}: день ${day} не в прошлом (сегодня ${today})`)
     const [first] = history
     let existing = null
     try {
-      const answer = await call('POST', '/places', { id, name: place.name, currency: place.currency, amountMinor: minor(first[1]), day: first[0] })
+      const answer = await call('POST', '/places', { id, name: place.name, currency: place.currency, kind: place.kind, amountMinor: minor(first[1]), day: first[0] })
       // Узнанный повтор (200) отвечает местом, каким оно стало, с последней суммой — она не на первый день истории.
       if (answer.place.version !== 1 || answer.amount?.day !== first[0]) existing = answer.place
     } catch (error) {
@@ -81,6 +82,8 @@ export default async function places(ctx) {
       ctx.log(`${place.name}: на стенде удалено — пропускаю, demo его не возвращает`)
       continue
     }
+    // Старый демо-кошелёк без акций нельзя перевести в другой тип или обнулить.
+    if (place.kind === 'shares' && existing?.kind === 'sum') continue
     // Все дни истории, первый тоже: место прошлого прогона (200 или 409) могло хранить на любой из них другую сумму, а
     // повторный PUT той же суммы ничего не портит.
     for (const [day, amount] of history) await call('PUT', `/places/${id}/amounts/${day}`, { amountMinor: minor(amount) })

@@ -1,4 +1,4 @@
-// Переходим к штукам в день последней суммы «Брокера» из 08. Более ранняя история остаётся в рублях.
+// Вписываем акции на день последней суммы «Брокера» из 08. Более ранняя история остаётся в рублях.
 export const title = 'Акции в штуках (этап 10)'
 
 export default async function stocks(ctx) {
@@ -10,7 +10,7 @@ export default async function stocks(ctx) {
   date.setUTCDate(date.getUTCDate() - 3)
   const day = date.toISOString().slice(0, 10)
   const path = `/places/${place.id}`
-  if (place.kind !== 'shares') await ctx.zhenya('PATCH', path, { version: place.version, kind: 'shares' })
+  if (place.kind !== 'shares') return ctx.log('старый «Брокер» без акций — для нового демо запустите down, up и demo')
   for (const [key, name, shares, price] of [
     ['a', 'Акция A', 100, 1802],
     ['b', 'Акция B', 40, 2430],
@@ -26,6 +26,5 @@ export default async function stocks(ctx) {
       await ctx.zhenya('POST', `${path}/positions`, { id, name, shares, price, day })
     }
   }
-  await ctx.zhenya('PUT', `${path}/amounts/${day}`, { amountMinor: 0 })
   ctx.log(`Брокер · цены на ${day}, свободных 0 ₽`)
 }
