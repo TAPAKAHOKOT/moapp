@@ -1360,7 +1360,118 @@ describe('акции и фонды', () => {
     expect(input('Название').value).toBe('Запас')
   })
 
-  it('открывает кошелёк с акциями сразу после создания и сохраняет его тип после удаления фонда', async () => {
+  const addDraft = async (name: string, count: string, price: string) => {
+    await press(/Акция или фонд/)
+    fill('Название', name)
+    fill('Сколько штук', count)
+    fill('Цена за штуку', price)
+    await press('Сохранить')
+  }
+
+  it('правит и убирает акции без запросов, хранит их при смене типа и забывает при закрытии', async () => {
+    const send = vi.fn()
+    vi.stubGlobal('fetch', send)
+    render(<Harness initial={workspace()}/>)
+    await press('Добавить кошелёк')
+    fill('Название', 'Портфель')
+    await press('Акции')
+    await press('Валюта счёта')
+    await press(/RUB/)
+    await addDraft('Фонд', '10', '500')
+    expect(hint()).toBe('Всего 5 000 ₽ ≈ 6 583 RSD')
+    fill('Свободные рубли на счёте', '800')
+    await addDraft('Пай', '2', '50')
+    expect(hint()).toBe('Всего 5 900 ₽ ≈ 7 768 RSD')
+    await press(/^Фонд/)
+    expect(input('Сколько штук').value).toBe('10')
+    fill('Название', 'Акция')
+    fill('Сколько штук', '20')
+    fill('Цена за штуку', '250')
+    await press('Сохранить')
+    await press(/^Пай/)
+    await press('Убрать акцию')
+    await press('Убрать')
+    await press('Крипта')
+    expect(screen.queryByText('Акция')).toBeNull()
+    await press('Акции')
+    expect(input('Название').value).toBe('Портфель')
+    expect(textOf(button(/^Акция/))).toContain('20 шт. × 250 ₽')
+    expect(screen.queryByText('Пай')).toBeNull()
+    expect(input('Свободные рубли на счёте').value).toBe('800')
+    expect(hint()).toBe('Всего 5 800 ₽ ≈ 7 636 RSD')
+    await press('Закрыть')
+    await press('Добавить кошелёк')
+    await press('Акции')
+    expect(screen.queryByText('Акция')).toBeNull()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('отправляет кошелёк со всеми акциями одним запросом, повторяет с теми же id и сразу показывает ответ на карточке', async () => {
+    const send = vi.fn<typeof fetch>().mockRejectedValueOnce(new TypeError('Load failed'))
+    vi.stubGlobal('fetch', send)
+    render(<Harness initial={data}/>)
+    await press('Добавить кошелёк')
+    fill('Название', 'Портфель')
+    await press('Акции')
+    await press('Валюта счёта')
+    await press(/RUB/)
+    await addDraft('Фонд', '10', '500')
+    await addDraft('Пай', '0,123456', '1,2345')
+    expect(hint()).toBe('Всего 5 000,15 ₽ ≈ 6 583 RSD')
+    expect(send).not.toHaveBeenCalled()
+    await press('Добавить')
+    expect(textOf(screen.getByRole('alert'))).toContain('Не удалось добавить кошелёк')
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledWith('/api/workspaces/workspace-a/places', expect.objectContaining({ method: 'POST' }))
+    const body = JSON.parse(String(send.mock.calls[0][1]?.body))
+    expect(body).toEqual({
+      id: expect.any(String), name: 'Портфель', currency: 'RUB', amountMinor: 0, day: today, kind: 'shares',
+      positions: [
+        { id: expect.any(String), name: 'Фонд', shares: '10', price: '500' },
+        { id: expect.any(String), name: 'Пай', shares: '0.123456', price: '1.2345' },
+      ],
+    })
+    const [fund, unit] = body.positions
+    expect(fund.id).not.toBe(unit.id)
+    // Между попытками второй участник обновил цену. Карточка берёт её из ответа.
+    send.mockResolvedValueOnce(Response.json({
+      place: { ...broker, id: body.id, name: body.name },
+      amount: amount(body.id, today, 0),
+      positions: [fund, unit].map(({ id, name }, index) => ({ ...positions[index], placeId: body.id, id, name, createdDay: today })),
+      positionDays: [
+        { positionId: fund.id, day: today, sharesE6: 10_000_000, priceE4: 510_0000 },
+        { positionId: unit.id, day: today, sharesE6: 123456, priceE4: 12345 },
+      ],
+    }))
+    await press('Добавить')
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(String(send.mock.calls[1][1]?.body))).toEqual(body)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(textOf(row('Портфель'))).toContain('5 100,15 ₽ · сегодня')
+    expect(textOf(row('Брокер'))).toContain('328 700 ₽')
+    await press(/^Портфель/)
+    expect(textOf(button(/^Фонд/))).toContain('10 шт. × 510 ₽')
+    expect(textOf(button(/^Пай/))).toContain('0,123456 шт. × 1,2345 ₽')
+  })
+
+  it('округляет сумму черновика один раз и не отправляет его при выборе другого типа', async () => {
+    const create = vi.spyOn(workspaceApi, 'createPlace').mockImplementation(async (_, item) => created(
+      place(item.id, item.name, item.currency, 4), amount(item.id, item.day, 1),
+    ))
+    render(<Harness initial={workspace()}/>)
+    await press('Добавить кошелёк')
+    fill('Название', 'Запас')
+    await press('Акции')
+    await addDraft('Пай A', '1', '0,005')
+    await addDraft('Пай B', '1', '0,005')
+    expect(hint()).toBe('Всего 0,01 RSD')
+    await press('Валюта')
+    fill('Сколько сейчас', '1')
+    await press('Добавить')
+    expect(create.mock.calls[0][1]).toEqual({ id: expect.any(String), name: 'Запас', currency: 'RSD', amountMinor: 100, day: today })
+  })
+
+  it('создаёт кошелёк только со свободными деньгами и сохраняет тип после добавления и удаления фонда', async () => {
     const create = vi.spyOn(workspaceApi, 'createPlace').mockImplementation(async (_, item) => created(
       { ...broker, id: item.id, name: item.name, currency: item.currency, kind: item.kind! },
       { placeId: item.id, day: item.day, amountMinor: item.amountMinor, scale: 2 },
@@ -1380,9 +1491,11 @@ describe('акции и фонды', () => {
     await press(/RUB/)
     expect(hint()).toBe('')
     fill('Свободные рубли на счёте', '800')
-    expect(hint()).toBe('≈ 1 053 RSD')
+    expect(hint()).toBe('Всего 800 ₽ ≈ 1 053 RSD')
     await press('Добавить')
-    expect(create).toHaveBeenCalledWith('workspace-a', expect.objectContaining({ name: 'Портфель', kind: 'shares', currency: 'RUB', amountMinor: 800_00, day: today }), signal)
+    expect(create).toHaveBeenCalledWith('workspace-a', expect.objectContaining({ name: 'Портфель', kind: 'shares', currency: 'RUB', amountMinor: 800_00, day: today, positions: [] }), signal)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await press(/^Портфель/)
     expect(screen.getByRole('dialog', { name: 'Портфель' })).toBeTruthy()
     expect(screen.queryByRole('group', { name: 'Тип кошелька' })).toBeNull()
     expect(input('Свободные рубли на счёте').value).toBe('800')
@@ -1424,6 +1537,8 @@ describe('акции и фонды', () => {
     await press('Валюта счёта')
     await press(/EUR/)
     await press('Добавить')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await press(/^Фонды/)
     expect(input('Свободные евро на счёте').value).toBe('0')
     await press(/Акция или фонд/)
     fill('Название', 'Пай')

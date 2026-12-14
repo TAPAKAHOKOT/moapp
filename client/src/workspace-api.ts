@@ -428,15 +428,20 @@ const placePath = (workspaceId: string, placeId = '', suffix = '') => workspaceP
  * ответил 409 тем, что сохранено (у удалённого места есть archivedAt). Сохранённое ложится так же, как ответ на
  * создание: с номером отправки.
  */
-export type CreatedPlace = { place: Place; amount: PlaceAmount | null; conflict: boolean }
-export function createPlace(workspaceId: string, input: { id: string; name: string; currency: string; amountMinor: number; day: string; kind?: Place['kind'] }, signal?: AbortSignal): Promise<PlaceAnswer<CreatedPlace>> {
+type PriceInput = { shares: string; price: string }
+type NewPosition = PriceInput & { id: string; name: string }
+type SavedPlace = { place: Place; amount: PlaceAmount | null } & Pick<PlaceData, 'positions' | 'positionDays'>
+export type CreatedPlace = SavedPlace & { conflict: boolean }
+export function createPlace(workspaceId: string, input: {
+  id: string; name: string; currency: string; amountMinor: number; day: string; kind?: Place['kind']; positions?: NewPosition[]
+}, signal?: AbortSignal): Promise<PlaceAnswer<CreatedPlace>> {
   assertMutationsAllowed()
-  const { id, name, currency, amountMinor, day, kind } = input
+  const { id, name, currency, amountMinor, day, kind, positions } = input
   return directChange(workspaceId, signal, async () => {
     try {
-      return { ...await request<{ place: Place; amount: PlaceAmount }>(placePath(workspaceId), { method: 'POST', body: JSON.stringify({ id, name, currency, amountMinor, day, kind }), signal }), conflict: false }
+      return { ...await request<SavedPlace>(placePath(workspaceId), { method: 'POST', body: JSON.stringify({ id, name, currency, amountMinor, day, kind, positions }), signal }), conflict: false }
     } catch (error) {
-      const current = error instanceof WorkspaceApiError && error.code === 'IDEMPOTENCY_CONFLICT' ? (error.details as { current?: { place: Place; amount: PlaceAmount | null } } | undefined)?.current : undefined
+      const current = error instanceof WorkspaceApiError && error.code === 'IDEMPOTENCY_CONFLICT' ? (error.details as { current?: SavedPlace } | undefined)?.current : undefined
       if (current) return { ...current, conflict: true }
       throw error
     }
@@ -456,13 +461,12 @@ export function putPlaceAmount(workspaceId: string, placeId: string, day: string
   return directChange(workspaceId, signal, () => request<PlaceAmount>(placePath(workspaceId, placeId, `/amounts/${encodeURIComponent(day)}`), { method: 'PUT', body: JSON.stringify({ amountMinor }), signal }))
 }
 // В запросе — десятичная запись из полей ввода. В ответе и кэше — целые sharesE6, priceE4.
-type PriceInput = { shares: string; price: string }
 function changePosition<T>(workspaceId: string, path: string, method: string, body: object) {
   assertMutationsAllowed()
   return directChange(workspaceId, undefined, () => request<T>(workspacePath(workspaceId, path), { method, body: JSON.stringify(body) }))
     .then((answer) => answer.value)
 }
-export function createPosition(workspaceId: string, placeId: string, input: PriceInput & { id: string; name: string; day: string }) {
+export function createPosition(workspaceId: string, placeId: string, input: NewPosition & { day: string }) {
   return changePosition<{ position: PlacePosition; day: PositionDay }>(workspaceId, `/places/${encodeURIComponent(placeId)}/positions`, 'POST', input)
 }
 export function updatePosition(workspaceId: string, id: string, input: { version: number; name: string }) {

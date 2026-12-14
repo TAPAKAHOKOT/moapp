@@ -430,6 +430,11 @@ export function positionMinor(sharesE6: number, priceE4: number, scale: number) 
   return roundMinor(product(sharesE6, priceE4), scale)
 }
 
+// Итог черновика и записанного кошелька округляется один раз, после сложения всех произведений.
+export function positionsMinor(rows: readonly { current: Pick<PositionDay, 'sharesE6' | 'priceE4'> }[], scale: number) {
+  return roundMinor(rows.reduce((sum, { current }) => sum + product(current.sharesE6, current.priceE4), 0n), scale)
+}
+
 export type StockRow = { position: PlacePosition; current: PositionDay; previous?: PositionDay }
 
 /** На день d берём последние штуки и цену, для сравнения — последние строго до d.
@@ -452,7 +457,6 @@ export function stocksOnDay({ positions = [], positionDays = [] }: PlaceData, pl
       if (entry.day > (previous.get(id)?.day ?? '')) previous.set(id, entry)
     }
   }
-  let total = 0n
   let change = 0n
   const rows: StockRow[] = []
   for (const position of own) {
@@ -463,10 +467,9 @@ export function stocksOnDay({ positions = [], positionDays = [] }: PlaceData, pl
     const value = current.get(position.id)
     if (!value) continue
     const before = previous.get(position.id)
-    total += product(value.sharesE6, value.priceE4)
     if (before) change += product(before.sharesE6, value.priceE4 - before.priceE4)
     rows.push({ position, current: value, previous: before })
   }
   rows.sort((a, b) => a.position.sortOrder - b.position.sortOrder)
-  return { rows, lastDay, previousDay, totalMinor: roundMinor(total, scale), changeMinor: roundMinor(change, scale) }
+  return { rows, lastDay, previousDay, totalMinor: positionsMinor(rows, scale), changeMinor: roundMinor(change, scale) }
 }
