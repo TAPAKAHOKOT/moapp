@@ -4179,6 +4179,10 @@ button.incomes-card {
   color: var(--text-tertiary);
 }
 
+.add-position + .place-hint {
+  margin-top: 0;
+}
+
 .sheet-cancel.add-position {
   min-height: 48px;
   margin: 10px 0 6px;

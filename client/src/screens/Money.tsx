@@ -381,7 +381,7 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
   useEffect(() => { if (!online || removed || (asked.current !== null && asked.current !== place.name)) dismiss() }, [online, removed, place.name, dismiss])
   const draft = amountDraft ?? amountText(shown)
   const name = nameEdit ? nameEdit.draft : place.name
-  const minor = draftMinor(draft, unit)
+  const minor = place.kind === 'shares' ? 0 : draftMinor(draft, unit)
   const { placeAmounts, positions, positionDays } = bootstrap
   const stocks = useMemo(() => place.kind === 'shares' ? stocksOnDay({ positions, positionDays }, place.id, today, unit.decimals) : null,
     [place.kind, place.id, positions, positionDays, today, unit.decimals])
@@ -402,7 +402,7 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
     const day = sent.current?.minor === minor ? sent.current.day : phoneDay
     // Сумму трогали — она уходит, даже та же самая: «проверили, всё так». С тем, что знает телефон, не сравниваем:
     // другой участник мог записать своё, а последний сохранивший побеждает.
-    const putting = amountDraft !== null
+    const putting = !stocks && amountDraft !== null
     // Название поменял человек: ввёл не то, с чего начал, и не то, что уже стоит у места.
     const renaming = nameEdit !== null && trimmed !== nameEdit.from && trimmed !== place.name
     if (!renaming && !putting) { onClose(); return }
@@ -499,23 +499,19 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
     onSave={onPosition} onClose={() => setEditing(null)}/>
   const nameField = <label>Название<input maxLength={80} aria-invalid={!trimmed} value={name} disabled={locked}
     onChange={(event) => { const value = event.target.value; setProblem(null); setNameEdit((edit) => ({ draft: value, from: edit ? edit.from : place.name, version: edit ? edit.version : place.version })) }}/></label>
-  const amount = <>
-    <AmountField value={draft} currency={unit} focus={!stocks} disabled={locked}
-      label={stocks ? cashLabel(unit.code) : undefined} onChange={(value) => { setProblem(null); setAmountDraft(value) }}/>
-    <p className="place-hint wallet with-change" role="status">
-      {stocks
-        ? minor !== null && <StockTotal stocks={stocks} cash={minor} unit={unit} rates={bootstrap.rates} currency={currency} today={today}/>
-        : !removed && <DraftHint place={place} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>}
-    </p>
-  </>
   return <><PlaceEditor title={place.name} busy={busy} onClose={onClose} onSave={save}>
     {stocks ? <>
       {nameField}
-      <p className="sheet-copy">Сумма складывается из акций: штуки × цена за штуку. Цену пока вписываете сами.</p>
       <PositionList rows={stocks.rows} unit={unit} locked={locked} online={online} onEdit={setEditing}/>
-      {amount}
+      <p className="place-hint wallet with-change" role="status">
+        <StockTotal stocks={stocks} unit={unit} rates={bootstrap.rates} currency={currency} today={today}/>
+      </p>
     </> : <>
-      {amount}
+      <AmountField value={draft} currency={unit} focus disabled={locked}
+        onChange={(value) => { setProblem(null); setAmountDraft(value) }}/>
+      <p className="place-hint wallet with-change" role="status">
+        {!removed && <DraftHint place={place} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>}
+      </p>
       {coin && <CoinChart place={place} bootstrap={bootstrap} currency={currency} today={today}/>}
       {shownHistory.length > 0 && <div className={coin ? 'place-history coin' : 'place-history'} role="group" aria-labelledby="place-history-title">
         <h3 id="place-history-title">Раньше</h3>
@@ -614,7 +610,7 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
   const [problem, setProblem] = useState<string | null>(null)
   const own = useOwnSave(workspaceId)
   const listed = !coin || available.some((item) => item.code === code)
-  const minor = listed ? draftMinor(shares && !draft ? '0' : draft, unit) : null
+  const minor = shares ? 0 : listed ? draftMinor(draft, unit) : null
   const trimmed = name.trim()
   const valid = minor !== null && trimmed.length > 0
   // Место из прошлой попытки уже удалили: на телефоне его больше нет, «Добавить» заведёт новое с новым id.
@@ -637,10 +633,10 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
     setBusy(true); setProblem(null)
     try {
       const created = await createPlace(workspaceId, {
-        id: id.current, name: trimmed, currency: code, amountMinor: minor, day,
-        ...(shares && { kind: 'shares', positions: positions.current.map(({ position, current }) => ({
+        id: id.current, name: trimmed, currency: code, day,
+        ...(shares ? { kind: 'shares', positions: positions.current.map(({ position, current }) => ({
           ...position, shares: assetAmountInput(current.sharesE6, 6), price: assetAmountInput(current.priceE4, 4),
-        })) }),
+        })) } : { amountMinor: minor }),
       }, mine.signal)
       if (!mine.live()) return
       const { place, amount, conflict } = created.value
@@ -678,12 +674,13 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
       <label>{unitLabel}<button type="button" className="select-trigger" aria-label={unitLabel} aria-haspopup="dialog" aria-expanded={currencyOpen} disabled={busy} onClick={() => setCurrencyOpen(true)}>
         <span>{code}{unit.name ? ` · ${unit.name}` : ''}</span><ChevronIcon/>
       </button></label>
-      {shares && <PositionList rows={positions.current} unit={unit} locked={busy} online={online} onEdit={setEditing}/>}
-      <AmountField label={coin ? 'Сколько монет' : shares ? cashLabel(code) : undefined} value={draft} currency={unit} disabled={busy}
-        onChange={(value) => { setProblem(null); setFields({ ...fields, [type]: { unit, draft: value } }) }}/>
+      {shares
+        ? <PositionList rows={positions.current} unit={unit} locked={busy} online={online} onEdit={setEditing}/>
+        : <AmountField label={coin ? 'Сколько монет' : undefined} value={draft} currency={unit} disabled={busy}
+            onChange={(value) => { setProblem(null); setFields({ ...fields, [type]: { unit, draft: value } }) }}/>}
       <p className="place-hint wallet" role="status">
         {shares
-          ? minor !== null && (draft || positions.current.length > 0) && <StockTotal cash={minor} unit={unit} rates={bootstrap.rates} currency={currency} today={today}
+          ? positions.current.length > 0 && <StockTotal unit={unit} rates={bootstrap.rates} currency={currency} today={today}
               stocks={{ totalMinor: positionsMinor(positions.current, unit.decimals), changeMinor: 0n, previousDay: '' }}/>
           : <DraftHint place={{ id: id.current, currency: code }} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>}
       </p>
@@ -718,9 +715,6 @@ function PlaceEditor({ title, busy, onClose, onSave, children }: {
   </div>
 }
 
-const cashNames: Record<string, string> = { RUB: 'рубли', RSD: 'динары', EUR: 'евро', USD: 'доллары', GBP: 'фунты', CHF: 'франки' }
-const cashLabel = (code: string) => `Свободные ${cashNames[code] ?? code} на счёте`
-
 type DraftRow = {
   position: Pick<PlacePosition, 'id' | 'name'>
   current: Pick<PositionDay, 'sharesE6' | 'priceE4'>
@@ -747,11 +741,10 @@ function PositionRow({ row, unit, disabled, onOpen }: { row: DraftRow & Pick<Sto
   </button>
 }
 
-function StockTotal({ stocks, cash, unit, currency, rates, today }: {
-  stocks: Pick<ReturnType<typeof stocksOnDay>, 'totalMinor' | 'changeMinor' | 'previousDay'>; cash: number; unit: Currency; currency: string; rates: Bootstrap['rates']; today: string
+function StockTotal({ stocks, unit, currency, rates, today }: {
+  stocks: Pick<ReturnType<typeof stocksOnDay>, 'totalMinor' | 'changeMinor' | 'previousDay'>; unit: Currency; currency: string; rates: Bootstrap['rates']; today: string
 }) {
-  const total = BigInt(cash) + stocks.totalMinor
-  const { changeMinor: change, previousDay } = stocks
+  const { totalMinor: total, changeMinor: change, previousDay } = stocks
   const value = unit.code === currency ? null : convertMajor(Number(total) / 10 ** unit.decimals, unit.code, currency, rates, today, unit.decimals)
   return <>
     Всего <b>{formatPlaceMoney(total, unit.decimals, unit.code)}</b>

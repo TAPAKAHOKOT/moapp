@@ -432,9 +432,11 @@ type PriceInput = { shares: string; price: string }
 type NewPosition = PriceInput & { id: string; name: string }
 type SavedPlace = { place: Place; amount: PlaceAmount | null } & Pick<PlaceData, 'positions' | 'positionDays'>
 export type CreatedPlace = SavedPlace & { conflict: boolean }
-export function createPlace(workspaceId: string, input: {
-  id: string; name: string; currency: string; amountMinor: number; day: string; kind?: Place['kind']; positions?: NewPosition[]
-}, signal?: AbortSignal): Promise<PlaceAnswer<CreatedPlace>> {
+type NewPlace = { id: string; name: string; currency: string; day: string } & (
+  | { kind?: 'sum'; amountMinor: number; positions?: never }
+  | { kind: 'shares'; positions?: NewPosition[]; amountMinor?: never }
+)
+export function createPlace(workspaceId: string, input: NewPlace, signal?: AbortSignal): Promise<PlaceAnswer<CreatedPlace>> {
   assertMutationsAllowed()
   const { id, name, currency, amountMinor, day, kind, positions } = input
   return directChange(workspaceId, signal, async () => {

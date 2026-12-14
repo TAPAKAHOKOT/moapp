@@ -43,32 +43,33 @@ describe('Брокер, 15 февраля', () => {
     expect(placeAmountOnDay(brokerCash, broker.id, then, removed)?.amountMinor).toBe(328_700_00)
   })
 
-  it('свободные деньги сохраняются, «Раньше» и «с 1-го» учитывают акции даже после удаления последней акции', () => {
-    const amounts = [{ ...brokerCash[0], day: '2027-01-01', amountMinor: 800_00 }]
+  it('после удаления последней акции сумма нулевая, «Раньше» и «с 1-го» учитывают прошлые цены', () => {
+    const amounts = [{ ...brokerCash[0], day: '2027-01-01' }]
     const position = { ...positions[0], createdDay: '2027-01-20', archivedDay: today, archivedAt: now.toISOString() }
     const data = { positions: [position], positionDays: [
       { positionId: position.id, day: position.createdDay, sharesE6: 10_000_000, priceE4: 500_0000 },
       { positionId: position.id, day: then, sharesE6: 10_000_000, priceE4: 510_0000 },
     ] }
     const summary = moneySummary({ places: [broker], amounts, ...data, currency: 'RUB', rates, today })
-    expect(summary).toMatchObject({ total: 800, change: -5000 })
+    expect(summary).toMatchObject({ total: 0, change: -5000 })
     expect(placeHistory(amounts, broker.id, today, data).map((row) => [row.day, row.amount.amountMinor, row.delta])).toEqual([
-      [today, 800_00, -5100], [then, 5900_00, 100], ['2027-01-20', 5800_00, 5000], ['2027-01-01', 800_00, null],
+      [today, 0, -5100], [then, 5100_00, 100], ['2027-01-20', 5000_00, 5000], ['2027-01-01', 0, null],
     ])
-    expect(placeDraft({ amounts, place: broker, draftMajor: 800, scale: 2, rates, currency, today, ...data }).base).toEqual({ day: then, delta: -5100 })
+    expect(placeDraft({ amounts, place: broker, draftMajor: 0, scale: 2, rates, currency, today, ...data }).base).toEqual({ day: then, delta: -5100 })
   })
 
-  it('к 800 ₽ свободных денег добавляет 5 000 ₽ без роста и не меняет вчера', () => {
+  it('считает только акции даже со старым ненулевым остатком в кэше, покупка не даёт роста', () => {
     const amounts = [{ ...brokerCash[0], amountMinor: 800_00 }]
-    const converted = { places: [broker], amounts, rates, today, currency: 'RUB' }
-    expect(moneySummary(converted).total).toBe(800)
+    const portfolio = { places: [broker], amounts, rates, today, currency: 'RUB' }
+    expect(moneySummary(portfolio).total).toBe(0)
     const data = {
       positions: [{ ...positions[0], createdDay: today }],
       positionDays: [{ positionId: positions[0].id, day: today, sharesE6: 10_000_000, priceE4: 500_0000 }],
     }
-    expect(moneySummary({ ...converted, ...data }).total).toBe(5800)
+    expect(moneySummary({ ...portfolio, ...data }).total).toBe(5000)
+    expect(placeAmountOnDay(amounts, broker.id, today, data)?.amountMinor).toBe(5000_00)
     expect(stocksOnDay(data, broker.id, today, 2).changeMinor).toBe(0n)
-    expect(placeAmountOnDay(amounts, broker.id, '2027-02-14', data)?.amountMinor).toBe(800_00)
+    expect(placeAmountOnDay(amounts, broker.id, '2027-02-14', { ...data, places: [broker] })?.amountMinor).toBe(0)
   })
 
   it('у новой акции нет роста, ноль штук остаётся в списке, сравнение идёт с последней датой всего места', () => {

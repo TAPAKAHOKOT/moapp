@@ -381,7 +381,7 @@ export type PositionDay = {
   priceE4: number
 }
 
-/** Сумма места на день телефона (у брокера — свободные деньги). `scale` — число знаков после запятой у `amountMinor`. */
+/** Сумма места на день телефона (у кошелька с акциями — ноль). `scale` — число знаков после запятой у `amountMinor`. */
 export type PlaceAmount = {
   placeId: string
   day: string

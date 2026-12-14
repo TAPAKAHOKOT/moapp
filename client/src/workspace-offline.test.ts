@@ -170,7 +170,7 @@ describe('a cached snapshot that missed a place change', () => {
     expect(await readCachedBootstrap('user-a', 'workspace-b')).toBeUndefined()
   })
 
-  it('сохраняет в копии телефона и свободные деньги, и историю акций', async () => {
+  it('сохраняет в копии телефона нулевую запись кошелька и историю акций', async () => {
     const data = bootstrap('workspace-a')
     const shares = { places: [broker], placeAmounts: brokerCash, positions, positionDays: [...oldPrices, ...newPrices] }
     await cacheBootstrap('user-a', 'workspace-a', data)

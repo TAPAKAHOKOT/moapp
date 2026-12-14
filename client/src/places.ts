@@ -5,7 +5,7 @@ import { cachedDateTimeFormat, cachedNumberFormat, rateToRsd } from './utils'
 
 /*
  * «Деньги»: где сколько лежит. Всё, что карточка показывает как «было» и «▲ с …», считается по одной вещи —
- * сумме места на день: последние свободные деньги и стоимость акций на этот день.
+ * сумме места на день: последняя записанная сумма или стоимость акций на этот день.
  */
 
 // Монеты доступны только в шторке места. Общий каталог валют остаётся фиатным.
@@ -38,11 +38,14 @@ export function placeAmountOnDay(amounts: readonly PlaceAmount[], placeId: strin
   return withStocks(cashOnDay(amounts, placeId, day), day, data)
 }
 
-function withStocks(cash: PlaceAmount | undefined, day: string, data: PlaceData): PlaceValue | undefined {
-  if (!cash || !data.positions?.length) return cash
+function withStocks(cash: PlaceAmount | undefined, day: string, data: PlaceData, kind?: Place['kind']): PlaceValue | undefined {
+  if (!cash) return undefined
+  const type = kind ?? data.places?.find((place) => place.id === cash.placeId)?.kind
+  const shares = type ? type === 'shares' : data.positions?.some((position) => position.placeId === cash.placeId)
+  if (!shares) return cash
+  // В старом кэше может оставаться ненулевая сумма. У кошелька «Акции» учитываем только бумаги.
   const stocks = stocksOnDay(data, cash.placeId, day > cash.day ? day : cash.day, cash.scale)
-  if (!stocks.lastDay) return cash
-  const minor = BigInt(cash.amountMinor) + stocks.totalMinor
+  const minor = stocks.totalMinor
   return { ...cash, day: stocks.lastDay > cash.day ? stocks.lastDay : cash.day,
     amountMinor: minor <= Number.MAX_SAFE_INTEGER ? Number(minor) : minor }
 }
@@ -98,7 +101,7 @@ export function firstOfMonth(day: string) {
 
 export type MoneyRow = {
   place: Place
-  /** Свободные деньги из ответа сервера, без акций. */
+  /** Исходная запись суммы. У кошелька с акциями из неё нужны день и масштаб. */
   cash: PlaceAmount | undefined
   /** Сумма места на сегодня. */
   amount: PlaceValue | undefined
@@ -144,11 +147,11 @@ export function moneySummary({ places, amounts, rates, currency, today, ...stock
   let compared = 0
   const rows = orderPlaces(places).map((place): MoneyRow => {
     const cash = cashShown(amounts, place.id, today)
-    const amount = withStocks(cash, today, stocks)
+    const amount = withStocks(cash, today, stocks, place.kind)
     const value = amount ? convertMajor(majorOf(amount), place.currency, currency, rates, today, amount.scale) : null
     if (amount && value === null) missing.add(place.currency)
     if (value !== null) total += value
-    const then = placeAmountOnDay(amounts, place.id, firstDay, stocks)
+    const then = withStocks(cashOnDay(amounts, place.id, firstDay), firstDay, stocks, place.kind)
     const thenValue = then ? convertMajor(majorOf(then), place.currency, currency, rates, firstDay, then.scale) : null
     if (value !== null && thenValue !== null) {
       change += value - thenValue
