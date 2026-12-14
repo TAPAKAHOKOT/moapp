@@ -58,7 +58,7 @@ async function openAnalytics(as, places) {
   await opened.page.locator('.bottom-nav button:has-text("Аналитика")').click()
   await opened.page.waitForSelector('.analytics-cards')
   if (places) await standsFirst(opened.page)
-  else assert.equal(await opened.page.locator('.money-card').count(), 0, 'мест нет и карточку не ставили — аналитика как раньше')
+  else assert.equal(await opened.page.locator('.money-card').count(), 0, 'кошельков нет и карточку не ставили — аналитика как раньше')
   return opened
 }
 
@@ -125,8 +125,8 @@ const serverPlace = (page, placeId) => page.evaluate(async (placeId) => {
     await addMoneyCard(page)
     const card = page.locator('.analytics-cards .money-card')
     assert.equal(plain(await card.locator('h2 + p').textContent()), 'Где сколько лежит: карты, наличные, крипта, брокер')
-    assert.equal(plain(await card.locator('.money-empty').textContent()), 'Добавьте места и обновляйте суммы, когда захотите. Траты их не трогают.')
-    assert.equal(await card.getByRole('button', { name: 'Добавить первое место' }).isEnabled(), true)
+    assert.equal(plain(await card.locator('.money-empty').textContent()), 'Добавьте кошельки и обновляйте суммы, когда захотите. Траты их не трогают.')
+    assert.equal(await card.getByRole('button', { name: 'Добавить первый кошелёк' }).isEnabled(), true)
     console.log('пустое пространство: карточка 4.4 на месте')
   } finally {
     await browser.close()
@@ -136,7 +136,7 @@ const serverPlace = (page, placeId) => page.evaluate(async (placeId) => {
 
 // Места «Дома» до прогона: на чистом стенде их нет, после demo — места примера.
 const before = await homePlaces()
-console.log(before.length ? `в «Доме» уже есть места (${before.join(', ')}): карточка должна стоять сама` : 'в «Доме» мест нет: карточка ждёт пунктиром')
+console.log(before.length ? `в «Доме» уже есть кошельки (${before.join(', ')}): карточка должна стоять сама` : 'в «Доме» кошельков нет: карточка ждёт пунктиром')
 withBalance = await homeIncomes()
 console.log(withBalance ? 'в «Доме» есть доходы: «Итог» стоит сам, карточка — сразу за ним' : 'в «Доме» доходов нет: «Итог» не стоит, карточка — первой')
 const sasha = await openAnalytics('Саша', before.length > 0)
@@ -148,18 +148,22 @@ try {
   const card = page.locator('.analytics-cards .money-card')
   assert.equal(plain(await card.locator('h2').textContent()), 'Деньги')
 
-  // 2. Новое место: название, валюта из той же шторки, что на «Расходе», и сколько там сейчас.
+  // 2. Новый кошелёк: название, валюта из той же шторки, что на «Расходе», и сколько там сейчас.
   await card.locator('.money-add').click()
-  const sheet = page.getByRole('dialog', { name: 'Новое место' })
+  const sheet = page.getByRole('dialog', { name: 'Новый кошелёк' })
   await sheet.getByLabel('Название').fill(name)
-  await sheet.getByRole('button', { name: 'Валюта' }).click()
+  const types = sheet.getByRole('group', { name: 'Тип кошелька' })
+  assert.equal(await types.getByRole('button', { name: 'Валюта' }).getAttribute('aria-pressed'), 'true')
+  await sheet.getByLabel('Валюта', { exact: true }).click()
   await page.getByRole('dialog', { name: 'Валюта' }).locator('.currency-list button', { hasText: 'EUR' }).first().click()
-  assert.match(plain(await sheet.getByRole('button', { name: 'Валюта' }).textContent()), /^EUR · /)
+  assert.match(plain(await sheet.getByLabel('Валюта', { exact: true }).textContent()), /^EUR · /)
   await sheet.getByLabel('Сколько сейчас').fill('250')
   assert.match(plain(await sheet.locator('.place-hint').textContent()), /^≈ [\d ]+ RSD по курсу на сегодня\.$/)
   const created = page.waitForResponse((response) => response.request().method() === 'POST' && /\/places$/.test(new URL(response.url()).pathname))
   await sheet.getByRole('button', { name: 'Добавить' }).click()
-  const placeId = (await (await created).json()).place.id
+  const { place } = await (await created).json()
+  const placeId = place.id
+  assert.equal(place.kind, 'sum')
   await sheet.waitFor({ state: 'detached' })
   await row(page).waitFor()
   assert.match(await rowText(page), new RegExp(`^${name}[\\d ]+250 € · сегодня$`))
@@ -264,9 +268,9 @@ try {
 
   // 5. Удаление — только через подтверждение.
   await row(page, renamed).click()
-  await page.getByRole('dialog', { name: renamed }).getByRole('button', { name: 'Удалить место' }).click()
+  await page.getByRole('dialog', { name: renamed }).getByRole('button', { name: 'Удалить кошелёк' }).click()
   const confirm = page.getByRole('alertdialog', { name: `Удалить «${renamed}»?` })
-  assert.equal(plain(await confirm.locator('p').textContent()), 'Место пропадёт у всех участников, его суммы — и из прошлых месяцев в «Деньгах по месяцам». Записанные траты это не тронет.')
+  assert.equal(plain(await confirm.locator('p').textContent()), 'Кошелёк пропадёт у всех участников, его суммы — и из прошлых месяцев в «Деньгах по месяцам». Записанные траты это не тронет.')
   await confirm.getByRole('button', { name: 'Удалить' }).click()
   await row(page, renamed).waitFor({ state: 'detached' })
   await page.waitForFunction(() => !document.querySelector('[role="dialog"], [role="alertdialog"]'))
@@ -276,11 +280,11 @@ try {
   // Других мест нет — у Жени карточка снова ждёт пунктиром, у Саши стоит пустая: её поставили «＋».
   if (!(await homePlaces()).length) {
     await zhenya.page.locator('.analytics-cards .money-card').waitFor({ state: 'detached' })
-    await page.locator(onTop()).getByRole('button', { name: 'Добавить первое место' }).waitFor()
-    console.log('мест не осталось: у Жени карточка снова ждёт, у Саши стоит пустая')
+    await page.locator(onTop()).getByRole('button', { name: 'Добавить первый кошелёк' }).waitFor()
+    console.log('кошельков не осталось: у Жени карточка снова ждёт, у Саши стоит пустая')
   } else {
     await standsFirst(zhenya.page)
-    console.log('места demo остались: у Жени карточка стоит сама')
+    console.log('кошельки demo остались: у Жени карточка стоит сама')
   }
   console.log('gw-places: ok')
 } finally {
