@@ -4028,13 +4028,16 @@ button.incomes-card {
   line-height: 1.4;
 }
 
-/* Под полем кошелька всегда одна строка, даже если пересчёта пока нет. */
+/* Резервируем строку даже без суммы, у заведённого кошелька ещё одну под изменение с датой.
+   Небольшой запас к line-height учитывает округление высоты строки в браузере. */
 .place-hint.wallet {
-  height: 1.4em;
-  white-space: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
+  min-height: 1.5em;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.place-hint.wallet.with-change {
+  min-height: 3em;
 }
 
 .place-hint b {

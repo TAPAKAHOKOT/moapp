@@ -237,7 +237,7 @@ function AmountField({ label = 'Сколько сейчас', value, currency, f
   </span></label>
 }
 
-/** «≈ 68 855 RSD · ▲ 7 340 ₽ с 6 февраля». */
+/** Пересчёт в валюту пространства, под ним — изменение с прошлого раза. */
 function DraftHint({ place, minor, decimals, bootstrap, currency, today }: { place: Pick<Place, 'id' | 'currency'>; minor: number | null; decimals: number; bootstrap: Bootstrap; currency: string; today: string }) {
   if (minor === null) return null
   const draft = placeDraft({ place, amounts: bootstrap.placeAmounts ?? [], positions: bootstrap.positions, positionDays: bootstrap.positionDays, draftMajor: minor / 10 ** decimals, scale: decimals, rates: bootstrap.rates, currency, today })
@@ -246,7 +246,7 @@ function DraftHint({ place, minor, decimals, bootstrap, currency, today }: { pla
   return <>
     {value !== null && <>≈ <b>{formatWhole(value)}</b> {currency}</>}
     {base && <>
-      {value !== null && ' · '}
+      {'\n'}
       {decimals === COIN_SCALE
         ? <span className={tone(base.delta)}>{formatChange(base.delta)} с {formatDayMonth(base.day, today)}</span>
         : <><span className={tone(base.delta)}>{formatPlaceChange(base.delta, decimals, place.currency)}</span> с {formatDayMonth(base.day, today)}</>}
@@ -502,7 +502,7 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
   const amount = <>
     <AmountField value={draft} currency={unit} focus={!stocks} disabled={locked}
       label={stocks ? cashLabel(unit.code) : undefined} onChange={(value) => { setProblem(null); setAmountDraft(value) }}/>
-    <p className="place-hint wallet" role="status">
+    <p className="place-hint wallet with-change" role="status">
       {stocks
         ? minor !== null && <StockTotal stocks={stocks} cash={minor} unit={unit} rates={bootstrap.rates} currency={currency} today={today}/>
         : !removed && <DraftHint place={place} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>}
@@ -756,7 +756,7 @@ function StockTotal({ stocks, cash, unit, currency, rates, today }: {
   return <>
     Всего <b>{formatPlaceMoney(total, unit.decimals, unit.code)}</b>
     {value !== null && ` ≈ ${formatWhole(value)} ${currency}`}
-    {change !== 0n && <> · <span className={tone(Number(change))}>{change > 0n ? '▲' : '▼'} {formatPlaceMoney(change < 0n ? -change : change, unit.decimals, unit.code)}</span> с {formatDayMonth(previousDay, today)}</>}
+    {change !== 0n && <>{'\n'}<span className={tone(Number(change))}>{change > 0n ? '▲' : '▼'} {formatPlaceMoney(change < 0n ? -change : change, unit.decimals, unit.code)}</span> с {formatDayMonth(previousDay, today)}</>}
   </>
 }
 

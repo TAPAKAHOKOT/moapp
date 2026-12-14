@@ -16,6 +16,7 @@ import type { Place, PlaceAmount, WorkspaceBootstrap } from './types'
 // Intl ставит между разрядами неразрывный пробел; тексты сравниваем с обычным.
 const plain = (text: string | null | undefined) => (text ?? '').replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim()
 const textOf = (element: Element) => plain(element.textContent)
+const hintLines = (element: Element) => element.textContent!.split('\n').map(plain)
 
 /*
  * Пример из 00-architecture.md без крипты: сегодня 15 февраля 2027, валюта пространства — RSD, рубль 1,316544 RSD,
@@ -175,7 +176,7 @@ describe('the sheet of a place', () => {
     expect(textOf(within(sheet).getByRole('status'))).toBe('≈ 59 192 RSD')
     fireEvent.change(field, { target: { value: '52300' } })
     expect(plain(field.value)).toBe('52 300')
-    expect(textOf(within(sheet).getByRole('status'))).toBe('≈ 68 855 RSD · ▲ 7 340 ₽ с 6 февраля')
+    expect(hintLines(within(sheet).getByRole('status'))).toEqual(['≈ 68 855 RSD', '▲ 7 340 ₽ с 6 февраля'])
     const history = within(sheet).getByRole('group', { name: 'Раньше' })
     expect([...history.querySelectorAll('.place-history-row')].map(textOf)).toEqual([
       '6 февраля44 960 ₽▼ 6 040',
@@ -541,7 +542,7 @@ describe('the sheet of a place', () => {
     const sheet = screen.getByRole('dialog', { name: 'Т-Банк' })
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '44960,01' } })
     const hint = within(sheet).getByRole('status')
-    expect(textOf(hint)).toBe('≈ 59 192 RSD · ▲ 0,01 ₽ с 6 февраля')
+    expect(hintLines(hint)).toEqual(['≈ 59 192 RSD', '▲ 0,01 ₽ с 6 февраля'])
     expect(hint.querySelector('.money-up')).toBeTruthy()
   })
 
@@ -1135,7 +1136,7 @@ describe('coin places', () => {
     expect(row('Запас').querySelector('small')!.className).toBe('')
     fireEvent.click(row('Запас'))
     const sheet = within(screen.getByRole('dialog', { name: 'Запас' }))
-    expect(textOf(sheet.getByRole('status'))).toBe('≈ 300 RSD · ▲ 80 с 5 января')
+    expect(hintLines(sheet.getByRole('status'))).toEqual(['≈ 300 RSD', '▲ 80 с 5 января'])
     expect(sheet.getByRole('img', { name: 'В динарах, с 5 января' })).toBeTruthy()
     fireEvent.change(sheet.getByLabelText('Сколько сейчас'), { target: { value: '0,00000001' } })
     await act(async () => { fireEvent.click(sheet.getByRole('button', { name: 'Сохранить' })) })
@@ -1189,7 +1190,7 @@ describe('coin places', () => {
     expect(textOf(row('Холодный кошелёк'))).toBe('Холодный кошелёк620 3590,12 BTC · 20 дней назад')
     fireEvent.click(row('Холодный кошелёк'))
     const sheet = within(screen.getByRole('dialog', { name: 'Холодный кошелёк' }))
-    expect(textOf(sheet.getByRole('status'))).toBe('≈ 620 359 RSD · ▲ 20 359 с 26 января')
+    expect(hintLines(sheet.getByRole('status'))).toEqual(['≈ 620 359 RSD', '▲ 20 359 с 26 января'])
     expect(sheet.getByRole('img', { name: 'В динарах, с 26 января' })).toBeTruthy()
     expect(sheet.queryByText(/Вести по акциям/)).toBeNull()
     expect(sheet.queryByRole('group', { name: 'Тип кошелька' })).toBeNull()
@@ -1219,7 +1220,7 @@ describe('coin places', () => {
     expect(textOf(row('Биржа'))).toBe('Биржа162 7581 500 USDT · 20 дней назад')
     fireEvent.click(row('Биржа'))
     const sheet = within(screen.getByRole('dialog', { name: 'Биржа' }))
-    expect(textOf(sheet.getByRole('status'))).toBe('≈ 162 758 RSD · ▼ 2 242 с 26 января')
+    expect(hintLines(sheet.getByRole('status'))).toEqual(['≈ 162 758 RSD', '▼ 2 242 с 26 января'])
     fireEvent.change(sheet.getByLabelText('Сколько сейчас'), { target: { value: '0.00000101' } })
     await act(async () => { fireEvent.click(sheet.getByRole('button', { name: 'Сохранить' })) })
     expect(put).toHaveBeenCalledWith('workspace-a', 'exchange', today, 101, signal)
@@ -1259,7 +1260,7 @@ describe('акции и фонды', () => {
     expect(textOf(button(/Акция A/))).toContain('100 шт. × 1 840 ₽184 000 ₽▲ 2,1%')
     expect(textOf(button(/Акция B/))).toContain('40 шт. × 2 410 ₽96 400 ₽▼ 0,8%')
     expect(textOf(button(/Фонд C/))).toContain('1 900 шт. × 27,10 ₽51 490 ₽▲ 0,4%')
-    expect(hint()).toBe('Всего 331 890 ₽ ≈ 436 948 RSD · ▲ 3 190 ₽ с 12 февраля')
+    expect(hintLines(screen.getByRole('status'))).toEqual(['Всего 331 890 ₽ ≈ 436 948 RSD', '▲ 3 190 ₽ с 12 февраля'])
     fill('Свободные рубли на счёте', '')
     expect(hint()).toBe('')
     fill('Свободные рубли на счёте', '200')
