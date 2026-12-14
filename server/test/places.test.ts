@@ -337,3 +337,39 @@ test("only places take the five coins, always at scale eight, also on replacemen
     assert.equal(conversion.statusCode, 400);
   }
 });
+
+test("coin places accept ten million coins as a number and reject even one more minor unit on POST and PUT", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => new Response("[]"));
+  const id = randomUUID();
+  const limit = 1_000_000_000_000_000;
+  const request = { id, name: "Биржа", currency: "USDT", day: today };
+  const expected = { placeId: id, day: today, amountMinor: limit, scale: 8 };
+  const path = `/places/${id}/amounts/${today}`;
+  const invalid = [limit + 1, limit + 100_000_000, String(limit)];
+  for (const amountMinor of invalid) {
+    const result = await api("POST", "/places", { ...request, amountMinor });
+    assert.equal(result.statusCode, 400, result.body);
+  }
+  const added = await api("POST", "/places", { ...request, amountMinor: limit });
+  assert.equal(added.statusCode, 201, added.body);
+  assert.deepEqual(added.json().amount, expected);
+  assert.equal((await api("PUT", path, { amountMinor: limit - 1 })).json().amountMinor, limit - 1);
+  const updated = await call(partner, "PUT", path, { amountMinor: limit });
+  assert.equal(updated.statusCode, 200, updated.body);
+  assert.deepEqual(updated.json(), expected);
+  for (const amountMinor of invalid) {
+    const result = await api("PUT", path, { amountMinor });
+    assert.equal(result.statusCode, 400, result.body);
+  }
+  assert.deepEqual((await bootstrap()).placeAmounts.find((row) => row.placeId === id), expected);
+});
+
+test("fiat places still accept safe integers above the coin limit", async () => {
+  const id = randomUUID();
+  const amountMinor = 1_000_000_000_000_001;
+  const added = await api("POST", "/places", { id, name: "Карта", currency: "RSD", day: today, amountMinor });
+  assert.equal(added.statusCode, 201, added.body);
+  assert.equal(added.json().amount.amountMinor, amountMinor);
+  const updated = await api("PUT", `/places/${id}/amounts/${today}`, { amountMinor: amountMinor + 1 });
+  assert.deepEqual(updated.json(), { placeId: id, day: today, amountMinor: amountMinor + 1, scale: 2 });
+});

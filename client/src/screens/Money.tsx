@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { assetAmountInput, type Bootstrap } from '../format'
-import type { Place, PlaceAmount } from '../types'
+import type { Currency, Place, PlaceAmount } from '../types'
 import { WorkspaceApiError as ApiError, createPlace, deletePlace, forgetPlace, getSessionContext, isObjectNotFound, isPlaceGone, isSameSession, putPlaceAmount, updatePlace } from '../workspace-api'
 import { amountToMinor, formatAmountInput, localDateKey, workspaceCurrency } from '../utils'
 import { ChevronIcon, CurrencySheet, GlideSlot, keepLeaving, tap, useConfirm, useDialog } from '../ui'
@@ -175,7 +175,7 @@ function PlaceRow({ row, currency, onOpen }: { row: MoneyRow; currency: string; 
 
 function currencyInfo(bootstrap: Bootstrap, code: string) {
   const known = PLACE_COINS.find((coin) => coin.code === code) ?? bootstrap.currencies.find((item) => item.code === code)
-  return { symbol: known?.symbol ?? code, decimals: known?.decimals ?? 2, name: known?.name }
+  return { code, symbol: known?.symbol ?? code, decimals: known?.decimals ?? 2, name: known?.name ?? '' }
 }
 
 /** Строка поля суммы → минорные единицы; null — поле пустое или сумма не читается. */
@@ -195,8 +195,13 @@ const errorText = (reason: unknown, fallback: string) => (reason instanceof ApiE
 /** Сегодняшний день телефона в момент действия: шторка могла простоять открытой за полночь. */
 const phoneToday = () => localDateKey(new Date())
 
-function AmountField({ value, symbol, decimals, focus = false, disabled, onChange }: { value: string; symbol: string; decimals: number; focus?: boolean; disabled: boolean; onChange: (value: string) => void }) {
-  return <label>Сколько сейчас<span className={isCoin(symbol) ? 'place-amount coin' : 'place-amount'}>
+function placeInput(value: string, currency: Currency) {
+  const draft = sanitizeAmount(value, currency.decimals)
+  return isCoin(currency.code) && Number(draft) > 10_000_000 ? null : draft
+}
+
+function AmountField({ value, currency, focus = false, disabled, onChange }: { value: string; currency: Currency; focus?: boolean; disabled: boolean; onChange: (value: string) => void }) {
+  return <label>Сколько сейчас<span className={isCoin(currency.code) ? 'place-amount coin' : 'place-amount'}>
     <input
       inputMode="decimal"
       autoComplete="off"
@@ -205,9 +210,12 @@ function AmountField({ value, symbol, decimals, focus = false, disabled, onChang
       disabled={disabled}
       {...(focus ? { 'data-dialog-initial-focus': true } : {})}
       value={formatAmountInput(value)}
-      onChange={(event) => onChange(sanitizeAmount(event.target.value, decimals))}
+      onChange={(event) => {
+        const next = placeInput(event.target.value, currency)
+        if (next !== null) onChange(next)
+      }}
     />
-    <small aria-hidden="true">{symbol}</small>
+    <small aria-hidden="true">{currency.symbol}</small>
   </span></label>
 }
 
@@ -335,7 +343,7 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
   onClose: () => void; onPlace: (place: Place) => void; onAmount: (amount: PlaceAmount) => void; onGone: (placeId: string) => void
 }) {
   const { place, amount: shown } = row
-  const { symbol, decimals } = currencyInfo(bootstrap, place.currency)
+  const unit = currencyInfo(bootstrap, place.currency)
   // Тронутые поля: введённая сумма; название — с именем и версией места, от которых человек начал (с ней уходит PATCH).
   const [amountDraft, setAmountDraft] = useState<string | null>(carry?.amount ?? null)
   const [nameEdit, setNameEdit] = useState<{ draft: string; from: string; version: number } | null>(() => (
@@ -473,9 +481,9 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
       onSubmit={(event) => { event.preventDefault(); void save() }} onMouseDown={(event) => event.stopPropagation()}>
       <div className="sheet-handle"/>
       <div className="sheet-title"><h2 id="place-sheet-title">{place.name}</h2><button type="button" className="icon-button" disabled={busy} aria-label="Закрыть" onClick={onClose}>×</button></div>
-      <AmountField value={draft} symbol={symbol} decimals={decimals} focus disabled={locked}
+      <AmountField value={draft} currency={unit} focus disabled={locked}
         onChange={(value) => { setProblem(null); setAmountDraft(value) }}/>
-      {!removed && <DraftHint place={place} minor={minor} decimals={decimals} bootstrap={bootstrap} currency={currency} today={today}/>}
+      {!removed && <DraftHint place={place} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>}
       {isCoin(place.currency) && <CoinChart place={place} bootstrap={bootstrap} currency={currency} today={today}/>}
       {shownHistory.length > 0 && <div className={isCoin(place.currency) ? 'place-history coin' : 'place-history'} role="group" aria-labelledby="place-history-title">
         <h3 id="place-history-title">Раньше</h3>
@@ -551,7 +559,7 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
   const [problem, setProblem] = useState<string | null>(null)
   const own = useOwnSave(workspaceId)
   const dialogRef = useDialog(onClose, !busy)
-  const { symbol, decimals, name: currencyName } = currencyInfo(bootstrap, code)
+  const unit = currencyInfo(bootstrap, code)
   const minor = draftMinor(draft, code, bootstrap)
   const trimmed = name.trim()
   const valid = minor !== null && trimmed.length > 0
@@ -599,17 +607,22 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
       <p className="sheet-copy">Карта, наличные, кошелёк, брокер. Место видят все участники.</p>
       <label>Название<input data-dialog-initial-focus maxLength={80} value={name} disabled={busy} onChange={(event) => { setProblem(null); setName(event.target.value) }}/></label>
       <label>Валюта<button type="button" className="select-trigger" aria-label="Валюта" aria-haspopup="dialog" aria-expanded={currencyOpen} disabled={busy} onClick={() => setCurrencyOpen(true)}>
-        <span>{code}{currencyName ? ` · ${currencyName}` : ''}</span><ChevronIcon/>
+        <span>{code}{unit.name ? ` · ${unit.name}` : ''}</span><ChevronIcon/>
       </button></label>
-      <AmountField value={draft} symbol={symbol} decimals={decimals} disabled={busy} onChange={(value) => { setProblem(null); setDraft(value) }}/>
-      <DraftHint place={{ id: id.current, currency: code }} minor={minor} decimals={decimals} bootstrap={bootstrap} currency={currency} today={today}/>
+      <AmountField value={draft} currency={unit} disabled={busy} onChange={(value) => { setProblem(null); setDraft(value) }}/>
+      <DraftHint place={{ id: id.current, currency: code }} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>
       <OfflineNote online={online}/>
       <ProblemLine problem={problem}/>
       <button className="primary" disabled={busy || !online || !valid}>{busy ? 'Добавляем…' : 'Добавить'}</button>
     </form>
     {currencyOpen && <div className="sheet-layer" onMouseDown={(event) => event.stopPropagation()}>
       <CurrencySheet currencies={bootstrap.currencies} used={['RSD', 'EUR', 'RUB', 'USD']} coins={PLACE_COINS} selected={code} onClose={() => setCurrencyOpen(false)}
-        onSelect={(next) => { setCurrencyOpen(false); if (next !== code) { setCode(next); setDraft((value) => sanitizeAmount(value, currencyInfo(bootstrap, next).decimals)) } }}/>
+        onSelect={(next) => {
+          setCurrencyOpen(false)
+          if (next === code) return
+          setCode(next)
+          setDraft((value) => placeInput(value, currencyInfo(bootstrap, next)) ?? '')
+        }}/>
     </div>}
   </div>
 }

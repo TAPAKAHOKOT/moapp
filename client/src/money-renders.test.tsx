@@ -1062,6 +1062,42 @@ describe('coin places', () => {
     expect((screen.getByLabelText('Сколько сейчас') as HTMLInputElement).value).toBe('0,00000001')
   })
 
+  it('keeps the fiat range but only accepts up to ten million coins in a new place', () => {
+    render(<Harness initial={coins}/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
+    const sheet = within(screen.getByRole('dialog', { name: 'Новое место' }))
+    const input = sheet.getByLabelText('Сколько сейчас') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '10000001' } })
+    expect(plain(input.value)).toBe('10 000 001')
+    fireEvent.click(sheet.getByRole('button', { name: 'Валюта' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Валюта' })).getByRole('button', { name: /BTC/ }))
+    expect(input.value).toBe('')
+    fireEvent.change(input, { target: { value: '10000001' } })
+    expect(input.value).toBe('')
+    fireEvent.change(input, { target: { value: '10000000' } })
+    expect(plain(input.value)).toBe('10 000 000')
+    fireEvent.change(input, { target: { value: input.value + '0' } })
+    expect(plain(input.value)).toBe('10 000 000')
+    fireEvent.change(input, { target: { value: '10000000,00000001' } })
+    expect(plain(input.value)).toBe('10 000 000')
+  })
+
+  it('preserves the last valid quantity on overflow and saves the exact coin limit as a number', async () => {
+    const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockImplementation(async (_, placeId, day, amountMinor) =>
+      answered({ placeId, day, amountMinor, scale: 8 }))
+    render(<Harness initial={coins}/>)
+    fireEvent.click(row('Биржа'))
+    const input = screen.getByLabelText('Сколько сейчас') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '9999999,99999999' } })
+    fireEvent.change(input, { target: { value: '10000000.00000001' } })
+    expect(plain(input.value)).toBe('9 999 999,99999999')
+    fireEvent.change(input, { target: { value: '10000000,00000000' } })
+    expect(plain(input.value)).toBe('10 000 000,00000000')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Сохранить' })) })
+    expect(put).toHaveBeenCalledWith('workspace-a', 'exchange', today, 1_000_000_000_000_000, signal)
+    expect(textOf(row('Биржа'))).toContain('10 000 000 USDT · сегодня')
+  })
+
   it('shows price growth, a day chart and the initial quantity, including offline', () => {
     render(<Harness initial={coins} online={false}/>)
     expect(textOf(row('Холодный кошелёк'))).toBe('Холодный кошелёк620 3590,12 BTC · 20 дней назад')

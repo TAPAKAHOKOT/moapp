@@ -522,6 +522,10 @@ and out of the total («без GBP: нет курса»). «▲ с 1-го» comp
 the 1st); a place that had no amount on the 1st is left out of it. The place sheet compares a new amount with the last one
 before today and lists the latest five amounts newest first («Раньше»).
 
+`amountMinor` is a non-negative safe integer in JSON, including in bootstrap. For coin places the maximum is
+1,000,000,000,000,000 minor units (10,000,000 coins, inclusive). Both POST and PUT return `400 VALIDATION`
+above this limit. Fiat places retain the full safe integer range.
+
 For the single coin amount before the 13-month window, bootstrap includes `coinBase`. Its `day` is the last
 quantity change up to that amount, `rate` is the cached price on that day in the workspace currency (null if
 unavailable), and `added` says whether the returned amount was the first one. This keeps the comparison date

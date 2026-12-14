@@ -61,6 +61,10 @@ function isPlaceAmount(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
+function exceedsCoinLimit(currency: string, amountMinor: number) {
+  return PLACE_COINS.includes(currency) && amountMinor > 10_000_000 * 10 ** 8;
+}
+
 /*
  * День суммы — календарный день телефона. Будущее не принимаем, но «сегодня» у человека может уже наступить, пока у
  * сервера ещё вчера: граница — день там, где он наступает раньше всего (UTC+14). Прошлые дни принимаются: так демо
@@ -130,6 +134,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     place_amounts(workspace_id,place_id,day,amount_minor,scale) VALUES (?,?,?,?,?)
     ON CONFLICT(workspace_id,place_id,day) DO UPDATE SET amount_minor=excluded.amount_minor,scale=excluded.scale`)
     .run(workspaceId, placeId, day, amountMinor, scale);
+  const tooManyCoins = (reply: FastifyReply) => reply.code(400).send(jsonError("VALIDATION", "A place can hold at most 10000000 coins"));
   const notFound = (reply: FastifyReply) => reply.code(404).send(jsonError("NOT_FOUND", "Place not found"));
 
   /*
@@ -152,6 +157,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     if (!currency) return reply.code(400).send(jsonError("VALIDATION", "currency must be an ISO 4217 code or a supported coin"));
     if (!isPlaceAmount(body.amountMinor)) return reply.code(400).send(jsonError("VALIDATION", "amountMinor must be a non-negative safe integer"));
     const amountMinor = body.amountMinor;
+    if (exceedsCoinLimit(currency, amountMinor)) return tooManyCoins(reply);
     const createRequest = JSON.stringify([name, currency, amountMinor, body.day ?? null,
       body.day === undefined && typeof body.tz === "string" ? body.tz : null]);
     const now = new Date();
@@ -253,11 +259,13 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
       if (!hasWorkspaceMembership(app, workspaceId, userId)) return { member: false as const };
       const place = byId(workspaceId, placeId);
       if (!place || place.archived_at) return { member: true as const, missing: true as const };
+      if (exceedsCoinLimit(place.currency, amountMinor)) return { member: true as const, tooManyCoins: true as const };
       writeAmount(workspaceId, placeId, day, amountMinor, placeScale(place.currency));
       return { member: true as const, amount: amountOf(workspaceId, placeId, day)! };
     })();
     if (!outcome.member) return sendWorkspaceNotFound(reply);
     if ("missing" in outcome) return notFound(reply);
+    if ("tooManyCoins" in outcome) return tooManyCoins(reply);
     return placeAmountJson(outcome.amount);
   });
 }
