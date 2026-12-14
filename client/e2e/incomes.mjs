@@ -648,12 +648,12 @@ async function checkKeypadLayouts(page) {
     const amount = root.querySelector('.entry-card:not(.aside) .amount-value').getBoundingClientRect()
     return { top, width, height, keyWidth: key.width, keyHeight: key.height, amountY: amount.top + amount.height / 2 }
   })
-  const withTags = { shown: ['today', 'usual', 'tags', 'keypad', 'tiles', 'note'], hidden: [] }
+  const withTags = { shown: ['today', 'usual', 'tags', 'keypad', 'tiles', 'note'], hidden: ['week'] }
   const heights = []
   for (const [name, entryBlocks] of [
-    ['«Сегодня» и «Как обычно»', ALL_BLOCKS.entryBlocks],
+    ['«Сегодня» и «Как обычно»', { ...ALL_BLOCKS.entryBlocks, hidden: ['week'] }],
     ['«Сегодня», «Как обычно» и теги над клавиатурой', withTags],
-    ['обычная раскладка', null],
+    ['обычная раскладка', { shown: ['keypad', 'tiles', 'note', 'tags'], hidden: ['week'] }],
   ]) {
     await patchSettings(page, { entryBlocks })
     await page.reload()
@@ -662,9 +662,10 @@ async function checkKeypadLayouts(page) {
     await until(name, () => entry.evaluate((root, { extra, tagsAbove }) => {
       const pad = root.querySelector('.keypad')
       const tags = root.querySelector('.extras-row .tag-strip')
-      return pad && tags && !!root.querySelector('.entry-today') === extra && !!root.querySelector('.entry-usual') === extra
+      return pad && tags && !root.querySelector('.entry-week')
+        && !!root.querySelector('.entry-today') === extra && !!root.querySelector('.entry-usual') === extra
         && (tags.getBoundingClientRect().top < pad.getBoundingClientRect().top) === tagsAbove
-    }, { extra: !!entryBlocks, tagsAbove: entryBlocks === withTags }))
+    }, { extra: entryBlocks.shown.includes('today'), tagsAbove: entryBlocks === withTags }))
     const expense = await measure()
     heights.push(expense.height)
     await live.getByRole('radio', { name: 'Доход' }).click()
@@ -675,6 +676,8 @@ async function checkKeypadLayouts(page) {
     check(`430×932, ${name} — сумма, клавиатура и клавиши не сдвигаются при смене вида и обратно`,
       [income, back].every((box) => Object.keys(expense).every((key) => Math.abs(box[key] - expense[key]) < 0.5)),
       JSON.stringify({ expense, income, back }))
+    // Сервер сохраняет неупомянутые блоки. Без сброса в обычной раскладке остались бы «Сегодня» и «Как обычно».
+    await patchSettings(page, { entryBlocks: null })
   }
   const [rows, rowsWithTags, standard] = heights
   check('в «Расходе» каждый дополнительный ряд забирает часть высоты клавиатуры',
