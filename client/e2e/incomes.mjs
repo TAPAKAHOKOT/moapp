@@ -3,7 +3,7 @@
 //   PERF_WORK=… node client/e2e/incomes.mjs first --port=4601 [--shots=<папка>]   стенд без доходов: сразу после `up … --gw`
 //   PERF_WORK=… node client/e2e/incomes.mjs main --port=4601 [--shots=<папка>]    после `demo`
 // first — до первого дохода и сразу после него:
-//   точки входа (переключатель «Расход · Доход», переключатель «Расходы · Доходы» с пустым списком, раздел «Доходы» в «Категориях»), «Итога»
+//   точки входа (переключатель «Расход · Доход», переключатель «Расходы · Доходы · Все» с пустым списком, вкладка «Доходы» в «Категориях»), «Итога»
 //   нет ни у Саши, ни у Жени; Саша записывает первый доход — «Итог» встаёт сам у Саши сразу, у Жени — когда она
 //   возвращается в приложение (visibilitychange, без перезагрузки), а в раскладку Жени ничего не пишется; Женя убирает
 //   его «−» — после перезагрузки он не возвращается, у Саши стоит; без сети Саша записывает доход, сеть вернулась —
@@ -12,7 +12,7 @@
 //   расход в `main`. Снимки: «Итог» месяца без доходов.
 // main — на данных demo:
 //   доход на «Расходе» (зелёная сумма с «+», после сохранения карточка остаётся в «Доходе»), удаление на его карточке и
-//   «Вернуть»; «История» → «Доходы»: смахнуть и удалить — строка сворачивается, «Вернуть» возвращает; где стоит сам
+//   «Вернуть»; «История» → «Все»: смахнуть и удалить — строка сворачивается, «Вернуть» возвращает; где стоит сам
 //   тост «Доход удалён · Вернуть» (в «Истории» — прямо над капсулой вкладок, на «Расходе» — у верхнего края); правка из
 //   «Истории» и возврат туда с подсвеченной строкой; «Итог» месяца в плюс и в минус («в минус» цветом --pending, без
 //   красного); «Настройки» → «Категории» → «Доходы».
@@ -250,9 +250,37 @@ async function historyRow(page, id) {
   const capsule = await page.locator('.bottom-nav').boundingBox()
   return { y: Math.round(box.y + box.height / 2), clear: box.y + box.height <= capsule.y, height: Math.round(box.height) }
 }
+async function checkUsual(page, count) {
+  const entry = slot(page, ENTRY)
+  await entry.locator('.entry-lower-preview').waitFor({ state: 'detached' })
+  const chips = await entry.getByRole('button', { name: /^Как обычно:/ }).allTextContents()
+  check('в «Доходе» до двух чипов с последними суммами', chips.length === count && chips.length <= 2
+    && chips.every((text) => text.includes('+')), chips.join(' · '))
+}
+
+async function checkSheet(sheet) {
+  // Ждём окончания выезда, прежде чем измерять нижнюю границу.
+  await until('шторка у нижнего края', () => sheet.evaluate((node) => Math.abs(node.getBoundingClientRect().bottom - innerHeight) < 1))
+  const box = await sheet.evaluate((node) => {
+    const rect = node.getBoundingClientRect()
+    const shell = document.querySelector('.app-shell').getBoundingClientRect()
+    const style = getComputedStyle(node)
+    return {
+      viewport: innerWidth, left: rect.left - shell.left, right: shell.right - rect.right, bottom: innerHeight - rect.bottom,
+      corners: [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius].map(parseFloat),
+    }
+  })
+  check('шторка занимает ширину приложения до нижнего края, скруглена только сверху',
+    [box.left, box.right, box.bottom].every((gap) => Math.abs(gap) < 1) && box.corners.every((radius, i) => i < 2 ? radius > 0 : radius === 0), JSON.stringify(box))
+}
+
 async function showIncomesInHistory(page) {
   await tab(page, 'История')
-  const incomes = slot(page, HISTORY).getByRole('radio', { name: 'Доходы' })
+  const history = slot(page, HISTORY)
+  const incomes = history.getByRole('radio', { name: 'Доходы' })
+  await incomes.waitFor()
+  const kinds = await history.getByRole('radio').allTextContents()
+  check('в «Истории» есть «Расходы · Доходы · Все»', kinds.join('|') === 'Расходы|Доходы|Все', kinds.join(' · '))
   if (!await incomes.isChecked()) await incomes.click()
   await sleep(500)
   return incomes
@@ -334,6 +362,8 @@ async function first() {
     const incomes = await showIncomesInHistory(sasha.page)
     const history = slot(sasha.page, HISTORY)
     check('в «Истории» до первого дохода доступен пустой список доходов', await incomes.isChecked() && (await history.innerText()).includes('Доходов пока нет'))
+    await history.getByRole('radio', { name: 'Все' }).click()
+    check('до первого дохода во «Всех» только сумма расходов', (await history.locator('.history-total').innerText()).startsWith('−'))
     await history.getByRole('radio', { name: 'Расходы' }).click()
     await sleep(400)
     check('переключатель возвращает расходы', !await incomes.isChecked() && await history.locator('.history-expense').count() > 0)
@@ -342,8 +372,8 @@ async function first() {
     const sheet = sasha.page.getByRole('dialog', { name: 'Категории' })
     await sheet.waitFor()
     await sleep(500)
-    const incomeHeading = sheet.locator('h3', { hasText: /^Доходы$/ })
-    check('«Настройки» → «Категории»: раздел «Доходы» до первого дохода', await incomeHeading.count() === 1 && await sheet.getByRole('button', { name: 'Новая категория', exact: true }).count() === 1 && await sheet.locator('.drag-handle').count() === 0)
+    await sheet.getByRole('radio', { name: 'Доходы' }).click()
+    check('«Настройки» → «Категории»: вкладка «Доходы» до первого дохода', await sheet.getByRole('button', { name: 'Зарплата' }).count() === 1 && await sheet.getByRole('button', { name: 'Новая категория', exact: true }).count() === 1 && await sheet.locator('.drag-handle').count() === 0)
     await sheet.getByRole('button', { name: 'Закрыть' }).first().click()
     await sleep(500)
     for (const [name, stand] of [['Саши', sasha], ['Жени', zhenya]]) {
@@ -362,6 +392,7 @@ async function first() {
     await slot(sasha.page, ENTRY).getByRole('button', { name: /^Сохранить/ }).first().click()
     const operation = await savedOperation(sasha, sent, 210000)
     await sleep(500)
+    await checkUsual(sasha.page, 1)
     const said = await slot(sasha.page, ENTRY).locator('p.sr-only[role="status"]').innerText()
     check('сохранение без ожидания: экранный диктор слышит «Доход добавлен», карточка остаётся в «Доходе»', said.trim() === 'Доход добавлен' && await liveKind(sasha.page) === 'income', `«${said.trim()}», ${await liveKind(sasha.page)}`)
     await until('доход на сервере', () => serverIncome(operation.payload.id))
@@ -479,6 +510,7 @@ async function main() {
     const typed = await typeIncome(sasha, { amount: 12500, category: 'Подработка' })
     const operation = await savedOperation(sasha, typed.before, 12500)
     await sleep(500)
+    await checkUsual(sasha.page, 2)
     check('после сохранения дохода карточка остаётся в «Доходе», диктор слышит «Доход добавлен»', await liveKind(sasha.page) === 'income' && (await slot(sasha.page, ENTRY).locator('p.sr-only[role="status"]').innerText()).trim() === 'Доход добавлен')
     const stored = await until('доход на сервере', () => serverIncome(operation.payload.id))
     check('доход дошёл до сервера с категорией «Подработка»', stored.amountMinor === 1250000 && stored.categoryId === operation.payload.categoryId && stored.deletedAt === null)
@@ -499,11 +531,15 @@ async function main() {
     const back = await until('возврат на сервере', async () => { const income = await serverIncome(operation.payload.id); return income.deletedAt === null && income.version > stored.version ? income : null })
     check('«Вернуть» возвращает доход и на сервере', back.deletedAt === null, `версия ${stored.version} → ${back.version}`)
 
-    // «История» → «Доходы»: смахнуть, удалить, «Вернуть».
+    // «История» → «Доходы» → «Все»: смахнуть, удалить, «Вернуть».
     const incomes = await showIncomesInHistory(sasha.page)
     check('выбраны «Доходы», доход в списке', await incomes.isChecked() && Boolean(await historyRow(sasha.page, operation.payload.id)))
     const amount = await slot(sasha.page, HISTORY).locator(`.history-expense[data-id="${operation.payload.id}"] strong`).first()
     check('сумма дохода в «Истории» зелёная, с «+»', (await amount.innerText()).trim().startsWith('+') && await amount.evaluate((node) => getComputedStyle(node).color) === await varColor(sasha.page, '--income'), (await amount.innerText()).trim())
+    const all = slot(sasha.page, HISTORY).getByRole('radio', { name: 'Все' })
+    await all.click()
+    await sleep(500)
+    check('во «Всех» тот же доход со знаком «+»', await all.isChecked() && (await amount.innerText()).startsWith('+'))
     const removed = await swipeDelete(sasha.page, operation.payload.id)
     check('строка была видна над капсулой вкладок', removed.row.clear)
     const heights = removed.heights.filter((height) => height !== null)
@@ -537,7 +573,7 @@ async function main() {
       const row = root.querySelector(`.history-day > .history-expense[data-id="${id}"]`)
       return row && 'lit' in row.dataset && row.closest('.page-slot')?.getAttribute('aria-hidden') !== 'true' ? row.innerText.replace(/\s+/g, ' ') : null
     }, operation.payload.id), 5000).catch(() => null)
-    check('после правки — «История» с подсвеченной строкой дохода', Boolean(lit), lit ?? 'строка не подсвечена')
+    check('после правки — «Все» с подсвеченной строкой дохода', await all.isChecked() && Boolean(lit), lit ?? 'строка не подсвечена')
     const edited = await until('правка на сервере', async () => { const income = await serverIncome(operation.payload.id); return income.amountMinor === 1300000 ? income : null })
     check('правка дохода дошла до сервера', edited.version > returned.version && edited.deletedAt === null, `версия ${returned.version} → ${edited.version}`)
     e2eIncome = operation.payload.id
@@ -559,11 +595,8 @@ async function main() {
     const sheet = sasha.page.getByRole('dialog', { name: 'Категории' })
     await sheet.waitFor()
     await sleep(500)
-    const names = await sheet.evaluate((node) => {
-      const heading = [...node.querySelectorAll('h3')].find((item) => item.textContent === 'Доходы')
-      const list = heading?.nextElementSibling
-      return list ? [...list.querySelectorAll('.category-name')].map((item) => item.textContent) : []
-    })
+    await sheet.getByRole('radio', { name: 'Доходы' }).click()
+    const names = await sheet.locator('.category-name').allTextContents()
     check('«Категории» → «Доходы»: пять стартовых категорий дохода', names.join('|') === 'Зарплата|Подработка|Кэшбэк и проценты|Подарки|Другое', names.join(', '))
   } finally { await sasha.close() }
 
@@ -600,8 +633,7 @@ async function mainShots(theme) {
     const sheet = page.getByRole('dialog', { name: 'Категории' })
     await sheet.waitFor()
     await sleep(500)
-    // Раздел «Доходы» — к верху шторки: видно его целиком, с кнопкой новой категории.
-    await sheet.locator('h3', { hasText: /^Доходы$/ }).evaluate((heading) => heading.scrollIntoView({ block: 'start' }))
+    await sheet.getByRole('radio', { name: 'Доходы' }).click()
     await shot(page, `categories-incomes-${theme}`)
   } finally { await stand.close() }
 }
@@ -623,7 +655,17 @@ async function design(theme) {
     await calendar.locator('.calendar-grid button:not(.other)').filter({ hasText: /^5$/ }).click()
   }
   try {
+    const keypad = () => entry.locator('.keypad:not([inert])').evaluate((node) => {
+      const { width, height } = node.getBoundingClientRect()
+      const key = node.querySelector('button').getBoundingClientRect()
+      return { width, height, keyWidth: key.width, keyHeight: key.height }
+    })
+    const expensePad = await keypad()
     await live.getByRole('radio', { name: 'Доход' }).click()
+    await checkUsual(page, 2)
+    const incomePad = await keypad()
+    check('на 430×932 клавиатура и её клавиши одного размера в обоих видах',
+      Object.keys(expensePad).every((key) => Math.abs(expensePad[key] - incomePad[key]) < 0.5), JSON.stringify({ expensePad, incomePad }))
     await pickDate()
     await salary.click()
     const green = await varColor(page, '--income')
@@ -648,7 +690,7 @@ async function design(theme) {
     }))
     const dateBox = await period.boundingBox()
     check('переключатель над датами и категориями, без чипа «Доходы», зоны касания от 44 pt',
-      await incomes.isChecked() && switches.length === 2 && switches.every((item) => item.width >= 44 && item.height >= 44 && item.hits && item.bottom <= dateBox.y)
+      await incomes.isChecked() && switches.length === 3 && switches.every((item) => item.width >= 44 && item.height >= 44 && item.hits && item.bottom <= dateBox.y)
       && await category.isVisible() && !await history.locator('.filter-chip', { hasText: 'Доходы' }).count(), JSON.stringify(switches))
     const total = history.locator('.history-total')
     check('итог доходов и итоги дней с плюсом без нулевых копеек', await total.evaluate((node) => getComputedStyle(node).color) === green
@@ -657,7 +699,7 @@ async function design(theme) {
     await category.click()
     const options = page.getByRole('dialog', { name: 'Категории' })
     await options.waitFor()
-    const names = await options.getByRole('option').allInnerTexts()
+    const names = await options.getByRole('option').allTextContents()
     check('фильтр показывает категории доходов', names.length === 3 && names.some((name) => name.includes('Зарплата')) && names.some((name) => name.includes('Подработка')), names.join(', '))
     await shot(page, `${theme}-1.2-categories`)
     await options.getByRole('button', { name: 'Закрыть' }).click()
@@ -668,6 +710,32 @@ async function design(theme) {
     await period.click()
     await page.getByRole('button', { name: 'Все даты', exact: true }).click()
     await shot(page, `${theme}-1.2-expenses`)
+    await history.getByRole('radio', { name: 'Все' }).click()
+    await sleep(500)
+    const combined = (await total.innerText()).replace(/\s/g, '')
+    const days = await history.locator('.history-day').evaluateAll((nodes) => nodes.map((day) => ({
+      sum: day.querySelector('.history-date b')?.textContent.replace(/\s/g, ''),
+      income: !!day.querySelector('.history-row strong.income'),
+      expense: !!day.querySelector('.history-row strong:not(.income)'),
+    })))
+    check('во «Всех» обе суммы, одна валюта и общее число записей',
+      /^\+[\d,]+·−[\d,]+RSD$/.test(combined) && /запис/.test(await history.locator('.history-total-line').innerText()), combined)
+    // Последний показанный день может быть отрисован не целиком.
+    check('итоги дней соответствуют видам записей, нулевые части опущены',
+      days.some((day) => day.income) && days.some((day) => day.expense)
+      && days.slice(0, -1).every((day) => day.sum?.includes('+') === day.income && day.sum?.includes('−') === day.expense))
+    const incomeAmount = history.locator('.history-row strong.income').first()
+    check('во «Всех» доход зелёный с плюсом, расход без знака',
+      (await incomeAmount.innerText()).startsWith('+') && await incomeAmount.evaluate((node) => getComputedStyle(node).color) === green
+      && /^\d/.test(await history.locator('.history-row strong:not(.income)').first().innerText()))
+    await shot(page, `${theme}-1.2-all`)
+    await category.click()
+    await options.waitFor()
+    const mixedNames = await options.locator('[role="option"], h3').allTextContents()
+    const divider = mixedNames.indexOf('Доходы')
+    check('в общем фильтре категории доходов под заголовком после расходов', divider > 1
+      && mixedNames.slice(divider + 1).join('|') === names.slice(1).join('|'), mixedNames.join(', '))
+    await options.getByRole('button', { name: 'Закрыть' }).click()
     await incomes.click()
     check('общий период сброшен и у доходов', (await period.innerText()).includes('Даты'))
     await showMonth(page, 1)
@@ -687,6 +755,14 @@ async function design(theme) {
     const values = (await numbers.innerText()).replace(/\s/g, '')
     check('за прошлый месяц показаны три суммы и подсвечен столбик', await previous.getAttribute('aria-pressed') === 'true'
       && ['Пришло245000RSD', 'Ушло224000RSD', 'Осталось21000RSD'].every((text) => values.includes(text)), values)
+    const gaps = await previous.evaluate((button) => {
+      const box = button.getBoundingClientRect()
+      const content = [...button.querySelectorAll('.balance-bars, small')].map((node) => node.getBoundingClientRect())
+      return [content[0].top - box.top, box.bottom - content[1].bottom,
+        Math.min(...content.map((rect) => rect.left)) - box.left, box.right - Math.max(...content.map((rect) => rect.right))]
+    })
+    check('подсветка оставляет около 8 pt вокруг столбиков и подписи',
+      gaps.every((gap) => gap >= 7 && gap <= 13), gaps.map((n) => n.toFixed(1)).join(' · '))
     check('плашка не меняет высоту карточки', (await balance.boundingBox()).height === height)
     await shot(page, `${theme}-2.5-month`)
     await previous.tap()
@@ -706,13 +782,20 @@ async function design(theme) {
     await slot(page, SETTINGS).getByRole('button', { name: /^Категории/ }).click()
     const sheet = page.getByRole('dialog', { name: 'Категории' })
     const add = sheet.getByRole('button', { name: 'Новая категория', exact: true })
-    await add.scrollIntoViewIfNeeded()
-    check('одна кнопка, нет ручек перестановки', await add.count() === 1 && !await sheet.locator('.drag-handle').count())
+    await checkSheet(sheet)
+    check('категории открываются на вкладке расходов', await sheet.getByRole('radio', { name: 'Расходы' }).isChecked())
     await shot(page, `${theme}-1.4`)
+    await sheet.getByRole('radio', { name: 'Доходы' }).click()
+    await checkSheet(sheet)
+    check('на вкладке доходов свои категории', await sheet.getByRole('button', { name: 'Зарплата' }).isVisible()
+      && !await sheet.getByRole('button', { name: 'Продукты' }).count())
+    check('одна кнопка, нет ручек перестановки', await add.count() === 1 && !await sheet.locator('.drag-handle').count())
+    await shot(page, `${theme}-1.4-incomes`)
     await add.click()
     const editor = page.getByRole('dialog', { name: 'Новая категория' })
-    await editor.getByRole('radio', { name: 'Доход' }).click()
-    check('можно создать категорию дохода', await editor.getByRole('radio', { name: 'Доход' }).isChecked())
+    await checkSheet(editor)
+    check('новая категория дохода без второго переключателя', !await editor.getByRole('radio').count()
+      && await editor.getByRole('button', { name: 'Значок 💼' }).isVisible())
     await editor.getByRole('button', { name: 'Закрыть' }).click()
     await sheet.getByRole('button', { name: 'Закрыть' }).click()
 
@@ -732,6 +815,10 @@ async function design(theme) {
     await tab(page, 'Расход')
     check('после смены вкладки снова расход', await liveKind(page) === 'expense')
     await checkEntryLayout(page)
+    // В широкой колонке шторка тоже начинается у краёв приложения и доходит до низа.
+    await page.setViewportSize({ width: 1024, height: 850 })
+    await live.locator('.date-chip').click()
+    await checkSheet(page.getByRole('dialog', { name: 'Когда' }))
   } finally {
     await stand.close()
     await api(port, 'PATCH', '/api/me/settings', { settings: { analyticsPeriod, analyticsBlocks } }, SASHA)
