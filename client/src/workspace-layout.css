@@ -3133,8 +3133,28 @@ button.settings-row:disabled .settings-row-value {
 
 /* Плашка занимает противоположную от выбранной точки сторону графика.
    Нижний ряд подписей остаётся виден, нажатия проходят к точкам под плашкой. */
-.chart-points {
+.chart-points,
+.line-chart,
+.bar-chart,
+.mini-chart,
+.calendar-heat,
+.calendar-year {
   position: relative;
+}
+
+.chart-card canvas {
+  position: relative;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* Подложка за точкой или столбиком, включая дни с нулём. */
+.chart-selection {
+  position: absolute;
+  inset-block: 0;
+  translate: -50% 0;
+  border-radius: var(--radius-icon);
+  pointer-events: none;
 }
 
 .chart-points > button {
@@ -3146,7 +3166,8 @@ button.settings-row:disabled .settings-row-value {
   font: inherit;
 }
 
-.chart-points > button[aria-pressed="true"] {
+.chart-points > button[aria-pressed="true"],
+.chart-selection {
   background: var(--soft);
   box-shadow: inset 0 0 0 1px var(--accent-muted);
 }
@@ -3188,6 +3209,29 @@ button.settings-row:disabled .settings-row-value {
 
 .chart-numbers span {
   color: var(--muted);
+}
+
+.chart-numbers.anchored {
+  bottom: auto;
+  overflow-wrap: anywhere;
+}
+
+.chart-numbers.anchored > b {
+  text-transform: none;
+}
+
+/* Слева от кольца есть место под заголовком карточки. */
+.donut-wrap > .chart-numbers {
+  left: auto;
+  right: calc(100% + 12px);
+  max-width: min(200px, 100vw - 184px);
+}
+
+.donut-wrap > .chart-numbers > b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 
 .balance-months {
@@ -3569,7 +3613,14 @@ button.settings-row:disabled .settings-row-value {
   text-align: center;
 }
 
-.calendar-heat > span {
+.calendar-heat > .outside {
+  aspect-ratio: 1;
+}
+
+.calendar-heat > button {
+  padding: 0;
+  border: 0;
+  width: 100%;
   position: relative;
   isolation: isolate;
   display: grid;
@@ -3583,7 +3634,7 @@ button.settings-row:disabled .settings-row-value {
   font-weight: 600;
 }
 
-.calendar-heat > span::before {
+.calendar-heat > button::before {
   content: "";
   position: absolute;
   z-index: -1;
@@ -3592,19 +3643,20 @@ button.settings-row:disabled .settings-row-value {
   opacity: var(--heat, 0);
 }
 
-.calendar-heat > span.hot {
+.calendar-heat > button.hot {
   color: var(--on-ink);
 }
 
-.calendar-heat > span.outside {
-  background: transparent;
+.calendar-heat > button[aria-pressed="true"] {
+  outline: 1px solid var(--accent-muted);
+  outline-offset: 1px;
 }
 
-.calendar-heat > span.future {
+.calendar-heat > button.future[aria-pressed="false"] {
   opacity: .45;
 }
 
-.calendar-heat > span.today {
+.calendar-heat > button.today {
   box-shadow: inset 0 0 0 1.5px var(--ink);
 }
 
@@ -3613,7 +3665,7 @@ button.settings-row:disabled .settings-row-value {
   margin-top: 10px;
 }
 
-.calendar-heat.small > span {
+.calendar-heat.small > button {
   border-radius: 4px;
 }
 
@@ -3642,7 +3694,7 @@ button.settings-row:disabled .settings-row-value {
   margin-top: 0;
 }
 
-.calendar-month .calendar-heat > span {
+.calendar-month .calendar-heat > button {
   border-radius: 2px;
 }
 

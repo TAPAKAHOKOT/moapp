@@ -8,18 +8,21 @@ import {
   LinearScale,
   LineElement,
   PointElement,
-  Tooltip,
 } from 'chart.js'
 import type { ChartData, ChartOptions, Plugin } from 'chart.js'
-import { memo, useId, useMemo } from 'react'
+import { memo, useId, useLayoutEffect, useMemo } from 'react'
 import { Bar, Doughnut, Line } from 'react-chartjs-2'
+import { ChartNumbers, useChartSelection } from './ChartPoints'
+import { money } from './format'
+import type { Currency } from './types'
 import { prefersReducedMotion } from './ui'
 import { cachedNumberFormat } from './utils'
 
-ChartJS.register(ArcElement, BarElement, CategoryScale, Filler, Legend, LinearScale, LineElement, PointElement, Tooltip)
+ChartJS.register(ArcElement, BarElement, CategoryScale, Filler, Legend, LinearScale, LineElement, PointElement)
 
 type LineChartProps = {
   kind: 'line'
+  pointLabels?: string[]
   labels: string[]
   values: number[]
   color: string
@@ -38,6 +41,7 @@ type DoughnutChartProps = {
   labels: string[]
   values: number[]
   colors: string[]
+  total?: number
   target: string
 }
 
@@ -53,7 +57,7 @@ type BarChartProps = {
   compact?: boolean
 }
 
-type AnalyticsChartProps = LineChartProps | DoughnutChartProps | BarChartProps
+type AnalyticsChartProps = (LineChartProps | DoughnutChartProps | BarChartProps) & { currencies?: Currency[] }
 
 type ChartAccessibility = {
   title: string
@@ -62,7 +66,7 @@ type ChartAccessibility = {
 }
 
 /** Холст графика с названием и описанием для читалки. */
-type ChartCanvas = { role: 'img'; 'aria-label': string; 'aria-describedby': string; fallbackContent: string }
+type ChartCanvas = { onClick: React.MouseEventHandler<HTMLCanvasElement>; role: 'img'; 'aria-label': string; 'aria-describedby': string; fallbackContent: string }
 
 /** `reduced` — телефон просит обходиться без анимации. */
 type ChartSetup = { canvas: ChartCanvas; reduced: boolean }
@@ -72,7 +76,7 @@ function chartAnimation(reduced: boolean) {
   return reduced ? false as const : { duration: 250 }
 }
 
-// Точное значение для таблицы читалки и подсказок; на экране аналитика округляет до целых (format.ts).
+// Точное значение для таблицы читалки; на экране аналитика округляет до целых (format.ts).
 // Форматтеры дороги в создании, поэтому один на все числа.
 function exactAmount(value: number, currency: string) {
   return `${cachedNumberFormat('ru-RU', { maximumFractionDigits: 4 }).format(value)} ${currency}`
@@ -167,18 +171,23 @@ function ChartDataAlternative({
   </>
 }
 
+// Chart.js отвечает за попадание и подсветку. Сам слушает только изменения размера:
+// движение пальца не выбирает точку и не запускает встроенные подсказки.
+const chartOptions = {
+  responsive: true,
+  maintainAspectRatio: false,
+  events: [],
+  transitions: { active: { animation: { duration: 0 } } },
+  plugins: { legend: { display: false } },
+}
+
 // Данные и настройки собираются заново только от своих пропсов. Новый объект на каждый рендер обёртка react-chartjs-2
 // принимает за новые данные и зовёт chart.update(), а Chart.js на каждый такой вызов заново запускает анимацию.
 function LineChart({ labels, values, color, fillColor, pointRadius, target, textColor, gridColor, maxTicksLimit, compact, canvas, reduced }: LineChartProps & ChartSetup) {
-  const data = useMemo<ChartData<'line'>>(() => ({ labels, datasets: [{ data: values, borderColor: color, backgroundColor: fillColor, fill: true, tension: .38, pointRadius, pointBackgroundColor: color, borderWidth: 2 }] }), [labels, values, color, fillColor, pointRadius])
+  const data = useMemo<ChartData<'line'>>(() => ({ labels, datasets: [{ data: values, borderColor: color, backgroundColor: fillColor, fill: true, tension: .38, pointRadius, pointHoverRadius: 5, pointBackgroundColor: color, borderWidth: 2 }] }), [labels, values, color, fillColor, pointRadius])
   const options = useMemo<ChartOptions<'line'>>(() => ({
-    responsive: true,
-    maintainAspectRatio: false,
+    ...chartOptions,
     animation: chartAnimation(reduced),
-    plugins: {
-      legend: { display: false },
-      tooltip: { callbacks: { label: (context) => exactAmount(context.parsed.y ?? 0, target) } },
-    },
     scales: compact ? { x: { display: false }, y: { display: false, beginAtZero: true } } : {
       x: { grid: { display: false }, ticks: { maxTicksLimit, color: textColor } },
       y: {
@@ -193,16 +202,18 @@ function LineChart({ labels, values, color, fillColor, pointRadius, target, text
 }
 
 function DoughnutChart({ labels, values, colors, target, canvas, reduced }: DoughnutChartProps & ChartSetup) {
-  const data = useMemo<ChartData<'doughnut'>>(() => ({ labels, datasets: [{ data: values, backgroundColor: colors, borderWidth: 0, spacing: 3 }] }), [labels, values, colors])
+  const data = useMemo<ChartData<'doughnut'>>(() => ({
+    labels,
+    datasets: [{
+      data: values, backgroundColor: colors, borderWidth: 0, spacing: 3,
+      borderAlign: 'inner', hoverBorderWidth: 2,
+      hoverBorderColor: ({ chart }) => getComputedStyle(chart.canvas).getPropertyValue('--accent-muted'),
+    }],
+  }), [labels, values, colors])
   const options = useMemo<ChartOptions<'doughnut'>>(() => ({
-    responsive: true,
-    maintainAspectRatio: false,
+    ...chartOptions,
     animation: chartAnimation(reduced),
     cutout: '72%',
-    plugins: {
-      legend: { display: false },
-      tooltip: { callbacks: { label: (context) => exactAmount(context.parsed, target) } },
-    },
   }), [reduced, target])
   return <Doughnut data={data} options={options} {...canvas}/>
 }
@@ -210,13 +221,8 @@ function DoughnutChart({ labels, values, colors, target, canvas, reduced }: Doug
 function BarChart({ labels, values, color, target, textColor, gridColor, compact, canvas, reduced }: BarChartProps & ChartSetup) {
   const data = useMemo<ChartData<'bar'>>(() => ({ labels, datasets: [{ data: values, backgroundColor: color, borderRadius: 6, borderSkipped: false }] }), [labels, values, color])
   const options = useMemo<ChartOptions<'bar'>>(() => ({
-    responsive: true,
-    maintainAspectRatio: false,
+    ...chartOptions,
     animation: chartAnimation(reduced),
-    plugins: {
-      legend: { display: false },
-      tooltip: { callbacks: { label: (context) => exactAmount(context.parsed.y ?? 0, target) } },
-    },
     scales: {
       x: { grid: { display: false }, border: { display: !compact }, ticks: { color: textColor, ...(compact ? { font: { size: 10 }, padding: 0 } : {}) } },
       y: compact ? { display: false, beginAtZero: true } : {
@@ -230,10 +236,49 @@ function BarChart({ labels, values, color, target, textColor, gridColor, compact
   return <Bar data={data} options={options} {...canvas}/>
 }
 
+type ChartHit = { id: number; target: HTMLCanvasElement; chart: ChartJS; x: number; y: number }
+const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье']
+
+function chartNumbers(props: AnalyticsChartProps, hit: ChartHit) {
+  const { values, labels, target, currencies = [] } = props
+  const value = values[hit.id]
+  if (value === undefined) return null
+  const decimals = currencies.find((item) => item.code === target)?.decimals ?? 2
+  const amount = money(Math.round(value * 10 ** decimals), target, currencies)
+  const rows: [string, string][] = [[props.kind === 'bar' ? 'В среднем' : 'Ушло', amount]]
+  if (props.kind === 'doughnut') {
+    const total = props.total ?? values.reduce((sum, item) => sum + item, 0)
+    rows.push(['Доля', `${Math.round(value / total * 100)}%`])
+  }
+  const label = props.kind === 'bar' ? weekdays[hit.id] : props.kind === 'line' ? props.pointLabels?.[hit.id] : undefined
+  return <ChartNumbers label={label ?? labels[hit.id]} values={rows} anchor={hit}
+    right={props.kind !== 'doughnut' && hit.x < hit.chart.width / 2}/>
+}
+
 function AnalyticsChart(props: AnalyticsChartProps) {
+  const { selected, toggle } = useChartSelection<ChartHit>()
+  useLayoutEffect(() => {
+    if (!selected) return
+    const { chart, id } = selected
+    chart.setActiveElements([{ datasetIndex: 0, index: id }])
+    chart.draw()
+    return () => {
+      chart.setActiveElements([])
+      chart.draw()
+    }
+  }, [selected])
   const descriptionId = useId()
   const accessibility = chartAccessibility(props)
   const canvas: ChartCanvas = {
+    onClick(event) {
+      const target = event.currentTarget
+      const chart = ChartJS.getChart(target)
+      if (!chart) return
+      // Весь столбец дня, даже для нулевой суммы и линии без видимых точек. У круга центр пуст.
+      const mode = props.kind === 'doughnut' ? { intersect: true } : { axis: 'x', intersect: false }
+      const [hit] = chart.getElementsAtEventForMode(event.nativeEvent, 'nearest', mode, false)
+      toggle(hit ? { id: hit.index, target, chart, x: hit.element.x, y: hit.element.y } : null)
+    },
     role: 'img',
     'aria-label': accessibility.title,
     'aria-describedby': descriptionId,
@@ -248,9 +293,15 @@ function AnalyticsChart(props: AnalyticsChartProps) {
     target={props.target}
   />
 
-  if (props.kind === 'line') return <><LineChart {...props} canvas={canvas} reduced={reduced}/>{dataAlternative}</>
-  if (props.kind === 'doughnut') return <><DoughnutChart {...props} canvas={canvas} reduced={reduced}/>{dataAlternative}</>
-  return <><BarChart {...props} canvas={canvas} reduced={reduced}/>{dataAlternative}</>
+  return <>
+    {selected && props.kind !== 'doughnut' && <div className="chart-selection" aria-hidden="true"
+      style={{ left: selected.x, width: props.kind === 'bar' ? selected.chart.chartArea.width / props.values.length : 16 }}/>}
+    {props.kind === 'line' ? <LineChart {...props} canvas={canvas} reduced={reduced}/>
+      : props.kind === 'doughnut' ? <DoughnutChart {...props} canvas={canvas} reduced={reduced}/>
+      : <BarChart {...props} canvas={canvas} reduced={reduced}/>}
+    {dataAlternative}
+    {selected && chartNumbers(props, selected)}
+  </>
 }
 
 // Экран аналитики перерисовывается часто и каждый раз собирает подписи и суммы в новые массивы. Массивы поэтому

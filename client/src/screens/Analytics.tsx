@@ -10,11 +10,12 @@ import { expenseTagNames } from '../history'
 import { BREAKDOWN_REST, breakdownColors, categoryBreakdown, expenseGroupKeys } from '../breakdown'
 import { CategoryMark, ChevronIcon, CurrencySheet, DragList, EditBlock, GlideSlot, RemoveBadge, keepLeaving, prefersReducedMotion, tap, useFlip, useHold } from '../ui'
 import type { Theme } from '../ui'
-import { formatAnalyticsAmount, formatCompactNumber, formatDateRange, formatWeekRange, money, pluralRu } from '../format'
+import { formatAnalyticsAmount, formatCompactNumber, formatDateRange, formatShortDate, formatWeekRange, money, pluralRu } from '../format'
 import type { Bootstrap } from '../format'
 import { hideBlock, isShown, isSmall, readyBlocks, reorderBlocks, screenBlocks, showBlock, toBlockLayout, toggleSize } from '../screen-blocks'
 import type { BlockScreen, Blocks } from '../screen-blocks'
 import { CalendarSheet } from './History'
+import { ChartNumbers, useChartSelection } from '../ChartPoints'
 import { BalanceCard, useBalance } from './AnalyticsBalance'
 import { balancePeriod } from '../balance'
 import { MoneyCard, MoneySheets, MoneySmallCard } from './Money'
@@ -191,7 +192,6 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const detailCaption=(expense:Expense)=>{const names=expenseTagNames(expense,bootstrap.tags??[]);if(names.length)return ` · ${names.map((name)=>`#${name}`).join(' ')}`;return expense.note?` · ${expense.note}`:''}
   // В теге запись подписана категорией — тег и так известен; остальные теги и продавец помогают узнать запись.
   const tagCaption=(expense:Expense)=>{const others=expenseTagNames(expense,bootstrap.tags??[]).filter((name)=>tagId===UNTAGGED||(bootstrap.tags??[]).find((tag)=>tag.id===tagId)?.name!==name);return ` · ${[categoryName(expense.categoryId),others.map((name)=>`#${name}`).join(' '),others.length?'':expense.note??''].filter(Boolean).join(' · ')}`}
-  const detailDate=(date:string)=>new Date(`${date}T12:00:00Z`).toLocaleDateString('ru-RU',{timeZone:'UTC',day:'numeric',month:'short'}).replace('.','')
   const serverWeekdays=new Map(data.weekdays.map((point)=>[point.weekday,point.amountMinor/divisor]))
   const weekdayCounts=countCalendarWeekdays(from,analyticsTo)
   const weekdays=[1,2,3,4,5,6,0].map((day)=>Math.round((serverWeekdays.get(day)||0)/(weekdayCounts[day]||1)))
@@ -250,35 +250,9 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const periodCaption=period==='week'?'За неделю':period==='month'?'За месяц':'За выбранные дни'
   // «По дням недели» нужно хотя бы две недели: за одну каждый день встречается один раз.
   const weekdaysShown=period==='month'||period==='range'&&periodDays>=14
-  // «Календарь»: дни периода по неделям — чем темнее день, тем больше потрачено.
-  const calendarAmounts=new Map(data.calendar.map((point)=>[point.date,point.amountMinor/divisor]))
-  const calendarMax=Math.max(0,...calendarAmounts.values())
-  const calendarStart=shiftDateKey(from,-weekdayFromDateKey(from))
-  const calendarSpan=spanDays(calendarStart,selectedRange.to)
-  const calendarCells=Array.from({length:Math.ceil(calendarSpan/7)*7},(_,index)=>shiftDateKey(calendarStart,index))
-  const busiestDay=[...calendarAmounts].filter(([,amount])=>amount>0).sort((left,right)=>right[1]-left[1])[0]
-  const calendarLabel=busiestDay?`Календарь трат: больше всего ${detailDate(busiestDay[0])}, ${formatAnalyticsAmount(busiestDay[1],target)}`:'Календарь трат: в этом периоде пусто'
-  const heatDay=(date:string,outside:boolean,number:boolean)=>{
-    const amount=calendarAmounts.get(date)??0
-    // Дни вне сетки месяца пусты, даже если они попали в даты: их показывает соседний месяц.
-    const heat=!outside&&amount&&calendarMax?.18+.82*amount/calendarMax:0
-    return <span key={date} aria-hidden="true" className={[outside?'outside':'',date===today?'today':'',date>today?'future':'',heat>.55?'hot':''].filter(Boolean).join(' ')||undefined} style={{'--heat':String(heat)} as React.CSSProperties}>{number&&!outside?Number(date.slice(8)):''}</span>
-  }
-  // Свои даты длиннее двух месяцев раскладываются по месяцам, как календарь на год: недели строками заняли бы
-  // несколько экранов.
-  const calendarByMonth=period==='range'&&periodLength>62
-  const calendarYears=from.slice(0,4)!==selectedRange.to.slice(0,4)
-  const calendarMonths=calendarByMonth?Array.from({length:(Number(selectedRange.to.slice(0,4))-Number(from.slice(0,4)))*12+Number(selectedRange.to.slice(5,7))-Number(from.slice(5,7))+1},(_,index)=>monthDateRange(from,index)):[]
-  const calendarGrid=(small:boolean)=>calendarByMonth?<div className={`calendar-year${small?' small':''}`} style={{'--heat-color':chart.line} as React.CSSProperties} role="img" aria-label={calendarLabel}>
-    {calendarMonths.map((month,index)=>{
-      const start=shiftDateKey(month.from,-weekdayFromDateKey(month.from))
-      const name=new Date(`${month.from}T12:00:00Z`).toLocaleDateString('ru-RU',{timeZone:'UTC',month:'short',...(calendarYears&&(index===0||month.from.slice(5,7)==='01')?{year:'numeric'}:{})}).replace(' г.','')
-      return <div key={month.from} className="calendar-month">{!small&&<small aria-hidden="true">{name}</small>}<div className="calendar-heat">{Array.from({length:spanDays(start,month.to)},(_,day)=>shiftDateKey(start,day)).map((date)=>heatDay(date,date<month.from||date<from||date>selectedRange.to,false))}</div></div>
-    })}
-  </div>:<div className={`calendar-heat${small?' small':''}`} style={{'--heat-color':chart.line} as React.CSSProperties} role="img" aria-label={calendarLabel}>
-    {!small&&['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map((day)=><small key={day} aria-hidden="true">{day}</small>)}
-    {calendarCells.map((date)=>heatDay(date,date<from||date>selectedRange.to,!small))}
-  </div>
+  const calendarCard = (small: boolean) => <CalendarCard key="calendar" small={small} from={from} to={selectedRange.to}
+    byMonth={period==='range' && periodLength>62} today={today} color={chartColor} days={data.calendar}
+    target={target} currencies={bootstrap.currencies}/>
   // Маленькая карточка — в полширины, две в ряд: только главное, без легенды и фокуса.
   const emptyShort=anyExpenses?'Нет трат за период':'Пока пусто'
   // «Динамика» своих дат: до двух месяцев — по дням, до года — по неделям, дольше — по месяцам. Год по дням — частокол
@@ -295,7 +269,13 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     })
     const years=starts[0]?.slice(0,4)!==starts[starts.length-1]?.slice(0,4)
     const format:Intl.DateTimeFormatOptions=period==='week'?{weekday:'short'}:trendStep==='month'?{month:'short',...(years?{year:'2-digit'}:{})}:{day:'numeric',month:'short'}
-    return {slots,labels:starts.map((start)=>new Date(`${start}T12:00`).toLocaleDateString('ru-RU',format).replace(' г.',''))}
+    const pointLabels = starts.map((start, index) => {
+      if (trendStep === 'day') return formatShortDate(start)
+      const end = starts[index + 1] ? shiftDateKey(starts[index + 1], -1) : days[days.length - 1]
+      const range = formatDateRange(start, end)
+      return years && start !== end && start.slice(0, 4) === end.slice(0, 4) ? `${range} ${start.slice(0, 4)}` : range
+    })
+    return {slots,pointLabels,labels:starts.map((start)=>new Date(`${start}T12:00`).toLocaleDateString('ru-RU',format).replace(' г.',''))}
   },[days,period,trendStep,from])
   const trendValues=trend.labels.map(()=>0)
   byDay.forEach((value,index)=>{trendValues[trend.slots[index]!]+=value})
@@ -305,13 +285,13 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     return <div className="mini-list">{sorted.slice(0,3).map((item)=><div key={item.key}><i style={{background:item.color}}/><span>{item.label}</span><b>{Math.round(item.value/(total||1)*100)}%</b></div>)}{sorted.length>3&&<small>и ещё {sorted.length-3}</small>}</div>
   }
   const smallCard=(id:string)=>id==='money'?<MoneySmallCard key="money" bootstrap={bootstrap} today={today}/>
-    :id==='trend'?<div key="trend" className="chart-card small"><h2>Динамика</h2>{data.convertedCount?<div className="mini-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="line" compact labels={trend.labels} values={trendValues} color={chartColor} fillColor={chart.fill} pointRadius={0} target={target} textColor={chartText} gridColor={chartGrid} maxTicksLimit={7}/></Suspense></div>:<p className="mini-empty">{data.expenseCount?'Нет курса':emptyShort}</p>}</div>
+    :id==='trend'?<div key="trend" className="chart-card small"><h2>Динамика</h2>{data.convertedCount?<div className="mini-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="line" compact labels={trend.labels} pointLabels={trend.pointLabels} values={trendValues} color={chartColor} fillColor={chart.fill} pointRadius={0} target={target} currencies={bootstrap.currencies} textColor={chartText} gridColor={chartGrid} maxTicksLimit={7}/></Suspense></div>:<p className="mini-empty">{data.expenseCount?'Нет курса':emptyShort}</p>}</div>
     :id==='categories'?<div key="categories" className="chart-card small"><h2>Категории</h2>{byCategory.length?topShares(byCategory.map((item)=>({key:item.categoryId,label:item.name,color:item.color||'#a9afa5',value:item.value}))):<p className="mini-empty">{emptyShort}</p>}</div>
     :id==='tags'?(showTags&&<div key="tags" className="chart-card small"><h2>Теги</h2>{byTag.length?topShares(byTag.map((item,index)=>({key:item.id,label:item.label,color:tagColors[index]!,value:item.value}))):<p className="mini-empty">{emptyShort}</p>}</div>)
     :id==='pace'?<div key="pace" className="chart-card small"><h2>Темп</h2><p className="pace-value small">{partial?'≈ ':''}{formatCompactNumber(forecast)}</p><p className="mini-empty">{partial?`к концу ${periodEnd}`:'за весь период'}</p></div>
     :id==='top'?<div key="top" className="chart-card small"><h2>Крупные траты</h2>{!periodOnPhone?<p className="mini-empty">Не загружено</p>:topExpenses.length?<div className="mini-list">{topExpenses.slice(0,3).map(({expense,value})=><div key={expense.id}><i style={{background:categoryOf(expense.categoryId)?.color??'#a9afa5'}}/><span>{categoryName(expense.categoryId)||'Скрытая категория'}</span><b>{formatCompactNumber(value)}</b></div>)}</div>:<p className="mini-empty">{emptyShort}</p>}</div>
-    :id==='calendar'?<div key="calendar" className="chart-card small"><h2>Календарь</h2>{calendarGrid(true)}</div>
-    :id==='weekdays'?(weekdaysShown&&<div key="weekdays" className="chart-card small"><h2>По дням недели</h2>{data.convertedCount?<div className="mini-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="bar" compact labels={['П','В','С','Ч','П','С','В']} values={weekdays} color={chartColor} target={target} textColor={chartText} gridColor={chartGrid}/></Suspense></div>:<p className="mini-empty">{emptyShort}</p>}</div>)
+    :id==='calendar'?calendarCard(true)
+    :id==='weekdays'?(weekdaysShown&&<div key="weekdays" className="chart-card small"><h2>По дням недели</h2>{data.convertedCount?<div className="mini-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="bar" compact labels={['П','В','С','Ч','П','С','В']} values={weekdays} color={chartColor} target={target} currencies={bootstrap.currencies} textColor={chartText} gridColor={chartGrid}/></Suspense></div>:<p className="mini-empty">{emptyShort}</p>}</div>)
     :null
   const statusLine=analyticsOffline?<>{analyticsError?'Не удалось обновить. ':''}Показаны сохранённые данные на {new Date(bootstrap.serverTime).toLocaleString('ru-RU')}{online&&<button type="button" onClick={()=>setRetryEpoch((value)=>value+1)}>Повторить</button>}</>:data.missingCurrencies.length?`Нет курса: ${data.missingCurrencies.join(', ')} — эти расходы не посчитаны`:null
   return <section ref={sectionRef} className={`page analytics${editing?' arranging':''}`}><AnalyticsProgress on={slowLoading}/><div className="analytics-fixed" inert={editing}><header className="page-header analytics-title"><div><p className="eyebrow">{focusedName??'Все расходы'}</p><h1><TweenedAmount value={total}/>{hasForeign&&<button type="button" className="rate-info" aria-label="Как посчитана сумма" aria-expanded={rateInfo} onClick={()=>setRateInfo((value)=>!value)}>i</button>}</h1><p className="analytics-comparison"><TweenedAmount value={total/elapsedDays} currency={target}/> в день · {data.expenseCount} {pluralRu(data.expenseCount,['операция','операции','операций'])}</p><p className="analytics-comparison">{comparisonKnown?comparisonLabel(total,previousTotal,partial,period,periodDays):'\u00a0'}</p></div><button className="currency-choice" onClick={()=>setCurrencySheet(true)}>{target}<ChevronIcon/></button></header>
@@ -323,19 +303,78 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     {statusLine&&<div className={`rate-caption${analyticsOffline?' cached':''}`} role="status">{statusLine}</div>}</div>
     {editing?<AnalyticsBlocksEditor blocks={analyticsBlocks} onChange={(next)=>onScreensChange({analyticsBlocks:toBlockLayout(next)})}/>:<div className="analytics-cards">{analyticsBlocks.shown.map((block)=>block.id==='balance'?balanceCard(isSmall(analyticsBlocks,'balance')):isSmall(analyticsBlocks,block.id)?smallCard(block.id)
       :block.id==='money'?<MoneyCard key="money" bootstrap={bootstrap} online={online} today={today} onOpen={showMoneySheet}/>
-      :block.id==='trend'?<div key="trend" className="chart-card"><div><h2>Динамика</h2><p>{trendCaption}</p></div>{data.convertedCount?<div className="line-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="line" labels={trend.labels} values={trendValues} color={chartColor} fillColor={chart.fill} pointRadius={trendValues.length<=14?3:0} target={target} textColor={chartText} gridColor={chartGrid} maxTicksLimit={period==='week'?7:6}/></Suspense></div>:<AnalyticsEmpty>{data.expenseCount?'Нет курса для выбранной валюты':emptyPeriod}</AnalyticsEmpty>}</div>
-      :block.id==='categories'?<div key="categories" className={`chart-card${byCategory.length?' split':''}`}><div><h2>Категории</h2><p>{categoryId?'Только эта категория':tagId?`Только ${focusedTagLabel}`:periodCaption}</p></div>{byCategory.length?<><div className="donut-wrap"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="doughnut" labels={donut.map((x)=>x.name)} values={donut.map((x)=>x.value)} colors={donut.map((x)=>x.color)} target={target}/></Suspense><span>{formatCompactNumber(total)}</span></div><div className="legend"><LegendRows items={byCategory.map((x)=>{const focused=categoryId===x.categoryId;const rows=focused?categoryDetails.filter(({expense})=>inGroup(expense)):[];const shown=allDetails?rows:rows.slice(0,LEGEND_DETAIL_LIMIT);return {key:x.categoryId,node:<div className={`legend-item${focused?' open':''}`}><button type="button" className="legend-row" aria-expanded={focused} onClick={()=>focus(x.categoryId)}><i style={{background:x.color||'#a9afa5'}}/><span>{x.name}</span><span className="legend-value"><b>{formatAnalyticsAmount(x.value,target)}</b><small className={focused?'ghost':undefined} aria-hidden={focused||undefined}>{Math.round(x.value/total*100)||0}%</small></span>{focused?<span className="legend-close" aria-hidden="true">×</span>:<ChevronIcon/>}</button><GlideSlot view={focused?`${activeGroup??''}:${allDetails}`:null} className="legend-details-slot">{focused&&<div className="legend-details">{groups.length>0&&<div className="legend-groups" role="group" aria-label="Из чего сложилась категория">{groups.map((group,index)=><button key={group.key} type="button" className={`legend-group${activeGroup===group.key?' selected':''}${activeGroup&&activeGroup!==group.key?' dim':''}`} aria-pressed={activeGroup===group.key} onClick={()=>pickGroup(group.key)}><i style={{background:groupColors[index]}}/><span>{group.label}{group.count>1&&<small> · {group.count}</small>}</span><span className="legend-value"><b>{formatAnalyticsAmount(group.value,target)}</b><small>{Math.round(group.value/(groupTotal||1)*100)}%</small></span></button>)}</div>}{rows.length?<>{shown.map((item)=>detailRow(item,detailCaption(item.expense)))}{rows.length>shown.length&&<button type="button" className="legend-more" onClick={()=>setAllDetails(true)}>Показать все · {rows.length}</button>}</>:<p className="legend-empty">На этом устройстве нет записей этой категории за период.</p>}</div>}</GlideSlot></div>}})}/><GlideSlot view={categoryId?'shown':null} className="legend-all-slot">{categoryId&&<button type="button" className="legend-all" onClick={()=>focus(categoryId)}>Все категории</button>}</GlideSlot></div></>:<AnalyticsEmpty>{emptyPeriod}</AnalyticsEmpty>}</div>
-      :block.id==='tags'?(showTags&&<div key="tags" className={`chart-card${byTag.length?' split':''}`}><div><h2>Теги</h2><p>{tagId?'Только этот тег':categoryId?'В этой категории':periodCaption}</p></div>{byTag.length?<><div className="donut-wrap"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="doughnut" labels={byTag.map((x)=>x.label)} values={byTag.map((x)=>x.value)} colors={tagColors} target={target}/></Suspense><span>{formatCompactNumber(total)}</span></div><div className="legend tag-legend"><LegendRows items={byTag.map((x,index)=>{const focused=tagId===x.id;const shown=allTagDetails?tagDetails:tagDetails.slice(0,LEGEND_DETAIL_LIMIT);return {key:x.id,node:<div className={`legend-item${focused?' open':''}`}><button type="button" className="legend-row" aria-expanded={focused} onClick={()=>focusTag(x.id)}><i style={{background:tagColors[index]}}/><span>{x.label}</span><span className="legend-value"><b>{formatAnalyticsAmount(x.value,target)}</b><small className={focused?'ghost':undefined} aria-hidden={focused||undefined}>{Math.round(x.value/total*100)||0}%</small></span>{focused?<span className="legend-close" aria-hidden="true">×</span>:<ChevronIcon/>}</button><GlideSlot view={focused?String(allTagDetails):null} className="legend-details-slot">{focused&&<div className="legend-details">{tagDetails.length?<>{shown.map((item)=>detailRow(item,tagCaption(item.expense)))}{tagDetails.length>shown.length&&<button type="button" className="legend-more" onClick={()=>setAllTagDetails(true)}>Показать все · {tagDetails.length}</button>}</>:<p className="legend-empty">На этом устройстве нет записей с этим тегом за период.</p>}</div>}</GlideSlot></div>}})}/><GlideSlot view={tagId?'shown':null} className="legend-all-slot">{tagId&&<button type="button" className="legend-all" onClick={()=>focusTag(tagId)}>Все теги</button>}</GlideSlot></div></>:<AnalyticsEmpty>{emptyPeriod}</AnalyticsEmpty>}</div>)
-      :block.id==='weekdays'?<GlideSlot key="weekdays" view={weekdaysShown?'shown':null} className="analytics-slot">{weekdaysShown&&<div className="chart-card"><div><h2>По дням недели</h2><p>Средние траты за календарный день</p></div>{data.convertedCount?<div className="bar-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="bar" labels={['Пн','Вт','Ср','Чт','Пт','Сб','Вс']} values={weekdays} color={chartColor} target={target} textColor={chartText} gridColor={chartGrid}/></Suspense></div>:<AnalyticsEmpty>Недостаточно данных для сравнения</AnalyticsEmpty>}</div>}</GlideSlot>
+      :block.id==='trend'?<div key="trend" className="chart-card"><div><h2>Динамика</h2><p>{trendCaption}</p></div>{data.convertedCount?<div className="line-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="line" labels={trend.labels} pointLabels={trend.pointLabels} values={trendValues} color={chartColor} fillColor={chart.fill} pointRadius={trendValues.length<=14?3:0} target={target} currencies={bootstrap.currencies} textColor={chartText} gridColor={chartGrid} maxTicksLimit={period==='week'?7:6}/></Suspense></div>:<AnalyticsEmpty>{data.expenseCount?'Нет курса для выбранной валюты':emptyPeriod}</AnalyticsEmpty>}</div>
+      :block.id==='categories'?<div key="categories" className={`chart-card${byCategory.length?' split':''}`}><div><h2>Категории</h2><p>{categoryId?'Только эта категория':tagId?`Только ${focusedTagLabel}`:periodCaption}</p></div>{byCategory.length?<><div className="donut-wrap"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="doughnut" labels={donut.map((x)=>x.name)} values={donut.map((x)=>x.value)} colors={donut.map((x)=>x.color)} target={target} total={groups.length?groupTotal:total} currencies={bootstrap.currencies}/></Suspense><span>{formatCompactNumber(total)}</span></div><div className="legend"><LegendRows items={byCategory.map((x)=>{const focused=categoryId===x.categoryId;const rows=focused?categoryDetails.filter(({expense})=>inGroup(expense)):[];const shown=allDetails?rows:rows.slice(0,LEGEND_DETAIL_LIMIT);return {key:x.categoryId,node:<div className={`legend-item${focused?' open':''}`}><button type="button" className="legend-row" aria-expanded={focused} onClick={()=>focus(x.categoryId)}><i style={{background:x.color||'#a9afa5'}}/><span>{x.name}</span><span className="legend-value"><b>{formatAnalyticsAmount(x.value,target)}</b><small className={focused?'ghost':undefined} aria-hidden={focused||undefined}>{Math.round(x.value/total*100)||0}%</small></span>{focused?<span className="legend-close" aria-hidden="true">×</span>:<ChevronIcon/>}</button><GlideSlot view={focused?`${activeGroup??''}:${allDetails}`:null} className="legend-details-slot">{focused&&<div className="legend-details">{groups.length>0&&<div className="legend-groups" role="group" aria-label="Из чего сложилась категория">{groups.map((group,index)=><button key={group.key} type="button" className={`legend-group${activeGroup===group.key?' selected':''}${activeGroup&&activeGroup!==group.key?' dim':''}`} aria-pressed={activeGroup===group.key} onClick={()=>pickGroup(group.key)}><i style={{background:groupColors[index]}}/><span>{group.label}{group.count>1&&<small> · {group.count}</small>}</span><span className="legend-value"><b>{formatAnalyticsAmount(group.value,target)}</b><small>{Math.round(group.value/(groupTotal||1)*100)}%</small></span></button>)}</div>}{rows.length?<>{shown.map((item)=>detailRow(item,detailCaption(item.expense)))}{rows.length>shown.length&&<button type="button" className="legend-more" onClick={()=>setAllDetails(true)}>Показать все · {rows.length}</button>}</>:<p className="legend-empty">На этом устройстве нет записей этой категории за период.</p>}</div>}</GlideSlot></div>}})}/><GlideSlot view={categoryId?'shown':null} className="legend-all-slot">{categoryId&&<button type="button" className="legend-all" onClick={()=>focus(categoryId)}>Все категории</button>}</GlideSlot></div></>:<AnalyticsEmpty>{emptyPeriod}</AnalyticsEmpty>}</div>
+      :block.id==='tags'?(showTags&&<div key="tags" className={`chart-card${byTag.length?' split':''}`}><div><h2>Теги</h2><p>{tagId?'Только этот тег':categoryId?'В этой категории':periodCaption}</p></div>{byTag.length?<><div className="donut-wrap"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="doughnut" labels={byTag.map((x)=>x.label)} values={byTag.map((x)=>x.value)} colors={tagColors} target={target} total={total} currencies={bootstrap.currencies}/></Suspense><span>{formatCompactNumber(total)}</span></div><div className="legend tag-legend"><LegendRows items={byTag.map((x,index)=>{const focused=tagId===x.id;const shown=allTagDetails?tagDetails:tagDetails.slice(0,LEGEND_DETAIL_LIMIT);return {key:x.id,node:<div className={`legend-item${focused?' open':''}`}><button type="button" className="legend-row" aria-expanded={focused} onClick={()=>focusTag(x.id)}><i style={{background:tagColors[index]}}/><span>{x.label}</span><span className="legend-value"><b>{formatAnalyticsAmount(x.value,target)}</b><small className={focused?'ghost':undefined} aria-hidden={focused||undefined}>{Math.round(x.value/total*100)||0}%</small></span>{focused?<span className="legend-close" aria-hidden="true">×</span>:<ChevronIcon/>}</button><GlideSlot view={focused?String(allTagDetails):null} className="legend-details-slot">{focused&&<div className="legend-details">{tagDetails.length?<>{shown.map((item)=>detailRow(item,tagCaption(item.expense)))}{tagDetails.length>shown.length&&<button type="button" className="legend-more" onClick={()=>setAllTagDetails(true)}>Показать все · {tagDetails.length}</button>}</>:<p className="legend-empty">На этом устройстве нет записей с этим тегом за период.</p>}</div>}</GlideSlot></div>}})}/><GlideSlot view={tagId?'shown':null} className="legend-all-slot">{tagId&&<button type="button" className="legend-all" onClick={()=>focusTag(tagId)}>Все теги</button>}</GlideSlot></div></>:<AnalyticsEmpty>{emptyPeriod}</AnalyticsEmpty>}</div>)
+      :block.id==='weekdays'?<GlideSlot key="weekdays" view={weekdaysShown?'shown':null} className="analytics-slot">{weekdaysShown&&<div className="chart-card"><div><h2>По дням недели</h2><p>Средние траты за календарный день</p></div>{data.convertedCount?<div className="bar-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="bar" labels={['Пн','Вт','Ср','Чт','Пт','Сб','Вс']} values={weekdays} color={chartColor} target={target} currencies={bootstrap.currencies} textColor={chartText} gridColor={chartGrid}/></Suspense></div>:<AnalyticsEmpty>Недостаточно данных для сравнения</AnalyticsEmpty>}</div>}</GlideSlot>
       :block.id==='pace'?<div key="pace" className="chart-card"><div><h2>Темп</h2><p>{partial?`Если тратить как сейчас, к концу ${periodEnd}`:'За весь период'}</p></div>{data.expenseCount||previousFull?<><p className="pace-value">{partial?'≈ ':''}{formatAnalyticsAmount(forecast,target)}</p>{previousOnPhone&&<p className="pace-compare">{previousFull?`${period==='week'?'Прошлая неделя':period==='month'?'Прошлый месяц':capitalize(daysAround('предыдущ',periodLength))} целиком — ${formatAnalyticsAmount(previousFull,target)}`:`${period==='week'?'На прошлой неделе':period==='month'?'В прошлом месяце':`За ${daysAround('предыдущ',periodLength)}`} трат не было`}</p>}</>:<AnalyticsEmpty>{emptyPeriod}</AnalyticsEmpty>}</div>
       :block.id==='top'?<div key="top" className="chart-card"><div><h2>Крупные траты</h2><p>{focusedName?`Только ${focusedName}`:periodCaption}</p></div>{!periodOnPhone?<AnalyticsEmpty>{notOnPhone}</AnalyticsEmpty>:topExpenses.length?<div className="top-list">{topExpenses.map(({expense,date,value})=><div key={expense.id} className="top-row"><CategoryMark category={categoryOf(expense.categoryId)}/><span><b>{categoryName(expense.categoryId)||'Скрытая категория'}</b><small>{detailDate(date)}{detailCaption(expense)}</small></span><span className="legend-value"><b>{money(expense.amountMinor,expense.currency,bootstrap.currencies)}</b>{expense.currency!==target&&<small>≈ {formatAnalyticsAmount(value,target)}</small>}</span></div>)}</div>:<AnalyticsEmpty>{emptyPeriod}</AnalyticsEmpty>}</div>
-      :block.id==='calendar'?<div key="calendar" className="chart-card"><div><h2>Календарь</h2><p>{busiestDay?`Больше всего — ${detailDate(busiestDay[0])}, ${formatAnalyticsAmount(busiestDay[1],target)}`:'Чем темнее день, тем больше потрачено'}</p></div>{calendarGrid(false)}</div>
+      :block.id==='calendar'?calendarCard(false)
       :null)}</div>}
     {openMoney && <MoneySheets sheet={openMoney} onSheet={showMoneySheet} workspaceId={workspaceId} bootstrap={bootstrap} setBootstrap={setBootstrap} online={online} today={today} checkDay={checkDay}/>}
     {rangeSheet && <CalendarSheet from={from} to={selectedRange.to} onClose={()=>setRangeSheet(false)} onPick={pickRange}/>}
     {currencySheet && <CurrencySheet currencies={bootstrap.currencies} used={[...new Set([...bootstrap.expenses,...incomes].filter((item)=>!item.deletedAt).map((item)=>item.currency))]} selected={target} onClose={()=>setCurrencySheet(false)} onSelect={(code)=>{setBootstrap((data)=>({...data,settings:patchSettings(data.settings,{analyticsCurrency:code})}));saveMemberSettings(userId,workspaceId,{analyticsCurrency:code});setCurrencySheet(false)}}/>}
   </section>
 })
+
+const detailDate=(date:string)=>new Date(`${date}T12:00:00Z`).toLocaleDateString('ru-RU',{timeZone:'UTC',day:'numeric',month:'short'}).replace('.','')
+
+// Дни периода по неделям, а длинные «Даты» — маленькими сетками по месяцам.
+// Выбор остаётся в карточке: касание дня не пересчитывает экран.
+function CalendarCard({ small, from, to, byMonth, today, color, days, target, currencies }: {
+  small: boolean; from: string; to: string; byMonth: boolean; today: string; color: string
+  days: AnalyticsData['calendar']; target: string; currencies: Bootstrap['currencies']
+}) {
+  const { selected, toggle } = useChartSelection<{ id: string; target: HTMLButtonElement }>()
+  const amounts = new Map(days.map((point) => [point.date, point.amountMinor]))
+  const max = Math.max(0, ...amounts.values())
+  const busiest = max ? days.find((day) => day.amountMinor === max) : null
+  const divisor = 10 ** (currencies.find((item) => item.code === target)?.decimals ?? 2)
+  const peak = busiest && `${detailDate(busiest.date)}, ${formatAnalyticsAmount(max / divisor, target)}`
+  const heatDay = (date: string, outside: boolean) => {
+    // Соседний месяц показывает свои дни сам.
+    const amount = amounts.get(date) ?? 0
+    const heat = !outside && amount && max ? .18 + .82 * amount / max : 0
+    const style = { '--heat': String(heat) } as React.CSSProperties
+    if (outside) return <span key={date} className="outside" aria-hidden="true" style={style}/>
+    const classes = [date === today && 'today', date > today && 'future', heat > .55 && 'hot'].filter(Boolean).join(' ')
+    return <button key={date} type="button" className={classes} style={style} aria-label={formatShortDate(date)}
+      aria-current={date === today ? 'date' : undefined} aria-pressed={selected?.id === date} onClick={(event) => toggle({ id: date, target: event.currentTarget })}>
+      {!small && !byMonth && Number(date.slice(8))}
+    </button>
+  }
+  const grid = (first: string, last: string) => {
+    const start = shiftDateKey(first, -weekdayFromDateKey(first))
+    const length = spanDays(start, last)
+    return Array.from({ length: byMonth ? length : Math.ceil(length / 7) * 7 }, (_, index) => {
+      const date = shiftDateKey(start, index)
+      return heatDay(date, date < first || date < from || date > to)
+    })
+  }
+  const years = from.slice(0, 4) !== to.slice(0, 4)
+  const months = (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5, 7)) - Number(from.slice(5, 7)) + 1
+  return <div className={`chart-card${small ? ' small' : ''}`}>
+    {small ? <h2>Календарь</h2> : <div><h2>Календарь</h2><p>{peak ? `Больше всего — ${peak}` : 'Чем темнее день, тем больше потрачено'}</p></div>}
+    <div className={`${byMonth ? 'calendar-year' : 'calendar-heat'}${small ? ' small' : ''}`}
+      style={{ '--heat-color': color } as React.CSSProperties} role="group"
+      aria-label={peak ? `Календарь трат: больше всего ${peak}` : 'Календарь трат: в этом периоде пусто'}>
+      {byMonth ? Array.from({ length: months }, (_, index) => {
+        const month = monthDateRange(from, index)
+        const name = new Date(`${month.from}T12:00:00Z`).toLocaleDateString('ru-RU', {
+          timeZone: 'UTC', month: 'short', ...(years && (index === 0 || month.from.slice(5, 7) === '01') ? { year: 'numeric' } : {}),
+        }).replace(' г.', '')
+        return <div key={month.from} className="calendar-month">{!small && <small aria-hidden="true">{name}</small>}
+          <div className="calendar-heat">{grid(month.from, month.to)}</div>
+        </div>
+      }) : <>
+        {!small && ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map((day) => <small key={day} aria-hidden="true">{day}</small>)}
+        {grid(from, to)}
+      </>}
+      {selected && <ChartNumbers label={formatShortDate(selected.id)} anchor={selected} right={weekdayFromDateKey(selected.id) < 3}
+        values={[['Ушло', money(amounts.get(selected.id) ?? 0, target, currencies)]]}/>}
+    </div>
+  </div>
+}
 
 export const LEGEND_DETAIL_LIMIT=8
 

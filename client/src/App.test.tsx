@@ -2154,9 +2154,9 @@ describe('screens made of blocks', () => {
     const forecast = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(60 / elapsed * 7)
     expect(container.querySelector('.pace-value')?.textContent).toBe(`${elapsed < 7 ? '≈ ' : ''}${forecast} RSD`)
     expect([...container.querySelectorAll('.top-row')].map((row) => [row.querySelector('span b')?.textContent, row.querySelector('.legend-value b')?.textContent])).toEqual([['Для дома', expect.stringMatching(/^50/)], ['Продукты', expect.stringMatching(/^10/)]])
-    const cells = container.querySelectorAll('.calendar-heat.small > span')
-    expect(cells.length % 7).toBe(0)
-    expect(container.querySelector('.calendar-heat.small > span.today')).not.toBeNull()
+    const calendar = within(screen.getByRole('group', { name: /^Календарь трат/ }))
+    expect(calendar.getAllByRole('button')).toHaveLength(7)
+    expect(calendar.getByRole('button', { current: 'date' })).not.toBeNull()
   })
 
   it('says so when the period\'s records are not on the phone yet instead of claiming there were none', () => {
