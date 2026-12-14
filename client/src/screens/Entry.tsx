@@ -647,10 +647,21 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     const record = buildRecord(submittedForm, submittedCurrent, submittedKind)
     const previousRecord = recordsOf(bootstrap, submittedKind).find((item) => item.id === record.id)
     const patch = (data: Bootstrap, update: (items: EntryRecord[]) => EntryRecord[]) => patchRecords(data, submittedKind, update)
+    // Свой результат у каждого полёта. submitExpenseOperation уже выбрал его по operationId.
+    let confirmed: EntryRecord | undefined
+    let inserted = false
     let listed = () => {}
     const onList = new Promise<void>((resolve) => { listed = resolve })
     const insert = () => {
-      setBootstrap((data) => patch(data, (items) => [record, ...items.filter((item) => item.id !== record.id)]))
+      inserted = true
+      const arriving = confirmed ?? record
+      setBootstrap((data) => {
+        // Пока карточка летела, запись могла уже прийти со свежими данными пространства.
+        if (!submittedCurrent && recordsOf(data, submittedKind).some((item) => item.id === record.id)) return data
+        return patch(data, (items) => submittedCurrent
+          ? [arriving, ...items.filter((item) => item.id !== record.id)]
+          : [arriving, ...items])
+      })
       listed()
     }
     // Правку, открытую из «Истории», приложение уводит обратно туда. Тогда ответ сервера ложится в список, когда лента
@@ -705,11 +716,25 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     const operations = RECORD_OPERATIONS[submittedKind]
     const sent = submitExpenseOperation(userId, workspaceId, submittedCurrent ? operations.update : operations.create, record)
     // Ответ разбирается, когда запись уже в списке; отказ, пришедший раньше, ждёт этого и не считается потерянным.
-    sent.catch(() => {})
+    const storedRecord = (result: Awaited<typeof sent>) => submittedKind === 'income' ? result?.income : result?.expense
+    void sent.then((result) => {
+      if (inserted || (result?.status !== 'applied' && result?.status !== 'unchanged')) return
+      const stored = storedRecord(result)
+      if (stored?.id === record.id) confirmed = stored
+    }, () => {})
+    const reconcile = (stored?: EntryRecord) => setBootstrap((data) => {
+      const items = recordsOf(data, submittedKind)
+      const index = items.findIndex(sameVersion)
+      if (index < 0 || (!stored && items[index]!.pending)) return data
+      const next = items.slice()
+      next[index] = stored ?? { ...items[index]!, pending: true }
+      return patch(data, () => next)
+    })
     const answer = (result: Awaited<typeof sent>) => {
-      const stored = submittedKind === 'income' ? result?.income : result?.expense
-      if (stored) setBootstrap((data) => patch(data, (items) => items.map((item) => sameVersion(item) ? stored : item)))
-      else if (!result) setBootstrap((data) => patch(data, (items) => items.map((item) => sameVersion(item) ? { ...item, pending: true } : item)))
+      const stored = storedRecord(result)
+      // В обычном пути, как и прежде, сверяем отправленную версию в списке.
+      if (!confirmed && stored) reconcile(stored)
+      else if (!result) reconcile()
       if (result?.status === 'conflict') notifyLater('Изменение конфликтует с сервером. Откройте «Не отправлено» вверху.')
       refreshPending()
     }
@@ -718,7 +743,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       // на возврате в «Историю» это, как и ответ, ложится в список, когда лента встала.
       if (changeStillQueued(error)) {
         const keep = () => {
-          setBootstrap((data) => patch(data, (items) => items.map((item) => sameVersion(item) ? { ...item, pending: true } : item)))
+          reconcile()
           notifyLater((error as ApiError).message, undefined, true)
           refreshPending()
         }

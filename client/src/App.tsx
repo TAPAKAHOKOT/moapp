@@ -662,6 +662,22 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     return()=>controller.abort()
   },[auth?.currentSessionId,auth?.user.id,commitState,refresh,refreshWorkspaceStats,updateState,workspaceId,workspaceReloadEpoch,workspacesKey])
 
+  // React вправе повторить функцию обновления или объединить несколько изменений. В IndexedDB
+  // отправляем только принятый снимок, до следующего действия (в том числе выхода из профиля).
+  const localChanges = useRef(new WeakMap<Bootstrap, { userId: string; sessionId: string }>())
+  useLayoutEffect(() => {
+    if (!state.session?.authenticated) return
+    for (const { bootstrap } of Object.values(state.runtimes)) {
+      if (!bootstrap) continue
+      const owner = localChanges.current.get(bootstrap)
+      if (!owner) continue
+      localChanges.current.delete(bootstrap)
+      if (state.session.user.id === owner.userId && state.session.currentSessionId === owner.sessionId) {
+        void cacheBootstrap(owner.userId, bootstrap.workspaceId, bootstrap)
+      }
+    }
+  }, [state.runtimes, state.session])
+
   const setWorkspaceData=useMemo<React.Dispatch<React.SetStateAction<Bootstrap>>>(()=>{
     const expectedWorkspaceId=workspaceId
     const expectedUserId=auth?.user.id
@@ -672,8 +688,8 @@ export default function App({ capability = null }: { capability?: CapabilityInte
         const runtime=value.runtimes[expectedWorkspaceId]
         if(!runtime?.bootstrap||!value.session?.authenticated||value.session.user.id!==expectedUserId||value.session.currentSessionId!==expectedSessionId||!value.session.workspaces.some((workspace)=>workspace.id===expectedWorkspaceId))return value
         const next=typeof action==='function'?(action as (previous:Bootstrap)=>Bootstrap)(runtime.bootstrap):action
-        if(next.workspaceId!==expectedWorkspaceId)return value
-        void cacheBootstrap(expectedUserId,expectedWorkspaceId,next)
+        if(next===runtime.bootstrap||next.workspaceId!==expectedWorkspaceId)return value
+        localChanges.current.set(next,{userId:expectedUserId,sessionId:expectedSessionId})
         return updateWorkspace(value,expectedWorkspaceId,(current)=>({...current,bootstrap:next}))
       })
     }

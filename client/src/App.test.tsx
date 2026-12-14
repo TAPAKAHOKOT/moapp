@@ -2611,6 +2611,52 @@ async function renderSignedInApp({ recoveryConfigured = true, mods = [] as Works
   return { logout, fetchMock }
 }
 
+describe('inserting a new record at the end of its flight', () => {
+  afterEach(() => { workspaceApi.allowWorkspaceMutations(); workspaceApi.setSessionContext(null) })
+
+  it.each(['expense', 'income'] as const)('inserts and caches a confirmed %s just once', async (kind) => {
+    const at = '2026-08-01T00:00:00.000Z'
+    const salary = { id: 'salary', name: 'Зарплата', color: null, emoji: null, sortOrder: 0, createdAt: at, updatedAt: at, archivedAt: null, version: 1 }
+    await renderSignedInApp({ bootstrap: expenseBootstrap({ incomeCategories: [salary], incomes: [] }) })
+    const kinds = await screen.findByRole('radiogroup', { name: 'Что записываем' })
+    if (kind === 'income') fireEvent.click(within(kinds).getByRole('radio', { name: 'Доход' }))
+    const cache = vi.mocked(workspaceOffline.cacheBootstrap)
+    const submit = vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation(async (_, __, ___, record) =>
+      ({ operationId: 'op', status: 'applied', [kind]: { ...record, createdByUserId: 'user-a' } }))
+    fireEvent.click(screen.getByRole('button', { name: '7' }))
+    fireEvent.click(screen.getByRole('button', { name: kind === 'income' ? 'Зарплата' : 'Продукты' }))
+    cache.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 7 RSD' }))
+    await act(async () => {})
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(cache).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '3' }))
+    await act(async () => { window.dispatchEvent(new Event('pagehide')) })
+    expect(cache).toHaveBeenCalledTimes(1)
+    const snapshot = cache.mock.calls[0]![2]
+    expect(kind === 'income' ? snapshot.incomes : snapshot.expenses).toEqual([
+      expect.objectContaining({ amountMinor: 700, createdByUserId: 'user-a' }),
+    ])
+    expect(document.querySelector('.entry-card:not(.aside) .amount-value')?.textContent).toBe(kind === 'income' ? '+3' : '3')
+  })
+
+  it('inserts immediately on landing if the response is late and only then reconciles it', async () => {
+    await renderSignedInApp()
+    let release!: () => void
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockImplementation((_, __, ___, record) =>
+      new Promise((resolve) => { release = () => resolve({ operationId: 'op', status: 'applied', expense: { ...record, createdByUserId: 'user-a' } }) }))
+    fireEvent.click(await screen.findByRole('button', { name: '7' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Продукты' }))
+    const cache = vi.mocked(workspaceOffline.cacheBootstrap).mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 7 RSD' }))
+    await act(async () => { window.dispatchEvent(new Event('pagehide')) })
+    expect(cache.mock.calls[0]![2].expenses[0]?.createdByUserId).toBeUndefined()
+    await act(async () => release())
+    expect(cache).toHaveBeenCalledTimes(2)
+    expect(cache.mock.calls[1]![2].expenses[0]?.createdByUserId).toBe('user-a')
+  })
+})
+
 describe('the first expense from an empty «История»', () => {
   afterEach(() => { workspaceApi.allowWorkspaceMutations(); workspaceApi.setSessionContext(null) })
 
