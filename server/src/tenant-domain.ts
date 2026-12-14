@@ -41,7 +41,7 @@ function currencyList() {
  * one picked offline has no day rates until the next bootstrap. A currency without any stored rate is left out too.
  * Days are the client's calendar days (?tz=…), the same ones the analytics endpoint groups by.
  *
- * Places add today and the 1st of the month. Coins also need every day since the first holding in the window.
+ * Places add today and the 1st of the month. Coins and foreign shares also need every day since the first holding in the window.
  */
 function dailyRates(app: FastifyInstance, records: Array<{ occurred_at: string; currency: string }>, timeZone: string, targets: string[],
   placeCurrencies: string[], extraDays: string[], coins: Map<string, string>) {
@@ -110,9 +110,16 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     const settings = readMemberSettings(app.db, workspaceId, userId);
     const analyticsCurrency = typeof settings.analyticsCurrency === "string" && settings.analyticsCurrency ? settings.analyticsCurrency : workspace.currency;
     const { places, placeAmounts } = bootstrapPlaces(app, workspaceId, today, workspace.currency);
-    const placeCurrencies = [...new Set(places.map((place) => place.currency))];
+    const holdings = bootstrapPositions(app, workspaceId, today);
+    const placeCurrencies = [...new Set([...places, ...holdings.positions].map((item) => item.currency))];
     const extraDays = places.length ? [today, `${today.slice(0, 8)}01`] : [];
-    if (first) extraDays.push(...daysFrom(first, today));
+    let historyStart = first;
+    for (const position of holdings.positions) {
+      if (position.currency === workspace.currency || (position.archivedDay && position.archivedDay <= expensesSince)) continue;
+      const start = position.createdDay < expensesSince ? expensesSince : position.createdDay;
+      if (!historyStart || start < historyStart) historyStart = start;
+    }
+    if (historyStart) extraDays.push(...daysFrom(historyStart, today));
     const goal = readGoal(app, workspaceId);
     const goalCurrencies = [...goal.plans, ...goal.months].map((item) => item.currency);
     // Нужны и дни без записей. При другой валюте аналитики готовим курсы уже к первому сохранению.
@@ -137,7 +144,7 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
       goal,
       places,
       placeAmounts,
-      ...bootstrapPositions(app, workspaceId, today),
+      ...holdings,
       currencies: currencyList(),
       placeCoins: catalogue?.current ?? fallbackCoins(coins.keys()),
       rates: { ...bootstrapRates(app.db), daily: dailyRates(app, [...expenses, ...incomes], timeZone, [analyticsCurrency, workspace.currency, ...goalCurrencies], placeCurrencies, extraDays, coins) },

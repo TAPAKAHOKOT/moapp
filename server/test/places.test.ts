@@ -62,7 +62,7 @@ const bootstrap = async (person: Person = owner, workspace = workspaceId) => {
   assert.equal(response.statusCode, 200, response.body);
   return response.json() as {
     places: Array<{ id: string; name: string; currency: string; kind: "sum" | "shares"; version: number; sortOrder: number }>
-    positions: Array<{ id: string; placeId: string; name: string; archivedDay: string | null }>
+    positions: Array<{ id: string; placeId: string; name: string; currency: string; archivedDay: string | null }>
     positionDays: Array<{ positionId: string; day: string; sharesE6: number; priceE4: number }>
     placeAmounts: Array<{ placeId: string; day: string; amountMinor: number; scale: number }>
     rates: { daily?: Record<string, Record<string, number>> }
@@ -406,12 +406,13 @@ test("a shares wallet starts at zero, ignores a supplied amount and cannot accum
 });
 
 test("creating a shares wallet writes its positions and prices once, visible to both members", async () => {
-  const first = { id: randomUUID(), name: " Фонд ", shares: "10", price: "500" };
-  const second = { id: randomUUID(), name: "Пай", shares: "0.123456", price: "1.2345" };
-  const input = { id: randomUUID(), name: "Портфель", currency: "RUB", kind: "shares", day: today, positions: [first, second] };
+  const first = { id: randomUUID(), name: " Фонд ", currency: "rub", shares: "10", price: "500" };
+  const second = { id: randomUUID(), name: "Пай", currency: "USD", shares: "0.123456", price: "1.2345" };
+  const input = { id: randomUUID(), name: "Портфель", kind: "shares", day: today, positions: [first, second] };
   const created = await api("POST", "/places", input);
   assert.equal(created.statusCode, 201, created.body);
   const saved = created.json();
+  assert.equal(saved.place.currency, "RSD");
   assert.deepEqual(saved.amount, { placeId: input.id, day: today, amountMinor: 0, scale: 2 });
   assert.deepEqual(saved.positions.map((item: { name: string }) => item.name), ["Фонд", "Пай"]);
   const retry = await call(partner, "POST", "/places", { ...input, positions: [{ ...first, shares: 10, price: "500.00" }, second] });
@@ -424,6 +425,8 @@ test("creating a shares wallet writes its positions and prices once, visible to 
   assert.deepEqual(data.places.filter((item) => item.id === input.id), [saved.place]);
   const positions = data.positions.filter((item) => item.placeId === input.id);
   assert.deepEqual(positions, saved.positions);
+  assert.deepEqual(positions.map((item) => item.currency), ["RUB", "USD"]);
+  assert.equal((await api("POST", "/places", { ...input, positions: [first, { ...second, currency: "EUR" }] })).statusCode, 409);
   assert.deepEqual(positions.map((item) => item.id), [first.id, second.id]);
   const days = data.positionDays.filter((day) => day.positionId === first.id || day.positionId === second.id);
   assert.deepEqual(days, saved.positionDays);
@@ -439,7 +442,7 @@ test("creating a shares wallet writes its positions and prices once, visible to 
 });
 
 test("a failed second price write rolls back the wallet, zero amount and both positions", async () => {
-  const positions = ["Фонд", "Пай"].map((name) => ({ id: randomUUID(), name, shares: 10, price: 500 }));
+  const positions = ["Фонд", "Пай"].map((name) => ({ id: randomUUID(), name, currency: "RUB", shares: 10, price: 500 }));
   const input = { id: randomUUID(), name: "Портфель", currency: "RUB", kind: "shares", day: today, positions };
   app.db.exec(`CREATE TEMP TRIGGER fail_second_price BEFORE INSERT ON position_days
     WHEN NEW.workspace_id='${workspaceId}' AND NEW.position_id='${positions[1]!.id}'
@@ -459,10 +462,11 @@ test("a failed second price write rolls back the wallet, zero amount and both po
 });
 
 test("an invalid or occupied position id leaves no part of the new wallet behind", async () => {
-  const first = { id: randomUUID(), name: "Фонд", shares: "10", price: "500" };
+  const first = { id: randomUUID(), name: "Фонд", currency: "RUB", shares: "10", price: "500" };
   const second = { ...first, id: randomUUID(), name: "Пай" };
   const input = { id: randomUUID(), name: "Брокер", currency: "RUB", kind: "shares", amountMinor: 0, day: today };
   for (const positions of [null, {}, [first, null], [first, first], [first, { ...second, id: "bad" }],
+    [first, { ...second, currency: "BTC" }], [first, { ...second, currency: undefined }],
     [first, { ...second, name: " " }], [first, { ...second, shares: -1 }], [first, { ...second, price: "1.12345" }],
     [first, { ...second, shares: "0.0000001" }], [first, { ...second, workspaceId: otherWorkspaceId }]]) {
     const result = await api("POST", "/places", { ...input, positions });
@@ -490,15 +494,19 @@ test("both members can edit positions, removing the last one leaves a shares wal
     const id = randomUUID();
     const path = `/places/${placeId}`;
     const position = `/positions/${id}`;
-    const create = { id, name: " Акция A ", shares: 100, price: 1802, day: "2026-02-12" };
+    const create = { id, name: " Акция A ", currency: "RUB", shares: 100, price: 1802, day: "2026-02-12" };
     const wallet = await api("POST", "/places", { id: placeId, name: "Брокер", currency: "RUB", kind: "shares", day: "2026-02-01" });
     assert.equal(wallet.statusCode, 201);
     assert.equal(wallet.json().place.kind, "shares");
+    assert.equal(wallet.json().place.currency, "RSD");
     assert.equal((await api("PATCH", path, { version: 1, kind: "sum" })).statusCode, 400);
     assert.deepEqual(amountsOf(placeId), [{ day: "2026-02-01", amount_minor: 0 }]);
     const added = await api("POST", `${path}/positions`, create);
     assert.equal(added.statusCode, 201, added.body);
     assert.equal(added.json().position.name, "Акция A");
+    assert.equal(added.json().position.currency, "RUB");
+    assert.equal((await api("POST", `${path}/positions`, { ...create, currency: "USD" })).statusCode, 409);
+    assert.equal((await api("PATCH", position, { version: 1, currency: "USD" })).statusCode, 400);
     assert.equal(added.json().position.createdDay, "2026-02-12");
     assert.deepEqual(added.json().day, { positionId: id, day: "2026-02-12", sharesE6: 100_000_000, priceE4: 18_020_000 });
     assert.equal((await api("PATCH", path, { version: 1, kind: "sum" })).statusCode, 400);
@@ -509,6 +517,7 @@ test("both members can edit positions, removing the last one leaves a shares wal
     assert.equal(stale.statusCode, 409);
     assert.deepEqual(stale.json().error.details.current, renamed.json());
     const put = `${position}/days/2026-02-15`;
+    assert.equal((await api("PUT", put, { shares: 100, price: 1840, currency: "BTC" })).statusCode, 400);
     assert.equal((await api("PUT", put, { shares: 100, price: 1840 })).statusCode, 200);
     const update = await call(partner, "PUT", put, { shares: "110.123456", price: "1840.0001" });
     assert.deepEqual(update.json(), { positionId: id, day: "2026-02-15", sharesE6: 110_123_456, priceE4: 18_400_001 });
@@ -546,8 +555,9 @@ test("only fiat places take shares, quantities and prices keep up to six and fou
   const broker = await api("POST", "/places", { id, name, currency: "EUR", amountMinor: 0, kind: "shares" });
   assert.equal(broker.json().place.kind, "shares");
   const path = `/places/${id}/positions`;
-  const create = { id: randomUUID(), name, shares: 0, price: 0.0001, day: today };
-  for (const bad of [{ shares: -1 }, { price: -1 }, { shares: 0.0000001 }, { price: "0.00001" }, { shares: "9007199255" },
+  const create = { id: randomUUID(), name, currency: "USD", shares: 0, price: 0.0001, day: today };
+  for (const bad of [{ currency: "BTC" }, { currency: "USDT" }, { currency: undefined },
+    { shares: -1 }, { price: -1 }, { shares: 0.0000001 }, { price: "0.00001" }, { shares: "9007199255" },
     { price: null }, { day: shift(today, 3) }, { name: "" }, { workspaceId }]) {
     assert.equal((await api("POST", path, { ...create, ...bad })).statusCode, 400, JSON.stringify(bad));
   }
@@ -573,7 +583,7 @@ test("bootstrap keeps the last day before the 13 months for each position, inclu
     const day = "2024-10-01";
     await api("POST", "/places", { id: placeId, name: "Брокер", currency: "RUB", amountMinor: 0, kind: "shares", day });
     for (const id of [first, second]) {
-      const result = await api("POST", `/places/${placeId}/positions`, { id, name: "Фонд", shares: 10, price: 500, day });
+      const result = await api("POST", `/places/${placeId}/positions`, { id, name: "Фонд", currency: "RUB", shares: 10, price: 500, day });
       assert.equal(result.statusCode, 201, result.body);
     }
     for (const date of ["2025-01-31", "2025-02-01", "2026-02-12"]) {
@@ -583,5 +593,31 @@ test("bootstrap keeps the last day before the 13 months for each position, inclu
     const dates = (id: string) => data.positionDays.filter((item) => item.positionId === id).map((item) => item.day);
     assert.deepEqual(dates(first), ["2025-01-31", "2025-02-01", "2026-02-12"]);
     assert.deepEqual(dates(second), [day]);
+  });
+});
+
+test("foreign positions get day rates and keep their currency when the workspace currency changes", async () => {
+  await at("2026-02-15T08:40:00Z", async () => {
+    const day = "2026-02-12";
+    const insert = app.db.prepare(`INSERT OR REPLACE INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at)
+      VALUES (?,'EUR',?,?,?)`);
+    insert.run(day, "RSD", 120, now);
+    insert.run(day, "CAD", 1.5, now);
+    insert.run("2026-02-15", "CAD", 1.6, now);
+    const id = randomUUID();
+    const input = { id, name: "Фонд", kind: "shares", day, positions: [
+      { id: randomUUID(), name: "Пай", currency: "CAD", shares: 5, price: 20 }
+    ] };
+    const request = (method: "POST" | "PATCH", path: string, payload: unknown) => call(stranger, method, path, payload, otherWorkspaceId);
+    assert.equal((await request("POST", "/places", input)).statusCode, 201);
+    const before = await bootstrap(stranger, otherWorkspaceId);
+    assert.equal(before.rates.daily?.["2026-02-13"]?.CAD, 80);
+    assert.equal(before.rates.daily?.["2026-02-15"]?.CAD, 75);
+    assert.equal((await request("PATCH", "", { currency: "JPY", version: 1 })).statusCode, 200);
+    const after = await bootstrap(stranger, otherWorkspaceId);
+    assert.equal(after.places.find((item) => item.id === id)?.currency, "JPY");
+    assert.equal(after.placeAmounts.find((item) => item.placeId === id)?.scale, 0);
+    assert.equal(after.positions.find((item) => item.placeId === id)?.currency, "CAD");
+    assert.equal((await request("POST", "/places", input)).statusCode, 200);
   });
 });

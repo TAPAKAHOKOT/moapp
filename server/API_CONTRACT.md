@@ -204,7 +204,8 @@ The bootstrap also carries the places of «Деньги» (see [Places](#places)
 12 months back (the same 13-month window as expenses, in the `?tz=` calendar) plus, for every place, its last amount
 before that window, so a place nobody updated for years still has a sum on every day on screen. When the workspace has
 places, `rates.daily` also contains today and the 1st of the current month (both in the `?tz=` calendar) with the place
-currencies and the workspace currency. For each coin in use, daily rates start with its first amount, limited to the same
+currencies, position currencies and the workspace currency. Foreign positions add every day from the first
+holding in the 13-month window, using stored rates. For each coin in use, daily rates start with its first amount, limited to the same
 13 calendar months. Bootstrap checks for missing quotes even inside ranges already covered for fiat, using the same
 Frankfurter request queue, retry interval and nearest-rate fallback as analytics. The latest rates include all stored
 coins for a preview before creating a place. The fiat catalogue stays unchanged.
@@ -459,20 +460,22 @@ A `day` is a calendar date that is not later than the date in UTC+14 (where a da
 accepted, so a demo or an import can write history. Names are NFKC-normalized, trimmed, 1-80 characters, without
 invisible characters; two places may share a name.
 
-- `POST /api/workspaces/:workspaceId/places` accepts `{id?,name,currency,amountMinor?,day?,tz?,kind?,positions?}`.
-  The default `kind` is `"sum"` for fiat or coins and requires `amountMinor`. Only fiat supports `"shares"`.
+- `POST /api/workspaces/:workspaceId/places` accepts `{id?,name,currency?,amountMinor?,day?,tz?,kind?,positions?}`.
+  The default `kind` is `"sum"` for fiat or coins and requires `currency` and `amountMinor`.
+  A shares place takes its currency and scale from the workspace, including after a workspace currency change.
+  The optional top-level fiat currency is ignored for shares. A coin or invalid code returns `400 VALIDATION`.
   For `"shares"` the server ignores any supplied `amountMinor`, including on retries, and stores zero for the
   initial `PlaceAmount` to record the day and currency scale. An empty shares place is worth zero.
   The server appends the place to the list and writes the first amount, positions and prices in one transaction.
   All entries use `day`, or today in `tz` (the default time zone if omitted).
-  - Only `"shares"` accepts `positions`, an ordered array of `{id,name,shares,price}`. Omitting it is equivalent to
+  - Only `"shares"` accepts `positions`, an ordered array of `{id,name,currency,shares,price}`. Omitting it is equivalent to
     sending `[]`. Each position requires a distinct UUID and follows the name rules above and the decimal limits
     in [Positions](#positions). The workspace comes from the route.
   - Success returns `201 {place,amount}` for `"sum"` or `201 {place,amount,positions,positionDays}` for `"shares"`.
     The arrays contain this place's `PlacePosition` and `PositionDay` records in bootstrap format.
   - `400 VALIDATION` covers an unknown kind, shares in a coin currency, a position list on a sum place,
     a non-array list, an invalid entry, a nested `workspaceId` or duplicate position IDs. No partial write occurs.
-  - Repeating the same place UUID, name, currency, kind, amount (zero for shares), `day` (or `tz` if no day) and ordered,
+  - Repeating the same place UUID, name, currency (sum only), kind, amount (zero for shares), `day` (or `tz` if no day) and ordered,
     normalized positions returns `200` with the current place, latest amount and, for shares, current positions and
     days. Equivalent decimals such as `500` and `"500.00"` match. A retry never duplicates or rewrites positions.
   - Different creation fields for the same place UUID or a retry after deletion return `409 IDEMPOTENCY_CONFLICT`.
@@ -497,6 +500,7 @@ type PlacePosition = {
   id: string
   placeId: string
   name: string
+  currency: string // immutable ISO 4217 price currency
   sortOrder: number
   version: number
   createdAt: string
@@ -508,10 +512,12 @@ type PositionDay = { positionId: string; day: string; sharesE6: number; priceE4:
 ```
 
 Any member can write while online. Paths below are relative to `/api/workspaces/:workspaceId`.
+Both creation routes require a fiat `currency` per position. A missing code, invalid code or coin returns
+`400 VALIDATION`. Sending `currency` on a position PATCH or a day PUT also returns `400 VALIDATION`.
 Send `shares` and `price` in units and major currency units as non-negative decimals (numbers or decimal
 strings, up to 6 and 4 places respectively). Returned values are safe integers scaled by 10⁶ and 10⁴.
 
-- `POST /places/:placeId/positions` takes `{id?,name,shares,price,day?,tz?}` for a shares place and creates
+- `POST /places/:placeId/positions` takes `{id?,name,currency,shares,price,day?,tz?}` for a shares place and creates
   the position and first day atomically. It returns `201 {position,day}`. Dates and retries follow place
   creation, including `200` with the latest day on a match and `409 IDEMPOTENCY_CONFLICT` otherwise.
 - `PATCH /positions/:positionId` takes `{version,name?,sortOrder?}` and returns the updated position.

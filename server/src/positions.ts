@@ -3,12 +3,13 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
 import { isPlaceDay, normalizePlaceName } from "./place-input.js";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, workspaceContext } from "./tenant-domain-guard.js";
-import { isUuid, jsonError } from "./validation.js";
+import { isUuid, jsonError, normalizeCurrencyCode } from "./validation.js";
 
 type PositionRow = {
   id: string;
   place_id: string;
   name: string;
+  currency: string;
   sort_order: number;
   version: number;
   created_at: string;
@@ -22,7 +23,7 @@ type DayRow = { position_id: string; day: string; shares_e6: number; price_e4: n
 
 function positionJson(row: PositionRow) {
   return {
-    id: row.id, placeId: row.place_id, name: row.name, sortOrder: row.sort_order, version: row.version,
+    id: row.id, placeId: row.place_id, name: row.name, currency: row.currency, sortOrder: row.sort_order, version: row.version,
     createdAt: row.created_at, createdDay: row.created_day, archivedAt: row.archived_at, archivedDay: row.archived_day
   };
 }
@@ -69,14 +70,15 @@ export function positionInput(input: unknown) {
   if (!input || typeof input !== "object" || Array.isArray(input) || rejectsWorkspaceId(input)) return null;
   const body = input as Record<string, unknown>;
   const name = normalizePlaceName(body.name);
+  const currency = normalizeCurrencyCode(body.currency);
   const values = fields(body);
-  return isUuid(body.id) && name && values ? { id: body.id, name, ...values } : null;
+  return isUuid(body.id) && name && currency && values ? { id: body.id, name, currency, ...values } : null;
 }
 
 export type NewPosition = NonNullable<ReturnType<typeof positionInput>>;
 
 function positionRequest(placeId: string, item: NewPosition, day: unknown, tz?: unknown) {
-  return JSON.stringify([placeId, item.name, item.shares, item.price, day ?? null, day === undefined ? tz : null]);
+  return JSON.stringify([placeId, item.name, item.currency, item.shares, item.price, day ?? null, day === undefined ? tz : null]);
 }
 
 function writeDay(app: FastifyInstance, workspaceId: string, id: string, day: string, { shares, price }: { shares: number; price: number }) {
@@ -89,8 +91,8 @@ function writeDay(app: FastifyInstance, workspaceId: string, id: string, day: st
 // Оба маршрута вызывают запись внутри транзакции кошелька или отдельной акции.
 export function insertPosition(app: FastifyInstance, workspaceId: string, placeId: string, item: NewPosition,
   order: number, day: string, now: Date, createRequest = positionRequest(placeId, item, day)) {
-  const row = app.db.prepare(`INSERT INTO place_positions(workspace_id,id,place_id,name,sort_order,created_at,created_day,create_request)
-    VALUES (?,?,?,?,?,?,?,?) RETURNING *`).get(workspaceId, item.id, placeId, item.name, order, now.toISOString(), day, createRequest) as PositionRow;
+  const row = app.db.prepare(`INSERT INTO place_positions(workspace_id,id,place_id,name,currency,sort_order,created_at,created_day,create_request)
+    VALUES (?,?,?,?,?,?,?,?,?) RETURNING *`).get(workspaceId, item.id, placeId, item.name, item.currency, order, now.toISOString(), day, createRequest) as PositionRow;
   return { position: positionJson(row), day: writeDay(app, workspaceId, item.id, day, item) };
 }
 
@@ -123,7 +125,7 @@ export async function registerPositionRoutes(app: FastifyInstance): Promise<void
 
   app.post(`${root}/places/:placeId/positions`, options, change((workspaceId, { placeId }, body) => {
     const item = positionInput(body.id === undefined ? { ...body, id: randomUUID() } : body);
-    if (!placeId || !item) return invalid("Expected a UUID, name, shares (up to 6 decimals) and price (up to 4)");
+    if (!placeId || !item) return invalid("Expected a UUID, name, fiat currency, shares (up to 6 decimals) and price (up to 4)");
     const { id } = item;
     const now = new Date();
     const day = body.day === undefined ? localDateKey(now, requestTimeZone(body.tz)) : body.day;
@@ -150,6 +152,7 @@ export async function registerPositionRoutes(app: FastifyInstance): Promise<void
   app.patch(path, options, change((workspaceId, params, body) => {
     const current = byId(workspaceId, params.positionId!);
     if (!current || current.archived_at) return missing;
+    if (body.currency !== undefined) return invalid("Position currency cannot be changed");
     const name = body.name === undefined ? current.name : normalizePlaceName(body.name);
     const order = body.sortOrder === undefined ? current.sort_order : body.sortOrder;
     if (!name || !Number.isSafeInteger(order) || (order as number) < 0 || !Number.isSafeInteger(body.version)) {
@@ -166,6 +169,7 @@ export async function registerPositionRoutes(app: FastifyInstance): Promise<void
   app.put(`${path}/days/:day`, options, change((workspaceId, params, body) => {
     const current = byId(workspaceId, params.positionId!);
     if (!current || current.archived_at) return missing;
+    if (body.currency !== undefined) return invalid("Position currency cannot be changed");
     const values = fields(body);
     if (!values || !isPlaceDay(params.day) || params.day < current.created_day) return invalid("Invalid day, shares or price");
     return { status: 200, body: writeDay(app, workspaceId, current.id, params.day, values) };

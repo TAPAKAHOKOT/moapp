@@ -873,8 +873,8 @@ test("upgrading schema 19 to 23 preserves money and scopes positions and their h
     assert.equal(db.prepare("SELECT count(*) FROM goal_plans WHERE workspace_id=?").pluck().get(home), 0);
     assert.equal(db.prepare("SELECT count(*) FROM goal_months WHERE workspace_id=?").pluck().get(home), 0);
     assert.equal(db.prepare("SELECT obligatory FROM categories WHERE workspace_id=? AND id='home'").pluck().get(home), 0);
-    const add = db.prepare(`INSERT INTO place_positions(workspace_id,id,place_id,name,created_at,created_day,create_request)
-      VALUES (?,'a','p','Акция A','2026-02-12T08:00:00Z','2026-02-12','[]')`);
+    const add = db.prepare(`INSERT INTO place_positions(workspace_id,id,place_id,name,currency,created_at,created_day,create_request)
+      VALUES (?,'a','p','Акция A','RUB','2026-02-12T08:00:00Z','2026-02-12','[]')`);
     assert.throws(() => add.run(trip), /FOREIGN KEY/);
     add.run(home);
     const price = db.prepare("INSERT INTO position_days(workspace_id,position_id,day,shares_e6,price_e4) VALUES (?,'a','2026-02-12',100000000,18020000)");

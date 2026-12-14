@@ -822,6 +822,7 @@ export function openDatabase(path: string): Database.Database {
             id TEXT NOT NULL,
             place_id TEXT NOT NULL,
             name TEXT NOT NULL,
+            currency TEXT NOT NULL,
             sort_order INTEGER NOT NULL DEFAULT 0,
             version INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL,

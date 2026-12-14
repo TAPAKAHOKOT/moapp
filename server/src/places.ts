@@ -5,6 +5,7 @@ import { coinCatalogue, convertMajor } from "./rates.js";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
 import { isPlaceDay, normalizePlaceName } from "./place-input.js";
 import { bootstrapPositions, insertPosition, positionInput, type NewPosition } from "./positions.js";
+import { getWorkspaceCurrency } from "./workspaces.js";
 import { isUuid, jsonError, isCurrency, minorDigits } from "./validation.js";
 
 export { isPlaceDay, normalizePlaceName };
@@ -147,12 +148,14 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     if (!isUuid(id)) return reply.code(400).send(jsonError("VALIDATION", "id must be a UUID"));
     const name = normalizePlaceName(body.name);
     if (!name) return reply.code(400).send(jsonError("VALIDATION", "name must contain 1-80 characters"));
-    const currency = typeof body.currency === "string" ? body.currency.trim().toUpperCase() : "";
-    const scale = isCurrency(currency) ? minorDigits(currency) : COIN_SCALE;
+    const supplied = typeof body.currency === "string" ? body.currency.trim().toUpperCase() : "";
     const kind = body.kind === undefined ? "sum" : body.kind;
-    if (kind !== "sum" && (kind !== "shares" || scale === COIN_SCALE)) {
+    if (kind !== "sum" && (kind !== "shares" || (body.currency !== undefined && !isCurrency(supplied)))) {
       return reply.code(400).send(jsonError("VALIDATION", "Only fiat places can hold shares"));
     }
+    const currency = kind === "shares" ? getWorkspaceCurrency(app.db, workspaceId) : supplied;
+    if (currency === undefined) return sendWorkspaceNotFound(reply);
+    const scale = isCurrency(currency) ? minorDigits(currency) : COIN_SCALE;
     // У кошелька с акциями первая сумма задаёт день и масштаб. Сумму от старого клиента игнорируем и при повторе.
     const amountMinor = kind === "shares" ? 0 : body.amountMinor;
     if (!isPlaceAmount(amountMinor)) return reply.code(400).send(jsonError("VALIDATION", "amountMinor must be a non-negative safe integer"));
@@ -169,7 +172,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
       ids.add(position.id);
     }
     // Пустой список и запрос прежнего клиента без списка — одно и то же создание.
-    const createRequest = JSON.stringify([name, currency, amountMinor, body.day ?? null,
+    const createRequest = JSON.stringify([name, kind === "shares" ? null : currency, amountMinor, body.day ?? null,
       body.day === undefined && typeof body.tz === "string" ? body.tz : null, ...(kind === "shares" ? [kind] : []),
       ...(positions.length ? [positions] : [])]);
     const now = new Date();

@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { clearSessionCookie, createSession, hashSecret, refreshNormalSession, requireExpectedSessionContext, revokeSession, revokeSessionInTransaction, setSessionCookie } from "./auth.js";
 import type { LegacyClaimRow, WorkspaceRow } from "./types.js";
 import { authenticatedSession, createUser, guestSession, getUserProfile, listDeviceSessions, listWorkspaceSummaries, normalizeDisplayName } from "./users.js";
-import { isUuid, jsonError, normalizeCurrencyCode } from "./validation.js";
+import { isUuid, jsonError, minorDigits, normalizeCurrencyCode } from "./validation.js";
 import { createWorkspace, getWorkspaceSummary, listParticipants, normalizeWorkspaceName, revokeWorkspaceInvitations } from "./workspaces.js";
 import { forgetMemberInMods } from "./mods.js";
 
@@ -206,7 +206,14 @@ export async function registerCoreRoutes(app: FastifyInstance): Promise<void> {
       const now = new Date().toISOString();
       const updated = app.db.prepare("UPDATE workspaces SET name=?,currency=?,version=version+1,updated_at=? WHERE id=? AND owner_user_id=? AND version=?")
         .run(name ?? workspace.name, currency ?? workspace.currency, now, workspaceId, request.auth!.userId, body.version);
-      return updated.changes === 0 ? "version" as const : getWorkspaceSummary(app.db, workspaceId, request.auth!.userId)!;
+      if (!updated.changes) return "version" as const;
+      if (currency && currency !== workspace.currency) {
+        // У кошелька с акциями своя сумма всегда нулевая. Цены остаются в валютах самих акций.
+        app.db.prepare("UPDATE places SET currency=? WHERE workspace_id=? AND kind='shares'").run(currency, workspaceId);
+        app.db.prepare(`UPDATE place_amounts SET scale=? WHERE workspace_id=? AND place_id IN
+          (SELECT id FROM places WHERE workspace_id=? AND kind='shares')`).run(minorDigits(currency), workspaceId, workspaceId);
+      }
+      return getWorkspaceSummary(app.db, workspaceId, request.auth!.userId)!;
     })();
     if (outcome === "forbidden") return fail(reply, 403, "FORBIDDEN", "Only the workspace owner can change it");
     if (outcome === "version") return fail(reply, 409, "VERSION_CONFLICT", "Workspace version has changed");
