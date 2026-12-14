@@ -3,7 +3,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
 import { coinCatalogue, convertMajor } from "./rates.js";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
-import { hasHiddenCharacters, isCalendarDate, isUuid, jsonError, isCurrency, minorDigits } from "./validation.js";
+import { isPlaceDay, normalizePlaceName } from "./place-input.js";
+import { bootstrapPositions, insertPosition, positionInput, type NewPosition } from "./positions.js";
+import { isUuid, jsonError, isCurrency, minorDigits } from "./validation.js";
+
+export { isPlaceDay, normalizePlaceName };
 
 /*
  * Места «Денег»: карта, наличные, кошелёк, брокер. По дням хранятся деньги (у брокера — свободные),
@@ -49,13 +53,6 @@ export function placeAmountJson(row: PlaceAmountRow) {
   return { placeId: row.place_id, day: row.day, amountMinor: row.amount_minor, scale: row.scale };
 }
 
-export function normalizePlaceName(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const normalized = value.normalize("NFKC").trim();
-  const length = Array.from(normalized).length;
-  return length >= 1 && length <= 80 && !hasHiddenCharacters(normalized) ? normalized : undefined;
-}
-
 // Сумма места — сколько там лежит сейчас: ноль бывает (карту опустошили), минуса нет.
 function isPlaceAmount(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
@@ -69,15 +66,6 @@ function exceedsCoinLimit(scale: number, amountMinor: number) {
 
 export function fallbackCoins(held: Iterable<string>) {
   return [...new Set(["BTC", "ETH", "USDT", "USDC", "SOL", ...held])].map((code) => ({ code, name: code }));
-}
-
-/*
- * День суммы — календарный день телефона. Будущее не принимаем, но «сегодня» у человека может уже наступить, пока у
- * сервера ещё вчера: граница — день там, где он наступает раньше всего (UTC+14). Прошлые дни принимаются: так демо
- * и импорт пишут историю; в интерфейсе прошлые суммы не вносят.
- */
-export function isPlaceDay(value: unknown, now = new Date()): value is string {
-  return isCalendarDate(value) && value <= new Date(now.getTime() + 14 * 3_600_000).toISOString().slice(0, 10);
 }
 
 /*
@@ -168,13 +156,26 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     if (kind !== "sum" && (kind !== "shares" || scale === COIN_SCALE)) {
       return reply.code(400).send(jsonError("VALIDATION", "Only fiat places can hold shares"));
     }
-    // У прежних мест отпечаток запроса сохраняется без изменений.
+    if (body.positions !== undefined && (kind !== "shares" || !Array.isArray(body.positions))) {
+      return reply.code(400).send(jsonError("VALIDATION", "Only shares wallets accept a positions list"));
+    }
+    const positions: NewPosition[] = [];
+    const ids = new Set<string>();
+    for (const item of body.positions ?? []) {
+      const position = positionInput(item);
+      if (!position || ids.has(position.id)) return reply.code(400).send(jsonError("VALIDATION", "Invalid or duplicate position"));
+      positions.push(position);
+      ids.add(position.id);
+    }
+    // Пустой список и запрос прежнего клиента без списка — одно и то же создание.
     const createRequest = JSON.stringify([name, currency, amountMinor, body.day ?? null,
-      body.day === undefined && typeof body.tz === "string" ? body.tz : null, ...(kind === "shares" ? [kind] : [])]);
+      body.day === undefined && typeof body.tz === "string" ? body.tz : null, ...(kind === "shares" ? [kind] : []),
+      ...(positions.length ? [positions] : [])]);
     const now = new Date();
     // Первая сумма ложится на сегодняшний день телефона; без day — на сегодня по поясу tz (или поясу по умолчанию).
     const day = body.day === undefined ? localDateKey(now, requestTimeZone(body.tz)) : body.day;
     if (!isPlaceDay(day, now)) return reply.code(400).send(jsonError("VALIDATION", "day must be a calendar date that is not in the future"));
+    const holdings = (place: PlaceRow) => place.kind === "shares" ? bootstrapPositions(app, workspaceId, day, place.id) : {};
     const catalogue = scale === COIN_SCALE ? coinCatalogue(app) : undefined;
     if (catalogue?.loading) await catalogue.loading;
     const outcome = app.db.transaction(() => {
@@ -182,29 +183,36 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
       const existing = byId(workspaceId, id);
       if (existing) {
         const compatible = !existing.archived_at && existing.create_request === createRequest;
-        return { member: true as const, existing, amount: latestAmountOf(workspaceId, id), compatible };
+        return { member: true as const, existing, amount: latestAmountOf(workspaceId, id), compatible, holdings: holdings(existing) };
       }
       // Пропавшая из каталога монета не мешает повтору создания уже записанного места.
       if (scale === COIN_SCALE) {
         const coins = catalogue?.current ?? fallbackCoins(coinStarts(app, workspaceId, day).keys());
         if (!coins.some((coin) => coin.code === currency)) return { member: true as const, invalidCurrency: true as const };
       }
+      if (positions.length) {
+        const taken = app.db.prepare("SELECT 1 FROM place_positions WHERE workspace_id=? AND id=?");
+        if (positions.some((item) => taken.get(workspaceId, item.id))) return { member: true as const, occupied: true };
+      }
       const { next } = app.db.prepare("SELECT COALESCE(MAX(sort_order)+1,0) next FROM places WHERE workspace_id=?")
         .get(workspaceId) as { next: number };
       app.db.prepare(`INSERT INTO places(workspace_id,id,name,currency,kind,sort_order,version,created_at,created_by_user_id,create_request)
         VALUES (?,?,?,?,?,?,1,?,?,?)`).run(workspaceId, id, name, currency, kind, next, now.toISOString(), userId, createRequest);
       writeAmount(workspaceId, id, day, amountMinor, scale);
-      return { member: true as const, place: byId(workspaceId, id)!, amount: amountOf(workspaceId, id, day)! };
+      positions.forEach((position, index) => insertPosition(app, workspaceId, id, position, index, day, now));
+      const place = byId(workspaceId, id)!;
+      return { member: true as const, place, amount: amountOf(workspaceId, id, day)!, holdings: holdings(place) };
     })();
     if (!outcome.member) return sendWorkspaceNotFound(reply);
     if ("invalidCurrency" in outcome) return reply.code(400).send(jsonError("VALIDATION", "currency must be an ISO 4217 code or a supported coin"));
+    if ("occupied" in outcome) return reply.code(409).send(jsonError("IDEMPOTENCY_CONFLICT", "Position id already exists"));
     if ("existing" in outcome) {
-      const current = { place: placeJson(outcome.existing), amount: outcome.amount ? placeAmountJson(outcome.amount) : null };
+      const current = { place: placeJson(outcome.existing), amount: outcome.amount ? placeAmountJson(outcome.amount) : null, ...outcome.holdings };
       return outcome.compatible
         ? reply.code(200).send(current)
         : reply.code(409).send(jsonError("IDEMPOTENCY_CONFLICT", "Place id already exists with different fields", { current }));
     }
-    return reply.code(201).send({ place: placeJson(outcome.place), amount: placeAmountJson(outcome.amount) });
+    return reply.code(201).send({ place: placeJson(outcome.place), amount: placeAmountJson(outcome.amount), ...outcome.holdings });
   });
 
   // Имя и порядок — по version, как у категорий. Тип и валюта задаются только при создании.

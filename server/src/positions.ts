@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
-import { isPlaceDay, normalizePlaceName } from "./places.js";
+import { isPlaceDay, normalizePlaceName } from "./place-input.js";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, workspaceContext } from "./tenant-domain-guard.js";
 import { isUuid, jsonError } from "./validation.js";
 
@@ -32,19 +32,21 @@ function dayJson(row: DayRow) {
 }
 
 // В истории нужны и убранные акции, даже если само место уже вернули к одной сумме.
-export function bootstrapPositions(app: FastifyInstance, workspaceId: string, today: string) {
+export function bootstrapPositions(app: FastifyInstance, workspaceId: string, today: string, placeId?: string) {
+  const filter = placeId ? " AND p.place_id=?" : "";
+  const params = placeId ? [placeId] : [];
   const since = bootstrapWindowStart(today);
   const positions = app.db.prepare(`SELECT p.* FROM place_positions p
     JOIN places m ON m.workspace_id=p.workspace_id AND m.id=p.place_id
-    WHERE p.workspace_id=? AND m.archived_at IS NULL ORDER BY p.place_id,p.sort_order,p.created_at,p.id`)
-    .all(workspaceId) as PositionRow[];
+    WHERE p.workspace_id=?${filter} AND m.archived_at IS NULL ORDER BY p.place_id,p.sort_order,p.created_at,p.id`)
+    .all(workspaceId, ...params) as PositionRow[];
   const days = app.db.prepare(`SELECT d.* FROM position_days d
     JOIN place_positions p ON p.workspace_id=d.workspace_id AND p.id=d.position_id
     JOIN places m ON m.workspace_id=p.workspace_id AND m.id=p.place_id
-    WHERE d.workspace_id=? AND m.archived_at IS NULL AND (d.day>=? OR d.day=(
+    WHERE d.workspace_id=?${filter} AND m.archived_at IS NULL AND (d.day>=? OR d.day=(
       SELECT MAX(prev.day) FROM position_days prev
       WHERE prev.workspace_id=d.workspace_id AND prev.position_id=d.position_id AND prev.day<?))
-    ORDER BY d.position_id,d.day`).all(workspaceId, since, since) as DayRow[];
+    ORDER BY d.position_id,d.day`).all(workspaceId, ...params, since, since) as DayRow[];
   return { positions: positions.map(positionJson), positionDays: days.map(dayJson) };
 }
 
@@ -61,6 +63,35 @@ function fields(body: Record<string, unknown>) {
   const shares = scaled(body.shares, 6);
   const price = scaled(body.price, 4);
   return shares === null || price === null ? null : { shares, price };
+}
+
+export function positionInput(input: unknown) {
+  if (!input || typeof input !== "object" || Array.isArray(input) || rejectsWorkspaceId(input)) return null;
+  const body = input as Record<string, unknown>;
+  const name = normalizePlaceName(body.name);
+  const values = fields(body);
+  return isUuid(body.id) && name && values ? { id: body.id, name, ...values } : null;
+}
+
+export type NewPosition = NonNullable<ReturnType<typeof positionInput>>;
+
+function positionRequest(placeId: string, item: NewPosition, day: unknown, tz?: unknown) {
+  return JSON.stringify([placeId, item.name, item.shares, item.price, day ?? null, day === undefined ? tz : null]);
+}
+
+function writeDay(app: FastifyInstance, workspaceId: string, id: string, day: string, { shares, price }: { shares: number; price: number }) {
+  const row = app.db.prepare(`INSERT INTO position_days(workspace_id,position_id,day,shares_e6,price_e4) VALUES (?,?,?,?,?)
+    ON CONFLICT(workspace_id,position_id,day) DO UPDATE SET shares_e6=excluded.shares_e6,price_e4=excluded.price_e4
+    RETURNING *`).get(workspaceId, id, day, shares, price) as DayRow;
+  return dayJson(row);
+}
+
+// Оба маршрута вызывают запись внутри транзакции кошелька или отдельной акции.
+export function insertPosition(app: FastifyInstance, workspaceId: string, placeId: string, item: NewPosition,
+  order: number, day: string, now: Date, createRequest = positionRequest(placeId, item, day)) {
+  const row = app.db.prepare(`INSERT INTO place_positions(workspace_id,id,place_id,name,sort_order,created_at,created_day,create_request)
+    VALUES (?,?,?,?,?,?,?,?) RETURNING *`).get(workspaceId, item.id, placeId, item.name, order, now.toISOString(), day, createRequest) as PositionRow;
+  return { position: positionJson(row), day: writeDay(app, workspaceId, item.id, day, item) };
 }
 
 const invalid = (message: string) => ({ status: 400, body: jsonError("VALIDATION", message) });
@@ -89,25 +120,18 @@ export async function registerPositionRoutes(app: FastifyInstance): Promise<void
   const byId = (workspaceId: string, id: string) => app.db.prepare(`SELECT p.* FROM place_positions p
     JOIN places m ON m.workspace_id=p.workspace_id AND m.id=p.place_id
     WHERE p.workspace_id=? AND p.id=? AND m.archived_at IS NULL`).get(workspaceId, id) as PositionRow | undefined;
-  function writeDay(workspaceId: string, id: string, day: string, { shares, price }: { shares: number; price: number }) {
-    const row = app.db.prepare(`INSERT INTO position_days(workspace_id,position_id,day,shares_e6,price_e4) VALUES (?,?,?,?,?)
-      ON CONFLICT(workspace_id,position_id,day) DO UPDATE SET shares_e6=excluded.shares_e6,price_e4=excluded.price_e4
-      RETURNING *`).get(workspaceId, id, day, shares, price) as DayRow;
-    return dayJson(row);
-  }
 
   app.post(`${root}/places/:placeId/positions`, options, change((workspaceId, { placeId }, body) => {
-    const id = body.id === undefined ? randomUUID() : body.id;
-    const name = normalizePlaceName(body.name);
-    const values = fields(body);
-    if (!isUuid(id) || !name || !values) return invalid("Expected a UUID, name, shares (up to 6 decimals) and price (up to 4)");
+    const item = positionInput(body.id === undefined ? { ...body, id: randomUUID() } : body);
+    if (!placeId || !item) return invalid("Expected a UUID, name, shares (up to 6 decimals) and price (up to 4)");
+    const { id } = item;
     const now = new Date();
     const day = body.day === undefined ? localDateKey(now, requestTimeZone(body.tz)) : body.day;
     if (!isPlaceDay(day, now)) return invalid("Invalid day");
     const place = app.db.prepare("SELECT kind FROM places WHERE workspace_id=? AND id=? AND archived_at IS NULL")
       .get(workspaceId, placeId) as { kind: string } | undefined;
     if (!place) return missing;
-    const createRequest = JSON.stringify([placeId, name, values.shares, values.price, body.day ?? null, body.day === undefined ? body.tz : null]);
+    const createRequest = positionRequest(placeId, item, body.day, body.tz);
     const existing = app.db.prepare("SELECT * FROM place_positions WHERE workspace_id=? AND id=?").get(workspaceId, id) as PositionRow | undefined;
     if (existing) {
       const last = app.db.prepare("SELECT * FROM position_days WHERE workspace_id=? AND position_id=? ORDER BY day DESC LIMIT 1")
@@ -120,9 +144,7 @@ export async function registerPositionRoutes(app: FastifyInstance): Promise<void
     if (place.kind !== "shares") return invalid("The place must hold shares");
     const next = app.db.prepare("SELECT COALESCE(MAX(sort_order)+1,0) FROM place_positions WHERE workspace_id=? AND place_id=?")
       .pluck().get(workspaceId, placeId);
-    const row = app.db.prepare(`INSERT INTO place_positions(workspace_id,id,place_id,name,sort_order,created_at,created_day,create_request)
-      VALUES (?,?,?,?,?,?,?,?) RETURNING *`).get(workspaceId, id, placeId, name, next, now.toISOString(), day, createRequest) as PositionRow;
-    return { status: 201, body: { position: positionJson(row), day: writeDay(workspaceId, id, day, values) } };
+    return { status: 201, body: insertPosition(app, workspaceId, placeId, item, next as number, day, now, createRequest) };
   }));
 
   app.patch(path, options, change((workspaceId, params, body) => {
@@ -146,7 +168,7 @@ export async function registerPositionRoutes(app: FastifyInstance): Promise<void
     if (!current || current.archived_at) return missing;
     const values = fields(body);
     if (!values || !isPlaceDay(params.day) || params.day < current.created_day) return invalid("Invalid day, shares or price");
-    return { status: 200, body: writeDay(workspaceId, current.id, params.day, values) };
+    return { status: 200, body: writeDay(app, workspaceId, current.id, params.day, values) };
   }));
 
   app.delete(path, options, change((workspaceId, params, body) => {

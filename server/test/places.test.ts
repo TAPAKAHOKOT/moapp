@@ -390,6 +390,85 @@ test("a wallet type is chosen only on creation, even with no positions", async (
   assert.deepEqual(unchanged, created.json().place);
 });
 
+test("creating a shares wallet writes its positions and prices once, visible to both members", async () => {
+  const first = { id: randomUUID(), name: " Фонд ", shares: "10", price: "500" };
+  const second = { id: randomUUID(), name: "Пай", shares: "0.123456", price: "1.2345" };
+  const input = { id: randomUUID(), name: "Портфель", currency: "RUB", kind: "shares", amountMinor: 800_00, day: today, positions: [first, second] };
+  const created = await api("POST", "/places", input);
+  assert.equal(created.statusCode, 201, created.body);
+  const saved = created.json();
+  assert.deepEqual(saved.amount, { placeId: input.id, day: today, amountMinor: 800_00, scale: 2 });
+  assert.deepEqual(saved.positions.map((item: { name: string }) => item.name), ["Фонд", "Пай"]);
+  const retry = await call(partner, "POST", "/places", { ...input, positions: [{ ...first, shares: 10, price: "500.00" }, second] });
+  assert.equal(retry.statusCode, 200, retry.body);
+  assert.deepEqual(retry.json(), saved);
+  const changed = await api("POST", "/places", { ...input, positions: [first, { ...second, price: "2" }] });
+  assert.equal(changed.statusCode, 409);
+  assert.deepEqual(changed.json().error.details.current, saved);
+  const data = await bootstrap(partner);
+  assert.deepEqual(data.places.filter((item) => item.id === input.id), [saved.place]);
+  const positions = data.positions.filter((item) => item.placeId === input.id);
+  assert.deepEqual(positions, saved.positions);
+  assert.deepEqual(positions.map((item) => item.id), [first.id, second.id]);
+  const days = data.positionDays.filter((day) => day.positionId === first.id || day.positionId === second.id);
+  assert.deepEqual(days, saved.positionDays);
+  assert.equal(days.length, 2);
+  assert.deepEqual(days.find((day) => day.positionId === first.id), { positionId: first.id, day: today, sharesE6: 10_000_000, priceE4: 500_0000 });
+  assert.deepEqual(days.find((day) => day.positionId === second.id), { positionId: second.id, day: today, sharesE6: 123456, priceE4: 12345 });
+  const updated = await call(partner, "PUT", `/positions/${first.id}/days/${today}`, { shares: 11, price: 500 });
+  assert.equal(updated.statusCode, 200);
+  const again = await api("POST", "/places", input);
+  assert.equal(again.statusCode, 200);
+  assert.deepEqual(again.json().positionDays, (await bootstrap()).positionDays.filter((day) => day.positionId === first.id || day.positionId === second.id));
+  assert.ok(again.json().positionDays.some((day: { sharesE6: number }) => day.sharesE6 === 11_000_000));
+});
+
+test("a failed second price write rolls back the wallet, cash and both positions", async () => {
+  const positions = ["Фонд", "Пай"].map((name) => ({ id: randomUUID(), name, shares: 10, price: 500 }));
+  const input = { id: randomUUID(), name: "Портфель", currency: "RUB", kind: "shares", amountMinor: 100, day: today, positions };
+  app.db.exec(`CREATE TEMP TRIGGER fail_second_price BEFORE INSERT ON position_days
+    WHEN NEW.workspace_id='${workspaceId}' AND NEW.position_id='${positions[1]!.id}'
+    BEGIN SELECT RAISE(ABORT, 'test write failure'); END`);
+  try {
+    const failed = await api("POST", "/places", input);
+    assert.equal(failed.statusCode, 500);
+  } finally {
+    app.db.exec("DROP TRIGGER fail_second_price");
+  }
+  assert.deepEqual(amountsOf(input.id), []);
+  assert.ok(!(await bootstrap()).places.some((item) => item.id === input.id));
+  // После отката все три id свободны, а повтор создаёт кошелёк с нуля.
+  const retry = await api("POST", "/places", input);
+  assert.equal(retry.statusCode, 201, retry.body);
+  assert.equal(retry.json().positionDays.length, 2);
+});
+
+test("an invalid or occupied position id leaves no part of the new wallet behind", async () => {
+  const first = { id: randomUUID(), name: "Фонд", shares: "10", price: "500" };
+  const second = { ...first, id: randomUUID(), name: "Пай" };
+  const input = { id: randomUUID(), name: "Брокер", currency: "RUB", kind: "shares", amountMinor: 0, day: today };
+  for (const positions of [null, {}, [first, null], [first, first], [first, { ...second, id: "bad" }],
+    [first, { ...second, name: " " }], [first, { ...second, shares: -1 }], [first, { ...second, price: "1.12345" }],
+    [first, { ...second, shares: "0.0000001" }], [first, { ...second, workspaceId: otherWorkspaceId }]]) {
+    const result = await api("POST", "/places", { ...input, positions });
+    assert.equal(result.statusCode, 400, result.body);
+  }
+  assert.equal((await api("POST", "/places", { ...input, kind: "sum", positions: [first] })).statusCode, 400);
+  const other = await api("POST", "/places", { ...input, id: randomUUID(), positions: [second] });
+  assert.equal(other.statusCode, 201);
+  const occupied = await api("POST", "/places", { ...input, positions: [first, second] });
+  assert.equal(occupied.statusCode, 409);
+  const data = await bootstrap(partner);
+  assert.ok(!data.places.some((item) => item.id === input.id));
+  assert.deepEqual(amountsOf(input.id), []);
+  assert.ok(!data.positions.some((item) => item.id === first.id));
+  assert.ok(!data.positionDays.some((item) => item.positionId === first.id));
+  const fixed = await api("POST", "/places", { ...input, positions: [first] });
+  assert.equal(fixed.statusCode, 201, fixed.body);
+  assert.equal((await call(stranger, "POST", "/places", { ...input, positions: [first] }, otherWorkspaceId)).statusCode, 201);
+  await call(stranger, "DELETE", `/places/${input.id}`, {}, otherWorkspaceId);
+});
+
 test("both members can edit positions, removing the last one keeps the shares wallet and cash", async () => {
   await at("2026-02-14T23:40:00Z", async () => {
     const placeId = randomUUID();
