@@ -43,7 +43,7 @@ async function example() {
   await record('incomes', 'salary', SALARY.amount, now.toISOString())
   await record('expenses', 'products', 128_700, now.toISOString())
   return {
-    name,
+    name, month: now.toLocaleString('ru-RU', { month: 'long' }),
     async history() {
       for (const { key, spent, income } of gwMonths(now).filter((month) => month.finished).slice(-6)) {
         const day = (n) => new Date(`${key}-${String(n).padStart(2, '0')}T10:00:00`).toISOString()
@@ -129,7 +129,7 @@ for (const theme of ['light', 'dark']) {
     assert.equal(await sheet(page).evaluate((form) => form.offsetHeight), height, 'Ошибка не меняет высоту шторки')
     await input(page).fill('40000')
     await sheet(page).getByText('Проверить пока не на чем').waitFor()
-    assert.match(await text(sheet(page)), /Доходы записаны только за .*«Доход» и дата над суммой/)
+    await sheet(page).getByText(`Доходы есть только за ${space.month}.`, { exact: true }).waitFor()
     assert.ok(await save(page).isEnabled())
     await shot(page, theme, '2.2-none')
     await sheet(page).getByRole('button', { name: 'Закрыть' }).click()
@@ -145,11 +145,14 @@ for (const theme of ['light', 'dark']) {
     assert.match(await text(row(page)), /сколько откладывать в месяц.*Поставить/)
     await shot(page, theme, '2.1')
     await row(page).tap()
-    await input(page).fill('21000')
-    await sheet(page).getByText('5 из 6').waitFor()
-    await input(page).fill('40000')
-    await sheet(page).getByText('4 из 6').waitFor()
-    assert.match(await text(sheet(page)), /Не вышло в .*\(−8 000\) и .*\(21 000\)/)
+    await sheet(page).getByRole('heading', { name: 'Прошлые месяцы', exact: true }).waitFor()
+    await sheet(page).getByText('Впишите сумму, чтобы проверить.', { exact: true }).waitFor()
+    const checkHeight = await sheet(page).evaluate((form) => form.offsetHeight)
+    for (const [value, count] of [['21000', 5], ['60000', 0], ['40000', 4]]) {
+      await input(page).fill(value)
+      await sheet(page).getByText(`Вышло бы в ${count} из 6`, { exact: true }).waitFor()
+      assert.equal(await sheet(page).evaluate((form) => form.offsetHeight), checkHeight, 'Сумма не меняет высоту шторки')
+    }
     await shot(page, theme, '2.2')
     await save(page).tap()
     await sheet(page).waitFor({ state: 'hidden' })

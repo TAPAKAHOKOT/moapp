@@ -51,9 +51,14 @@ describe('Цель в «Итоге»', () => {
     expect(screen.getByText('9% дохода')).toBeTruthy()
     expect(marks()).toEqual([])
     fireEvent.click(button(/Цель.*Поставить/))
-    expect(screen.getByRole('dialog', { name: 'Цель месяца' })).toBeTruthy()
+    const sheet = screen.getByRole('dialog', { name: 'Цель месяца' })
+    expect(sheet.textContent).not.toContain('Отложено —')
+    expect(within(sheet).getByRole('heading', { name: 'Прошлые месяцы' })).toBeTruthy()
+    expect(screen.getByText('Впишите сумму, чтобы проверить.')).toBeTruthy()
+    type('60000')
+    expect(plain(screen.getByText(/Вышло бы/))).toBe('Вышло бы в 0 из 6')
     type('40000')
-    expect(plain(screen.getByText(/Вышло бы/))).toBe('Вышло бы в 4 из 6. Не вышло в ноябре (−8 000) и январе (21 000).')
+    expect(plain(screen.getByText(/Вышло бы/))).toBe('Вышло бы в 4 из 6')
     expect(save().disabled).toBe(true)
     expect(screen.getByText('Без сети цель не меняется.')).toBeTruthy()
     expect(screen.queryByText('Убрать цель')).toBeNull()
@@ -169,13 +174,24 @@ describe('Общая шторка цели', () => {
     expect(plain(button(/Цель месяца/))).toContain('40 000 RSD')
   })
 
-  it('без прошлых доходов предлагает даты на «Расходе», разрешает сохранить и сообщает об ошибке', async () => {
+  it.each([
+    { records: [], hint: 'Доходов за прошлые месяцы нет.' },
+    { records: incomes.map((item) => ({ ...item, currency: 'EUR' })), hint: 'Нет курсов за прошлые месяцы.' },
+  ])('объясняет пустую проверку одной строкой «$hint»', ({ records, hint }) => {
+    openSettings({ ...data, incomes: records })
+    fireEvent.click(button(/Цель месяца/))
+    expect(screen.getByText('Проверить пока не на чем')).toBeTruthy()
+    expect(screen.getByText(hint)).toBeTruthy()
+    expect(screen.queryByText(/Впишите сумму/)).toBeNull()
+  })
+
+  it('с доходом только за текущий месяц разрешает сохранить цель и сообщает об ошибке', async () => {
     vi.spyOn(api, 'putGoal').mockRejectedValue(new Error('offline'))
     openSettings({ ...data, incomes: incomes.slice(-1) })
     fireEvent.click(button(/Цель месяца/))
     type('40000')
     expect(screen.getByText('Проверить пока не на чем')).toBeTruthy()
-    expect(screen.getByText(/Доходы записаны только за февраль.*«Расходе»/)).toBeTruthy()
+    expect(screen.getByText('Доходы есть только за февраль.')).toBeTruthy()
     fireEvent.click(save())
     expect(plain(await screen.findByRole('alert'))).toContain('Не удалось сохранить цель')
     expect(input().value.replace(/\s/g, '')).toBe('40000')

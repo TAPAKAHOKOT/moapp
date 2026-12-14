@@ -3171,6 +3171,7 @@ button.settings-row:disabled .settings-row-value {
 
 .goal-check .place-hint {
   margin: 6px 0 0;
+  white-space: nowrap;
 }
 
 .goal-sheet input:focus {

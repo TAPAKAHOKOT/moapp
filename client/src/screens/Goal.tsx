@@ -7,8 +7,6 @@ import { useConfirm, useDialog } from '../ui'
 import { formatAmountInput, localDateKey, workspaceCurrency } from '../utils'
 import { deleteGoal, putGoal } from '../workspace-api'
 
-const when = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре']
-
 function GoalCheck({ bootstrap, today, timeZone, amountMinor }: {
   bootstrap: Bootstrap; today: string; timeZone: string; amountMinor: number | null
 }) {
@@ -22,19 +20,15 @@ function GoalCheck({ bootstrap, today, timeZone, amountMinor }: {
     const missing = recorded.some((month) => month >= months[0].month && month < current)
     return <div className="place-history goal-check">
       <h3>Проверить пока не на чем</h3>
-      {missing ? <p className="place-hint">Не хватает курсов валют за прошлые месяцы.</p>
-        : <p className="place-hint">{onlyCurrent && `Доходы записаны только за ${monthName(current)}. `}Прошлые месяцы можно внести на «Расходе»: «Доход» и дата над суммой.</p>}
+      <p className="place-hint">{missing ? 'Нет курсов за прошлые месяцы.'
+        : onlyCurrent ? `Доходы есть только за ${monthName(current)}.` : 'Доходов за прошлые месяцы нет.'}</p>
     </div>
   }
   const top = Math.max(amountMinor ?? 0, ...results.map((item) => item.leftMinor), 1)
   const step = 10 ** Math.floor(Math.log10(top))
   const height = (value: number) => 44 * value / (Math.ceil(top / step) * step)
-  const missed = results.filter((item) => !item.reached).map(({ month, leftMinor }) => {
-    const amount = money(leftMinor, currency, bootstrap.currencies, false).replace('-', '−')
-    return `${when[Number(month.slice(5)) - 1]} (${amount})`
-  })
   return <div className="place-history goal-check">
-    <h3>Как было бы в прошлые месяцы</h3>
+    <h3>Прошлые месяцы</h3>
     <div className="balance-months" aria-hidden="true">
       {results.map((item) => <div key={item.month}>
         <span className="balance-bars">
@@ -46,8 +40,8 @@ function GoalCheck({ bootstrap, today, timeZone, amountMinor }: {
       </div>)}
     </div>
     <p className="place-hint" aria-live="polite">{amountMinor
-      ? <>Вышло бы в <b>{reached} из {total}</b>.{missed.length > 0 && ` Не вышло в ${new Intl.ListFormat('ru').format(missed)}.`}</>
-      : 'Впишите сумму, чтобы проверить цель.'}</p>
+      ? <>Вышло бы в <b>{reached} из {total}</b></>
+      : 'Впишите сумму, чтобы проверить.'}</p>
   </div>
 }
 
@@ -88,7 +82,6 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
       onSubmit={(event) => { event.preventDefault(); void save(false) }}>
       <div className="sheet-handle"/>
       <div className="sheet-title"><h2 id="goal-title">Цель месяца</h2><button type="button" className="icon-button" aria-label="Закрыть" disabled={busy} onClick={onClose}>×</button></div>
-      <p className="sheet-copy">Отложено — это то, что осталось: доход минус все траты. Цель общая: её видят и меняют все участники.</p>
       {saved && saved.currency !== currency && <p className="sheet-copy">Сейчас цель — {money(saved.amountMinor, saved.currency, bootstrap.currencies)}. Нет курса для пересчёта в {currency}.</p>}
       <label>Откладывать каждый месяц<span className="place-amount">
         <input inputMode="numeric" autoComplete="off" placeholder="0" disabled={busy} data-dialog-initial-focus={!saved || undefined}
