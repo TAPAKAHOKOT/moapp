@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { goTab, guard, patchSettings, pinLocalState, sleep } from './common.mjs'
+import { goTab, guard, patchSettings, pinLocalState, sleep, touchDrag } from './common.mjs'
 import { gwStand, openGwStand } from './gw-stand.mjs'
 import { api, parseArgs } from './perf/common.mjs'
 import { GW_WORKSPACE, monthKey, TZ } from './perf/gw-plan.mjs'
@@ -17,19 +17,21 @@ if (shots) mkdirSync(shots, { recursive: true })
 const home = `/api/workspaces/${stand.workspaceId}`
 const now = new Date()
 const date = (offset) => new Date(now.getFullYear(), now.getMonth() + offset, 1)
-const next = date(1)
-const nextName = next.toLocaleString('ru-RU', { month: 'long' })
-const put = (suffix, amountMinor) => api(port, 'PUT', home + '/goal' + suffix, { amountMinor, tz: TZ }, stand.set.member('Саша'))
+const change = (offset, amountMinor) => ({ month: monthKey(date(offset)), amountMinor })
+const put = (changes) => api(port, 'PUT', home + '/goal', { ...changes, tz: TZ }, stand.set.member('Саша'))
 const errors = []
 const plain = (value) => value.replace(/\s+/g, ' ').trim()
 const row = (page) => page.locator('.analytics-cards .balance-card').getByRole('button', { name: /^Цель/ })
 const sheet = (page) => page.getByRole('dialog', { name: 'Цель месяца', exact: true })
 const sheetHeight = (page) => sheet(page).evaluate((form) => form.getBoundingClientRect().height)
-const editor = (page) => page.getByRole('dialog', { name: /^Цель на / })
-const list = (page) => sheet(page).getByRole('group', { name: 'По месяцам' })
-const month = (page, offset) => list(page).getByRole('button').nth(offset)
-const input = (page) => sheet(page).getByRole('textbox', { name: 'Откладывать каждый месяц' })
-const save = (dialog) => dialog.getByRole('button', { name: 'Сохранить' }).tap()
+const grid = (page) => sheet(page).getByRole('group', { name: 'По месяцам' })
+const shared = (page) => grid(page).getByRole('button', { name: /^Каждый месяц/ })
+const month = (page, offset) => grid(page).getByRole('button').nth(offset + 1)
+const input = (page) => sheet(page).getByRole('textbox')
+const save = (page) => sheet(page).getByRole('button', { name: 'Сохранить' })
+const reset = (page) => sheet(page).getByRole('button', { name: /^Как в остальные месяцы/ })
+const close = (page) => sheet(page).getByRole('button', { name: 'Закрыть' })
+const exit = (page) => page.getByRole('alertdialog', { name: 'Выйти без сохранения?' })
 
 async function open(as, theme) {
   const phone = await openGwStand({ stand, as, theme, engine: 'webkit', setup: async (context) => {
@@ -71,25 +73,6 @@ async function foreground(page) {
   await fresh
 }
 
-async function showList(page, amount) {
-  await row(page).filter({ hasText: amount }).tap()
-  await list(page).waitFor()
-  assert.equal(await list(page).getByRole('button').count(), 13)
-  assert.equal(plain(await input(page).inputValue()), amount)
-}
-
-async function closeSheet(page) {
-  await sheet(page).getByRole('button', { name: 'Закрыть' }).tap()
-  await sheet(page).waitFor({ state: 'hidden' })
-}
-
-async function checkAmount(page, offset, expected, own) {
-  const amount = month(page, offset).getByText(expected, { exact: true })
-  await amount.waitFor()
-  const weight = await amount.evaluate((node) => Number(getComputedStyle(node).fontWeight))
-  assert.equal(weight >= 700, own, `Месяц +${offset} · ${expected}, жирным только своя сумма`)
-}
-
 async function shot(page, theme, name) {
   if (!shots) return
   await sleep(600)
@@ -98,98 +81,192 @@ async function shot(page, theme, name) {
   console.log(path)
 }
 
-async function checkList(page) {
-  const box = await list(page).evaluate((node) => ({
-    up: node.scrollTop, down: node.scrollHeight - node.scrollTop - node.clientHeight,
-    firstVisible: [...node.children].findIndex((row) => row.offsetTop + row.offsetHeight > node.scrollTop + 1),
-    heights: [...node.children].map((row) => row.offsetHeight),
-    past: [...node.children].slice(0, -13).map((row) => row.innerText),
-  }))
-  assert.ok(box.up > 0 && box.down > 0, 'Список листается в обе стороны')
-  assert.equal(box.firstVisible, box.past.length - 2, 'При открытии сверху видны два прошлых месяца')
-  assert.equal(box.heights.length, 25)
-  assert.ok(box.heights.every((height) => height >= 44))
-  assert.match(plain(box.past.at(-2)), /40 000.*44 000 ✓/)
-  assert.match(plain(box.past.at(-1)), /40 000.*21 000$/)
-  assert.match(await month(page, 0).innerText(), /пока/)
+async function showGrid(page, amount) {
+  await row(page).filter({ hasText: amount }).tap()
+  await grid(page).waitFor()
+  await sheet(page).getByText(/^Пока отложили в /).waitFor()
+  const recorded = await page.locator('.analytics-cards .balance-card .balance-row.net b').evaluateAll((nodes) =>
+    nodes[0]?.firstChild?.textContent ?? '—')
+  assert.equal(plain(await sheet(page).locator('strong').innerText()), plain(recorded).replace('−', '-'), 'Остаток совпадает с «Итогом»')
+  await sheet(page).getByText('Обязательные траты').waitFor()
+  assert.ok(await save(page).isDisabled())
+  assert.ok(plain(await shared(page).innerText()).includes(amount))
+  assert.equal(await input(page).count(), 0)
+  const sizes = await grid(page).getByRole('button').evaluateAll((tiles) =>
+    tiles.map((tile) => [tile.offsetTop, tile.offsetWidth, tile.offsetHeight]))
+  assert.equal(sizes.length, 14)
+  assert.ok(sizes.every(([, width, height]) => width >= 44 && height >= 44))
+  const rows = sizes.map(([top]) => top)
+  assert.deepEqual([...new Set(rows)].map((top) => rows.filter((y) => y === top).length), [2, 3, 3, 3, 3])
+  return sheetHeight(page)
+}
+
+async function sameHeight(page, height) {
+  assert.ok(Math.abs(await sheetHeight(page) - height) <= 2, 'Высота шторки не меняется')
+}
+
+async function selectMonth(page, offset, expected) {
+  const tile = month(page, offset)
+  await tile.tap()
+  const selected = date(offset)
+  const name = selected.toLocaleString('ru-RU', { month: 'long' })
+  const label = `Только на ${name} ${selected.getFullYear()}`
+  await sheet(page).getByRole('textbox', { name: label }).waitFor()
+  assert.equal(plain(await input(page).inputValue()), expected)
+  assert.equal(await tile.getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.getByRole('dialog').count(), 1)
+  assert.ok(await tile.evaluate((button) => {
+    const area = button.closest('[role="group"]').getBoundingClientRect()
+    const box = button.getBoundingClientRect()
+    return box.top >= area.top - 1 && box.bottom <= area.bottom + 1
+  }), 'Выбранный месяц виден целиком')
+}
+
+async function checkHistory(page, height) {
+  await sheet(page).getByRole('button', { name: 'Прошлые месяцы' }).tap()
+  const table = sheet(page).getByRole('table')
+  await table.waitFor()
+  assert.equal(await table.getByRole('button').count(), 0)
+  assert.equal(await input(page).count(), 0)
+  const rows = await table.getByRole('row').allInnerTexts()
+  assert.equal(rows.length, 13)
+  assert.match(plain(rows[1]), /21 000 40 000$/)
+  assert.match(plain(rows[2]), /44 000 ✓ 40 000$/)
+  await sameHeight(page, height)
+  await sheet(page).getByRole('button', { name: 'Цели', exact: true }).tap()
+  await sameHeight(page, height)
+}
+
+async function saveDraft(page, expected) {
+  const writes = []
+  const observe = (request) => {
+    if (request.method() === 'PUT' && new URL(request.url()).pathname === home + '/goal') writes.push(request.postDataJSON())
+  }
+  page.on('request', observe)
+  try {
+    await save(page).tap()
+    await sheet(page).waitFor({ state: 'hidden' })
+    assert.equal(writes.length, 1)
+    const { tz, ...changes } = writes[0]
+    assert.ok(tz)
+    assert.deepEqual(changes, expected)
+  } finally {
+    page.off('request', observe)
+  }
+}
+
+async function checkOwn(page, offset, expected) {
+  const tile = month(page, offset)
+  await tile.getByText(expected, { exact: true }).waitFor()
+  assert.match(await tile.getAttribute('aria-label'), /своя цель/)
 }
 
 const { goal } = await api(port, 'GET', `${home}/bootstrap?tz=${encodeURIComponent(TZ)}`)
-const own = (offset) => goal.months?.find((item) => item.month === monthKey(date(offset)))?.amountMinor
-assert.ok(goal?.plans.at(-1)?.amountMinor === 40_000_00 && !own(0) && own(1) === 60_000_00 && own(4) === 20_000_00,
-  'Запустите на стенде с данными stand.mjs demo этапа 04')
+const active = goal.months.filter((item) => item.month >= monthKey(now))
+const own = (offset) => active.find((item) => item.month === monthKey(date(offset)))?.amountMinor
+assert.ok(goal.plans.at(-1)?.amountMinor === 40_000_00 && active.length === 2 && own(1) === 60_000_00 && own(4) === 20_000_00,
+  'Запустите на стенде с данными stand.mjs demo этапа 04 без других своих сумм')
 
 for (const theme of ['light', 'dark']) {
   let sasha, zhenya
   try {
-    // У следующего месяца в demo уже своя сумма. Начинаем с общей на обоих телефонах.
-    await put('/months/' + monthKey(next), null)
+    await put({ months: [change(1, null)] })
     sasha = await open('Саша', theme)
     zhenya = await open('Женя', theme)
     const page = sasha.page, second = zhenya.page
-    await showList(page, '40 000')
-    await checkList(page)
-    await checkAmount(page, 1, '40 000', false)
-    await month(page, 1).tap()
-    await editor(page).getByText(`Только на ${nextName} ${next.getFullYear()}.`, { exact: true }).waitFor()
-    assert.equal(await editor(page).getByRole('button', { name: /Как в остальные/ }).count(), 0)
-    await editor(page).getByRole('textbox').fill('60000')
-    await save(editor(page))
-    await checkAmount(page, 1, '60 000', true)
-    await checkAmount(page, 4, '20 000', true)
-    assert.equal(plain(await input(page).inputValue()), '40 000')
-    // WebKit может прокрутить список при locator.tap() на неактивной странице.
-    await closeSheet(page)
-    await showList(page, '40 000')
-    await checkList(page)
-    await shot(page, theme, '2.2-edit')
-    await month(page, 1).tap()
-    assert.equal(plain(await editor(page).getByRole('textbox').inputValue()), '60 000')
-    await editor(page).getByText(/В среднем оставалось 35\s100, больше всего — 55\s000 в /).waitFor()
-    await editor(page).getByRole('button', { name: 'Как в остальные месяцы — 40 000' }).waitFor()
-    await shot(page, theme, '2.3')
-    await editor(page).getByRole('button', { name: 'Закрыть' }).tap()
+    await showGrid(page, '40 000')
+    await selectMonth(page, 1, '40 000')
+    assert.equal(await reset(page).count(), 0)
+    assert.ok(await save(page).isDisabled())
+    await input(page).fill('60000')
+    await saveDraft(page, { months: [change(1, 60_000_00)] })
 
-    await foreground(second)
-    await showList(second, '40 000')
-    await checkAmount(second, 1, '60 000', true)
-    await closeSheet(second)
+    const height = await showGrid(page, '40 000')
+    await checkOwn(page, 1, '60 000')
+    await checkOwn(page, 4, '20 000')
+    assert.doesNotMatch(await month(page, 2).innerText(), /40\s000/)
+    assert.ok((await month(page, 12).innerText()).includes(String(date(12).getFullYear())))
+    await shot(page, theme, 'b1')
 
-    const height = await sheetHeight(page)
+    await selectMonth(page, 1, '60 000')
+    await input(page).fill('55000')
+    await checkOwn(page, 1, '55 000')
+    await sheet(page).getByText(/В среднем оставалось 35\s100, больше всего — 55\s000 в /).waitFor()
+    assert.equal(plain(await reset(page).innerText()), 'Как в остальные месяцы — 40 000')
+    await sameHeight(page, height)
+    await shot(page, theme, 'b2')
+    await selectMonth(page, 12, '40 000')
+    await input(page).fill('25000')
+    await checkHistory(page, height)
+    assert.equal(plain(await input(page).inputValue()), '25 000')
+    await checkOwn(page, 1, '55 000')
+
+    // Смахивание и крестик задают один вопрос. Отмена возвращает черновик.
+    const handle = await sheet(page).getByRole('heading', { name: 'Цель месяца' }).boundingBox()
+    const from = { x: handle.x + 10, y: handle.y + 10 }
+    await touchDrag(page, null, from, { x: from.x, y: from.y + 360 })
+    await exit(page).getByRole('button', { name: 'Отмена' }).tap()
+    await checkOwn(page, 12, '25 000')
+    await close(page).tap()
+    await exit(page).getByRole('button', { name: 'Выйти' }).tap()
+    await exit(page).waitFor({ state: 'hidden' })
+
+    await showGrid(page, '40 000')
+    await shared(page).tap()
     await input(page).fill('45000')
-    await sheet(page).getByRole('heading', { name: 'Прошлые месяцы' }).waitFor()
     await sheet(page).getByText('Вышло бы в 2 из 6', { exact: true }).waitFor()
-    assert.ok(Math.abs(await sheetHeight(page) - height) <= 2, 'При показе проверки высота шторки сохраняется')
+    for (const offset of [0, 2, 3]) await month(page, offset).getByText('45 000', { exact: true }).waitFor()
+    await checkOwn(page, 1, '60 000')
+    await checkOwn(page, 4, '20 000')
+    await sameHeight(page, height)
+    await shot(page, theme, 'b3')
     await input(page).fill('40000')
-    await list(page).waitFor()
-    assert.ok(Math.abs(await sheetHeight(page) - height) <= 2, 'При возврате списка высота шторки сохраняется')
+    assert.ok(await save(page).isDisabled())
+    await sameHeight(page, height)
     await input(page).fill('45000')
-    await save(sheet(page))
-    await showList(page, '45 000')
-    await checkList(page)
-    for (const offset of [0, 2, 3]) await checkAmount(page, offset, '45 000', false)
-    await checkAmount(page, 1, '60 000', true)
-    await checkAmount(page, 4, '20 000', true)
-    await closeSheet(page)
+    await checkHistory(page, height)
+    assert.equal(plain(await input(page).inputValue()), '45 000')
+    await saveDraft(page, { amountMinor: 45_000_00 })
 
-    // Сбрасывает второй участник. На первом телефоне видна новая общая сумма вместо своей.
+    // Женя видит правки Саши. Сброс и две новые суммы отправляются вместе.
     await foreground(second)
-    await showList(second, '45 000')
-    await checkAmount(second, 1, '60 000', true)
-    await month(second, 1).tap()
-    await editor(second).getByRole('button', { name: 'Как в остальные месяцы — 45 000' }).tap()
-    await checkAmount(second, 1, '45 000', false)
-    await closeSheet(second)
+    await showGrid(second, '45 000')
+    await checkOwn(second, 1, '60 000')
+    await checkOwn(second, 4, '20 000')
+    await selectMonth(second, 1, '60 000')
+    assert.equal(plain(await reset(second).innerText()), 'Как в остальные месяцы — 45 000')
+    await reset(second).tap()
+    assert.equal(plain(await input(second).inputValue()), '45 000')
+    await selectMonth(second, 2, '45 000')
+    await input(second).fill('50000')
+    await selectMonth(second, 12, '45 000')
+    await input(second).fill('25000')
+    await saveDraft(second, { months: [change(1, null), change(2, 50_000_00), change(12, 25_000_00)] })
     await foreground(page)
-    await showList(page, '45 000')
-    await checkAmount(page, 1, '45 000', false)
-    await checkAmount(page, 4, '20 000', true)
-    console.log(`✓ ${theme} · 2.2 и 2.3, своя сумма, правка общей и сброс, оба участника`)
+    await showGrid(page, '45 000')
+    await checkOwn(page, 2, '50 000')
+    await checkOwn(page, 4, '20 000')
+    await checkOwn(page, 12, '25 000')
+    await selectMonth(page, 1, '45 000')
+    assert.equal(await reset(page).count(), 0)
+
+    // После удаления снова доступна первая постановка, история остаётся.
+    await sheet(page).getByRole('button', { name: 'Убрать цель' }).tap()
+    await page.getByRole('alertdialog', { name: 'Убрать цель?' }).getByRole('button', { name: 'Убрать', exact: true }).tap()
+    await row(page).filter({ hasText: 'Поставить' }).tap()
+    await input(page).waitFor()
+    assert.equal(await grid(page).count(), 0)
+    assert.equal(await sheet(page).getByRole('button', { name: 'Прошлые месяцы' }).count(), 0)
+    assert.ok(await save(page).isDisabled())
+    await input(page).fill('40000')
+    await sheet(page).getByText('Вышло бы в 4 из 6', { exact: true }).waitFor()
+    await shot(page, theme, 'b4')
+    await saveDraft(page, { amountMinor: 40_000_00 })
+    console.log(`✓ ${theme} · Б1–Б4, история, выход, общая сумма и несколько правок, оба участника`)
   } finally {
     await zhenya?.close()
     await sasha?.close()
-    await put('', 40_000_00)
-    await put('/months/' + monthKey(next), 60_000_00)
+    await put({ amountMinor: 40_000_00, months: [change(1, 60_000_00), change(2, null), change(4, 20_000_00), change(12, null)] })
   }
 }
 assert.deepEqual(errors, [], 'Необработанные ошибки WebKit')
