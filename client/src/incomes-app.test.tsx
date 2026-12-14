@@ -191,8 +191,8 @@ function goOnline(online: boolean) {
 // Доходы в «Истории»: строка — категория, заметка и сумма.
 async function historyIncomes() {
   nav('История')
-  const chip = await screen.findByRole('button', { name: 'Показывать доходы' }, WAIT)
-  if (chip.getAttribute('aria-pressed') !== 'true') fireEvent.click(chip)
+  const incomeRadio = await screen.findByRole('radio', { name: 'Доходы' }, WAIT)
+  if (incomeRadio.getAttribute('aria-checked') !== 'true') fireEvent.click(incomeRadio)
   return [...shownSlot().querySelectorAll('.history-row')].map((row) => plain(row.textContent))
 }
 
@@ -753,23 +753,22 @@ describe('«История» while the snapshot is on its way', () => {
     phone = await openPhone()
     await snapshot.arrived
     nav('История')
-    const chip = await screen.findByRole('button', { name: 'Показывать доходы' }, WAIT)
+    const incomeRadio = await screen.findByRole('radio', { name: 'Доходы' }, WAIT)
     expect(screen.queryByRole('button', { name: 'Период истории' })).toBeNull()
     // Пока снимок не пришёл, нажатие на «Доходы» открывает доходы.
-    fireEvent.click(chip)
-    expect(chip.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(incomeRadio)
+    expect(incomeRadio.getAttribute('aria-checked')).toBe('true')
 
     // Снимок пришёл, с записями встала вся строка фильтров. Тот же узел — по-прежнему «Доходы», и они открыты.
     snapshot.release()
     const period = await screen.findByRole('button', { name: 'Период истории' }, WAIT)
-    expect(period).not.toBe(chip)
-    expect(chip.isConnected).toBe(true)
-    expect(chip.getAttribute('aria-label')).toBe('Показывать доходы')
-    expect(chip.getAttribute('aria-pressed')).toBe('true')
+    expect(period).not.toBe(incomeRadio)
+    expect(incomeRadio.isConnected).toBe(true)
+    expect(screen.getByRole('radio', { name: 'Доходы' })).toBe(incomeRadio)
+    expect(incomeRadio.getAttribute('aria-checked')).toBe('true')
     await waitFor(() => expect([...shownSlot().querySelectorAll('.history-row')].map((row) => plain(row.textContent))).toEqual(['Зарплата+100 RSD']), WAIT)
-    // Нажатие на него же возвращает расходы, а выбор периода не открывается.
-    fireEvent.click(chip)
-    expect(chip.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(screen.getByRole('radio', { name: 'Расходы' }))
+    expect(incomeRadio.getAttribute('aria-checked')).toBe('false')
     expect(screen.queryByRole('dialog')).toBeNull()
     phone.unmount()
   })

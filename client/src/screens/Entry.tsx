@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { WorkspaceApiError as ApiError, changeStillQueued, saveMemberSettings, submitExpenseOperation } from '../workspace-api'
 import { removeExpense } from '../expense-removal'
@@ -7,7 +7,7 @@ import { patchSettings } from '../settings'
 import type { SettingsPatch } from '../settings'
 import type { AccountSettings, BlockLayout, Category, Currency, Expense, Income, IncomeCategory, RateSnapshot, RecordKind, ScreenOrder, Tag, WorkspaceOutboxItem, WorkspaceSummary } from '../types'
 import { amountToMinor, appTimeZone, applyKeypad, cachedNumberFormat, formatAmountInput, isoToLocalInput, localDateKey, localInputToIso, monthDateRange, swipeDirection, workspaceCurrency } from '../utils'
-import { CategoryMark, ChevronIcon, CurrencySheet, EditBlock, GridIcon, KeypadIcon, MoreSheet, RemoveBadge, SignIcon, Toast, TrashIcon, prefersReducedMotion, tap, trackEasing, useConfirm, useDialog, useDragOrder, useFlip, useHold, useToast } from '../ui'
+import { CategoryMark, ChevronIcon, CurrencySheet, EditBlock, GridIcon, KeypadIcon, KindSwitch, MoreSheet, RemoveBadge, SignIcon, Toast, TrashIcon, prefersReducedMotion, tap, trackEasing, useConfirm, useDialog, useDragOrder, useFlip, useHold, useToast } from '../ui'
 import type { Notify } from '../ui'
 import { amountSize, formatAnalyticsAmount, formatEntryDate, formatShortWeekday, inputFromExpense, money, pluralRu } from '../format'
 import { historyTotals } from '../history'
@@ -52,29 +52,6 @@ export const recordsOf = (data: Bootstrap, kind: RecordKind): EntryRecord[] => k
 /** Меняет список записей нужного вида и не трогает другой. */
 export function patchRecords(data: Bootstrap, kind: RecordKind, update: (items: EntryRecord[]) => EntryRecord[]): Bootstrap {
   return kind === 'income' ? { ...data, incomes: update(data.incomes ?? []) as Income[] } : { ...data, expenses: update(data.expenses) as Expense[] }
-}
-
-// Пустая карточка сама говорит, что записываем: расход или доход. Соседняя пустая карточка рисует тот же переключатель
-// неживым, поэтому при подмене ничего не прыгает. У сохранённой записи вместо него — подпись.
-const RECORD_KINDS = ['expense', 'income'] as const
-
-export function KindSwitch({ value, onChange }: { value: RecordKind; onChange?: (kind: RecordKind) => void }) {
-  // Как у обычной группы переключателей: в неё попадают одной табуляцией, а вид меняют стрелками.
-  const arrows = (event: React.KeyboardEvent<HTMLButtonElement>) => {
-    const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0
-    if (!step || !onChange) return
-    event.preventDefault()
-    const next = RECORD_KINDS[(RECORD_KINDS.indexOf(value) + step + RECORD_KINDS.length) % RECORD_KINDS.length]!
-    tap(4)
-    onChange(next)
-    event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[data-kind="${next}"]`)?.focus()
-  }
-  return <div className="eyebrow kind-switch" role="radiogroup" aria-label="Что записываем">
-    {RECORD_KINDS.map((kind, index) => <Fragment key={kind}>
-      {index > 0 && <span aria-hidden="true">·</span>}
-      <button type="button" role="radio" data-kind={kind} aria-checked={value === kind} tabIndex={onChange ? value === kind ? 0 : -1 : -1} className={value === kind ? 'selected' : undefined} onKeyDown={arrows} onClick={() => { if (value !== kind && onChange) { tap(4); onChange(kind) } }}>{kind === 'expense' ? 'Расход' : 'Доход'}</button>
-    </Fragment>)}
-  </div>
 }
 
 // Время пустой карточки — «сейчас». Подпись читает часы при каждой своей перерисовке, а «Расход» не перерисовывается

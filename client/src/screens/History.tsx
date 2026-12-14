@@ -7,7 +7,7 @@ import type { AccountSettings, BlockLayout, Category, Currency, Expense, Income,
 import { appTimeZone, cachedDateTimeFormat, localDateKey, monthDateRange, shiftDateKey, weekdayFromDateKey, workspaceCurrency } from '../utils'
 import { HISTORY_PERIOD_LABELS, defaultHistoryPreferences, expenseTagNames, filterHistoryExpenses, historyTotals, parseHistoryPreferences } from '../history'
 import type { HistoryPeriod, HistoryPreferences } from '../history'
-import { CardMark, CategoryMark, ChevronIcon, EditBlock, GlideSlot, HOLD_MS, LockIcon, MultiSelect, SearchIcon, Toast, TrashIcon, prefersReducedMotion, tap, trackEasing, useDialog, useDragOrder, useFlip, useHold, useOverflowHint, useToast } from '../ui'
+import { CardMark, CategoryMark, ChevronIcon, EditBlock, GlideSlot, HOLD_MS, KindSwitch, LockIcon, MultiSelect, SearchIcon, Toast, TrashIcon, prefersReducedMotion, tap, trackEasing, useDialog, useDragOrder, useFlip, useHold, useOverflowHint, useToast } from '../ui'
 import { formatAnalyticsAmount, formatDateRange, formatHistoryDate, money, pluralRu } from '../format'
 import type { Bootstrap } from '../format'
 import { sortTags } from '../tags'
@@ -428,8 +428,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
 }) {
   // Фильтры помнит аккаунт, строка поиска живёт, только пока приложение открыто.
   const [expenseFilters, setExpenseFilters] = useState<HistoryPreferences>(() => parseHistoryPreferences(bootstrap.settings?.historyFilters, today))
-  // Доходы — тот же список со своими фильтрами. Они живут, пока открыто приложение: доходов немного, и в аккаунт
-  // уходят только фильтры трат. Открывается история всегда на расходах.
+  // Даты общие. Вид списка и фильтры самих доходов помним, пока открыто приложение.
   const [incomeMode, setIncomeMode] = useState(false)
   const [incomeFilters, setIncomeFilters] = useState<HistoryPreferences>(() => defaultHistoryPreferences(today))
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
@@ -455,14 +454,15 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   // Фильтры и «Итог» стоят над списком в порядке человека; суммы по дням живут у дат.
   const toolbarBlocks = historyBlocks.shown.filter((block) => !block.pinned)
   const toolbarDrag = useDragOrder({ items: toolbarBlocks, onReorder: (ids) => onScreensChange({ historyBlocks: toBlockLayout(reorderBlocks(historyBlocks, ids)) }) })
-  // Чип «Доходы» стоит среди фильтров. Он есть, как только в пространстве есть куда записать доход, — ещё до первого
-  // дохода. Без блока фильтров история показывает расходы.
+  // Переключатель есть и до первого дохода. Без блока фильтров история показывает расходы.
   const allIncomes = bootstrap.incomes ?? NO_INCOMES
   const incomeCategories = bootstrap.incomeCategories ?? NO_INCOME_CATEGORIES
   const hasIncomes = useMemo(() => allIncomes.some((item) => !item.deletedAt), [allIncomes])
   const knowsIncomes = hasIncomes || incomeCategories.some((category) => !category.archivedAt)
   const showingIncomes = incomeMode && showFilters && knowsIncomes
-  const filters = showingIncomes ? incomeFilters : expenseFilters
+  const filters = useMemo(() => showingIncomes
+    ? { ...incomeFilters, period: expenseFilters.period, from: expenseFilters.from, to: expenseFilters.to }
+    : expenseFilters, [showingIncomes, incomeFilters, expenseFilters])
   const setFilters = showingIncomes ? setIncomeFilters : setExpenseFilters
   const activeFilters = useMemo(() => showFilters ? filters : defaultHistoryPreferences(today), [showFilters, filters, today])
   // Настройка экрана начинается сверху, где стоят блоки; выбор записей, открытый свайп и дальние строки ей не нужны.
@@ -642,7 +642,8 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   const fadeList = useRef(false)
   const updateFilters = (patch: Partial<HistoryPreferences>) => {
     if (Object.keys(patch).some((key) => key !== 'query')) fadeList.current = true
-    setFilters((current) => ({ ...current, ...patch }))
+    const apply = patch.period ? setExpenseFilters : setFilters
+    apply((current) => ({ ...current, ...patch }))
     setSelected(new Set())
     setRowLimit(HISTORY_FIRST_ROWS)
   }
@@ -660,13 +661,15 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   const focusSearch = useRef(false)
   const resetFilters = () => {
     fadeList.current = true
-    setFilters(defaultHistoryPreferences(today))
+    const defaults = defaultHistoryPreferences(today)
+    setFilters(defaults)
+    if (showingIncomes) setExpenseFilters((current) => ({ ...current, period: defaults.period, from: defaults.from, to: defaults.to }))
     setSelected(new Set())
     setSearchOpen(false)
     setRowLimit(HISTORY_FIRST_ROWS)
   }
   // Расходы ⇄ доходы: выбор, открытая строка и дорисованные строки относятся к прежнему списку. Список мог вернуться к
-  // расходам и сам — убрали блок фильтров: выбор, открытая строка и поиск сбрасываются так же, как при нажатии на чип,
+  // расходам и сам — убрали блок фильтров: выбор, открытая строка и поиск сбрасываются так же, как при переключении вида,
   // иначе выбор считал бы строки, которых не видно.
   const shownKind = useRef(showingIncomes)
   useEffect(() => {
@@ -679,17 +682,9 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     setSearchOpen(Boolean((showingIncomes ? incomeFilters : expenseFilters).query))
     setRowLimit(HISTORY_FIRST_ROWS)
   }, [showingIncomes]) // eslint-disable-line react-hooks/exhaustive-deps
-  const toggleIncomes = () => {
-    tap(4)
-    const next = !showingIncomes
-    // Другой список проявляется, как после фильтра, а не подменяется рывком.
+  const switchKind = (kind: RecordKind) => {
     fadeList.current = true
-    setIncomeMode(next)
-    setSelected(new Set())
-    setOpenRow(null)
-    setShowParts(false)
-    setSearchOpen(Boolean((next ? incomeFilters : expenseFilters).query))
-    setRowLimit(HISTORY_FIRST_ROWS)
+    setIncomeMode(kind === 'income')
   }
   // Вид записи узнаётся по самим данным, а не по режиму экрана: так удаление и возврат идут в нужный список.
   const kindOf = (record: Pick<Expense, 'id'>): RecordKind => allIncomes.some((item) => item.id === record.id) ? 'income' : 'expense'
@@ -949,12 +944,8 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     ? (filters.from && filters.to ? formatDateRange(filters.from, filters.to) : 'Даты')
     : HISTORY_PERIOD_LABELS[filters.period]
   const countLabel = expenses.length !== activeExpenses.length ? `${expenses.length} из ${activeExpenses.length} записей` : `${expenses.length} ${pluralRu(expenses.length, ['запись', 'записи', 'записей'])}`
-  // У чипов строки — свои ключи. Пока записей нет, в строке один «Доходы»; когда записи пришли, перед ним встают
-  // «Период» и «Категория». Без ключей React отдал бы кнопку «Доходов» «Периоду», и нажатие, совпавшее с приходом
-  // записей, открыло бы выбор периода.
-  const incomeChip = knowsIncomes && <button key="incomes" type="button" className={`filter-chip kind-chip${showingIncomes ? ' active' : ''}`} aria-pressed={showingIncomes} aria-label="Показывать доходы" onClick={toggleIncomes}><span>Доходы</span></button>
-  // Пока записей нет совсем, фильтровать и складывать нечего: над пустым списком стоит один чип «Доходы» — у доходов
-  // свой список, и это видно с первого дня. Фильтр, оставшийся с прошлого раза, панель показывает целиком, со «Сбросить».
+  const kindSwitch = knowsIncomes && <KindSwitch history value={showingIncomes ? 'income' : 'expense'} onChange={switchKind}/>
+  // В пустом списке остаётся переключатель. Сохранённые фильтры показываем со «Сбросить».
   const bare = !activeExpenses.length && !hasIncomes && !filtersActive
   // Строка чипов и поиск — блок «Фильтры и поиск», сумма и число записей — блок «Итог». В режиме «Настройка экрана»
   // они стоят на своих местах в рамке с «−», а убранные — пунктирными заготовками.
@@ -962,8 +953,6 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     <div className="history-chip-strip" ref={chipStrip}>
     <button key="period" type="button" className={`filter-chip${filters.period !== 'all' ? ' active' : ''}`} aria-label="Период истории" aria-haspopup="dialog" aria-expanded={periodOpen} onClick={() => setPeriodOpen(true)}><span>{periodLabel}</span><ChevronIcon/></button>
     <MultiSelect key="category" label="Категория истории" title="Категории" placeholder="Категория" allLabel="Все категории" values={filters.categoryIds} onChange={(values) => updateFilters({ categoryIds: values })} count={(n) => `${n} ${pluralRu(n, ['категория', 'категории', 'категорий'])}`} options={categoryOptions.map((category) => ({ value: category.id, label: category.emoji ? `${category.emoji} ${category.name}` : category.name, ...(category.archivedAt ? { hint: 'скрыта' } : {}) }))}/>
-    {/* «Доходы» — сразу за категориями: валюта и теги за ним меняются вместе со списком, а сам чип стоит на месте. */}
-    {incomeChip}
     {(currencyOptions.length > 1 || filters.currencies.length > 0) && <MultiSelect key="currency" label="Валюта истории" title="Валюты" placeholder="Валюта" allLabel="Все валюты" values={filters.currencies} onChange={(values) => updateFilters({ currencies: values })} count={(n) => `${n} ${pluralRu(n, ['валюта', 'валюты', 'валют'])}`} options={currencyOptions.map((currency) => ({ value: currency.code, label: currency.code, hint: currency.name }))}/>}
     {(tagOptions.length > 0 || filters.tagIds.length > 0) && <MultiSelect key="tag" label="Тег истории" title="Теги" placeholder="Тег" allLabel="Все теги" values={filters.tagIds} onChange={(values) => updateFilters({ tagIds: values })} count={(n) => `${n} ${pluralRu(n, ['тег', 'тега', 'тегов'])}`} options={tagOptions.map((tag) => ({ value: tag.id, label: tag.name }))}/>}
     </div>
@@ -978,20 +967,19 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   </div>
   // Панель над списком: в настройке экрана — блоки в рамках, в выборе записей — полоса выбора, иначе — фильтры и итог, если
   // человек их оставил. Вход в выбор и выход из него панель проходит плавно, по высоте (GlideSlot).
-  // Без записей панель стоит ради чипа «Доходы», если человек не убрал фильтры: им переходят к доходам и обратно.
   const toolbarView = editing ? 'editing' : !activeExpenses.length && !hasIncomes && !(showFilters && knowsIncomes) ? null : selected.size > 0 ? 'select' : showFilters || showTotal ? 'rest' : null
   return <section ref={sectionRef} className={`page history-page${editing ? ' arranging' : ''}`}>
     <GlideSlot view={toolbarView} glides={selectionGlides} className="history-toolbar-slot">{toolbarView !== null && (editing
       ? <div ref={toolbarDrag.listRef} className="history-toolbar">
         {toolbarDrag.shown.map((block) => <div key={block.id} data-drag-id={block.id} data-flip-id={block.id} className={`arrange-slot${toolbarDrag.lifted === block.id ? ' lifted' : ''}`}>
-          <EditBlock {...editBlock(block.id, true)} flipId={undefined} move={toolbarBlocks.length > 1 ? { ...toolbarDrag.handle(block.id), onKeyDown: (event) => toolbarDrag.keyMove(event, block.id) } : undefined}>{block.id === 'filters' ? <>{chips}{search}</> : totalLine}</EditBlock>
+          <EditBlock {...editBlock(block.id, true)} flipId={undefined} move={toolbarBlocks.length > 1 ? { ...toolbarDrag.handle(block.id), onKeyDown: (event) => toolbarDrag.keyMove(event, block.id) } : undefined}>{block.id === 'filters' ? <>{kindSwitch}{chips}{search}</> : totalLine}</EditBlock>
         </div>)}
         {historyBlocks.hidden.filter((block) => !block.pinned).map((block) => <EditBlock key={block.id} {...editBlock(block.id, true)}/>)}
       </div>
       : <div className="history-toolbar">
         {selected.size > 0 && <div className="history-selectbar" role="toolbar" aria-label={showingIncomes ? 'Выбранные доходы' : 'Выбранные расходы'}><span>Выбрано {selected.size}</span><button type="button" className="danger-link" onClick={removeSelected} aria-label={`Удалить выбранные ${showingIncomes ? 'доходы' : 'расходы'}: ${selected.size}`}>Удалить</button><button type="button" className="text-button" onClick={() => setSelected(new Set())}>Отмена</button></div>}
         {toolbarBlocks.map((block) => block.id === 'filters'
-          ? selected.size === 0 && <Fragment key="filters">{bare ? <div className="history-chips"><div className="history-chip-strip">{incomeChip}</div></div> : <>{chips}{search}</>}</Fragment>
+          ? selected.size === 0 && <Fragment key="filters">{kindSwitch}{!bare && <>{chips}{search}</>}</Fragment>
           : !bare && <Fragment key="total">{totalLine}{showParts && totalParts && <p className="history-total-parts">{totalParts}{totals.missing.length ? ` · нет курса: ${totals.missing.join(', ')}` : ''}</p>}</Fragment>)}
         {!showTotal && filtersActive && totalLine}
         {periodOpen && <PeriodSheet value={filters.period} onClose={() => setPeriodOpen(false)} onSelect={(period) => {

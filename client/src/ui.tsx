@@ -1,8 +1,32 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { isServerReachable, probeServer, subscribeServerReachability } from './workspace-api'
-import type { Category, Currency } from './types'
+import type { Category, Currency, RecordKind } from './types'
 
 export type Theme = 'light' | 'dark'
+
+const RECORD_KINDS = ['expense', 'income'] as const
+
+export function KindSwitch({ value, onChange, history = false }: { value: RecordKind; history?: boolean; onChange?: (kind: RecordKind) => void }) {
+  const labels = history ? { expense: 'Расходы', income: 'Доходы' } : { expense: 'Расход', income: 'Доход' }
+  // Как у обычной группы переключателей: в неё попадают одной табуляцией, а вид меняют стрелками.
+  const arrows = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0
+    if (!step || !onChange) return
+    event.preventDefault()
+    const next = RECORD_KINDS[(RECORD_KINDS.indexOf(value) + step + RECORD_KINDS.length) % RECORD_KINDS.length]!
+    tap(4)
+    onChange(next)
+    event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[data-kind="${next}"]`)?.focus()
+  }
+  return <div className="eyebrow kind-switch" role="radiogroup" aria-label={history ? 'Что показывать' : 'Что записываем'}>
+    {RECORD_KINDS.map((kind, index) => <Fragment key={kind}>
+      {index > 0 && <span aria-hidden="true">·</span>}
+      <button type="button" role="radio" data-kind={kind} aria-checked={value === kind} tabIndex={onChange ? value === kind ? 0 : -1 : -1} className={value === kind ? 'selected' : undefined} onKeyDown={arrows} onClick={() => { if (value !== kind && onChange) { tap(4); onChange(kind) } }}>
+        <span>{labels[kind]}</span>
+      </button>
+    </Fragment>)}
+  </div>
+}
 
 export const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
 

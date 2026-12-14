@@ -387,9 +387,9 @@ from the first record, independently of expense blocks. «Сегодня» is hi
 `expectedIncomes` computes expectations locally from the last two completed months. Any record in that category in
 the current month, including a future one, replaces the expectation. No record is created.
 
-«История» shows the «Доходы» chip among its filters as soon as the workspace has an open income category or an income.
-It switches the list to incomes with filters of their own (period, category, currency, search); they live while the
-app is open and never go into `historyFilters`. Income rows carry «+» and the income colour. Without the `filters`
+«История» shows the «Расходы · Доходы» switch above the filters once the workspace has an open income category
+or an income. The selected kind lasts while the app is open. Both lists share the period in `historyFilters`.
+Income category, currency and search filters belong only to that list and stay on the phone. Income rows carry «+» and the income colour. Without the `filters`
 block the list shows expenses.
 
 «Итог» (`balance`) asks `getBalance(workspaceId, {from,to,seriesFrom}, currency)`, which waits up to 5 s for the
