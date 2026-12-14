@@ -15,6 +15,12 @@ export function balancePeriod(end: string, today: string): BalancePeriod {
   }
 }
 
+/** Год всегда заканчивается последним днём прошлого месяца по календарю телефона. */
+export function yearPeriod(today: string): BalancePeriod {
+  const { from } = monthDateRange(today, -12)
+  return { from, seriesFrom: from, to: monthDateRange(today, -1).to }
+}
+
 export type BalanceSource = { expenses: Expense[]; incomes: Income[]; incomeCategories: IncomeCategory[]; currencies: Currency[]; rates: RateSnapshot }
 
 /** Месяцы ряда, «2026-06», от первого до последнего включительно. */

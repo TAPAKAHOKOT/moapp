@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { balancePeriod, fallbackBalance } from './balance'
-import { incomeSourcesByMonth } from './money-math'
+import { balancePeriod, fallbackBalance, yearPeriod } from './balance'
+import { incomeSourcesByMonth, yearSavings } from './money-math'
 import { moneyMonths } from './places'
 import * as february from './test/fixtures/february-2027'
 import type { BalancePeriod } from './balance'
@@ -130,6 +130,28 @@ it('сверяет источники всех шести месяцев на з
   expect(response.complete).toBe(true)
   expect(response.sourcesByMonth).toEqual(phone)
   expect(phone.at(-2)?.sources.map((item) => item.amountMinor)).toEqual([210_000_00, 35_000_00])
+})
+
+it('сверяет год на телефоне и /analytics/balance по всем записям сквозного примера', async () => {
+  const who = await member('Год')
+  const date = localDateKey(february.now, february.timeZone)
+  const period = yearPeriod(date)
+  // Даты примера независимы от скользящего окна bootstrap. Берём на телефон записи из ответов на запись.
+  const incomes = [], expenses = []
+  for (const row of february.incomes) {
+    incomes.push(await who.write('incomes', row.amountMinor, row.currency, row.occurredAt, row.categoryId === 'freelance' ? 'side-job' : row.categoryId))
+  }
+  for (const row of february.expenses) {
+    expenses.push(await who.write('expenses', row.amountMinor, row.currency, row.occurredAt, 'products'))
+  }
+  app.db.prepare('INSERT OR IGNORE INTO exchange_rate_coverage(from_date,to_date) VALUES (?,?)').run('2026-01-20', date)
+  const data = { ...await snapshot(who), incomes, expenses, goal: february.goal }
+  const phone = phoneBalance(data, period, february.currency)
+  const response = await routeBalance(who, period, february.currency)
+  expect(response.months).toEqual(phone.months)
+  const year = yearSavings(phone, data, date)
+  expect(yearSavings(response, data, date)).toEqual(year)
+  expect(year).toMatchObject({ totalMinor: 421_000_00, averageMinor: 35_100_00, reached: 7, withGoal: 12 })
 })
 
 describe('«Итог» on the phone and on the server', () => {

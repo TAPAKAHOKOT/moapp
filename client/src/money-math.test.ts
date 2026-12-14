@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { sharedMonth, currentMonth, tempo, weekLine, monthWeeks, averageSpending, forOtherSpending, obligatoryPlan, roundHundreds, spendingByCategory, checkGoal, expectedIncomes, goalEstimate, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, monthsList, recurringIncomes, sharedGoalFor } from './money-math'
+import { sharedMonth, currentMonth, tempo, weekLine, monthWeeks, averageSpending, forOtherSpending, obligatoryPlan, roundHundreds, spendingByCategory, checkGoal, expectedIncomes, goalEstimate, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, monthsList, recurringIncomes, sharedGoalFor, yearSavings } from './money-math'
 import { categories, currency, expenses, goal, incomeCategories, incomes, now, record, timeZone } from './test/fixtures/february-2027'
-import { fallbackBalance } from './balance'
+import { fallbackBalance, yearPeriod } from './balance'
 import { localDateKey } from './utils'
 
 const month = '2027-02'
@@ -73,6 +73,55 @@ describe('Ожидаемые доходы февраля', () => {
     expect(balance.months.at(-2)).toMatchObject({ incomeMinor: 245_000_00, expenseMinor: 224_000_00 })
     expect(balance.incomeMinor - balance.expenseMinor).toBe(81_300_00)
     expect(balance.months.slice(0, -1).reduce((sum, item) => sum + item.incomeMinor - item.expenseMinor, 0)).toBe(421_000_00)
+  })
+})
+
+describe('Осталось за год', () => {
+  const today = localDateKey(now, timeZone)
+  const source = { incomes, expenses, incomeCategories, currencies: [], goal, rates: { base: 'RSD' as const, date: today, ratesToRsd: { RSD: 1 } } }
+  const period = yearPeriod(today)
+  const data = fallbackBalance(source, currency, period, timeZone)
+  const year = yearSavings(data, source, today)
+
+  it('берёт ровно 12 закончившихся месяцев, в том числе ноябрь в минус', () => {
+    expect(period).toEqual({ from: '2026-02-01', seriesFrom: '2026-02-01', to: '2027-01-31' })
+    expect(yearPeriod('2028-03-01').to).toBe('2028-02-29')
+    expect(year).toMatchObject({ totalMinor: 421_000_00, averageMinor: 35_100_00, reached: 7, withGoal: 12 })
+    expect(year.months.map((item) => item.leftMinor)).toEqual([38, 41, 47, 30, 55, 12, 43, 46, 52, -8, 44, 21].map((v) => v * 1000_00))
+    expect(year.months[9]).toMatchObject({ month: '2026-11', leftMinor: -8_000_00, reached: false })
+    expect(year.months.filter((item) => item.reached).map((item) => item.month)).toEqual([
+      '2026-03', '2026-04', '2026-06', '2026-08', '2026-09', '2026-10', '2026-12',
+    ])
+  })
+
+  it('учитывает свою цель только в её месяце, сравнивает до округления и ставит ✓ при равенстве', () => {
+    const own = (amountMinor: number) => yearSavings(data, { ...source, goal: {
+      plans: goal.plans, months: [{ month: '2026-03', currency, amountMinor }],
+    } }, today)
+    const changed = own(41_000_01)
+    expect(changed.months[1]).toMatchObject({ goalMinor: 41_000_01, reached: false })
+    expect(changed.reached).toBe(6)
+    expect(own(41_000_00).months[1].reached).toBe(true)
+    expect(changed.months.filter((item) => item.month !== '2026-03')).toEqual(year.months.filter((item) => item.month !== '2026-03'))
+  })
+
+  it('пропускает месяцы без доходов вместе с их тратами, а в проверку цели берёт только месяцы с целью', () => {
+    const sparse = { ...source, incomes: incomes.filter((item) => item.occurredAt >= '2026-09') }
+    const balance = fallbackBalance(sparse, currency, period, timeZone)
+    const plans = [...goal.plans, { fromMonth: '2026-11', amountMinor: null, currency }]
+    const few = yearSavings(balance, { ...source, goal: { plans } }, today)
+    expect(few.months.map((item) => item.month)).toEqual(['2026-09', '2026-10', '2026-11', '2026-12', '2027-01'])
+    expect(few).toMatchObject({ totalMinor: 155_000_00, averageMinor: 31_000_00, reached: 2, withGoal: 2 })
+    expect(few.months.at(-2)).toMatchObject({ goalMinor: null, reached: false })
+    expect(yearSavings(balance, { ...source, goal: undefined }, today)).toMatchObject({ reached: 0, withGoal: 0 })
+  })
+
+  it('сравнивает цель по курсу конца месяца, без курса нет пунктира и ✓', () => {
+    const rates = { ...source.rates, daily: { '2026-03-31': { EUR: 100, RSD: 1 } } }
+    const plans = [{ fromMonth: '0000-01', amountMinor: 410_00, currency: 'EUR' }]
+    const converted = yearSavings(data, { ...source, rates, goal: { plans } }, today)
+    expect(converted.months[1]).toMatchObject({ goalMinor: 41_000_00, reached: true })
+    expect(converted.months[2]).toMatchObject({ goalMinor: null, goal: { currency: 'EUR', amountMinor: 410_00 }, reached: false })
   })
 })
 

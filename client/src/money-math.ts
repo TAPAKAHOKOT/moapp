@@ -1,6 +1,6 @@
 import { BALANCE_MONTHS, balanceConverter, balanceMonths, phoneBalance } from './balance'
 import type { BalanceSource } from './balance'
-import type { Category, Income, IncomeCategory, IncomeMonth, IncomeSource, PlaceData, PlacePosition, PositionDay, RateSnapshot, WorkspaceBootstrap } from './types'
+import type { BalanceData, Category, Income, IncomeCategory, IncomeMonth, IncomeSource, PlaceData, PlacePosition, PositionDay, RateSnapshot, WorkspaceBootstrap } from './types'
 import { localDateKey, monthDateRange, rateToRsd, shiftDateKey } from './utils'
 
 type RecurringIncome = Pick<Income, 'categoryId' | 'amountMinor' | 'currency'> & { day: number }
@@ -131,19 +131,41 @@ export function goalEstimate(months: GoalMonth[], scale: number) {
   return { averageMinor: roundHundreds(total / history.length, scale), bestMinor: best.leftMinor!, month: best.month }
 }
 
+type GoalComparison = Pick<GoalMonth, 'closed' | 'goal' | 'currency' | 'leftMinor'>
+
 /** null — сравнивать пока нельзя. Сумма и остаток в одной валюте, до округления для экрана. */
-export function goalShortfall({ closed, goal, currency, leftMinor }: GoalMonth) {
+export function goalShortfall({ closed, goal, currency, leftMinor }: GoalComparison) {
   if (!closed || !goal || goal.currency !== currency || leftMinor === null) return null
   return Math.max(0, goal.amountMinor - leftMinor)
 }
 
-export function goalReached(month: GoalMonth) {
+export function goalReached(month: GoalComparison) {
   return goalShortfall(month) === 0
 }
 
 export function goalScore(months: GoalMonth[], through: string) {
   const comparable = months.filter((item) => item.month <= through && goalShortfall(item) !== null).slice(-6)
   return { reached: comparable.filter(goalReached).length, total: comparable.length }
+}
+
+/** Ряд за закрытый год от /analytics/balance или с телефона. Траты месяцев без дохода не входят даже в сумму. */
+export function yearSavings(data: BalanceData, source: GoalSource, today: string) {
+  const { currency } = data
+  const scale = 10 ** (source.currencies.find((item) => item.code === currency)?.decimals ?? 2)
+  const months = data.months.filter((item) => item.incomeMinor > 0).map((item) => {
+    const leftMinor = leftFor(item)
+    const goal = goalFor(item.month, source, currency, today)
+    const goalMinor = goal?.currency === currency ? goal.amountMinor : null
+    const reached = goalReached({ closed: true, goal, currency, leftMinor })
+    return { month: item.month, leftMinor, goal, goalMinor, reached }
+  })
+  const totalMinor = months.reduce((sum, item) => sum + item.leftMinor, 0)
+  return {
+    months, totalMinor, scale,
+    averageMinor: months.length ? roundHundreds(totalMinor / months.length, scale) : 0,
+    withGoal: months.filter((item) => item.goal).length,
+    reached: months.filter((item) => item.reached).length,
+  }
 }
 
 /** Проверка новой суммы не зависит от прежних целей. */
