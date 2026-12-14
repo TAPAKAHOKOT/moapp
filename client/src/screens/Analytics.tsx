@@ -215,8 +215,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   // человеком раньше показывает, что ушло, и «пока ничего» в строке «Пришло».
   const incomes=bootstrap.incomes??NO_INCOMES
   const balanceShown=isShown(analyticsBlocks,'balance')
-  const balanceEnd=period==='range'?selectedRange.to:analyticsTo
-  const balanceRange=useMemo(()=>balancePeriod(balanceEnd,today),[balanceEnd,today])
+  const balanceRange=useMemo(()=>balancePeriod(analyticsTo,today),[analyticsTo,today])
   const balanceSource=useMemo(()=>({expenses:bootstrap.expenses,incomes,incomeCategories:bootstrap.incomeCategories??NO_INCOME_CATEGORIES,currencies:bootstrap.currencies,rates:bootstrap.rates}),[bootstrap.expenses,incomes,bootstrap.incomeCategories,bootstrap.currencies,bootstrap.rates])
   const incomeRevision=useMemo(()=>balanceShown?expensesRevision(incomes):'',[balanceShown,incomes])
   const balance=useBalance({userId,workspaceId,online,shown:balanceShown,source:balanceSource,target,period:balanceRange,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone})

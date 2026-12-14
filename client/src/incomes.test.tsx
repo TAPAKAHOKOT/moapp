@@ -763,6 +763,23 @@ describe('«Итог» in the analytics', () => {
     expect([...card().querySelectorAll('p')].map((item) => plain(item.textContent))).toEqual(['пока осталось', '81 300', 'осталось за февраль'])
   })
 
+  it('обрезает «Даты» по сегодня, даже если период кончается в следующем месяце', () => {
+    const bootstrap = bootstrapWith({ expenses: february.expenses, incomes: february.incomes })
+    const { container } = render(<AnalyticsView {...historyProps} bootstrap={bootstrap} today="2027-02-15" timeZone={february.timeZone} theme="light" online={false} period="range" range={{ from: '2027-02-10', to: '2027-03-09' }}/>)
+    const card = container.querySelector('.balance-card')!
+    expect(card.textContent).toContain('За февраль, по 15-е')
+    expect(plain(card.querySelector('.balance-row.net')?.textContent)).toContain('Пока осталось81 300 RSD')
+  })
+
+  it.each([
+    ['2027-01', 'осталось', '21 000', 'за январь'],
+    ['2026-11', 'в минус', '−8 000', 'за ноябрь 2026'],
+  ])('маленький «Итог» за %s показывает месяц без повтора первой строки', (month, label, value, caption) => {
+    const bootstrap = bootstrapWith({ expenses: february.expenses, incomes: february.incomes })
+    const { container } = render(<AnalyticsView {...historyProps} bootstrap={bootstrap} today="2027-02-15" timeZone={february.timeZone} theme="light" online={false} period="range" range={{ from: month + '-01', to: month + '-15' }} blocks={{ shown: ['balance'], hidden: [], small: ['balance'] }}/>)
+    expect([...container.querySelectorAll('.balance-card p')].map((item) => plain(item.textContent))).toEqual([label, value, caption])
+  })
+
   it('shows what came in, what went out and what is left this month, above the spending cards', () => {
     const now = new Date()
     const today = localDateKey(now)
@@ -795,7 +812,8 @@ describe('«Итог» in the analytics', () => {
     const card = small.container.querySelector('.chart-card.small.balance-card')!
     expect(card.querySelector('.pace-value')?.textContent).toMatch(/^−20/)
     expect(card.querySelector('.pace-value')?.classList.contains('income')).toBe(false)
-    expect(card.querySelector('.mini-empty.balance-minus')?.textContent).toMatch(/^в минус за/)
+    expect(card.querySelector('.balance-minus')?.textContent).toBe('в минус')
+    expect(card.querySelector('.mini-empty')?.textContent).toMatch(/^за /)
   })
 
   it('stays away while nothing was earned and stands up by itself, first, once an income arrives', () => {

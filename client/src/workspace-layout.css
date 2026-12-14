@@ -3043,7 +3043,7 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .balance-row.net b small.balance-minus,
-.chart-card .mini-empty.balance-minus {
+.chart-card p.balance-minus {
   color: var(--pending);
 }
 

@@ -183,9 +183,9 @@ export function BalanceCard({ data, local, failed = false, waits = false, queued
     <h2>Итог</h2>
     {notOnPhone ? <p className="mini-empty">{!online ? 'Не загружено' : failed ? <>Не посчитано. {retry}</> : queued ? 'Ждёт отправки' : 'Считаем…'}</p> : <>{hasIncome
       ? <>
-        <p>{ongoing ? 'пока осталось' : 'осталось'}</p>
+        <p className={minus ? 'balance-minus' : undefined}>{minus ? 'в минус' : ongoing ? 'пока осталось' : 'осталось'}</p>
         <p className="pace-value small">{minus ? '−' : ''}{Math.abs(net) >= 1_000_000 ? formatCompactNumber(Math.abs(net)) : number.format(Math.abs(net))}</p>
-        <p className={`mini-empty${minus ? ' balance-minus' : ''}`}>{minus ? 'в минус' : 'осталось'} {lower}</p>
+        <p className="mini-empty">{ongoing && !minus ? 'осталось ' : ''}{lower}</p>
       </>
       : <p className="mini-empty">{data.expenseCount ? `Доходов ${lower} нет` : 'Пока пусто'}</p>}{incomplete}</>}
   </div>
