@@ -3229,8 +3229,8 @@ button.settings-row:disabled .settings-row-value {
   border-radius: 16px;
 }
 
-.goal-planner .goal-actions {
-  padding-top: 16px;
+.goal-planner .settings-rows {
+  margin-top: 0;
 }
 
 .goal-sheet .goal-actions .place-error {
@@ -3243,10 +3243,17 @@ button.settings-row:disabled .settings-row-value {
   font-size: calc(12px * var(--text-scale));
 }
 
-/* Верх шторки остаётся на месте. По высоте клавиатуры сокращается только область сетки. */
+/* В Б1–Б3 сразу оставляем место для подсказки и двух строк ошибки.
+   На экране 430×932 помещаются пять рядов по 72px. */
 .goal-planner {
-  height: calc(808px - var(--goal-keyboard));
-  padding-bottom: max(48px, env(safe-area-inset-bottom));
+  height: calc(862px - var(--goal-keyboard));
+  padding-bottom: max(26px, env(safe-area-inset-bottom) - 8px);
+}
+
+.goal-planner .goal-actions .place-error {
+  height: calc(34px * var(--text-scale));
+  align-content: center;
+  overflow-y: auto;
 }
 
 .goal-planner .analytics-period {
@@ -3263,7 +3270,7 @@ button.settings-row:disabled .settings-row-value {
   flex-direction: column;
   justify-content: center;
   height: 70px;
-  margin: 12px 0;
+  margin: 7px 0;
   color: var(--muted);
   font-size: calc(12px * var(--text-scale));
 }
@@ -3305,7 +3312,7 @@ button.settings-row:disabled .settings-row-value {
   position: relative;
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  grid-template-rows: repeat(5, minmax(56px, 1fr));
+  grid-template-rows: repeat(5, minmax(44px, 1fr));
   gap: 6px;
 }
 
@@ -3388,9 +3395,15 @@ button.settings-row:disabled .settings-row-value {
 .goal-advice {
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  min-height: 86px;
+  justify-content: safe center;
+  height: calc(80px * var(--text-scale));
+  overflow-y: auto;
   text-align: center;
+}
+
+/* Ссылка сброса появляется после первого ввода, подсказка остаётся на месте. */
+.goal-advice > .place-hint:only-child {
+  margin-bottom: 44px;
 }
 
 .goal-advice .sheet-cancel {
@@ -3482,10 +3495,6 @@ button.settings-row:disabled .settings-row-value {
 .goal-planner.typing .settings-rows,
 .goal-planner.typing .danger-link {
   display: none;
-}
-
-.goal-planner.typing .goal-actions {
-  padding-top: 0;
 }
 
 .balance-sources {

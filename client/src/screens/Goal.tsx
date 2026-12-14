@@ -286,18 +286,19 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
               </button>
             })}
           </div>
-          {editing && <div className="goal-advice">
-            {!month ? check : <>
+          <div className="goal-advice">
+            {selected === shared && check}
+            {month && <>
               {estimate && <p className="place-hint">В среднем оставалось <b>{money(estimate.averageMinor, currency, currencies, false)}</b>, больше всего — <b>{money(estimate.bestMinor, currency, currencies, false)}</b> в {inMonth(estimate.month)}.</p>}
               {own(month) && <button type="button" className="sheet-cancel" disabled={!online || busy} onClick={() => edit(null)}>
                 Как в остальные месяцы — {commonText}
               </button>}
             </>}
-          </div>}
+          </div>
         </>}
         {(!saved || !history) && <div className="settings-rows"><SettingsRow label="Обязательные траты" value="не отмечены"/></div>}
         <div className="goal-actions">
-          {(notice || !saved) && <p className="place-error" role={notice ? 'alert' : undefined}>{notice}</p>}
+          <p className="place-error" role={notice ? 'alert' : undefined}>{notice}</p>
           <button className="primary" disabled={!canSave}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
           {saved && !history && <button type="button" className="danger-link" disabled={!online || busy} onClick={() => setPrompt('remove')}>Убрать цель</button>}
         </div>

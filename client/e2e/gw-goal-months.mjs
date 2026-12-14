@@ -105,6 +105,32 @@ async function sameHeight(page, height) {
   assert.ok(Math.abs(await sheetHeight(page) - height) <= 2, 'Высота шторки не меняется')
 }
 
+// Меряем относительно шторки, чтобы выезд при открытии не влиял на координаты.
+async function gridLayout(page) {
+  return grid(page).evaluate((area) => {
+    const form = area.closest('form')
+    const origin = form.getBoundingClientRect().top
+    const top = (node) => node.getBoundingClientRect().top - origin
+    return {
+      tiles: [...area.querySelectorAll('button')].map((tile) => ({ top: top(tile), height: tile.offsetHeight })),
+      save: top(form.querySelector('.primary')),
+      scroll: area.scrollTop,
+      overflow: area.scrollHeight - area.clientHeight,
+    }
+  })
+}
+
+async function sameLayout(page, before, state) {
+  const after = await gridLayout(page)
+  assert.equal(after.tiles.length, before.tiles.length)
+  for (const [index, tile] of after.tiles.entries()) {
+    assert.ok(Math.abs(tile.height - before.tiles[index].height) <= 2, `${state} · высота плитки ${index}`)
+    assert.ok(Math.abs(tile.top - before.tiles[index].top) <= 2, `${state} · положение плитки ${index}`)
+  }
+  assert.ok(Math.abs(after.save - before.save) <= 2, `${state} · положение «Сохранить»`)
+  assert.ok(after.overflow <= 2 && Math.abs(after.scroll - before.scroll) <= 2, `${state} · сетка помещается без прокрутки`)
+}
+
 async function selectMonth(page, offset, expected) {
   const tile = month(page, offset)
   await tile.tap()
@@ -132,6 +158,7 @@ async function checkHistory(page, height) {
   assert.equal(rows.length, 13)
   assert.match(plain(rows[1]), /21 000 40 000$/)
   assert.match(plain(rows[2]), /44 000 ✓ 40 000$/)
+  assert.match(plain(rows[3]), /−8 000 40 000$/)
   await sameHeight(page, height)
   await sheet(page).getByRole('button', { name: 'Цели', exact: true }).tap()
   await sameHeight(page, height)
@@ -186,6 +213,8 @@ for (const theme of ['light', 'dark']) {
     await checkOwn(page, 4, '20 000')
     assert.doesNotMatch(await month(page, 2).innerText(), /40\s000/)
     assert.ok((await month(page, 12).innerText()).includes(String(date(12).getFullYear())))
+    const initial = await gridLayout(page)
+    assert.ok(initial.overflow <= 2 && initial.scroll === 0, 'Б1 · сетка помещается без прокрутки')
     await shot(page, theme, 'b1')
 
     await selectMonth(page, 1, '60 000')
@@ -194,9 +223,15 @@ for (const theme of ['light', 'dark']) {
     await sheet(page).getByText(/В среднем оставалось 35\s100, больше всего — 55\s000 в /).waitFor()
     assert.equal(plain(await reset(page).innerText()), 'Как в остальные месяцы — 40 000')
     await sameHeight(page, height)
+    await sameLayout(page, initial, 'Б2')
     await shot(page, theme, 'b2')
     await selectMonth(page, 12, '40 000')
+    await sameLayout(page, initial, 'Последний месяц без своей суммы')
+    await input(page).fill('0')
+    await sheet(page).getByRole('alert').filter({ hasText: 'Укажите целую сумму больше нуля.' }).waitFor()
+    await sameLayout(page, initial, 'Ошибка при вводе')
     await input(page).fill('25000')
+    await sameLayout(page, initial, 'Последний месяц со своей суммой')
     await checkHistory(page, height)
     assert.equal(plain(await input(page).inputValue()), '25 000')
     await checkOwn(page, 1, '55 000')
@@ -219,6 +254,7 @@ for (const theme of ['light', 'dark']) {
     await checkOwn(page, 1, '60 000')
     await checkOwn(page, 4, '20 000')
     await sameHeight(page, height)
+    await sameLayout(page, initial, 'Б3')
     await shot(page, theme, 'b3')
     await input(page).fill('40000')
     assert.ok(await save(page).isDisabled())
