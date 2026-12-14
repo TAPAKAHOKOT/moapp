@@ -3141,6 +3141,9 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .balance-months > button {
+  justify-self: center;
+  min-width: min(44px, 100%);
+  padding: 8px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3152,7 +3155,6 @@ button.settings-row:disabled .settings-row-value {
   align-items: flex-end;
   justify-content: center;
   gap: 3px;
-  width: 100%;
   height: 56px;
 }
 
