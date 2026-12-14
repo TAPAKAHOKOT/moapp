@@ -124,8 +124,9 @@ type WorkspaceBootstrap = {
 Bootstrap contains active expenses, both active and archived categories, and every tag. It also holds every active income (incomes are few, so they have no twelve-month window) and both active and archived income categories. The client treats a missing `tags`, `incomes` or `incomeCategories` array (older cached bootstraps) as empty; without an open income category it offers no way to write an income (see «Incomes»). `ratesToRsd` is RSD per major unit of each source currency and always contains `RSD: 1`.
 The live places of the workspace and their day amounts come along too (see [Places](#places)); a missing `places`
 array means there are none. `rates.daily` holds rates to RSD by calendar day: the days that have expenses or incomes and, when
-there are places, today and the 1st of the month for the place currencies; a missing day or code falls back to
-`ratesToRsd`.
+there are places, today and the 1st of the month for the place currencies. Coins add each day from the first amount
+within the 13-month window. Missing quotes use the last known rate or the nearest later one before the first quote.
+The latest `ratesToRsd` also provides prices for coins without a place yet.
 
 The client rejects a bootstrap whose `workspaceId` differs from the requested workspace. IndexedDB bootstrap records use the compound key `(userId, workspaceId)`. Outbox records use `(userId, workspaceId, operationId)`, and their stored `userId`/`workspaceId` must match the requested storage scope. Offline fallback reads only the current authenticated user's cache for the requested workspace.
 
@@ -514,6 +515,11 @@ the sum of the latest amounts in the workspace currency at today's rate; a place
 and out of the total («без GBP: нет курса»). «▲ с 1-го» compares the same places now and on the 1st (amounts and rates of
 the 1st); a place that had no amount on the 1st is left out of it. The place sheet compares a new amount with the last one
 before today and lists the latest five amounts newest first («Раньше»).
+
+Only the place currency sheet offers BTC, ETH, USDT, USDC and SOL. Coin places store eight decimal places and show
+the code after the quantity, omitting trailing fractional zeros. Their update date never gets a warning. The chart
+uses each day's quantity at that day's price in the workspace currency. The price change compares the same quantity
+today and on the last day the quantity changed, starting with the first amount.
 
 ## Tags
 

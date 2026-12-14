@@ -1,11 +1,22 @@
-import type { Place, PlaceAmount, RateSnapshot } from './types'
-import { pluralRu } from './format'
+import type { Currency, Place, PlaceAmount, RateSnapshot } from './types'
+import { formatAssetAmount, pluralRu } from './format'
 import { cachedDateTimeFormat, cachedNumberFormat, rateToRsd } from './utils'
 
 /*
  * «Деньги»: где сколько лежит. Всё, что карточка показывает как «было» и «▲ с …», считается по одной вещи —
  * сумме места на день: последней записи с днём не позже этого дня. Других источников истории нет.
  */
+
+// Монеты доступны только в шторке места. Общий каталог валют остаётся фиатным.
+export const PLACE_COINS: Currency[] = [
+  ['BTC', 'биткоин'],
+  ['ETH', 'эфир'],
+  ['USDT', 'цифровой доллар (Tether)'],
+  ['USDC', 'цифровой доллар (USD Coin)'],
+  ['SOL', 'солана'],
+].map(([code, name]) => ({ code, name, symbol: code, decimals: 8 }))
+
+export const isCoin = (code: string) => PLACE_COINS.some((coin) => coin.code === code)
 
 export const STALE_AFTER_DAYS = 30
 
@@ -35,11 +46,26 @@ export function placeAmountShown(amounts: readonly PlaceAmount[], placeId: strin
   return first
 }
 
+// В bootstrap пропуски уже заполнены сервером. Для неполного кэша берём ближайший
+// предыдущий курс, а до первой цены — ближайший следующий.
+function coinRate(rates: RateSnapshot, code: string, day: string) {
+  if (code === 'RSD') return 1
+  const exact = rates.daily?.[day]?.[code]
+  if (exact) return exact
+  const daily = rates.daily ?? {}
+  const dates = Object.keys(daily).filter((date) => daily[date][code])
+  if (rates.date && rates.ratesToRsd[code]) dates.push(rates.date)
+  dates.sort()
+  const date = dates.filter((date) => date <= day).at(-1) ?? dates[0]
+  return rateToRsd(rates, code, date)
+}
+
 /** Сумма в валюте итога по курсу дня. null — для одной из валют нет курса. */
 export function convertMajor(major: number, currency: string, target: string, rates: RateSnapshot, day: string): number | null {
   if (currency === target) return major
-  const source = rateToRsd(rates, currency, day)
-  const destination = rateToRsd(rates, target, day)
+  const rate = isCoin(currency) ? coinRate : rateToRsd
+  const source = rate(rates, currency, day)
+  const destination = rate(rates, target, day)
   return source && destination ? major * source / destination : null
 }
 
@@ -137,7 +163,7 @@ export function placeHistory(amounts: readonly PlaceAmount[], placeId: string, t
 
 /*
  * Подсказка под «Сколько сейчас»: сколько это в валюте итога по курсу на сегодня и на сколько сумма изменилась с
- * прошлого раза. Прошлый раз — последняя сумма до сегодняшнего дня: сегодняшнюю новая сумма заменит.
+ * прошлого раза. Для фиата сравниваем с последней суммой до сегодняшнего дня, для монет — с ценой в день покупки.
  */
 export function placeDraft({ place, amounts, draftMajor, rates, currency, today }: {
   place: Pick<Place, 'id' | 'currency'>
@@ -148,9 +174,40 @@ export function placeDraft({ place, amounts, draftMajor, rates, currency, today 
   today: string
 }) {
   const value = convertMajor(draftMajor, place.currency, currency, rates, today)
+  if (isCoin(place.currency)) {
+    // Сравниваем одно и то же количество по двум ценам. Повторная запись без изменения
+    // количества не начинает отсчёт заново.
+    const history = amounts.filter((amount) => amount.placeId === place.id && amount.day <= today)
+      .sort((a, b) => b.day.localeCompare(a.day))
+    let base = history[0]
+    for (const amount of history) {
+      if (amount.amountMinor !== base.amountMinor) break
+      base = amount
+    }
+    const then = base ? convertMajor(draftMajor, place.currency, currency, rates, base.day) : null
+    const delta = value !== null && then !== null ? Math.round(value - then) : 0
+    return { value, base: delta ? { day: base.day, delta } : null }
+  }
   const base = placeAmountOnDay(amounts, place.id, shiftDay(today, -1))
   const delta = base ? draftMajor - majorOf(base) : null
   return { value, base: base && delta ? { day: base.day, delta } : null }
+}
+
+/** Линия по дням с первой суммы в пределах 13 календарных месяцев, как в bootstrap. */
+export function coinHistory(place: Place, amounts: readonly PlaceAmount[], rates: RateSnapshot, currency: string, today: string) {
+  const own = amounts.filter((amount) => amount.placeId === place.id && amount.day <= today)
+  const first = own.map((amount) => amount.day).sort()[0]
+  if (!first) return null
+  const since = `${Number(today.slice(0, 4)) - 1}${today.slice(4, 7)}-01`
+  const from = first < since ? since : first
+  const values: number[] = []
+  for (let day = from; day <= today; day = shiftDay(day, 1)) {
+    const amount = placeAmountOnDay(own, place.id, day)!
+    const value = convertMajor(majorOf(amount), place.currency, currency, rates, day)
+    if (value === null) return null
+    values.push(value)
+  }
+  return { from, values }
 }
 
 function shiftDay(day: string, days: number) {
@@ -197,6 +254,7 @@ export const changeTone = (value: number) => (value > 0 ? 'up' : value < 0 ? 'do
 
 /** Сумма места в своей валюте: «44 960 ₽», «800 €», «1 500,50 $» — копейки только если они есть. */
 export function formatPlaceMoney(amountMinor: number, scale: number, currency: string) {
+  if (isCoin(currency)) return formatAssetAmount(amountMinor, scale, currency)
   const major = amountMinor / 10 ** scale
   const fraction = amountMinor % 10 ** scale ? scale : 0
   try {
@@ -215,8 +273,8 @@ export function formatPlaceChange(delta: number, scale: number, currency: string
 /** Разница в своей валюте без знака валюты, для «Раньше»: «▼ 6 040». */
 export function formatPlaceDelta(delta: number, scale: number) {
   const minor = Math.round(Math.abs(delta) * 10 ** scale)
-  const fraction = minor % 10 ** scale ? scale : 0
-  return `${delta > 0 ? '▲' : '▼'} ${cachedNumberFormat('ru-RU', { minimumFractionDigits: fraction, maximumFractionDigits: fraction }).format(minor / 10 ** scale)}`
+  const fraction = scale !== 8 && minor % 10 ** scale ? scale : 0
+  return `${delta > 0 ? '▲' : '▼'} ${cachedNumberFormat('ru-RU', { minimumFractionDigits: fraction, maximumFractionDigits: scale }).format(minor / 10 ** scale)}`
 }
 
 /** Разница коротко, для маленькой карточки: «▲ 87 тыс.», «▼ 1,5 тыс.»; ноль — без стрелки. */
@@ -236,9 +294,11 @@ const CURRENCY_IN_WORDS: Record<string, string> = {
   RSD: 'в динарах', EUR: 'в евро', USD: 'в долларах', RUB: 'в рублях', GBP: 'в фунтах', CHF: 'во франках',
 }
 
+export const currencyInWords = (currency: string) => CURRENCY_IN_WORDS[currency] ?? `в ${currency}`
+
 /** «Всё в динарах по курсу на сегодня»; у редкой валюты — её код. */
 export function totalCaption(currency: string) {
-  return `Всё ${CURRENCY_IN_WORDS[currency] ?? `в ${currency}`} по курсу на сегодня`
+  return `Всё ${currencyInWords(currency)} по курсу на сегодня`
 }
 
 // ——— Данные пространства после ответа сервера: места меняются только при сети, поэтому кладём ровно то, что он вернул ———

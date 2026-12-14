@@ -1013,3 +1013,89 @@ describe('on the analytics screen', () => {
     expect(slot.className).toBe('edit-slot edit-card')
   })
 })
+
+describe('coin places', () => {
+  const rates: WorkspaceBootstrap['rates'] = {
+    base: 'RSD', date: today, ratesToRsd: { RSD: 1, BTC: 5_169_660, USDT: 108.5053, USDC: 109 },
+    daily: { '2027-01-26': { BTC: 5_000_000, USDT: 110 }, [today]: { BTC: 5_169_660, USDT: 108.5053 } },
+  }
+  const coins = workspace({
+    rates,
+    places: [place('wallet', 'Холодный кошелёк', 'BTC', 0), place('exchange', 'Биржа', 'USDT', 1)],
+    placeAmounts: [
+      { placeId: 'wallet', day: '2027-01-26', amountMinor: 12_000_000, scale: 8 },
+      { placeId: 'exchange', day: '2027-01-26', amountMinor: 150_000_000_000, scale: 8 },
+    ],
+  })
+
+  it('offers the five coins once below fiat, shows a daily estimate and submits eight decimals', async () => {
+    const create = vi.spyOn(workspaceApi, 'createPlace').mockImplementation(async (_, input) => created(
+      place(input.id, input.name, input.currency, 2),
+      { placeId: input.id, day: input.day, amountMinor: input.amountMinor, scale: 8 },
+    ))
+    render(<Harness initial={coins}/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
+    const sheet = within(screen.getByRole('dialog', { name: 'Новое место' }))
+    fireEvent.change(sheet.getByLabelText('Название'), { target: { value: 'Запас' } })
+    const currency = sheet.getByRole('button', { name: 'Валюта' })
+    fireEvent.click(currency)
+    const choice = screen.getByRole('dialog', { name: 'Валюта' })
+    expect(within(choice).getByRole('heading', { name: 'Крипта' })).toBeTruthy()
+    expect([...choice.querySelectorAll('button b')].map(textOf)).toEqual(['RSD', 'EUR', 'RUB', 'USD', 'BTC', 'ETH', 'USDT', 'USDC', 'SOL'])
+    fireEvent.click(within(choice).getByRole('button', { name: /BTC/ }))
+    expect(textOf(currency)).toBe('BTC · биткоин')
+    const input = sheet.getByLabelText('Сколько сейчас') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '0,12' } })
+    expect(textOf(sheet.getByRole('status'))).toBe('≈ 620 359 RSD по курсу на сегодня. Дальше сумма в динарах пересчитывается каждый день сама.')
+    fireEvent.click(currency)
+    const again = within(screen.getByRole('dialog', { name: 'Валюта' }))
+    expect(again.getByRole('button', { pressed: true }).textContent).toContain('BTC')
+    fireEvent.click(again.getByRole('button', { name: 'Другая валюта…' }))
+    fireEvent.change(again.getByLabelText('Поиск валюты'), { target: { value: 'usdc' } })
+    fireEvent.click(again.getByRole('button', { name: /USD Coin/ }))
+    fireEvent.change(input, { target: { value: '0,000000019' } })
+    expect(input.value).toBe('0,00000001')
+    await act(async () => { fireEvent.click(sheet.getByRole('button', { name: 'Добавить' })) })
+    expect(create).toHaveBeenCalledWith('workspace-a', expect.objectContaining({ currency: 'USDC', amountMinor: 1 }), signal)
+    expect(textOf(row('Запас'))).toContain('0,00000001 USDC · сегодня')
+    fireEvent.click(row('Запас'))
+    expect((screen.getByLabelText('Сколько сейчас') as HTMLInputElement).value).toBe('0,00000001')
+  })
+
+  it('shows price growth, a day chart and the initial quantity, including offline', () => {
+    render(<Harness initial={coins} online={false}/>)
+    expect(textOf(row('Холодный кошелёк'))).toBe('Холодный кошелёк620 3590,12 BTC · 20 дней назад')
+    fireEvent.click(row('Холодный кошелёк'))
+    const sheet = within(screen.getByRole('dialog', { name: 'Холодный кошелёк' }))
+    expect(textOf(sheet.getByRole('status'))).toBe('≈ 620 359 RSD по курсу на сегодня · ▲ 20 359 с 26 января — выросла цена BTC')
+    expect(sheet.getByRole('img', { name: 'В динарах, с 26 января' })).toBeTruthy()
+    expect(textOf(sheet.getByRole('group', { name: 'Раньше' }))).toBe('Раньше26 января · место добавлено0,12 BTC')
+    expect((sheet.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('shows a fall in USDT price and replaces the quantity with the server response', async () => {
+    const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockResolvedValue(answered({ placeId: 'exchange', day: today, amountMinor: 101, scale: 8 }))
+    render(<Harness initial={coins}/>)
+    expect(textOf(row('Биржа'))).toBe('Биржа162 7581 500 USDT · 20 дней назад')
+    fireEvent.click(row('Биржа'))
+    const sheet = within(screen.getByRole('dialog', { name: 'Биржа' }))
+    expect(textOf(sheet.getByRole('status'))).toContain('▼ 2 242 с 26 января — упала цена USDT')
+    fireEvent.change(sheet.getByLabelText('Сколько сейчас'), { target: { value: '0.00000101' } })
+    await act(async () => { fireEvent.click(sheet.getByRole('button', { name: 'Сохранить' })) })
+    expect(put).toHaveBeenCalledWith('workspace-a', 'exchange', today, 101, signal)
+    expect(textOf(row('Биржа'))).toContain('0,00000101 USDT · сегодня')
+  })
+
+  it('does not flag old coin dates or invent a chart without a price', () => {
+    render(<Harness initial={workspace({
+      places: [place('exchange', 'Биржа', 'USDC', 0)],
+      placeAmounts: [{ placeId: 'exchange', day: '2027-01-05', amountMinor: 150_000_000_000, scale: 8 }],
+    })}/>)
+    expect(textOf(row('Биржа'))).toBe('Биржа1 500 USDC41 день назад')
+    expect(row('Биржа').querySelector('small')!.className).toBe('')
+    expect(textOf(card())).toContain('без USDC: нет курса')
+    fireEvent.click(row('Биржа'))
+    expect(screen.queryByRole('img')).toBeNull()
+    expect(textOf(screen.getByRole('group', { name: 'Раньше' }))).toContain('1 500 USDC')
+  })
+})

@@ -1,5 +1,5 @@
 import type { Currency, Expense, Income, WorkspaceBootstrap } from './types'
-import { cachedDateTimeFormat, cachedNumberFormat, isoToLocalInput } from './utils'
+import { cachedDateTimeFormat, cachedNumberFormat, formatAmountInput, isoToLocalInput } from './utils'
 
 export type Bootstrap = WorkspaceBootstrap
 
@@ -57,6 +57,18 @@ export function formatHistoryDate(dateKey: string) {
 export function amountSize(amount: string) {
   const digits = amount.replace(/\D/g, '').length
   return digits > 10 ? 'long' : digits > 7 ? 'medium' : 'normal'
+}
+
+// Через цифры целого: даже одна стомиллионная попадает в поле как 0.00000001, без экспоненты.
+export function assetAmountInput(amountMinor: number, scale: number) {
+  const digits = String(amountMinor).padStart(scale + 1, '0')
+  if (!scale) return digits
+  const fraction = digits.slice(-scale).replace(/0+$/, '')
+  return digits.slice(0, -scale) + (fraction ? `.${fraction}` : '')
+}
+
+export function formatAssetAmount(amountMinor: number, scale: number, code: string) {
+  return `${formatAmountInput(assetAmountInput(amountMinor, scale))} ${code}`
 }
 
 export function money(amountMinor: number, currency: string, currencies: Currency[], withCurrency = true) {

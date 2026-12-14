@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { formatAssetAmount } from './format'
 import type { Place, PlaceAmount, RateSnapshot } from './types'
 import {
-  changeTone, convertMajor, formatChange, formatCompactChange, formatDayMonth, formatDaysAgo, formatMoneyCompact, formatPlaceChange, formatPlaceDelta, formatPlaceMoney,
+  changeTone, coinHistory, convertMajor, formatChange, formatCompactChange, formatDayMonth, formatDaysAgo, formatMoneyCompact, formatPlaceChange, formatPlaceDelta, formatPlaceMoney,
   formatWhole, isStale, moneySummary, placeAmountOnDay, placeDraft, placeHistory, totalCaption, withPlace, withPlaceAmount, withoutPlace,
 } from './places'
 
@@ -15,7 +16,7 @@ const amount = (placeId: string, day: string, major: number, scale = 2): PlaceAm
 
 /*
  * Пример из 00-architecture.md: сейчас понедельник, 15 февраля 2027, 9:40 по Белграду, валюта пространства — RSD.
- * Курс рубля 1,316544 RSD, евро 117,62 RSD. Крипта — этап 09, здесь только фиатные места.
+ * Курс рубля 1,316544 RSD, евро 117,62 RSD. Базовый набор — только фиат, в полном примере ещё два кошелька.
  */
 describe('the February 2027 example', () => {
   const today = '2027-02-15'
@@ -45,6 +46,17 @@ describe('the February 2027 example', () => {
     expect(summary.rows.map((row) => formatWhole(row.value!))).toEqual(['182 300', '59 192', '94 096', '432 748'].map((text) => text.replace(/ /g, ' ')))
     expect(plain(formatWhole(summary.total))).toBe('768 336')
     expect(summary.missingRates).toEqual([])
+  })
+
+  it('includes 0,12 BTC and 1 500 USDT in the 15 February total', () => {
+    const summary = moneySummary({
+      places: [...places, place('wallet', 'Холодный кошелёк', 'BTC', 4), place('exchange', 'Биржа', 'USDT', 5)],
+      amounts: [...amounts, amount('wallet', '2027-01-26', 0.12, 8), amount('exchange', '2027-01-26', 1_500, 8)],
+      rates: { ...rates, daily: { [today]: { ...rates.ratesToRsd, BTC: 5_169_660, USDT: 108.5053 } } },
+      currency: 'RSD', today,
+    })
+    expect(summary.rows.slice(-2).map((row) => plain(formatWhole(row.value!)))).toEqual(['620 359', '162 758'])
+    expect(plain(formatWhole(summary.total))).toBe('1 551 453')
   })
 
   it('tells when each place was updated, and cash from 41 days ago is stale', () => {
@@ -268,5 +280,53 @@ describe('workspace data after the server answered', () => {
 
   it('shortens the growth for the small card', () => {
     expect([formatCompactChange(86_600), formatCompactChange(-1_500), formatCompactChange(0.2)].map(plain)).toEqual(['▲ 87 тыс.', '▼ 1,5 тыс.', '0'])
+  })
+})
+
+describe('coin places', () => {
+  const today = '2027-02-15'
+  const wallet = place('w', 'Кошелёк', 'ETH', 1)
+  const amounts = [
+    amount('w', '2027-02-14', 3, 8), amount('w', '2027-02-11', 1, 8),
+    amount('other', today, 90, 8), amount('w', '2027-02-13', 3, 8),
+    amount('w', '2027-02-16', 4, 8),
+  ]
+  const rates: RateSnapshot = {
+    base: 'RSD', date: today, ratesToRsd: { RSD: 1, ETH: 1_300 },
+    daily: { '2027-02-12': { ETH: 1_000 }, '2027-02-13': { ETH: 1_100 }, [today]: { ETH: 1_300 } },
+  }
+
+  it('plots quantities on their own days, carrying over gaps and taking the first price before it', () => {
+    expect(coinHistory(wallet, amounts, rates, 'RSD', today)).toEqual({
+      from: '2027-02-11', values: [1_000, 1_000, 3_300, 3_300, 3_900],
+    })
+    expect(coinHistory(wallet, amounts, rates, 'RSD', '2027-02-10')).toBeNull()
+    const old = coinHistory(wallet, [amount('w', '2021-01-01', 2, 8)], rates, 'RSD', today)!
+    expect(old.from).toBe('2026-02-01')
+    expect(old.values).toHaveLength(380)
+  })
+
+  it('counts only price movement since the last real quantity change, even after saving the same amount', () => {
+    const input = { place: wallet, amounts, draftMajor: 3, rates, currency: 'RSD', today }
+    expect(placeDraft(input)).toEqual({ value: 3_900, base: { day: '2027-02-13', delta: 600 } })
+    expect(placeDraft({ ...input, draftMajor: 2 })).toEqual({ value: 2_600, base: { day: '2027-02-13', delta: 400 } })
+    expect(placeDraft({ ...input, amounts: [...amounts, amount('w', today, 2, 8)] }).base).toBeNull()
+    expect(placeDraft({ ...input, draftMajor: 0 })).toEqual({ value: 0, base: null })
+  })
+
+  it('uses the workspace currency at each date and omits an unavailable series', () => {
+    const fx = { ...rates, daily: { '2027-02-13': { ETH: 1_100, EUR: 100 }, [today]: { ETH: 1_300, EUR: 130 } } }
+    expect(placeDraft({ place: wallet, amounts, draftMajor: 3, rates: fx, currency: 'EUR', today })).toEqual({
+      value: 30, base: { day: '2027-02-13', delta: -3 },
+    })
+    expect(coinHistory({ ...wallet, currency: 'SOL' }, amounts, rates, 'RSD', today)).toBeNull()
+  })
+
+  it('shows all significant decimals and no trailing zeros without currency-style formatting', () => {
+    expect(formatAssetAmount(12_000_000, 8, 'BTC')).toBe('0,12 BTC')
+    expect(plain(formatPlaceMoney(150_000_000_000, 8, 'USDT'))).toBe('1 500 USDT')
+    expect(formatPlaceMoney(1, 8, 'USDC')).toBe('0,00000001 USDC')
+    expect(formatPlaceMoney(0, 8, 'SOL')).toBe('0 SOL')
+    expect(formatPlaceDelta(-0.015, 8)).toBe('▼ 0,015')
   })
 })

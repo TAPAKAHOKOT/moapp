@@ -1386,3 +1386,16 @@ describe('«Деньги» waiting for the first place', () => {
     expect(server.amounts).toEqual([amount(YESTERDAY, 100)])
   })
 })
+
+it('keeps coins out of the expense picker even with a four-letter place currency', async () => {
+  server.places = [{ ...card, currency: 'USDT', name: 'Биржа' }]
+  server.amounts = [{ placeId: card.id, day: YESTERDAY, amountMinor: 150_000_000_000, scale: 8 }]
+  await seedPhone(snapshot())
+  await start()
+  fireEvent.click(document.querySelector('.entry-view .entry-card .amount-row button')!)
+  const chooser = within(screen.getByRole('dialog', { name: 'Валюта' }))
+  expect(chooser.queryByText('Крипта')).toBeNull()
+  fireEvent.click(chooser.getByRole('button', { name: 'Другая валюта…' }))
+  expect(chooser.queryByText('USDT')).toBeNull()
+  expect(chooser.queryByText('BTC')).toBeNull()
+})

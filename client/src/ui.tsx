@@ -667,22 +667,27 @@ export function Toast({ toast, onDismiss }: { toast: ToastState; onDismiss: () =
   return <div className={`toast toast-undo${classes}`} role="status" aria-live="polite"><span>{toast.text}</span><button type="button" onClick={() => { onDismiss(); action.run() }}>{action.label}</button></div>
 }
 
-export function CurrencySheet({ currencies, used = [], selected, onClose, onSelect }: { currencies: Currency[]; used?: string[]; selected: string; onClose: () => void; onSelect: (code: string) => void }) {
+export function CurrencySheet({ currencies, used = [], coins, selected, onClose, onSelect }: { currencies: Currency[]; used?: string[]; coins?: Currency[]; selected: string; onClose: () => void; onSelect: (code: string) => void }) {
   const [query, setQuery] = useState('')
   const [all, setAll] = useState(false)
   const dialogRef = useDialog(onClose)
   // Первыми стоят валюты, которые в пространстве уже встречались, и текущая: обычно это и есть весь список.
-  const familiar = [...new Set([selected, ...used])].map((code) => currencies.find((currency) => currency.code === code)).filter((currency): currency is Currency => Boolean(currency))
-  const filtered = currencies.filter((currency) => `${currency.code} ${currency.name}`.toLowerCase().includes(query.toLowerCase()))
+  const familiar = [...new Set(coins ? [...used, selected] : [selected, ...used])].map((code) => currencies.find((currency) => currency.code === code)).filter((currency): currency is Currency => Boolean(currency))
+  const matches = (currency: Currency) => `${currency.code} ${currency.name}`.toLowerCase().includes(query.toLowerCase())
+  const filtered = currencies.filter(matches)
+  const matchingCoins = coins?.filter(matches)
   const showAll = all || familiar.length === 0
-  const row = (currency: Currency) => <button type="button" key={currency.code} aria-pressed={selected === currency.code} onClick={() => onSelect(currency.code)}><span><b>{currency.code}</b><small>{currency.name}</small></span><span>{selected === currency.code ? <CheckIcon/> : currency.symbol}</span></button>
+  const row = (currency: Currency) => <button type="button" key={currency.code} aria-pressed={selected === currency.code} onClick={() => onSelect(currency.code)}><span><b>{currency.code}</b><small>{currency.name}</small></span><span>{selected === currency.code ? <CheckIcon/> : coins ? null : currency.symbol}</span></button>
   return <div className="sheet-backdrop" onMouseDown={onClose}>
     <section ref={dialogRef} className={`bottom-sheet${showAll ? ' tall' : ''}`} role="dialog" aria-modal="true" aria-labelledby="currency-title" onMouseDown={(e) => e.stopPropagation()}>
       <div className="sheet-handle"/><div className="sheet-title"><h2 id="currency-title">Валюта</h2><button type="button" className="icon-button" data-dialog-initial-focus onClick={onClose} aria-label="Закрыть">×</button></div>
       {showAll && <input className="search" type="search" placeholder="Код или название" aria-label="Поиск валюты" value={query} onChange={(e) => setQuery(e.target.value)} />}
-      <div className="currency-list">{(showAll ? filtered : familiar).map(row)}</div>
+      <div className={coins ? 'currency-list place-currencies' : 'currency-list'}>
+        {(showAll ? filtered : familiar).map(row)}
+        {!!matchingCoins?.length && <><h3>Крипта</h3>{matchingCoins.map(row)}</>}
+      </div>
       {!showAll && <button type="button" className="sheet-cancel currency-more" onClick={() => setAll(true)}>Другая валюта…</button>}
-      {showAll && !filtered.length && <p className="sheet-empty" role="status">По запросу «{query}» валют не найдено.</p>}
+      {showAll && !filtered.length && !matchingCoins?.length && <p className="sheet-empty" role="status">По запросу «{query}» валют не найдено.</p>}
     </section>
   </div>
 }

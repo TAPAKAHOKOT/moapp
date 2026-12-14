@@ -169,7 +169,7 @@ export type RateSnapshot = {
   base: 'RSD'
   date: string | null
   ratesToRsd: Record<string, number>
-  /** Rates to RSD by purchase day in the calendar the client asked for (tz), for the days that have expenses. Missing days fall back to the snapshot. */
+  /** Rates to RSD on record days, today and the 1st for places, and every day of coin history in the bootstrap window. */
   daily?: Record<string, Record<string, number>>
 }
 
