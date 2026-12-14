@@ -31,7 +31,8 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       recoveryPrepareRateLimitPerFifteenMinutes: 5,
       manualRecoveryRateLimitPerHour: 3
     },
-    frankfurterUrl: "https://example.invalid/v2",
+    // Вне тестов источника используем зеркало без каталога, чтобы bootstrap не ходил в сеть.
+    frankfurterUrl: "https://example.invalid/v1",
     defaultAnalyticsCurrency: "RSD",
     integrationEncryptionKey: "a-test-integration-key-that-is-longer-than-thirty-two-characters",
     ...overrides

@@ -4,13 +4,13 @@ import { categoryJson, registerCategoryRoutes, type CategoryRow } from "./catego
 import { EXPENSE_SELECT, expenseJson, registerExpenseRoutes, type ExpenseRow } from "./expenses.js";
 import { registerTagRoutes, TAGS_ORDERED, tagJson, type TagRow } from "./tags.js";
 import { INCOME_CATEGORIES_ORDERED, incomeCategoryJson, incomeJson, registerIncomeRoutes, type IncomeCategoryRow, type IncomeRow } from "./incomes.js";
-import { buildRateLookup, daysFrom, ensureRates, registerRateRoutes } from "./rates.js";
+import { buildRateLookup, coinCatalogue, daysFrom, ensureRates, registerRateRoutes } from "./rates.js";
 import { registerSyncRoutes } from "./sync.js";
 import { noStore, workspaceContext } from "./tenant-domain-guard.js";
 import { jsonError } from "./validation.js";
 import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
 import { getWorkspaceSummary } from "./workspaces.js";
-import { bootstrapPlaces, coinStarts, registerPlaceRoutes } from "./places.js";
+import { bootstrapPlaces, coinStarts, fallbackCoins, registerPlaceRoutes } from "./places.js";
 import { readMemberSettings } from "./settings.js";
 
 function availableCurrencies() {
@@ -87,7 +87,10 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     const today = localDateKey(new Date(), timeZone);
     const coins = coinStarts(app, workspaceId, today);
     const first = [...coins.values()].sort()[0];
-    if (first) await ensureRates(app, first, today, Date.now, coins);
+    const [catalogue] = await Promise.all([
+      coinCatalogue(app),
+      first ? ensureRates(app, first, today, Date.now, coins) : undefined
+    ]);
     // После обращения к источнику заново проверяем членство и читаем свежие данные пространства.
     const workspace = getWorkspaceSummary(app.db, workspaceId, userId);
     if (!workspace) return reply.code(404).send(jsonError("WORKSPACE_NOT_FOUND", "Workspace not found"));
@@ -124,6 +127,7 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
       places,
       placeAmounts,
       currencies: currencyList(),
+      placeCoins: catalogue ?? fallbackCoins(coins.keys()),
       rates: { ...bootstrapRates(app.db), daily: dailyRates(app, [...expenses, ...incomes], timeZone, [analyticsCurrency, workspace.currency], placeCurrencies, placeDays, coins) },
       timeZone,
       // Итоги по умолчанию показываются в валюте пространства; поле оставлено под именем, которое знают старые кэши.

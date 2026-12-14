@@ -7,17 +7,6 @@ export function isCurrency(value: unknown): value is string {
   try { return Intl.supportedValuesOf("currency").includes(value); } catch { return true; }
 }
 
-export const PLACE_COINS = ["BTC", "ETH", "USDT", "USDC", "SOL"];
-
-export function normalizePlaceCurrency(value: unknown): string | undefined {
-  const code = typeof value === "string" ? value.trim().toUpperCase() : "";
-  return PLACE_COINS.includes(code) || isCurrency(code) ? code : undefined;
-}
-
-export function placeScale(currency: string) {
-  return PLACE_COINS.includes(currency) ? 8 : minorDigits(currency);
-}
-
 export function normalizeCurrencyCode(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const code = value.trim().toUpperCase();

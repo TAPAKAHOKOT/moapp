@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
-import { convertMajor } from "./rates.js";
+import { coinCatalogue, convertMajor } from "./rates.js";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
-import { hasHiddenCharacters, isCalendarDate, isUuid, jsonError, normalizePlaceCurrency, placeScale, PLACE_COINS } from "./validation.js";
+import { hasHiddenCharacters, isCalendarDate, isUuid, jsonError, isCurrency, minorDigits } from "./validation.js";
 
 /*
  * Места «Денег»: карта, наличные, кошелёк, брокер. У места имя, валюта и одна сумма на день — её обновляют руками,
@@ -61,8 +61,14 @@ function isPlaceAmount(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
-function exceedsCoinLimit(currency: string, amountMinor: number) {
-  return PLACE_COINS.includes(currency) && amountMinor > 10_000_000 * 10 ** 8;
+const COIN_SCALE = 8;
+
+function exceedsCoinLimit(scale: number, amountMinor: number) {
+  return scale === COIN_SCALE && amountMinor > 10_000_000 * 10 ** COIN_SCALE;
+}
+
+export function fallbackCoins(held: Iterable<string>) {
+  return [...new Set(["BTC", "ETH", "USDT", "USDC", "SOL", ...held])].map((code) => ({ code, name: code }));
 }
 
 /*
@@ -93,7 +99,7 @@ export function bootstrapPlaces(app: FastifyInstance, workspaceId: string, today
     ORDER BY amount.place_id,amount.day`).all(workspaceId, since, since) as Array<PlaceAmountRow & { currency: string }>;
   const placeAmounts = amounts.map((row) => {
     const amount = placeAmountJson(row);
-    if (row.day >= since || !PLACE_COINS.includes(row.currency)) return amount;
+    if (row.day >= since || row.scale !== COIN_SCALE) return amount;
     // График ограничен окном. Для сравнения цен нужна ещё одна точка, если количество
     // не менялось с тех пор. Повторные записи того же количества пропускаем.
     let day = row.day;
@@ -115,8 +121,8 @@ export function bootstrapPlaces(app: FastifyInstance, workspaceId: string, today
 export function coinStarts(app: FastifyInstance, workspaceId: string, today: string) {
   const rows = app.db.prepare(`SELECT p.currency,MIN(a.day) AS first_day
     FROM places p JOIN place_amounts a ON a.workspace_id=p.workspace_id AND a.place_id=p.id
-    WHERE p.workspace_id=? AND p.archived_at IS NULL AND p.currency IN (${PLACE_COINS.map(() => "?").join(",")})
-    GROUP BY p.currency`).all(workspaceId, ...PLACE_COINS) as Array<{ currency: string; first_day: string }>;
+    WHERE p.workspace_id=? AND p.archived_at IS NULL AND a.scale=?
+    GROUP BY p.currency`).all(workspaceId, COIN_SCALE) as Array<{ currency: string; first_day: string }>;
   const since = bootstrapWindowStart(today);
   return new Map(rows.map(({ currency, first_day }) => [currency, first_day < since ? since : first_day > today ? today : first_day]));
 }
@@ -153,24 +159,29 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     if (!isUuid(id)) return reply.code(400).send(jsonError("VALIDATION", "id must be a UUID"));
     const name = normalizePlaceName(body.name);
     if (!name) return reply.code(400).send(jsonError("VALIDATION", "name must contain 1-80 characters"));
-    const currency = normalizePlaceCurrency(body.currency);
-    if (!currency) return reply.code(400).send(jsonError("VALIDATION", "currency must be an ISO 4217 code or a supported coin"));
+    const currency = typeof body.currency === "string" ? body.currency.trim().toUpperCase() : "";
+    const scale = isCurrency(currency) ? minorDigits(currency) : COIN_SCALE;
     if (!isPlaceAmount(body.amountMinor)) return reply.code(400).send(jsonError("VALIDATION", "amountMinor must be a non-negative safe integer"));
     const amountMinor = body.amountMinor;
-    if (exceedsCoinLimit(currency, amountMinor)) return tooManyCoins(reply);
+    if (exceedsCoinLimit(scale, amountMinor)) return tooManyCoins(reply);
     const createRequest = JSON.stringify([name, currency, amountMinor, body.day ?? null,
       body.day === undefined && typeof body.tz === "string" ? body.tz : null]);
     const now = new Date();
     // Первая сумма ложится на сегодняшний день телефона; без day — на сегодня по поясу tz (или поясу по умолчанию).
     const day = body.day === undefined ? localDateKey(now, requestTimeZone(body.tz)) : body.day;
     if (!isPlaceDay(day, now)) return reply.code(400).send(jsonError("VALIDATION", "day must be a calendar date that is not in the future"));
-    const scale = placeScale(currency);
+    const catalogue = scale === COIN_SCALE ? await coinCatalogue(app) : undefined;
     const outcome = app.db.transaction(() => {
       if (!hasWorkspaceMembership(app, workspaceId, userId)) return { member: false as const };
       const existing = byId(workspaceId, id);
       if (existing) {
         const compatible = !existing.archived_at && existing.create_request === createRequest;
         return { member: true as const, existing, amount: latestAmountOf(workspaceId, id), compatible };
+      }
+      // Пропавшая из каталога монета не мешает повтору создания уже записанного места.
+      if (scale === COIN_SCALE) {
+        const coins = catalogue ?? fallbackCoins(coinStarts(app, workspaceId, day).keys());
+        if (!coins.some((coin) => coin.code === currency)) return { member: true as const, invalidCurrency: true as const };
       }
       const { next } = app.db.prepare("SELECT COALESCE(MAX(sort_order)+1,0) next FROM places WHERE workspace_id=?")
         .get(workspaceId) as { next: number };
@@ -180,6 +191,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
       return { member: true as const, place: byId(workspaceId, id)!, amount: amountOf(workspaceId, id, day)! };
     })();
     if (!outcome.member) return sendWorkspaceNotFound(reply);
+    if ("invalidCurrency" in outcome) return reply.code(400).send(jsonError("VALIDATION", "currency must be an ISO 4217 code or a supported coin"));
     if ("existing" in outcome) {
       const current = { place: placeJson(outcome.existing), amount: outcome.amount ? placeAmountJson(outcome.amount) : null };
       return outcome.compatible
@@ -259,8 +271,10 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
       if (!hasWorkspaceMembership(app, workspaceId, userId)) return { member: false as const };
       const place = byId(workspaceId, placeId);
       if (!place || place.archived_at) return { member: true as const, missing: true as const };
-      if (exceedsCoinLimit(place.currency, amountMinor)) return { member: true as const, tooManyCoins: true as const };
-      writeAmount(workspaceId, placeId, day, amountMinor, placeScale(place.currency));
+      // Валюта и число знаков закреплены первой суммой, даже если монеты больше нет у источника.
+      const scale = latestAmountOf(workspaceId, placeId)!.scale;
+      if (exceedsCoinLimit(scale, amountMinor)) return { member: true as const, tooManyCoins: true as const };
+      writeAmount(workspaceId, placeId, day, amountMinor, scale);
       return { member: true as const, amount: amountOf(workspaceId, placeId, day)! };
     })();
     if (!outcome.member) return sendWorkspaceNotFound(reply);

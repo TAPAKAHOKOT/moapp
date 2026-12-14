@@ -24,6 +24,8 @@ import { buildTestApp, testConfig } from "./test-app.js";
 const created = "2026-09-01T10:00:00.000Z";
 let source = new Map<string, Record<string, number>>();
 let asked: string[] = [];
+let currencies: unknown[] | null = null;
+let catalogueRequests = 0;
 let running = 0;
 let peak = 0;
 let holds: Array<{ match: (span: string) => boolean; gate: Promise<void>; open: () => void }> = [];
@@ -33,6 +35,11 @@ let answer: ((from: string, to: string) => unknown) | null = null;
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: string | URL | Request) => {
   const url = new URL(String(input));
+  if (url.pathname === "/v2/currencies") {
+    catalogueRequests++;
+    if (!currencies) throw new Error("Currency list unavailable");
+    return Response.json(currencies);
+  }
   const from = url.searchParams.get("from"), to = url.searchParams.get("to");
   const span = from && to ? `${from}..${to}` : "latest";
   asked.push(span);
@@ -97,7 +104,9 @@ async function stand(overrides: Partial<AppConfig> = {}) {
   holds = [];
   failing = () => false;
   answer = null;
-  const config = testConfig(overrides);
+  currencies = null;
+  catalogueRequests = 0;
+  const config = testConfig({ frankfurterUrl: "https://example.invalid/v2", ...overrides });
   const app: FastifyInstance = await buildTestApp({ config, plugins: [registerTenantDomainRoutes, registerSettingsRoutes] });
   const workspaceId = randomUUID();
   const enter = (name: string, owner: boolean): Member => {
@@ -1092,4 +1101,114 @@ test("bootstrap rechecks membership after fetching coin rates", async () => {
     hold.release();
     assert.equal(await pending, 404);
   } finally { await close(); }
+});
+
+const ada = { type: "crypto", iso_code: "ADA", name: "Cardano", symbol: "₳" };
+const btc = { type: "crypto", iso_code: "BTC", name: "Bitcoin" };
+const fiat = { type: "fiat", iso_code: "USD", name: "US Dollar" };
+
+test("bootstrap and place creation share the crypto catalogue for 24 hours, including concurrent calls and failed refreshes", async (t) => {
+  const { sasha, zhenya, call, close } = await stand();
+  try {
+    const start = Date.parse("2026-02-15T08:40:00Z");
+    t.mock.timers.enable({ apis: ["Date"], now: start });
+    const list = async (who: Member) => (await call(who, "GET", "/bootstrap")).json().placeCoins;
+    currencies = [fiat, ada, btc, { type: "metal", iso_code: "TEST", name: "Other" }];
+    const expected = [{ code: "ADA", name: "Cardano" }, { code: "BTC", name: "Bitcoin" }];
+    assert.deepEqual(await Promise.all([list(sasha), list(zhenya)]), [expected, expected]);
+    assert.equal(catalogueRequests, 1);
+    const place = { name: "Кошелёк", currency: "DOT", amountMinor: 1 };
+    currencies = [btc, { type: "crypto", iso_code: "DOT", name: "Polkadot" }];
+    t.mock.timers.setTime(start + 86_400_000 - 1);
+    assert.equal((await call(sasha, "POST", "/places", place)).statusCode, 400);
+    assert.equal(catalogueRequests, 1);
+    t.mock.timers.setTime(start + 86_400_000);
+    assert.equal((await call(sasha, "POST", "/places", place)).statusCode, 201);
+    const updated = [{ code: "BTC", name: "Bitcoin" }, { code: "DOT", name: "Polkadot" }];
+    assert.deepEqual(await list(zhenya), updated);
+    assert.equal(catalogueRequests, 2);
+    currencies = null;
+    t.mock.timers.setTime(start + 2 * 86_400_000);
+    assert.deepEqual(await list(sasha), updated);
+    assert.deepEqual(await list(zhenya), updated);
+    assert.equal(catalogueRequests, 3);
+  } finally { await close(); }
+});
+
+test("a listed coin gets missing day prices, eight digits and the limit, then remains usable after delisting", async (t) => {
+  const { app, sasha, zhenya, call, known, covered, close } = await stand();
+  try {
+    const start = Date.parse("2026-02-15T08:40:00Z");
+    t.mock.timers.enable({ apis: ["Date"], now: start });
+    currencies = [ada, btc, fiat];
+    const id = randomUUID();
+    const limit = 1_000_000_000_000_000;
+    const data = { id, name: "Кошелёк", currency: " ada ", day: "2026-02-13", amountMinor: limit };
+    const path = `/places/${id}/amounts/2026-02-15`;
+    assert.equal((await call(sasha, "POST", "/places", { ...data, amountMinor: limit + 1 })).statusCode, 400);
+    const added = await call(sasha, "POST", "/places", data);
+    assert.equal(added.statusCode, 201, added.body);
+    assert.equal(added.json().place.currency, "ADA");
+    assert.deepEqual(added.json().amount, { placeId: id, day: data.day, amountMinor: limit, scale: 8 });
+    assert.equal((await call(zhenya, "PUT", path, { amountMinor: limit + 1 })).statusCode, 400);
+    assert.equal((await call(zhenya, "PUT", path, { amountMinor: limit })).statusCode, 200);
+    for (const [route, categoryId] of [["/expenses", "products"], ["/incomes", "salary"]] as const) {
+      const response = await call(sasha, "POST", route, { id: randomUUID(), amountMinor: 100, currency: "ADA", categoryId, occurredAt: new Date(start).toISOString() });
+      assert.equal(response.statusCode, 400);
+      assert.match(response.json().error.message, /currency/);
+    }
+    assert.equal((await app.inject({ method: "GET", url: "/api/rates/convert?amount=1&from=ADA&to=RSD", headers: sasha.headers })).statusCode, 400);
+    covered("2026-02-01", "2026-02-14");
+    known(["2026-02-13"], { RSD: 120, ADA: 3 });
+    source.set("2026-02-14", { RSD: 120, ADA: 2 });
+    const boot = async () => (await call(zhenya, "GET", "/bootstrap")).json();
+    const first = await boot();
+    assert.deepEqual(asked, ["2026-02-14..2026-02-15"]);
+    assert.equal(first.rates.daily["2026-02-13"].ADA, 40);
+    assert.equal(first.rates.daily["2026-02-14"].ADA, 60);
+    assert.equal(first.currencies.some((item: { code: string }) => item.code === "ADA"), false);
+    currencies = [btc, fiat];
+    t.mock.timers.setTime(start + 86_400_000);
+    const next = await boot();
+    assert.deepEqual(next.placeCoins, [{ code: "BTC", name: "Bitcoin" }]);
+    assert.equal(next.rates.daily["2026-02-16"].ADA, 60);
+    assert.equal((await call(sasha, "POST", "/places", { ...data, id: randomUUID() })).statusCode, 400);
+    assert.equal((await call(sasha, "POST", "/places", data)).statusCode, 200, "a retry creates no new place");
+    const update = await call(zhenya, "PUT", path, { amountMinor: 1 });
+    assert.deepEqual(update.json(), { placeId: id, day: "2026-02-15", amountMinor: 1, scale: 8 });
+    assert.equal((await call(zhenya, "PUT", path, { amountMinor: limit + 1 })).statusCode, 400);
+  } finally { await close(); }
+});
+
+test("without a catalogue only the five defaults and this workspace's existing coins are offered", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "moapp-coins-"));
+  const { app, sasha, workspaceId, call, close } = await stand({ databasePath: join(directory, "coins.sqlite") });
+  const config = app.config;
+  const other = randomUUID();
+  try {
+    currencies = [ada];
+    const request = { name: "Кошелёк", currency: "ADA", amountMinor: 1 };
+    assert.equal((await call(sasha, "POST", "/places", request)).statusCode, 201);
+    assert.ok("workspace" in createWorkspace(app.db, { id: other, name: "Другое", currency: "RSD", ownerUserId: sasha.userId, now: created }));
+    await close();
+    currencies = null;
+    const restarted = await buildTestApp({ config, plugins: [registerTenantDomainRoutes] });
+    try {
+      const codes = async (id: string) => {
+        const result = await restarted.inject({ method: "GET", url: `/api/workspaces/${id}/bootstrap`, headers: sasha.headers });
+        return result.json().placeCoins.map((coin: { code: string }) => coin.code);
+      };
+      const fallback = ["BTC", "ETH", "USDT", "USDC", "SOL"];
+      assert.deepEqual(await codes(workspaceId), [...fallback, "ADA"]);
+      assert.deepEqual(await codes(other), fallback);
+      const add = (id: string, currency: string) => restarted.inject({ method: "POST", url: `/api/workspaces/${id}/places`, headers: sasha.headers, payload: { ...request, currency } });
+      assert.equal((await add(workspaceId, "ADA")).statusCode, 201);
+      assert.equal((await add(other, "ADA")).statusCode, 400);
+      assert.equal((await add(other, "BTC")).statusCode, 201);
+      assert.equal(catalogueRequests, 2, "one request per server, even on failure");
+    } finally { await restarted.close(); }
+  } finally {
+    if (app.db.open) await close();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

@@ -178,6 +178,7 @@ type WorkspaceBootstrap = {
   incomeCategories: IncomeCategory[]
   incomes: Income[]          // every active income
   currencies: { code: string; name: string; symbol: string; decimals: number }[]
+  placeCoins: { code: string; name: string }[]
   rates: {
     base: 'RSD'
     date: string | null
@@ -196,7 +197,7 @@ independently of expense tiles (`categoryOrder`). Both use `{shown: string[], mo
 ids respectively, without overlap. Send `null` to restore the starting layout. Bootstrap returns only this member's
 settings. Changing the layout leaves the shared income categories and their `sortOrder` intact.
 
-`ratesToRsd` is the number of RSD per major unit of the source currency and always contains `RSD: 1`. `defaultAnalyticsCurrency` equals `workspace.currency`; the field keeps its historical name so cached bootstraps stay readable. The day rates (`rates.daily`, by the calendar of `timeZone`) are given for the days that have an income or an expense of the loaded window; days of older expenses fetched later are not in it. These records use stored rates. Only a workspace with a live coin place can trigger a download during bootstrap. Each day carries RSD, EUR and USD, the workspace currency, the analytics currency of the member asking (`settings.analyticsCurrency`) and the record currencies of the loaded window, so the offline totals match the server's in that analytics currency, including one nobody records in. Other currencies are not in `daily`, to keep bootstrap small: a currency picked as the analytics currency offline has no day rates until the next bootstrap, and the client has to treat its totals as incomplete or take the server's. A day is listed only when an RSD rate is stored (on that day, before it or, before the first one, after it), and inside a day a currency appears only when its own rate is stored (EUR, the base, always does); with an empty rate cache `daily` is `{}`. A client that does not know incomes ignores `incomeCategories` and `incomes`.
+`ratesToRsd` is the number of RSD per major unit of the source currency and always contains `RSD: 1`. `defaultAnalyticsCurrency` equals `workspace.currency`; the field keeps its historical name so cached bootstraps stay readable. The day rates (`rates.daily`, by the calendar of `timeZone`) are given for the days that have an income or an expense of the loaded window; days of older expenses fetched later are not in it. These records use stored rates. Only a workspace with a live coin place can trigger a rate download during bootstrap. Each day carries RSD, EUR and USD, the workspace currency, the analytics currency of the member asking (`settings.analyticsCurrency`) and the record currencies of the loaded window, so the offline totals match the server's in that analytics currency, including one nobody records in. Other currencies are not in `daily`, to keep bootstrap small: a currency picked as the analytics currency offline has no day rates until the next bootstrap, and the client has to treat its totals as incomplete or take the server's. A day is listed only when an RSD rate is stored (on that day, before it or, before the first one, after it), and inside a day a currency appears only when its own rate is stored (EUR, the base, always does); with an empty rate cache `daily` is `{}`. A client that does not know incomes ignores `incomeCategories` and `incomes`.
 
 The bootstrap also carries the places of «Деньги» (see [Places](#places)): `places` lists the live places of the workspace
 (archived ones are left out) in `sortOrder`, and `placeAmounts` holds their day amounts from the first day of the month
@@ -207,6 +208,14 @@ currencies and the workspace currency. For each coin in use, daily rates start w
 13 calendar months. Bootstrap checks for missing quotes even inside ranges already covered for fiat, using the same
 Frankfurter request queue, retry interval and nearest-rate fallback as analytics. The latest rates include all stored
 coins for a preview before creating a place. The fiat catalogue stays unchanged.
+
+`placeCoins` lists the coins allowed for new places. Bootstrap and coin creation share one in-memory catalogue
+per server. The first request and the first request after 24 hours fetch `/v2/currencies` from Frankfurter,
+taking the code and name of entries with `type` equal to `crypto`. Concurrent requests share the download.
+A failed refresh keeps the last successful list and counts towards the 24 hours. Before the first successful
+response, or on a v1 mirror, the list consists of BTC, ETH, USDT, USDC, SOL and the active coin places of
+the requested workspace. Codes stand in for missing names. Delisted coins leave the catalogue. Existing
+places keep their eight decimals, can still be updated and use cached rates when no newer quotes arrive.
 
 ```ts
 type WorkspaceBootstrap = {
@@ -373,7 +382,7 @@ renames, updates and deletes them. They change only online, like categories (the
 type Place = {
   id: string
   name: string
-  currency: string // ISO 4217 fiat or BTC, ETH, USDT, USDC, SOL
+  currency: string // ISO 4217 fiat or a coin from placeCoins at creation
   kind: 'sum'
   sortOrder: number
   version: number

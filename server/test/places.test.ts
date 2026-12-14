@@ -317,7 +317,7 @@ test("writes need the app origin and a JSON body", async () => {
   assert.equal(app.db.prepare("SELECT count(*) FROM places WHERE workspace_id=? AND id=?").pluck().get(workspaceId, id), 0);
 });
 
-test("only places take the five coins, always at scale eight, also on replacement by the other member", async () => {
+test("only places take the five fallback coins, always at scale eight, also on replacement by the other member", async () => {
   for (const currency of ["BTC", "ETH", "USDT", "USDC", "SOL"]) {
     const id = randomUUID();
     const result = await api("POST", "/places", { id, name: "Кошелёк", currency: currency.toLowerCase(), amountMinor: 1, day: today });
