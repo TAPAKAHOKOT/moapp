@@ -452,21 +452,23 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
     <div className="settings-list" role="group" aria-labelledby="settings-contact"><h2 id="settings-contact">Связь с разработчиком</h2><div className="settings-rows">
       <a className="settings-row" href="https://t.me/tapakahokot" target="_blank" rel="noopener noreferrer" onClick={()=>tap(4)}><span>Telegram</span><span className="settings-row-value"><span>@tapakahokot</span><ChevronIcon/></span></a>
     </div><p className="settings-caption">Если что-то не работает или есть идея — напишите, прочитаю.</p></div>
-    {sheet==='categories'&&<ListSheet title="Категории" onClose={()=>setSheet(null)}>
+    {sheet==='categories'&&<ListSheet tall title="Категории" onClose={()=>setSheet(null)}>
       <KindSwitch categories value={categoryKind} onChange={setCategoryKind}/>
       {!online&&<p className="sheet-copy">Без сети категории не меняются</p>}
-      {visible.length?<div className="drag-list category-list">{visible.map((category)=><div className="drag-row" key={category.id}>
-        <CategoryMark category={category}/>
-        <button type="button" className="category-name" disabled={!online} onClick={()=>setEditing({category})}>{category.name}</button>
-      </div>)}</div>:<p className="sheet-copy">Категорий пока нет.</p>}
-      {hidden.length>0&&<><h3>Скрытые</h3>
-        {hidden.map((category)=><div className="management-row hidden-category" key={category.id}>
+      <div className="category-scroll" key={categoryKind}>
+        {visible.length?<div className="drag-list category-list">{visible.map((category)=><div className="drag-row" key={category.id}>
           <CategoryMark category={category}/>
-          <span>{category.name}<small>остаётся у старых {incomeTab?'доходов':'расходов'}</small></span>
-          <button type="button" disabled={!online} onClick={()=>void ('placement' in category
-            ?save({...category,archivedAt:null})
-            :saveIncomeCategory({...category,archivedAt:null},{archivedAt:null}))}>Вернуть</button>
-        </div>)}</>}
+          <button type="button" className="category-name" disabled={!online} onClick={()=>setEditing({category})}>{category.name}</button>
+        </div>)}</div>:<p className="sheet-copy">Категорий пока нет.</p>}
+        {hidden.length>0&&<><h3>Скрытые</h3>
+          {hidden.map((category)=><div className="management-row hidden-category" key={category.id}>
+            <CategoryMark category={category}/>
+            <span>{category.name}<small>остаётся у старых {incomeTab?'доходов':'расходов'}</small></span>
+            <button type="button" disabled={!online} onClick={()=>void ('placement' in category
+              ?save({...category,archivedAt:null})
+              :saveIncomeCategory({...category,archivedAt:null},{archivedAt:null}))}>Вернуть</button>
+          </div>)}</>}
+      </div>
       <button type="button" className="primary sheet-action" disabled={!online} onClick={()=>setEditing({category:incomeTab?blankIncomeCategory():blankSpendingCategory(),adding:true})}>Новая категория</button>
     </ListSheet>}
     {sheet==='tags'&&<ListSheet title="Теги" onClose={()=>setSheet(null)}>

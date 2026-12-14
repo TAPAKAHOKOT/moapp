@@ -2086,6 +2086,12 @@ button.settings-row:disabled .settings-row-value {
   border-radius: 6px;
 }
 
+.category-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
 .category-list .drag-row {
   grid-template-columns: 14px minmax(0, 1fr);
   gap: 12px;

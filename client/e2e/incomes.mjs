@@ -782,11 +782,20 @@ async function design(theme) {
     await slot(page, SETTINGS).getByRole('button', { name: /^Категории/ }).click()
     const sheet = page.getByRole('dialog', { name: 'Категории' })
     const add = sheet.getByRole('button', { name: 'Новая категория', exact: true })
+    const categoryPosition = () => sheet.evaluate((node) => {
+      const tab = node.querySelector('[role="radiogroup"]').getBoundingClientRect()
+      return { height: node.getBoundingClientRect().height, x: tab.x, y: tab.y }
+    })
     await checkSheet(sheet)
+    const spendingPosition = await categoryPosition()
     check('категории открываются на вкладке расходов', await sheet.getByRole('radio', { name: 'Расходы' }).isChecked())
     await shot(page, `${theme}-1.4`)
     await sheet.getByRole('radio', { name: 'Доходы' }).click()
     await checkSheet(sheet)
+    const incomePosition = await categoryPosition()
+    check('смена вкладки «Категорий» не меняет высоту шторки и положение переключателя',
+      Object.keys(spendingPosition).every((key) => Math.abs(spendingPosition[key] - incomePosition[key]) < 1),
+      JSON.stringify({ spendingPosition, incomePosition }))
     check('на вкладке доходов свои категории', await sheet.getByRole('button', { name: 'Зарплата' }).isVisible()
       && !await sheet.getByRole('button', { name: 'Продукты' }).count())
     check('одна кнопка, нет ручек перестановки', await add.count() === 1 && !await sheet.locator('.drag-handle').count())
