@@ -20,7 +20,7 @@ import { ChartNumbers, useChartSelection } from '../ChartPoints'
 import { BalanceCard, useBalance } from './AnalyticsBalance'
 import { balancePeriod, inMonth, monthOf, shortMonth } from '../balance'
 import { changeTone, formatChange, formatCompactChange, formatDayMonth, moneyMonths } from '../places'
-import { currentMonth, goalMonths, tempo, weekFromMonth } from '../money-math'
+import { currentMonth, goalMonths, sharedMonth, tempo, weekFromMonth } from '../money-math'
 import { weekCaption } from './Week'
 import { GoalSheet } from './Goal'
 import { IncomesCard } from './AnalyticsIncomes'
@@ -154,13 +154,13 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const analyticsError = current.error ?? previous.error
   const analyticsOffline = !online || Boolean(analyticsError)
   const analyticsLoading = current.loading || previous.loading
-  const fallback=useMemo(()=>fallbackAnalytics(source,target,from,analyticsTo,categoryId,tagId),[source,target,from,analyticsTo,categoryId,tagId])
-  const previousFallback=useMemo(()=>fallbackAnalytics(source,target,previousFrom,previousTo,categoryId,tagId),[source,target,previousFrom,previousTo,categoryId,tagId])
+  const data = useMemo(() => current.data ?? fallbackAnalytics(source, target, from, analyticsTo, categoryId, tagId, timeZone),
+    [current.data, source, target, from, analyticsTo, categoryId, tagId, timeZone])
+  const previousTotalMinor = useMemo(() => previous.data?.totalMinor ?? expenseTotal(source, target, previousFrom, previousTo, categoryId, tagId, timeZone),
+    [previous.data, source, target, previousFrom, previousTo, categoryId, tagId, timeZone])
   // Индикатор загрузки появляется только если сервер думает дольше 300 мс, и не трогает раскладку.
   const [slowLoading,setSlowLoading]=useState(false)
   useEffect(()=>{if(!visible||!analyticsLoading){setSlowLoading(false);return}const timer=setTimeout(()=>setSlowLoading(true),300);return()=>clearTimeout(timer)},[visible,analyticsLoading])
-  const data=current.data??fallback
-  const previousTotalMinor=previous.data?.totalMinor??previousFallback.totalMinor
   const decimals=bootstrap.currencies.find((currency)=>currency.code===target)?.decimals??2
   const divisor=10**decimals
   const days=useMemo(()=>Array.from({length:periodDays},(_,index)=>shiftDateKey(from,index)),[from,periodDays])
@@ -171,7 +171,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   // Записи периода под обоими фокусами — из них раскрываются и категория, и тег, и из них же «Крупные траты».
   // Без фокуса и без этой карточки они не нужны, и лишнего прохода по всем расходам нет.
   const topShown=isShown(analyticsBlocks,'top')
-  const focusedDetails=useMemo(()=>!categoryId&&!tagId&&!topShown?[]:bootstrap.expenses.filter((expense)=>!expense.deletedAt&&!expense.voidedAt&&(!categoryId||expense.categoryId===categoryId)&&hasTag(expense,tagId,bootstrap.tags??[])).map((expense)=>({expense,date:localDateKey(expense.occurredAt)})).filter((item)=>item.date>=from&&item.date<=analyticsTo).sort((left,right)=>right.expense.occurredAt.localeCompare(left.expense.occurredAt)),[bootstrap.expenses,bootstrap.tags,categoryId,tagId,from,analyticsTo,topShown])
+  const focusedDetails=useMemo(()=>!categoryId&&!tagId&&!topShown?[]:bootstrap.expenses.filter((expense)=>!expense.deletedAt&&!expense.voidedAt&&(!categoryId||expense.categoryId===categoryId)&&hasTag(expense,tagId,bootstrap.tags??[])).map((expense)=>({expense,date:localDateKey(expense.occurredAt,timeZone)})).filter((item)=>item.date>=from&&item.date<=analyticsTo).sort((left,right)=>right.expense.occurredAt.localeCompare(left.expense.occurredAt)),[bootstrap.expenses,bootstrap.tags,categoryId,tagId,from,analyticsTo,topShown,timeZone])
   const categoryDetails=categoryId?focusedDetails:[]
   const tagDetails=tagId?focusedDetails:[]
   const byTag=(data.tags??[]).filter((item)=>item.amountMinor>0).map((item)=>({...item,id:item.tagId??UNTAGGED,label:item.tagId?`#${item.name}`:'Без тега',value:item.amountMinor/divisor})).sort((left,right)=>Number(!left.tagId)-Number(!right.tagId))
@@ -181,7 +181,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const tagColors=byTag.map((item)=>item.tagId?item.color||tagShades[byTag.filter((other)=>other.tagId).indexOf(item)]:'#a9afa5')
   const showTags=Boolean(tagId||byTag.some((item)=>item.tagId))
   const focusedColor=categoryId?bootstrap.categories.find((category)=>category.id===categoryId)?.color||'#a9afa5':'#a9afa5'
-  const breakdown=useMemo(()=>categoryBreakdown(categoryDetails.filter(({expense})=>hasRate(bootstrap.rates,expense.currency,target,localDateKey(expense.occurredAt))).map(({expense})=>({expense,value:convertExpense(expense,target,bootstrap.currencies,bootstrap.rates)})),bootstrap.tags??[]),[categoryDetails,bootstrap.rates,bootstrap.currencies,bootstrap.tags,target])
+  const breakdown=useMemo(()=>categoryBreakdown(categoryDetails.filter(({expense,date})=>hasRate(bootstrap.rates,expense.currency,target,date)).map(({expense,date})=>({expense,value:convertExpense(expense,target,bootstrap.currencies,bootstrap.rates,date)})),bootstrap.tags??[]),[categoryDetails,bootstrap.rates,bootstrap.currencies,bootstrap.tags,target])
   // Одна доля из одной записи повторяет саму запись — такую разбивку не показываем. «#кофе · 2 — 100%» уже говорит, на что ушли деньги.
   const groups=breakdown.groups.length>1||breakdown.groups[0]?.count>1?breakdown.groups:[]
   const groupColors=breakdownColors(focusedColor,groups)
@@ -208,10 +208,10 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const focusedName=[categoryId?bootstrap.categories.find((category)=>category.id===categoryId)?.name:null,focusedTagLabel].filter(Boolean).join(' · ')||null
   const categoryName=(id:string)=>bootstrap.categories.find((category)=>category.id===id)?.name??''
   // О пересчёте валют говорим только когда он есть: в периоде встретились расходы не в валюте аналитики.
-  const hasForeign=useMemo(()=>bootstrap.expenses.some((expense)=>{if(expense.deletedAt||expense.voidedAt||expense.currency===target)return false;const date=localDateKey(expense.occurredAt);return date>=from&&date<=analyticsTo}),[bootstrap.expenses,target,from,analyticsTo,timeZone])
+  const hasForeign=useMemo(()=>bootstrap.expenses.some((expense)=>{if(expense.deletedAt||expense.voidedAt||expense.currency===target)return false;const date=localDateKey(expense.occurredAt,timeZone);return date>=from&&date<=analyticsTo}),[bootstrap.expenses,target,from,analyticsTo,timeZone])
   const focus=(id:string)=>{tap(4);setAllDetails(false);setRateInfo(false);setFocusedCategoryId((current)=>current===id?null:id)}
   const focusTag=(id:string)=>{tap(4);setAllTagDetails(false);setRateInfo(false);setFocusedTagId((current)=>current===id?null:id)}
-  const detailRow=({expense,date}:{expense:Expense;date:string},caption:string)=><div key={expense.id} className="legend-detail"><span><b>{detailDate(date)}</b>{caption}</span><span className="legend-value"><b>{money(expense.amountMinor,expense.currency,bootstrap.currencies)}</b>{expense.currency!==target&&<small>≈ {formatAnalyticsAmount(convertExpense(expense,target,bootstrap.currencies,bootstrap.rates),target)}</small>}</span></div>
+  const detailRow=({expense,date}:{expense:Expense;date:string},caption:string)=><div key={expense.id} className="legend-detail"><span><b>{detailDate(date)}</b>{caption}</span><span className="legend-value"><b>{money(expense.amountMinor,expense.currency,bootstrap.currencies)}</b>{expense.currency!==target&&<small>≈ {formatAnalyticsAmount(convertExpense(expense,target,bootstrap.currencies,bootstrap.rates,date),target)}</small>}</span></div>
   // Пустое пространство и пустой период — разные случаи: в первом человек ещё не знает, что тут вообще будет.
   const anyExpenses=bootstrap.expenses.some((expense)=>!expense.deletedAt)
   // «Итог» встаёт сам с первым доходом. Поставленный раньше показывает, что ушло, и «пока ничего» в строке «Пришло».
@@ -227,12 +227,12 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const [goalOpen,setGoalOpen]=useState(false)
   const hasIncomes=incomes.some((item)=>!item.deletedAt)
   const goals=useMemo(()=>balanceShown&&hasIncomes&&bootstrap.goal?.plans.length
-    ?goalMonths({...balanceSource,goal:bootstrap.goal},target,today,timeZone):[],[balanceShown,hasIncomes,balanceSource,bootstrap.goal,target,today,timeZone])
+    ?goalMonths(bootstrap,target,today,timeZone,sharedMonth):[],[balanceShown,hasIncomes,balanceSource,bootstrap.goal,target,today,timeZone])
   const paceShown=isShown(analyticsBlocks,'pace')
   const monthPace=paceShown&&period==='month'&&monthOffset===0&&!categoryId&&!tagId
   const showWeekHint=Boolean(goals.at(-1)?.goal)&&balanceRange.from.slice(0,7)===today.slice(0,7)
   const plan=useMemo(()=>monthPace||showWeekHint
-    ?currentMonth({...balanceSource,categories:bootstrap.categories,goal:bootstrap.goal},target,today,timeZone):null,
+    ?currentMonth(bootstrap,target,today,timeZone,sharedMonth):null,
     [monthPace,showWeekHint,balanceSource,bootstrap.categories,bootstrap.goal,target,today,timeZone])
   const weekHint=useMemo(()=>showWeekHint?weekCaption(weekFromMonth(plan),bootstrap.currencies):null,[showWeekHint,plan,bootstrap.currencies])
   const pace=monthPace?tempo(plan):null
@@ -248,7 +248,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const chartText=theme==='dark'?'#b3b3ae':'#73776f'
   const chartGrid=theme==='dark'?'rgba(255,255,255,.06)':'rgba(32,37,31,.06)'
   // «Крупные траты»: записи периода под тем же фокусом, что и сумма в шапке, от самой большой в валюте аналитики.
-  const topExpenses=useMemo(()=>!topShown?[]:focusedDetails.filter(({expense,date})=>hasRate(bootstrap.rates,expense.currency,target,date)).map((item)=>({...item,value:convertExpense(item.expense,target,bootstrap.currencies,bootstrap.rates)})).sort((left,right)=>right.value-left.value).slice(0,5),[topShown,focusedDetails,bootstrap.rates,bootstrap.currencies,target])
+  const topExpenses=useMemo(()=>!topShown?[]:focusedDetails.filter(({expense,date})=>hasRate(bootstrap.rates,expense.currency,target,date)).map((item)=>({...item,value:convertExpense(item.expense,target,bootstrap.currencies,bootstrap.rates,item.date)})).sort((left,right)=>right.value-left.value).slice(0,5),[topShown,focusedDetails,bootstrap.rates,bootstrap.currencies,target])
   const categoryOf=(id:string)=>bootstrap.categories.find((category)=>category.id===id)
   // Телефон хранит записи за последний год; более ранние лежат только на сервере, пока их не подгрузили в «Истории».
   const onPhoneFrom=bootstrap.olderExpenses&&bootstrap.expensesSince?bootstrap.expensesSince:null
@@ -262,7 +262,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const forecast=partial?total/Math.max(1,periodDays)*periodLength:total
   // Прошлый период целиком показывает только большая карточка «Темп»; без неё третий проход по расходам не нужен.
   const comparePace=paceShown&&!pace&&!isSmall(analyticsBlocks,'pace')
-  const previousFullMinor=useMemo(()=>comparePace?fallbackAnalytics(source,target,previousRange.from,previousRange.to,categoryId,tagId).totalMinor:0,[comparePace,source,target,previousRange.from,previousRange.to,categoryId,tagId])
+  const previousFullMinor=useMemo(()=>comparePace?expenseTotal(source,target,previousRange.from,previousRange.to,categoryId,tagId,timeZone):0,[comparePace,source,target,previousRange.from,previousRange.to,categoryId,tagId,timeZone])
   const previousFull=previousFullMinor/divisor
   const periodEnd=period==='week'?'недели':period==='month'?'месяца':'периода'
   const periodCaption=period==='week'?'За неделю':period==='month'?'За месяц':'За выбранные дни'
@@ -659,17 +659,75 @@ function expensesRevision(expenses:Expense[], report=false) {
   return `${expenses.length}:${(first>>>0).toString(36)}:${(second>>>0).toString(36)}`
 }
 
-export function fallbackAnalytics(bootstrap:AnalyticsSource,target:string,from:string,to:string,categoryId:string|null,tagId:string|null=null):AnalyticsData {
-  const decimals=bootstrap.currencies.find((currency)=>currency.code===target)?.decimals??2
-  const categories=new Map(bootstrap.categories.map((category)=>[category.id,category]))
-  const tags=bootstrap.tags??[]
-  const periodExpenses=bootstrap.expenses.filter((expense)=>!expense.deletedAt&&!expense.voidedAt&&(!categoryId||expense.categoryId===categoryId)&&hasTag(expense,tagId,tags)).map((expense)=>({expense,date:localDateKey(expense.occurredAt)})).filter((item)=>item.date>=from&&item.date<=to)
-  const canConvert=(expense:Expense)=>hasRate(bootstrap.rates,expense.currency,target,localDateKey(expense.occurredAt))
-  const missingCurrencies=[...new Set(periodExpenses.filter(({expense})=>!canConvert(expense)).map(({expense})=>expense.currency))]
-  const expenses=periodExpenses.filter(({expense})=>canConvert(expense)).map(({expense,date})=>({expense,date,amountMinor:Math.round(convertExpense(expense,target,bootstrap.currencies,bootstrap.rates)*(tagId&&tagId!==UNTAGGED?1/liveTagIds(expense,tags).length:1)*10**decimals)}))
-  const tagTotals=new Map<string,{amountMinor:number;count:number}>()
-  for(const item of expenses){const ids=tagId?[tagId]:liveTagIds(item.expense,tags);const keys=ids.length?ids:[UNTAGGED];for(const key of keys){const point=tagTotals.get(key)??{amountMinor:0,count:0};point.amountMinor+=Math.round(item.amountMinor/keys.length);point.count++;tagTotals.set(key,point)}}
-  const sum=(items:typeof expenses)=>items.reduce((total,item)=>total+item.amountMinor,0)
-  const dates=[...new Set(expenses.map((item)=>item.date))]
-  return {currency:target,from,to,totalMinor:sum(expenses),expenseCount:periodExpenses.length,convertedCount:expenses.length,rateDate:bootstrap.rates.date,missingCurrencies,daily:dates.map((date)=>{const items=expenses.filter((item)=>item.date===date);return{date,amountMinor:sum(items),count:items.length}}),categories:[...categories.values()].map((category)=>{const items=expenses.filter((item)=>item.expense.categoryId===category.id);return{categoryId:category.id,name:category.name,color:category.color,amountMinor:sum(items),count:items.length}}),tags:[...tagTotals].map(([key,point])=>{const tag=tags.find((item)=>item.id===key);return{tagId:key===UNTAGGED?null:key,name:key===UNTAGGED?null:tag?.name??'',color:key===UNTAGGED?null:tag?.color??null,...point}}).sort((left,right)=>right.amountMinor-left.amountMinor),weekdays:Array.from({length:7},(_,weekday)=>{const items=expenses.filter((item)=>(weekdayFromDateKey(item.date)+1)%7===weekday);return{weekday,amountMinor:sum(items),count:items.length}}),calendar:dates.map((date)=>{const items=expenses.filter((item)=>item.date===date);return{date,amountMinor:sum(items),count:items.length}})}
+type Point = { amountMinor: number; count: number }
+
+function addPoint(points: Map<string, Point>, key: string, amountMinor: number) {
+  const point = points.get(key)
+  if (point) {
+    point.amountMinor += amountMinor
+    point.count++
+  } else points.set(key, { amountMinor, count: 1 })
+}
+
+// Сравнениям нужна только сумма. Для открытого периода в этом же проходе собираем все разрезы.
+function expenseTotal(source: AnalyticsSource, target: string, from: string, to: string, categoryId: string | null,
+  tagId: string | null, timeZone: string, detail?: {
+    daily: Map<string, Point>; categories: Map<string, Point>; tags: Map<string, Point>
+    missing: Set<string>; expenseCount: number; convertedCount: number
+  }) {
+  const scale = 10 ** (source.currencies.find((item) => item.code === target)?.decimals ?? 2)
+  const live = new Set(source.tags?.map((tag) => tag.id))
+  let total = 0
+  for (const expense of source.expenses) {
+    if (expense.deletedAt || expense.voidedAt || (categoryId && expense.categoryId !== categoryId)) continue
+    const date = localDateKey(expense.occurredAt, timeZone)
+    if (date < from || date > to) continue
+    const ids = (tagId || detail) && expense.tagIds?.length ? [...new Set(expense.tagIds)].filter((id) => live.has(id)) : []
+    if (tagId && (tagId === UNTAGGED ? ids.length : !ids.includes(tagId))) continue
+    if (detail) detail.expenseCount++
+    if (!hasRate(source.rates, expense.currency, target, date)) {
+      detail?.missing.add(expense.currency)
+      continue
+    }
+    // В фокусе округляем долю исходной суммы, в легенде делим уже округлённую сумму записи.
+    const share = tagId && tagId !== UNTAGGED ? 1 / ids.length : 1
+    const amount = Math.round(convertExpense(expense, target, source.currencies, source.rates, date) * share * scale)
+    total += amount
+    if (!detail) continue
+    detail.convertedCount++
+    addPoint(detail.daily, date, amount)
+    addPoint(detail.categories, expense.categoryId, amount)
+    const keys = tagId ? [tagId] : ids.length ? ids : [UNTAGGED]
+    for (const key of keys) addPoint(detail.tags, key, Math.round(amount / keys.length))
+  }
+  return total
+}
+
+export function fallbackAnalytics(source: AnalyticsSource, target: string, from: string, to: string, categoryId: string | null,
+  tagId: string | null = null, timeZone = appTimeZone()): AnalyticsData {
+  const weekdays = Array.from({ length: 7 }, (_, weekday) => ({ weekday, amountMinor: 0, count: 0 }))
+  const detail = {
+    daily: new Map<string, Point>(), categories: new Map<string, Point>(), tags: new Map<string, Point>(),
+    missing: new Set<string>(), expenseCount: 0, convertedCount: 0,
+  }
+  const totalMinor = expenseTotal(source, target, from, to, categoryId, tagId, timeZone, detail)
+  const daily = [...detail.daily].map(([date, point]) => {
+    const day = weekdays[(weekdayFromDateKey(date) + 1) % 7]!
+    day.amountMinor += point.amountMinor
+    day.count += point.count
+    return { date, ...point }
+  })
+  const tags = new Map(source.tags?.map((item) => [item.id, item]))
+  return {
+    currency: target, from, to, totalMinor, expenseCount: detail.expenseCount, convertedCount: detail.convertedCount,
+    rateDate: source.rates.date, missingCurrencies: [...detail.missing], daily, calendar: daily, weekdays,
+    categories: source.categories.map(({ id, name, color }) => ({
+      categoryId: id, name, color, ...(detail.categories.get(id) ?? { amountMinor: 0, count: 0 }),
+    })),
+    tags: [...detail.tags].map(([key, point]) => {
+      const tag = tags.get(key)
+      return { tagId: key === UNTAGGED ? null : key, name: key === UNTAGGED ? null : tag?.name ?? '',
+        color: key === UNTAGGED ? null : tag?.color ?? null, ...point }
+    }).sort((left, right) => right.amountMinor - left.amountMinor),
+  }
 }

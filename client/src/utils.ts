@@ -109,10 +109,10 @@ export function hasRate(rates: RateSnapshot, source: string, target: string, dat
 }
 
 // История и офлайн-аналитика считают по курсу дня покупки — так же, как сервер, поэтому итоги на экранах совпадают.
-export function convertExpense(expense: Expense, target: string, currencies: Currency[], rates: RateSnapshot) {
+export function convertExpense(expense: Expense, target: string, currencies: Currency[], rates: RateSnapshot, date?: string) {
   const decimals = currencies.find((item) => item.code === expense.currency)?.decimals ?? 2
   if (expense.currency === target) return expense.amountMinor / 10 ** decimals
-  const date = localDateKey(expense.occurredAt)
+  date ??= localDateKey(expense.occurredAt)
   const sourceRate = rateToRsd(rates, expense.currency, date)
   const targetRate = rateToRsd(rates, target, date)
   return targetRate ? expense.amountMinor / 10 ** decimals * sourceRate / targetRate : 0

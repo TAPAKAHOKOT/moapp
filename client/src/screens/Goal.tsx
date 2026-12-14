@@ -5,7 +5,7 @@ import { money } from '../format'
 import type { Bootstrap } from '../format'
 import {
   averageSpending, checkGoal, forOtherSpending, goalEstimate, goalReached, monthsList, obligatoryPlan,
-  roundHundreds, sharedGoalFor, spendingByCategory,
+  roundHundreds, sharedGoalFor, sharedMonth, spendingByCategory,
 } from '../money-math'
 import { categoryLayout, inOrder } from '../screen-order'
 import type { Category, Goal } from '../types'
@@ -134,7 +134,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
   const { currencies } = bootstrap
   const currency = workspaceCurrency(bootstrap)
   const scale = 10 ** (currencies.find((item) => item.code === currency)?.decimals ?? 2)
-  const months = useMemo(() => monthsList(bootstrap, currency, today, timeZone), [bootstrap, currency, today, timeZone])
+  const months = useMemo(() => monthsList(bootstrap, currency, today, timeZone, sharedMonth), [bootstrap, currency, today, timeZone])
   const upcoming = months.filter((item) => !item.closed)
   const current = upcoming[0]
   const saved = sharedGoalFor(current.month, bootstrap, currency, today)
@@ -155,7 +155,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
     .sort((a, b) => Number(!!b.obligatory) - Number(!!a.obligatory)), [bootstrap.categories, bootstrap.settings?.categoryOrder])
   const categories = selection ? ordered.map((item) => ({ ...item, obligatory: selection.has(item.id) })) : ordered
   const marked = categories.filter((item) => item.obligatory)
-  const spending = useMemo(() => spendingByCategory(bootstrap, currency, today, timeZone), [bootstrap, currency, today, timeZone])
+  const spending = useMemo(() => spendingByCategory(bootstrap, currency, today, timeZone, sharedMonth), [bootstrap, currency, today, timeZone])
   const total = obligatoryPlan(current.month, spending, marked)
   const approximate = (amount: number) => `≈ ${money(roundHundreds(amount, scale), currency, currencies, false)}`
   const marksChanged = selection !== null && ordered.some((item) => selection.has(item.id) !== !!item.obligatory)

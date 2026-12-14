@@ -79,9 +79,9 @@ export function filterHistoryExpenses(expenses: Expense[], filters: HistoryFilte
 }
 
 // Имена тегов расхода в стабильном порядке — для строки истории, поиска и экспорта.
-export function expenseTagNames(expense: Pick<Expense, 'tagIds'>, tags: Tag[]) {
-  const byId = new Map(tags.map((tag) => [tag.id, tag.name]))
-  return (expense.tagIds ?? []).map((id) => byId.get(id)).filter((name): name is string => Boolean(name)).sort((left, right) => left.localeCompare(right, 'ru-RU'))
+export function expenseTagNames(expense: Pick<Expense, 'tagIds'>, tags: Tag[] | ReadonlyMap<string, Pick<Tag, 'name'>>) {
+  const byId = Array.isArray(tags) ? new Map(tags.map((tag) => [tag.id, tag])) : tags
+  return (expense.tagIds ?? []).map((id) => byId.get(id)?.name).filter((name): name is string => Boolean(name)).sort((left, right) => left.localeCompare(right, 'ru-RU'))
 }
 
 function decimalAmount(amountMinor: number, decimals: number) {

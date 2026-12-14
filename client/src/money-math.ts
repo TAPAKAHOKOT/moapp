@@ -41,7 +41,8 @@ function expectedThisMonth(month: string, incomes: readonly Income[], timeZone: 
 }
 
 type GoalSource = Pick<WorkspaceBootstrap, 'goal' | 'rates' | 'currencies'>
-type GoalHistory = GoalSource & Pick<WorkspaceBootstrap, 'expenses' | 'incomes' | 'incomeCategories'>
+type MonthRecords = Pick<WorkspaceBootstrap, 'expenses' | 'incomes' | 'incomeCategories' | 'rates' | 'currencies'>
+type GoalHistory = GoalSource & MonthRecords
 type GoalAmount = { currency: string; amountMinor: number }
 
 /** Общая сумма нужна и при своей цели — для поля «каждый месяц» и кнопки сброса. */
@@ -86,38 +87,28 @@ export function leftFor({ incomeMinor, expenseMinor }: { incomeMinor: number; ex
 }
 
 /** Только окно телефона, даже когда в «Истории» уже догружены более старые записи. */
-export function goalMonths(source: GoalHistory, currency: string, today: string, timeZone: string): GoalMonth[] {
+export function goalMonths(source: GoalHistory, currency: string, today: string, timeZone: string, readMonth = monthFacts): GoalMonth[] {
   const current = today.slice(0, 7)
-  const incomes = source.incomes ?? []
-  const incomeCategories = source.incomeCategories ?? []
-  const period = { from: `${current}-01`, to: today, seriesFrom: monthDateRange(today, -12).from }
-  const { data, incomplete } = phoneBalance({ ...source, incomes, incomeCategories }, currency, period, timeZone)
+  const { data, incomplete, income } = readMonth(source, currency, today, timeZone)
   const recordedLeftMinor = data.incomeCount > 0 && !incomplete.has(current) ? leftFor(data) : null
-  // Ожидаемое учитываем только для цели идущего месяца. В записанный «Итог» оно не попадает.
-  const convert = balanceConverter(source, currency)
-  let expected = 0
-  for (const income of expectedThisMonth(current, incomes, timeZone, incomeCategories)) {
-    const amount = convert(income, today)
-    if (amount === undefined) incomplete.add(current)
-    else expected += amount
-  }
   return data.months.map(({ month, incomeMinor, expenseMinor }) => {
     const closed = month < current
-    const received = incomeMinor + (closed ? 0 : expected)
-    const leftMinor = received && !incomplete.has(month) ? leftFor({ incomeMinor: received, expenseMinor }) : null
+    // Ожидаемое входит только в цель идущего месяца. Записанный «Итог» от него не зависит.
+    const received = incomplete.has(month) ? null : closed ? incomeMinor : income?.incomeMinor ?? null
+    const leftMinor = received ? leftFor({ incomeMinor: received, expenseMinor }) : null
     return {
       month, closed, currency, goal: goalFor(month, source, currency, today),
-      incomeMinor: incomplete.has(month) ? null : received,
+      incomeMinor: received,
       leftMinor, recordedLeftMinor: closed ? leftMinor : recordedLeftMinor,
     }
   })
 }
 
 /** Прошлые с доходами (даже если не хватило курса), текущий и ещё год вперёд. */
-export function monthsList(source: GoalHistory, currency: string, today: string, timeZone: string) {
+export function monthsList(source: GoalHistory, currency: string, today: string, timeZone: string, readMonth = monthFacts) {
   const recorded = new Set(source.incomes?.filter((item) => !item.deletedAt)
     .map((item) => localDateKey(item.occurredAt, timeZone).slice(0, 7)))
-  const months = goalMonths(source, currency, today, timeZone).filter((item) => !item.closed || recorded.has(item.month))
+  const months = goalMonths(source, currency, today, timeZone, readMonth).filter((item) => !item.closed || recorded.has(item.month))
   for (let offset = 1; offset <= 12; offset++) {
     const month = monthDateRange(today, offset).from.slice(0, 7)
     months.push({ month, closed: false, currency, goal: goalFor(month, source, currency, today), incomeMinor: null, leftMinor: null, recordedLeftMinor: null })
@@ -212,23 +203,63 @@ export function incomeBreakdown(series: IncomeMonth[], categories: IncomeCategor
 
 type SpendingHistory = Map<string, number | null>
 
-/** Как в «Итоге», берём курс дня каждой траты. null — за этот месяц не хватило курса. */
-export function spendingByCategory(source: Pick<WorkspaceBootstrap, 'expenses' | 'currencies' | 'rates'>, currency: string, today: string, timeZone: string) {
-  const convert = balanceConverter(source, currency)
-  const first = monthDateRange(today, -12).from
-  const spending = new Map<string, SpendingHistory>()
-  for (const expense of source.expenses) {
-    if (expense.deletedAt || expense.voidedAt) continue
-    const date = localDateKey(expense.occurredAt, timeZone)
-    if (date < first || date > today) continue
-    const month = date.slice(0, 7)
-    const history = spending.get(expense.categoryId) ?? new Map<string, number | null>()
-    const previous = history.get(month)
-    const amount = convert(expense, date)
-    history.set(month, previous === null || amount === undefined ? null : (previous ?? 0) + amount)
-    spending.set(expense.categoryId, history)
+/** За один проход по расходам получаем «Итог» по месяцам, историю категорий и дни для темпа.
+ * Цель и обязательные категории применяются позже, их правка не меняет исходные суммы. */
+function monthFacts(source: MonthRecords, currency: string, today: string, timeZone: string) {
+  const from = today.slice(0, 8) + '01'
+  const period = { from, to: today, seriesFrom: monthDateRange(today, -12).from }
+  const first = Number(today.slice(8)) <= 7 ? shiftDateKey(today, -28) : from
+  const byCategory = new Map<string, SpendingHistory>()
+  const recent = new Map<string, Map<string, { amount: number; missing: boolean }>>()
+  const records = {
+    expenses: source.expenses, currencies: source.currencies, rates: source.rates,
+    incomes: source.incomes ?? [], incomeCategories: source.incomeCategories ?? [],
   }
-  return spending
+  const balance = phoneBalance(records, currency, period, timeZone, ({ categoryId }, date, amount) => {
+    const month = date.slice(0, 7)
+    const history = byCategory.get(categoryId) ?? new Map<string, number | null>()
+    const previous = history.get(month)
+    history.set(month, previous === null || amount === undefined ? null : (previous ?? 0) + amount)
+    byCategory.set(categoryId, history)
+    if (date < first) return
+    const days = recent.get(categoryId) ?? new Map<string, { amount: number; missing: boolean }>()
+    const day = days.get(date) ?? { amount: 0, missing: false }
+    if (amount === undefined) day.missing = true
+    else day.amount += amount
+    days.set(date, day)
+    recent.set(categoryId, days)
+  })
+  return { ...balance, byCategory, recent, income: monthIncome(source, currency, today, timeZone) }
+}
+
+type MonthFacts = ReturnType<typeof monthFacts>
+
+// Только для неизменяемых снимков экранов. Старый список расходов не удерживаем.
+// Для валюты пространства и личной валюты отчёта нужны независимые суммы.
+const monthCache = new WeakMap<MonthRecords['expenses'], {
+  incomes: MonthRecords['incomes']; incomeCategories: MonthRecords['incomeCategories']
+  currencies: MonthRecords['currencies']; rates: MonthRecords['rates']
+  today: string; timeZone: string; results: Map<string, MonthFacts>
+}>()
+
+export function sharedMonth(source: MonthRecords, currency: string, today: string, timeZone: string) {
+  const { expenses, incomes, incomeCategories, currencies, rates } = source
+  let cache = monthCache.get(expenses)
+  if (!cache || cache.incomes !== incomes || cache.incomeCategories !== incomeCategories
+    || cache.currencies !== currencies || cache.rates !== rates || cache.today !== today || cache.timeZone !== timeZone) {
+    cache = { incomes, incomeCategories, currencies, rates, today, timeZone, results: new Map() }
+    monthCache.set(expenses, cache)
+  }
+  const hit = cache.results.get(currency)
+  if (hit) return hit
+  const facts = monthFacts(source, currency, today, timeZone)
+  if (cache.results.size === 2) cache.results.delete(cache.results.keys().next().value!)
+  cache.results.set(currency, facts)
+  return facts
+}
+
+export function spendingByCategory(source: MonthRecords, currency: string, today: string, timeZone: string, readMonth = monthFacts) {
+  return readMonth(source, currency, today, timeZone).byCategory
 }
 
 /** Шесть последних месяцев с тратами, пропуски не считаем нулями. undefined — трат ещё не было. */
@@ -289,7 +320,7 @@ function roundWeek(minor: number, scale: number) {
 
 type MonthSource = GoalHistory & Pick<WorkspaceBootstrap, 'categories'>
 
-function monthIncome(source: MonthSource, currency: string, today: string, timeZone: string) {
+function monthIncome(source: MonthRecords, currency: string, today: string, timeZone: string) {
   const month = today.slice(0, 7)
   const convert = balanceConverter(source, currency)
   const incomes = source.incomes ?? []
@@ -316,12 +347,8 @@ function monthIncome(source: MonthSource, currency: string, today: string, timeZ
   }
 }
 
-function monthSpending(source: MonthSource, currency: string, today: string, timeZone: string, obligatory: Set<string>) {
-  const month = today.slice(0, 7)
-  const convert = balanceConverter(source, currency)
-  const expenses = source.expenses.filter((item) => obligatory.has(item.categoryId))
-  const spending = spendingByCategory({ ...source, expenses }, currency, today, timeZone)
-  const obligatoryMinor = obligatoryPlan(month, spending, source.categories)
+function monthSpending(source: MonthSource, currency: string, today: string, facts: MonthFacts, obligatory: Set<string>) {
+  const obligatoryMinor = obligatoryPlan(today.slice(0, 7), facts.byCategory, source.categories)
   if (obligatoryMinor === null) return null
 
   const { from, to } = monthDateRange(today)
@@ -330,25 +357,22 @@ function monthSpending(source: MonthSource, currency: string, today: string, tim
   const lastDay = Number(to.slice(8))
   const days = lastDay - elapsed
   const lookback = elapsed < 7 ? 28 : elapsed
-  const first = elapsed < 7 ? shiftDateKey(today, -28) : from
   const daily = Array<number>(lastDay).fill(0)
   let spentMinor: number | null = 0
   let previous = 0
-  for (const item of source.expenses) {
-    if (item.deletedAt || item.voidedAt || obligatory.has(item.categoryId)) continue
-    const date = localDateKey(item.occurredAt, timeZone)
-    if (date < first || date > today) continue
-    const amount = convert(item, date)
-    if (amount === undefined) {
-      // Сегодняшние остальные траты нужны для остатка до цели, но не для темпа по вчера.
-      if (date < today) return null
-      spentMinor = null
-      continue
-    }
-    if (date < today) previous += amount
-    if (date >= from) {
-      if (spentMinor !== null) spentMinor += amount
-      daily[Number(date.slice(8)) - 1] += amount
+  for (const [categoryId, entries] of facts.recent) {
+    if (obligatory.has(categoryId)) continue
+    for (const [date, { amount, missing }] of entries) {
+      if (missing) {
+        // Сегодняшние остальные траты нужны для остатка до цели, но не для темпа по вчера.
+        if (date < today) return null
+        spentMinor = null
+      }
+      if (date < today) previous += amount
+      if (date >= from) {
+        if (spentMinor !== null) spentMinor += amount
+        daily[Number(date.slice(8)) - 1] += amount
+      }
     }
   }
 
@@ -360,15 +384,16 @@ function monthSpending(source: MonthSource, currency: string, today: string, tim
 }
 
 /** Общие данные для «Темпа» и подсказки недели в «Итоге». */
-export function currentMonth(source: MonthSource, currency: string, today: string, timeZone: string) {
+export function currentMonth(source: MonthSource, currency: string, today: string, timeZone: string, readMonth = monthFacts) {
   const month = today.slice(0, 7)
   const goal = goalFor(month, source, currency, today)
   const obligatory = new Set(source.categories.filter((item) => item.obligatory && !item.archivedAt).map((item) => item.id))
   if (!goal && !obligatory.size) return null
+  const facts = readMonth(source, currency, today, timeZone)
   return {
     month, currency, goal, obligatoryCount: obligatory.size,
-    income: monthIncome(source, currency, today, timeZone),
-    spending: monthSpending(source, currency, today, timeZone, obligatory),
+    income: facts.income,
+    spending: monthSpending(source, currency, today, facts, obligatory),
   }
 }
 
@@ -386,8 +411,8 @@ export function tempo(plan: CurrentMonth) {
   return { kind: 'forecast', forecastMinor, obligatoryMinor, previousWeeklyMinor, savedMinor, goal, missingIncomeRate: !income } as const
 }
 
-export function weekLine(source: MonthSource, currency: string, today: string, timeZone: string) {
-  return weekFromMonth(currentMonth(source, currency, today, timeZone))
+export function weekLine(source: MonthSource, currency: string, today: string, timeZone: string, readMonth = monthFacts) {
+  return weekFromMonth(currentMonth(source, currency, today, timeZone, readMonth))
 }
 
 /** Условия проверяем по точным остаткам. Округляем только числа для показа. */

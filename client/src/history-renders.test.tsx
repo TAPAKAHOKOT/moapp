@@ -49,6 +49,25 @@ const titles = (container: HTMLElement) => [...container.querySelectorAll('.hist
 const amounts = (container: HTMLElement) => [...container.querySelectorAll('.history-row strong')].map((node) => node.textContent)
 
 describe('«История» recounts', () => {
+  it('не перебирает расходы заново для каждой валюты и каждого тега в фильтрах', () => {
+    const reads = (size: number) => {
+      let count = 0
+      const extras = Array.from({ length: size }, (_, i) => String(i))
+      const { currencies } = workspace()
+      const data = workspace({
+        currencies: [...currencies, ...extras.map((id) => ({ ...currencies[0]!, code: 'X' + id }))],
+        tags: extras.map((id) => ({ id, name: id, color: null, sortOrder: 0, version: 1, createdAt: at, updatedAt: at })),
+        expenses: Array.from({ length: 15 }, (_, i) => ({
+          ...spent(String(i), 100), get tagIds() { count++; return ['0'] }, get currency() { count++; return 'RSD' },
+        })),
+      })
+      render(<HistoryView {...props} bootstrap={data}/>)
+      cleanup()
+      return count
+    }
+    expect(reads(50)).toBe(reads(1))
+  })
+
   it('counts the year once when a filter changes, though the filter then goes into the workspace data', () => {
     vi.spyOn(workspaceApi, 'saveMemberSettings').mockImplementation(() => {})
     let data = workspace()

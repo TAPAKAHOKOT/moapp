@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { currentMonth, tempo, weekLine, monthWeeks, averageSpending, forOtherSpending, obligatoryPlan, roundHundreds, spendingByCategory, checkGoal, expectedIncomes, goalEstimate, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, monthsList, recurringIncomes, sharedGoalFor } from './money-math'
+import { sharedMonth, currentMonth, tempo, weekLine, monthWeeks, averageSpending, forOtherSpending, obligatoryPlan, roundHundreds, spendingByCategory, checkGoal, expectedIncomes, goalEstimate, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, monthsList, recurringIncomes, sharedGoalFor } from './money-math'
 import { categories, currency, expenses, goal, incomeCategories, incomes, now, record, timeZone } from './test/fixtures/february-2027'
 import { fallbackBalance } from './balance'
 import { localDateKey } from './utils'
@@ -8,6 +8,32 @@ const month = '2027-02'
 const beforePay = new Date('2027-02-02T09:40:00+01:00')
 const recorded = incomes.filter((item) => Date.parse(item.createdAt) <= beforePay.getTime())
 const salary = { categoryId: 'salary', amountMinor: 210_000_00, currency, day: 5 }
+
+it('делит проход по расходам между неделей, целью и темпом только для одного снимка, дня, пояса и валюты', () => {
+  const today = localDateKey(now, timeZone)
+  let reads = 0
+  const rates = { base: 'RSD' as const, date: today, ratesToRsd: { RSD: 1 } }
+  const plain = { expenses, categories, incomes, incomeCategories, currencies: [], rates, goal }
+  const source = { ...plain, expenses: expenses.map(({ occurredAt, ...item }) => ({
+    ...item, get occurredAt() { reads++; return occurredAt },
+  })) }
+  expect(weekLine(source, currency, today, timeZone, sharedMonth)).toEqual(weekLine(plain, currency, today, timeZone))
+  expect(monthsList(source, currency, today, timeZone, sharedMonth)).toEqual(monthsList(plain, currency, today, timeZone))
+  expect(spendingByCategory(source, currency, today, timeZone, sharedMonth)).toEqual(spendingByCategory(plain, currency, today, timeZone))
+  const changed = { goal: { plans: [{ fromMonth: month, amountMinor: 100, currency }] },
+    categories: categories.map((item) => ({ ...item, obligatory: item.id === 'phone' })) }
+  expect(tempo(currentMonth({ ...source, ...changed }, currency, today, timeZone, sharedMonth)))
+    .toEqual(tempo(currentMonth({ ...plain, ...changed }, currency, today, timeZone)))
+  expect(reads).toBe(expenses.length)
+  sharedMonth(source, 'EUR', today, timeZone)
+  sharedMonth(source, currency, today, timeZone)
+  expect(reads).toBe(2 * expenses.length)
+  sharedMonth(source, currency, '2027-02-16', timeZone)
+  sharedMonth(source, currency, '2027-02-16', 'UTC')
+  sharedMonth({ ...source, rates: { ...rates } }, currency, '2027-02-16', 'UTC')
+  sharedMonth({ ...source, incomes: [] }, currency, today, timeZone)
+  expect(reads).toBe(6 * expenses.length)
+})
 
 describe('Ожидаемые доходы февраля', () => {
   it('2-го ждём зарплату, 15-го она уже записана, а повторение остаётся', () => {

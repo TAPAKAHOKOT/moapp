@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as moneyMath from './money-math'
 import { EntryView } from './screens/Entry'
 import { ExtrasRow } from './tags'
 import type { BlockLayout, Expense, Tag, WorkspaceBootstrap } from './types'
@@ -49,6 +50,18 @@ function entry(bootstrap: WorkspaceBootstrap, blocks: BlockLayout) {
 }
 
 describe('«Сегодня» and «Как обычно» on «Расход»', () => {
+  it('не пересчитывает неделю при сохранении кошелька', () => {
+    const week = vi.spyOn(moneyMath, 'weekLine')
+    const bootstrap = bootstrapWith([], { goal: { plans: [{ fromMonth: '0000-01', amountMinor: 100, currency: 'RSD' }] } })
+    const blocks = { shown: ['week', 'keypad', 'tiles'], hidden: ['today', 'usual'] }
+    const { rerender } = render(entry(bootstrap, blocks))
+    expect(week).toHaveBeenCalledTimes(1)
+    rerender(entry({ ...bootstrap, placeAmounts: [] }, blocks))
+    expect(week).toHaveBeenCalledTimes(1)
+    rerender(entry({ ...bootstrap, expenses: [...bootstrap.expenses] }, blocks))
+    expect(week).toHaveBeenCalledTimes(2)
+  })
+
   it('does not recount «Сегодня» over every expense on a keypad press', () => {
     const reads = { occurredAt: 0, tagIds: 0 }
     const { container } = render(entry(bootstrapWith(countedExpenses(40, reads)), { shown: ['today', 'keypad', 'tiles', 'note', 'tags'], hidden: ['usual'] }))

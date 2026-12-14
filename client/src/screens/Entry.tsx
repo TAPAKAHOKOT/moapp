@@ -11,7 +11,7 @@ import { CategoryMark, ChevronIcon, CurrencySheet, EditBlock, GridIcon, KeypadIc
 import type { Notify } from '../ui'
 import { amountSize, formatAnalyticsAmount, formatEntryDate, formatShortWeekday, inputFromExpense, money, pluralRu } from '../format'
 import { historyTotals } from '../history'
-import { weekLine } from '../money-math'
+import { sharedMonth, weekLine } from '../money-math'
 import { WeekButton, WeekSheet } from './Week'
 import { CalendarSheet } from './History'
 import type { Bootstrap } from '../format'
@@ -1203,8 +1203,9 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   // стоит на экране. «Сегодня» следует за ключом дня и поясом: новый день приходит от приложения и перерисовывает экран.
   const totalsCurrency = bootstrap.settings?.analyticsCurrency || usual
   const hasWeek = entryReady.includes('week') && isShown(entryBlocks, 'week')
-  const week = useMemo(() => hasWeek && !income ? weekLine(bootstrap, usual, today, timeZone) : null,
-    [hasWeek, income, bootstrap, usual, today, timeZone])
+  const week = useMemo(() => hasWeek && !income ? weekLine(bootstrap, usual, today, timeZone, sharedMonth) : null,
+    [hasWeek, income, bootstrap.expenses, bootstrap.incomes, bootstrap.categories, bootstrap.incomeCategories,
+      bootstrap.goal, bootstrap.currencies, bootstrap.rates, usual, today, timeZone])
   // При смене месяца или удалении цели открытая шторка может лишиться расчёта.
   useEffect(() => {
     if (weekOpen && (!week || week.kind === 'income')) setWeekOpen(false)

@@ -197,7 +197,7 @@ export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(
   const currency = workspaceCurrency(bootstrap)
   const goal = goalFor(today.slice(0, 7), bootstrap, currency, today)
   // Короткий список шторки: текущая, встречавшиеся в записях и четыре ходовые — чтобы обычный выбор обходился без поиска.
-  const usedCurrencies = [...new Set([currency, ...bootstrap.expenses.filter((item) => !item.deletedAt).map((item) => item.currency), ...PINNED_CURRENCIES])]
+  const usedCurrencies = sheet === 'currency' ? [...new Set([currency, ...bootstrap.expenses.filter((item) => !item.deletedAt).map((item) => item.currency), ...PINNED_CURRENCIES])] : []
   const saveCurrency = (code: string) => runAction('currency', async () => {
     const { workspace: saved } = await changeWorkspaceCurrency(workspace.id, code, workspace.version)
     setBootstrap((data) => ({ ...data, workspace: { ...data.workspace, ...saved }, defaultAnalyticsCurrency: saved.currency ?? code, settings: patchSettings(data.settings, { lastCurrency: null }) }))

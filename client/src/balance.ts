@@ -62,7 +62,8 @@ export function fallbackBalance(source: BalanceSource, target: string, period: B
   return phoneBalance(source, target, period, timeZone).data
 }
 
-export function phoneBalance(source: BalanceSource, target: string, period: BalancePeriod, timeZone?: string) {
+export function phoneBalance(source: BalanceSource, target: string, period: BalancePeriod, timeZone?: string,
+  onExpense?: (expense: Expense, date: string, amount: number | undefined) => void) {
   const toMinor = balanceConverter(source, target)
   const incomplete = new Set<string>()
   const months = balanceMonths(period.seriesFrom, period.to)
@@ -85,6 +86,7 @@ export function phoneBalance(source: BalanceSource, target: string, period: Bala
     if (date < period.seriesFrom || date > period.to) continue
     if (date >= period.from) expenseCount++
     const amount = convert(expense, date)
+    onExpense?.(expense, date, amount)
     if (amount === undefined) continue
     series.get(date.slice(0, 7))!.expenseMinor += amount
     if (date >= period.from) expenseMinor += amount

@@ -331,6 +331,34 @@ describe('analytics recalculation', () => {
   })
 })
 
+it('строит разрезы за одно чтение дат и сохраняет порядок дней, нули, доли тегов и пропуски курсов', () => {
+  const day = '2026-03-29T22:30:00Z' // В Белграде уже понедельник 30-го.
+  const { reads, expenses } = dated([
+    spent('a', 101, 'products', ['tag-coffee', 'gone', 'b', 'b'], day),
+    { ...spent('b', 1, 'products', ['gone'], '2026-03-29T12:00:00Z'), currency: 'EUR' },
+    { ...spent('c', 20, 'home', [], day), currency: 'XXX' },
+    spent('d', 10, 'products', [], day),
+    { ...spent('e', 20, 'home', [], day), deletedAt: day },
+    { ...spent('f', 20, 'home', [], day), voidedAt: day },
+    spent('g', 20, 'home', [], '2026-03-30T22:00:00Z'),
+  ])
+  const data = workspace(expenses)
+  data.tags!.push({ ...data.tags![0]!, id: 'b', name: 'б' })
+  const report = (tag: string | null) => fallbackAnalytics(data, 'RSD', '2026-03-29', '2026-03-30', null, tag, 'Europe/Belgrade')
+  const result = report(null)
+  expect(reads.count).toBe(5)
+  expect(result).toMatchObject({
+    totalMinor: 228, expenseCount: 4, convertedCount: 3, missingCurrencies: ['XXX'],
+    daily: [{ date: '2026-03-30', amountMinor: 111, count: 2 }, { date: '2026-03-29', amountMinor: 117, count: 1 }],
+    categories: [{ categoryId: 'products', amountMinor: 228, count: 3 }, { categoryId: 'home', amountMinor: 0, count: 0 }],
+    tags: [{ tagId: null, amountMinor: 127, count: 2 }, { tagId: 'tag-coffee', amountMinor: 51, count: 1 }, { tagId: 'b', amountMinor: 51, count: 1 }],
+  })
+  expect(result.calendar).toEqual(result.daily)
+  expect(result.weekdays.map((point) => point.amountMinor)).toEqual([117, 111, 0, 0, 0, 0, 0])
+  expect(report('b')).toMatchObject({ totalMinor: 51, expenseCount: 1, tags: [{ tagId: 'b', amountMinor: 51 }] })
+  expect(report('none')).toMatchObject({ totalMinor: 127, expenseCount: 3, convertedCount: 2 })
+})
+
 describe('expense report periods', () => {
   const today = '2027-02-15'
   const row = spent('feb', 500, 'products', [], '2027-02-10T12:00:00Z')
