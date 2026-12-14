@@ -2984,7 +2984,7 @@ button.settings-row:disabled .settings-row-value {
   margin-top: 9px;
 }
 
-/* «Темп»: одно число — сколько выйдет к концу периода — и прошлый период целиком для сравнения. */
+/* «Темп»: сколько выйдет к концу периода. */
 .chart-card .pace-value {
   margin: 12px 0 3px;
   color: var(--ink);
@@ -2996,6 +2996,20 @@ button.settings-row:disabled .settings-row-value {
 .chart-card .pace-value.small {
   margin: 8px 0 1px;
   font-size: 22px;
+}
+
+.pace-card .pace-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.pace-card:not(.small) .pace-value {
+  margin: 10px 0 5px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.pace-card .balance-row {
+  margin-top: 8px;
 }
 
 /* «Итог»: пришло, ушло и что осталось — строками, как в выписке, и полгода парами столбиков. Цвет дохода смысловой, не
@@ -3787,6 +3801,7 @@ button.settings-row:disabled .settings-row-value {
   text-underline-offset: 3px;
 }
 
+.pace-card.small .pace-value,
 .balance-card.small .pace-value,
 .incomes-card.small .pace-value {
   font-size: calc(20px * var(--text-scale));
@@ -3794,6 +3809,7 @@ button.settings-row:disabled .settings-row-value {
   line-height: 1.1;
 }
 
+.pace-card.small .pace-value + .mini-empty,
 .balance-card.small .pace-value + .mini-empty:not(.balance-minus),
 .incomes-card.small .pace-value + .mini-empty {
   margin-top: 5px;

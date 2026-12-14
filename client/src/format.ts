@@ -101,8 +101,8 @@ export function formatAnalyticsAmount(value: number, currency?: string) {
   return currency ? `${amount} ${currency}` : amount
 }
 
-export function formatCompactNumber(value:number) {
-  return cachedNumberFormat('ru-RU',{notation:'compact',maximumFractionDigits:1}).format(value)
+export function formatCompactNumber(value: number, maximumFractionDigits = 1) {
+  return cachedNumberFormat('ru-RU', { notation: 'compact', maximumFractionDigits }).format(value)
 }
 
 export function formatWeekRange(from:string,to:string) {

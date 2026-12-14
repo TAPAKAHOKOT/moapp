@@ -18,7 +18,7 @@ import { CalendarSheet } from './History'
 import { ChartNumbers, useChartSelection } from '../ChartPoints'
 import { BalanceCard, useBalance } from './AnalyticsBalance'
 import { balancePeriod } from '../balance'
-import { goalMonths, weekLine } from '../money-math'
+import { currentMonth, goalMonths, tempo, weekFromMonth } from '../money-math'
 import { weekCaption } from './Week'
 import { GoalSheet } from './Goal'
 import { IncomesCard } from './AnalyticsIncomes'
@@ -215,8 +215,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const detailRow=({expense,date}:{expense:Expense;date:string},caption:string)=><div key={expense.id} className="legend-detail"><span><b>{detailDate(date)}</b>{caption}</span><span className="legend-value"><b>{money(expense.amountMinor,expense.currency,bootstrap.currencies)}</b>{expense.currency!==target&&<small>≈ {formatAnalyticsAmount(convertExpense(expense,target,bootstrap.currencies,bootstrap.rates),target)}</small>}</span></div>
   // Пустое пространство и пустой период — разные случаи: в первом человек ещё не знает, что тут вообще будет.
   const anyExpenses=bootstrap.expenses.some((expense)=>!expense.deletedAt)
-  // «Итог» — единственное место, где доходы встречаются с тратами. Он ждущий: встаёт сам с первым доходом, а поставленный
-  // человеком раньше показывает, что ушло, и «пока ничего» в строке «Пришло».
+  // «Итог» встаёт сам с первым доходом. Поставленный раньше показывает, что ушло, и «пока ничего» в строке «Пришло».
   const incomes=bootstrap.incomes??NO_INCOMES
   const incomesShown=isShown(analyticsBlocks,'incomes')
   const balanceShown=isShown(analyticsBlocks,'balance')
@@ -229,8 +228,14 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const hasIncomes=incomes.some((item)=>!item.deletedAt)
   const goals=useMemo(()=>balanceShown&&hasIncomes&&bootstrap.goal?.plans.length
     ?goalMonths({...balanceSource,goal:bootstrap.goal},target,today,timeZone):[],[balanceShown,hasIncomes,balanceSource,bootstrap.goal,target,today,timeZone])
-  const weekHint=useMemo(()=>balanceShown&&hasIncomes&&balanceRange.from.slice(0,7)===today.slice(0,7)
-    ?weekCaption(weekLine(bootstrap,target,today,timeZone),bootstrap.currencies):null,[balanceShown,hasIncomes,balanceRange,bootstrap,target,today,timeZone])
+  const paceShown=isShown(analyticsBlocks,'pace')
+  const monthPace=paceShown&&period==='month'&&monthOffset===0&&!categoryId&&!tagId
+  const showWeekHint=Boolean(goals.at(-1)?.goal)&&balanceRange.from.slice(0,7)===today.slice(0,7)
+  const plan=useMemo(()=>monthPace||showWeekHint
+    ?currentMonth({...balanceSource,categories:bootstrap.categories,goal:bootstrap.goal},target,today,timeZone):null,
+    [monthPace,showWeekHint,balanceSource,bootstrap.categories,bootstrap.goal,target,today,timeZone])
+  const weekHint=useMemo(()=>showWeekHint?weekCaption(weekFromMonth(plan),bootstrap.currencies):null,[showWeekHint,plan,bootstrap.currencies])
+  const pace=monthPace?tempo(plan):null
   const canOpenGoal=hasIncomes&&balanceRange.from>=monthDateRange(today,-12).from
   const balanceCard=(small:boolean)=>balance&&<BalanceCard key="balance" goals={goals} weekHint={weekHint} onGoal={canOpenGoal?()=>setGoalOpen(true):undefined} data={balance.data} local={balance.local} failed={balance.failed} waits={balance.waits} queued={balance.queued} onRetry={balance.retry} onPhoneFrom={bootstrap.olderExpenses&&bootstrap.expensesSince?bootstrap.expensesSince:null} online={online} small={small} today={today} currencies={bootstrap.currencies} categories={bootstrap.incomeCategories??NO_INCOME_CATEGORIES}/>
   // Удержание любой карточки открывает настройку экрана — и в пустом пространстве: «Деньгам» записи не нужны.
@@ -253,11 +258,11 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   // строка остаётся, чтобы шапка не прыгала.
   const comparisonKnown=remote?.key===requestKey||!onPhoneFrom||previousFrom>=onPhoneFrom
   const notOnPhone='Записи этого периода ещё не загружены на телефон — их можно подгрузить в конце «Истории»'
-  // «Темп»: сколько выйдет к концу периода, если тратить как до сих пор, и сколько было за прошлый период целиком.
+  // Без обязательных, под фильтром и вне текущего месяца у «Темпа» остаётся прогноз по всем тратам периода.
   const forecast=partial?total/Math.max(1,periodDays)*periodLength:total
   // Прошлый период целиком показывает только большая карточка «Темп»; без неё третий проход по расходам не нужен.
-  const paceShown=isShown(analyticsBlocks,'pace')&&!isSmall(analyticsBlocks,'pace')
-  const previousFullMinor=useMemo(()=>paceShown?fallbackAnalytics(source,target,previousRange.from,previousRange.to,categoryId,tagId).totalMinor:0,[paceShown,source,target,previousRange.from,previousRange.to,categoryId,tagId])
+  const comparePace=paceShown&&!pace&&!isSmall(analyticsBlocks,'pace')
+  const previousFullMinor=useMemo(()=>comparePace?fallbackAnalytics(source,target,previousRange.from,previousRange.to,categoryId,tagId).totalMinor:0,[comparePace,source,target,previousRange.from,previousRange.to,categoryId,tagId])
   const previousFull=previousFullMinor/divisor
   const periodEnd=period==='week'?'недели':period==='month'?'месяца':'периода'
   const periodCaption=period==='week'?'За неделю':period==='month'?'За месяц':'За выбранные дни'
@@ -316,6 +321,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     {statusLine&&<div className={`rate-caption${analyticsOffline?' cached':''}`} role="status">{statusLine}</div>}</div>
     {editing?<AnalyticsBlocksEditor blocks={analyticsBlocks} onChange={(next)=>onScreensChange({analyticsBlocks:toBlockLayout(next)})}/>:<div className="analytics-cards">{analyticsBlocks.shown.map((block)=>block.id==='balance'?balanceCard(isSmall(analyticsBlocks,'balance'))
       :block.id==='incomes'?balance&&<IncomesCard key="incomes" data={balance.data} source={balanceSource} timeZone={timeZone} today={today} small={isSmall(analyticsBlocks,'incomes')} onNewIncome={onNewIncome}/>
+      :block.id==='pace'&&pace?<MonthPace key="pace" pace={pace} small={isSmall(analyticsBlocks,'pace')} target={target} divisor={divisor} currencies={bootstrap.currencies}/>
       :isSmall(analyticsBlocks,block.id)?smallCard(block.id)
       :block.id==='money'?<MoneyCard key="money" bootstrap={bootstrap} online={online} today={today} onOpen={showMoneySheet}/>
       :block.id==='trend'?<div key="trend" className="chart-card"><div><h2>Динамика</h2><p>{trendCaption}</p></div>{data.convertedCount?<div className="line-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="line" labels={trend.labels} pointLabels={trend.pointLabels} values={trendValues} color={chartColor} fillColor={chart.fill} pointRadius={trendValues.length<=14?3:0} target={target} currencies={bootstrap.currencies} textColor={chartText} gridColor={chartGrid} maxTicksLimit={period==='week'?7:6}/></Suspense></div>:<AnalyticsEmpty>{data.expenseCount?'Нет курса для выбранной валюты':emptyPeriod}</AnalyticsEmpty>}</div>
@@ -332,6 +338,36 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     {currencySheet && <CurrencySheet currencies={bootstrap.currencies} used={[...new Set([...bootstrap.expenses,...incomes].filter((item)=>!item.deletedAt).map((item)=>item.currency))]} selected={target} onClose={()=>setCurrencySheet(false)} onSelect={(code)=>{setBootstrap((data)=>({...data,settings:patchSettings(data.settings,{analyticsCurrency:code})}));saveMemberSettings(userId,workspaceId,{analyticsCurrency:code});setCurrencySheet(false)}}/>}
   </section>
 })
+
+function MonthPace({ pace, small, target, divisor, currencies }: {
+  pace: NonNullable<ReturnType<typeof tempo>>; small: boolean; target: string; divisor: number; currencies: Bootstrap['currencies']
+}) {
+  const className = `chart-card pace-card${small ? ' small' : ''}`
+  const heading = <><h2>Темп</h2><p>{small ? 'к концу месяца' : 'Если тратить как сейчас, к концу месяца'}</p></>
+  if (pace.kind === 'rates') return <div className={className}>{heading}<p className="balance-note">Нет курса</p></div>
+
+  const { forecastMinor, obligatoryMinor, previousWeeklyMinor, savedMinor, goal, missingIncomeRate } = pace
+  const total = forecastMinor / divisor
+  const saved = savedMinor === null ? null : savedMinor / divisor
+  const sign = saved !== null && saved < 0 ? '−' : ''
+  if (small) return <div className={className}>
+    {heading}
+    <p className="pace-value small">≈ {formatCompactNumber(total)}</p>
+    {saved !== null && <p className="mini-empty">отложится ≈ {sign}{formatCompactNumber(Math.abs(saved), 0)}</p>}
+    {missingIncomeRate && <p className="mini-empty">Нет курса</p>}
+  </div>
+
+  return <div className={className}>
+    {heading}
+    <p className="pace-value">≈ {formatAnalyticsAmount(total, target)}</p>
+    <p className="pace-compare">обязательные {formatAnalyticsAmount(obligatoryMinor / divisor)} + остальные по {formatAnalyticsAmount(previousWeeklyMinor / divisor)} в неделю</p>
+    {(saved !== null || missingIncomeRate) && <div className="balance-row">
+      <i className="ring" aria-hidden="true"/>
+      <span>Отложится{goal && <small> · цель {money(goal.amountMinor, goal.currency, currencies, goal.currency !== target)}</small>}</span>
+      <b>{saved === null ? 'Нет курса' : `≈ ${sign}${formatAnalyticsAmount(Math.abs(saved), target)}`}</b>
+    </div>}
+  </div>
+}
 
 const detailDate=(date:string)=>new Date(`${date}T12:00:00Z`).toLocaleDateString('ru-RU',{timeZone:'UTC',day:'numeric',month:'short'}).replace('.','')
 
