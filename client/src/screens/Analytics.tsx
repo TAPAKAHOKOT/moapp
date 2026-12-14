@@ -18,6 +18,8 @@ import { CalendarSheet } from './History'
 import { ChartNumbers, useChartSelection } from '../ChartPoints'
 import { BalanceCard, useBalance } from './AnalyticsBalance'
 import { balancePeriod } from '../balance'
+import { goalMonths } from '../money-math'
+import { GoalSheet } from './Goal'
 import { MoneyCard, MoneySheets, MoneySmallCard } from './Money'
 import type { MoneySheet } from './Money'
 
@@ -219,7 +221,11 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const balanceSource=useMemo(()=>({expenses:bootstrap.expenses,incomes,incomeCategories:bootstrap.incomeCategories??NO_INCOME_CATEGORIES,currencies:bootstrap.currencies,rates:bootstrap.rates}),[bootstrap.expenses,incomes,bootstrap.incomeCategories,bootstrap.currencies,bootstrap.rates])
   const incomeRevision=useMemo(()=>balanceShown?expensesRevision(incomes):'',[balanceShown,incomes])
   const balance=useBalance({userId,workspaceId,online,shown:balanceShown,source:balanceSource,target,period:balanceRange,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone})
-  const balanceCard=(small:boolean)=>balance&&<BalanceCard key="balance" data={balance.data} local={balance.local} failed={balance.failed} waits={balance.waits} queued={balance.queued} onRetry={balance.retry} onPhoneFrom={bootstrap.olderExpenses&&bootstrap.expensesSince?bootstrap.expensesSince:null} online={online} small={small} today={today} currencies={bootstrap.currencies} categories={bootstrap.incomeCategories??NO_INCOME_CATEGORIES}/>
+  const [goalOpen,setGoalOpen]=useState(false)
+  const goals=useMemo(()=>balanceShown&&bootstrap.goal?.plans.length
+    ?goalMonths({...balanceSource,goal:bootstrap.goal},target,today,timeZone):[],[balanceShown,balanceSource,bootstrap.goal,target,today,timeZone])
+  const canOpenGoal=incomes.some((item)=>!item.deletedAt)&&balanceRange.from>=monthDateRange(today,-12).from
+  const balanceCard=(small:boolean)=>balance&&<BalanceCard key="balance" goals={goals} onGoal={canOpenGoal?()=>setGoalOpen(true):undefined} data={balance.data} local={balance.local} failed={balance.failed} waits={balance.waits} queued={balance.queued} onRetry={balance.retry} onPhoneFrom={bootstrap.olderExpenses&&bootstrap.expensesSince?bootstrap.expensesSince:null} online={online} small={small} today={today} currencies={bootstrap.currencies} categories={bootstrap.incomeCategories??NO_INCOME_CATEGORIES}/>
   // Удержание любой карточки открывает настройку экрана — и в пустом пространстве: «Деньгам» записи не нужны.
   const holdRef=useHold(!editing?()=>onEditScreen('analytics','hold'):undefined,(target)=>Boolean(target.closest('.chart-card')))
   const sectionRef=useCallback((node:HTMLElement|null)=>{pageRef.current=node;holdRef(node)},[holdRef])
@@ -311,6 +317,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
       :block.id==='top'?<div key="top" className="chart-card"><div><h2>Крупные траты</h2><p>{focusedName?`Только ${focusedName}`:periodCaption}</p></div>{!periodOnPhone?<AnalyticsEmpty>{notOnPhone}</AnalyticsEmpty>:topExpenses.length?<div className="top-list">{topExpenses.map(({expense,date,value})=><div key={expense.id} className="top-row"><CategoryMark category={categoryOf(expense.categoryId)}/><span><b>{categoryName(expense.categoryId)||'Скрытая категория'}</b><small>{detailDate(date)}{detailCaption(expense)}</small></span><span className="legend-value"><b>{money(expense.amountMinor,expense.currency,bootstrap.currencies)}</b>{expense.currency!==target&&<small>≈ {formatAnalyticsAmount(value,target)}</small>}</span></div>)}</div>:<AnalyticsEmpty>{emptyPeriod}</AnalyticsEmpty>}</div>
       :block.id==='calendar'?calendarCard(false)
       :null)}</div>}
+    {goalOpen && <GoalSheet bootstrap={bootstrap} setBootstrap={setBootstrap} today={today} timeZone={timeZone} online={online} onClose={()=>setGoalOpen(false)}/>}
     {openMoney && <MoneySheets sheet={openMoney} onSheet={showMoneySheet} workspaceId={workspaceId} bootstrap={bootstrap} setBootstrap={setBootstrap} online={online} today={today} checkDay={checkDay}/>}
     {rangeSheet && <CalendarSheet from={from} to={selectedRange.to} onClose={()=>setRangeSheet(false)} onPick={pickRange}/>}
     {currencySheet && <CurrencySheet currencies={bootstrap.currencies} used={[...new Set([...bootstrap.expenses,...incomes].filter((item)=>!item.deletedAt).map((item)=>item.currency))]} selected={target} onClose={()=>setCurrencySheet(false)} onSelect={(code)=>{setBootstrap((data)=>({...data,settings:patchSettings(data.settings,{analyticsCurrency:code})}));saveMemberSettings(userId,workspaceId,{analyticsCurrency:code});setCurrencySheet(false)}}/>}

@@ -5,11 +5,16 @@ import type { BalanceData, Currency, IncomeCategory, RateSnapshot, WorkspaceOutb
 import { BALANCE_MONTHS, balanceCaption, fallbackBalance, monthName, shortMonth } from '../balance'
 import type { BalancePeriod, BalanceSource } from '../balance'
 import { ChartPoints } from '../ChartPoints'
+import { goalReached, goalScore, goalShortfall, leftFor } from '../money-math'
+import type { GoalMonth } from '../money-math'
+import { ChevronIcon } from '../ui'
 import { formatAnalyticsAmount, formatCompactNumber, money } from '../format'
 import { cachedNumberFormat } from '../utils'
 
 // Ответа на итог ждут не дольше этого: зависший запрос иначе оставил бы «Считаем…» навсегда.
 export const BALANCE_WAIT_MS = 15000
+
+const monthOf = (month: string) => ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'][Number(month.slice(5)) - 1]
 
 // У каждого объекта курсов — свой номер: свежий снимок пространства всегда приносит новый объект.
 const ratesNumbers = new WeakMap<RateSnapshot, number>()
@@ -151,9 +156,9 @@ export function useBalance({ userId, workspaceId, online, shown, source, target,
  * Месяц в минус — без красного: «Осталось −8 000 RSD» и подпись «в минус» цветом предупреждения. Без доходов за период
  * карточка, которую человек поставил сам, показывает, что ушло, а в строке «Пришло» — «пока ничего».
  */
-export function BalanceCard({ data, local, failed = false, waits = false, queued = false, onRetry = () => {}, onPhoneFrom, online, small, today, currencies, categories }: {
+export function BalanceCard({ data, goals = [], onGoal, local, failed = false, waits = false, queued = false, onRetry = () => {}, onPhoneFrom, online, small, today, currencies, categories }: {
   data: BalanceData; local: boolean; failed?: boolean; waits?: boolean; queued?: boolean; onRetry?: () => void; onPhoneFrom: string | null; online: boolean; small: boolean; today: string
-  currencies: Currency[]; categories: IncomeCategory[]
+  currencies: Currency[]; categories: IncomeCategory[]; goals?: GoalMonth[]; onGoal?: () => void
 }) {
   const divisor = 10 ** (currencies.find((currency) => currency.code === data.currency)?.decimals ?? 2)
   const target = data.currency
@@ -161,11 +166,16 @@ export function BalanceCard({ data, local, failed = false, waits = false, queued
   const expense = data.expenseMinor / divisor
   // Остаток вычитается в целых минимальных единицах и делится один раз: разность дробных сумм теряет точность на
   // границе округления (1 000,04 − 499,54 = 500,4999… — показалось бы 500 вместо 501).
-  const netMinor = data.incomeMinor - data.expenseMinor
+  const netMinor = leftFor(data)
   const net = netMinor / divisor
   const hasIncome = data.incomeCount > 0
   const minus = hasIncome && netMinor < 0
-  const ongoing = data.from.slice(0, 7) === today.slice(0, 7)
+  const current = data.from.slice(0, 7)
+  const ongoing = current === today.slice(0, 7)
+  const selected = goals.find((item) => item.month === current)
+  const goal = selected?.goal
+  const goalAmount = goal && money(goal.amountMinor, goal.currency, currencies)
+  const shortfall = selected && goalShortfall(selected)
   const caption = balanceCaption(data, today, !small)
   const lower = caption.toLowerCase()
   const number = cachedNumberFormat('ru-RU', { maximumFractionDigits: 0 })
@@ -186,7 +196,7 @@ export function BalanceCard({ data, local, failed = false, waits = false, queued
       ? <>
         <p className={minus ? 'balance-minus' : undefined}>{minus ? 'в минус' : ongoing ? 'пока осталось' : 'осталось'}</p>
         <p className="pace-value small">{minus ? '−' : ''}{Math.abs(net) >= 1_000_000 ? formatCompactNumber(Math.abs(net)) : number.format(Math.abs(net))}</p>
-        <p className="mini-empty">{ongoing && !minus ? 'осталось ' : ''}{lower}</p>
+        <p className="mini-empty">{goal ? <>цель {goal.currency === target ? money(goal.amountMinor, target, currencies, false) : goalAmount}</> : <>{ongoing && !minus ? 'осталось ' : ''}{lower}</>}</p>
       </>
       : <p className="mini-empty">{data.expenseCount ? `Доходов ${lower} нет` : 'Пока пусто'}</p>}{incomplete}</>}
   </div>
@@ -194,7 +204,20 @@ export function BalanceCard({ data, local, failed = false, waits = false, queued
   const months = data.months.filter((month) => !local || !onPhoneFrom || month.month >= onPhoneFrom.slice(0, 7)).slice(-BALANCE_MONTHS)
   const top = Math.max(0, ...months.flatMap((month) => [month.incomeMinor, month.expenseMinor]))
   const filled = months.filter((month) => month.incomeMinor || month.expenseMinor).length
-  const current = data.to.slice(0, 7)
+  const score = goalScore(goals, current)
+  const goalHint = ongoing ? 'месяц ещё идёт' : score.total ? `вышла в ${score.reached} из ${score.total} ${score.total === 1 ? 'месяца' : 'месяцев'}` : ''
+  const marks = goals.filter((item) => item.goal && months.some(({ month }) => item.month === month))
+  const reached = new Set(marks.filter(goalReached).map((item) => item.month))
+  const goalRow = onGoal && <button type="button" className="balance-row balance-goal" aria-haspopup="dialog" onClick={onGoal}>
+    <i aria-hidden="true"/>
+    {goal ? <>
+      <span>Цель {monthOf(current)}<small className="goal-caption">{goalHint}</small></span>
+      <b>{goalAmount}<ChevronIcon/></b>
+    </> : <>
+      <span>Цель <small>· сколько откладывать в месяц</small></span>
+      <b className="set-goal">Поставить<ChevronIcon/></b>
+    </>}
+  </button>
   const share = hasIncome && netMinor > 0 ? Math.round(netMinor * 100 / data.incomeMinor) : 0
   const bar = (value: number) => ({ height: `${value ? Math.max(4, value / top * 100) : 0}%` })
   // Имя и значок — из нынешнего списка категорий: переименованная категория не ждёт нового ответа сервера.
@@ -204,6 +227,10 @@ export function BalanceCard({ data, local, failed = false, waits = false, queued
     return `${emoji ? `${emoji} ` : ''}${category?.name || item.name || 'Скрытая категория'}`
   }
   const amount = (minor: number) => money(minor, target, currencies)
+  const netHint = shortfall != null
+    ? <small>{shortfall === 0 ? 'цель вышла ✓' : `до цели не хватило ${money(shortfall, target, currencies, false)}`}</small>
+    : minus ? <small className="balance-minus">в минус{ongoing && ' · месяц ещё идёт'}</small>
+    : ongoing ? <small>месяц ещё идёт</small> : share > 0 && <small>{share}% дохода</small>
   return <div className="chart-card balance-card">
     <div><h2>Итог</h2><p>{caption}</p></div>
     {notOnPhone ? <div className="balance-empty">{waitText}</div> : hasIncome || data.expenseCount
@@ -211,15 +238,17 @@ export function BalanceCard({ data, local, failed = false, waits = false, queued
         <div className="balance-row"><i className="in" /><span>Пришло{sources.length === 1 && <small> · {sourceName(sources[0]!)}</small>}</span><b className={hasIncome ? 'income' : 'quiet'}>{hasIncome ? `+${formatAnalyticsAmount(income, target)}` : 'пока ничего'}</b></div>
         {sources.length > 1 && <div className="balance-sources">{sources.slice(0, 5).map((item) => <div key={item.categoryId}><span>{sourceName(item)}</span><b>{number.format(item.amountMinor / divisor)}</b></div>)}{sources.length > 5 && <small>и ещё {sources.length - 5}</small>}</div>}
         <div className="balance-row"><i className="out" /><span>Ушло</span><b>{expense ? `−${formatAnalyticsAmount(expense, target)}` : formatAnalyticsAmount(0, target)}</b></div>
-        {hasIncome && <div className="balance-row net"><span>{ongoing ? 'Пока осталось' : 'Осталось'}</span><b>{minus ? `−${formatAnalyticsAmount(Math.abs(net), target)}` : formatAnalyticsAmount(net, target)}{minus ? <small className="balance-minus">в минус{ongoing && ' · месяц ещё идёт'}</small> : ongoing ? <small>месяц ещё идёт</small> : share > 0 && <small>{share}% дохода</small>}</b></div>}
+        {hasIncome && <div className="balance-row net"><span>{ongoing ? 'Пока осталось' : 'Осталось'}</span><b>{minus ? `−${formatAnalyticsAmount(Math.abs(net), target)}` : formatAnalyticsAmount(net, target)}{netHint}</b></div>}
+        {goalRow}
       </div>
-      : <div className="balance-empty">В этом месяце ещё нет записей</div>}
+      : <><div className="balance-empty">В этом месяце ещё нет записей</div>{goalRow}</>}
     {!incompleteHere && filled > 1 && <ChartPoints key={current} label="По месяцам" className="balance-months"
       points={months.map(({ month, incomeMinor, expenseMinor }) => ({
-        id: month, label: `${monthName(month)} ${month.slice(0, 4)}`,
+        id: month, label: `${monthName(month)} ${month.slice(0, 4)}${reached.has(month) ? ', цель вышла' : ''}`,
         content: <>
           <span className="balance-bars" aria-hidden="true"><i className="in" style={bar(incomeMinor)}/><i className="out" style={bar(expenseMinor)}/></span>
           <small className={month === current ? 'current' : undefined}>{shortMonth(month)}</small>
+          {marks.length > 0 && <span className="goal-mark">{reached.has(month) && '✓'}</span>}
         </>,
         values: [
           ['Пришло', amount(incomeMinor)],

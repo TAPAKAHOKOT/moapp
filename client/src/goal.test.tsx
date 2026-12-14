@@ -1,0 +1,166 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AnalyticsView } from './screens/Analytics'
+import { AccessSettings } from './screens/Settings'
+import { GoalSheet } from './screens/Goal'
+import * as api from './workspace-api'
+import type { AuthenticatedSession, WorkspaceBootstrap } from './types'
+import { currency, expenses, goal, incomeCategories, incomes, now, timeZone } from './test/fixtures/february-2027'
+
+vi.mock('./AnalyticsCharts', () => ({ default: () => null }))
+
+const today = '2027-02-15'
+const workspace = { id: 'home', name: 'Дом', version: 1, role: 'member' as const, currency, joinedAt: now.toISOString() }
+const data: WorkspaceBootstrap = {
+  workspaceId: workspace.id, workspace, defaultAnalyticsCurrency: currency, serverTime: now.toISOString(),
+  categories: [], incomes, expenses, incomeCategories,
+  currencies: [{ code: 'RSD', decimals: 2, name: 'Динар', symbol: 'RSD' }],
+  rates: { base: 'RSD', date: today, ratesToRsd: { RSD: 1 } },
+}
+const user: AuthenticatedSession = {
+  user: { id: 'member', displayName: 'Участник', recoveryConfigured: true, recoveryGeneration: 1 },
+  authenticated: true, workspaces: [workspace], currentSessionId: 'test', currentSessionExpiresAt: '2027-03-01T00:00:00Z',
+  serverTime: data.serverTime, restrictedToRecovery: false, legacyWorkspaceId: null,
+}
+const plain = (element: Element) => element.textContent?.replace(/\s/g, ' ')
+const input = () => screen.getByRole('textbox', { name: 'Откладывать каждый месяц' }) as HTMLInputElement
+const type = (value: string) => fireEvent.change(input(), { target: { value } })
+const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
+const save = () => button('Сохранить')
+const marks = () => within(screen.getByRole('group', { name: 'По месяцам' })).getAllByRole('button')
+  .filter((item) => item.textContent?.includes('✓')).map((item) => item.querySelector('small')?.textContent)
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+function analytics(bootstrap: WorkspaceBootstrap, month = '2027-01', small = false) {
+  return <AnalyticsView userId={user.user.id} workspaceId={workspace.id} theme="light" online={false} today={today}
+    timeZone={timeZone} bootstrap={bootstrap} period="range" range={{ from: month + '-01', to: month + '-15' }}
+    blocks={small ? { shown: ['balance'], hidden: [], small: ['balance'] } : undefined}/>
+}
+
+describe('Цель в «Итоге»', () => {
+  it('до первого дохода строки нет, без цели остаётся доля дохода, «Поставить» открывает проверку даже без сети', () => {
+    const view = render(analytics({ ...data, incomes: [], goal }))
+    expect(screen.queryByText('Итог')).toBeNull()
+    view.rerender(analytics(data))
+    expect(screen.getByText('9% дохода')).toBeTruthy()
+    expect(marks()).toEqual([])
+    fireEvent.click(button(/Цель.*Поставить/))
+    expect(screen.getByRole('dialog', { name: 'Цель месяца' })).toBeTruthy()
+    type('40000')
+    expect(plain(screen.getByText(/Вышло бы/))).toBe('Вышло бы в 4 из 6. Не вышло в ноябре (−8 000) и январе (21 000).')
+    expect(save().disabled).toBe(true)
+    expect(screen.getByText('Без сети цель не меняется.')).toBeTruthy()
+    expect(screen.queryByText('Убрать цель')).toBeNull()
+  })
+
+  it('в январе показывает недостачу и четыре отметки, в феврале только прошлые отметки, в маленьком виде сумму цели', () => {
+    const source = { ...data, goal }
+    const view = render(analytics(source))
+    expect(screen.getByText('до цели не хватило 19 000')).toBeTruthy()
+    expect(plain(button(/Цель января/))).toContain('вышла в 4 из 6 месяцев40 000 RSD')
+    expect(marks()).toEqual(['авг', 'сен', 'окт', 'дек'])
+    view.rerender(analytics(source, '2027-02'))
+    expect(plain(button(/Цель февраля/))).toContain('месяц ещё идёт40 000 RSD')
+    expect(marks()).toEqual(['сен', 'окт', 'дек'])
+    expect(screen.queryByText(/до цели не хватило/)).toBeNull()
+    view.rerender(analytics(source, '2027-02', true))
+    expect(screen.getByText('81 300')).toBeTruthy()
+    expect(screen.getByText('цель 40 000')).toBeTruthy()
+    view.rerender(analytics(data, '2027-02', true))
+    expect(screen.getByText('осталось за февраль')).toBeTruthy()
+  })
+
+  it('после отмены предлагает поставить цель, сохраняет ✓ и оставляет без отметки месяц без доходов', () => {
+    const removed = { plans: [...goal.plans, { fromMonth: '2027-02', amountMinor: null, currency }] }
+    const view = render(analytics({ ...data, goal: removed }, '2027-02'))
+    expect(button(/Поставить/)).toBeTruthy()
+    expect(marks()).toEqual(['сен', 'окт', 'дек'])
+    view.rerender(analytics({ ...data, goal, incomes: incomes.filter((item) => !item.occurredAt.startsWith('2027-01')) }))
+    expect(screen.queryByText(/не хватило/)).toBeNull()
+    expect(marks()).toEqual(['авг', 'сен', 'окт', 'дек'])
+    view.rerender(analytics({ ...data, goal }, '2026-01'))
+    expect(screen.queryByRole('button', { name: /Цель/ })).toBeNull()
+  })
+
+  it('при отсутствии курса показывает исходную валюту цели без отметок', () => {
+    render(analytics({ ...data, goal: { plans: [{ fromMonth: '0000-01', amountMinor: 300_00, currency: 'EUR' }] } }))
+    expect(plain(button(/Цель января/))).toContain('300 €')
+    expect(marks()).toEqual([])
+    expect(screen.queryByText(/не хватило/)).toBeNull()
+  })
+})
+
+function Settings({ initial, online = true }: { initial: WorkspaceBootstrap; online?: boolean }) {
+  const [bootstrap, setBootstrap] = useState(initial)
+  return <AccessSettings user={user} workspace={workspace} bootstrap={bootstrap} setBootstrap={setBootstrap}
+    today={today} timeZone={timeZone} pendingCount={0} online={online} onNotice={vi.fn()} onSession={vi.fn()} onBusyChange={vi.fn()}/>
+}
+
+function openSettings(initial: WorkspaceBootstrap) {
+  vi.spyOn(api, 'listMembers').mockResolvedValue({ members: [] } as never)
+  vi.spyOn(api, 'listSessions').mockResolvedValue({ sessions: [] } as never)
+  return render(<Settings initial={initial}/>)
+}
+
+describe('Общая шторка цели', () => {
+  it('доступна участнику, проверяет на каждом вводе и показывает ответ сервера', async () => {
+    const put = vi.spyOn(api, 'putGoal').mockResolvedValue(goal)
+    openSettings(data)
+    fireEvent.click(button(/Цель месяца.*нет/))
+    for (const value of ['', '0', '-1', '0,5', '1.1', '100000000000000000']) {
+      type(value)
+      expect(save().disabled).toBe(true)
+    }
+    type('40 000')
+    expect(screen.getByText('4 из 6')).toBeTruthy()
+    type('21000')
+    expect(screen.getByText('5 из 6')).toBeTruthy()
+    fireEvent.click(save())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(put).toHaveBeenCalledWith(workspace.id, 21_000_00, timeZone)
+    expect(plain(button(/Цель месяца/))).toContain('40 000 RSD')
+  })
+
+  it('без прошлых доходов предлагает даты на «Расходе», разрешает сохранить и сообщает об ошибке', async () => {
+    vi.spyOn(api, 'putGoal').mockRejectedValue(new Error('offline'))
+    openSettings({ ...data, incomes: incomes.slice(-1) })
+    fireEvent.click(button(/Цель месяца/))
+    type('40000')
+    expect(screen.getByText('Проверить пока не на чем')).toBeTruthy()
+    expect(screen.getByText(/Доходы записаны только за февраль.*«Расходе»/)).toBeTruthy()
+    fireEvent.click(save())
+    expect(plain(await screen.findByRole('alert'))).toContain('Не удалось сохранить цель')
+    expect(input().value.replace(/\s/g, '')).toBe('40000')
+    expect(save().disabled).toBe(false)
+  })
+
+  it('отменяет удаление или убирает цель после подтверждения', async () => {
+    const remove = vi.spyOn(api, 'deleteGoal').mockResolvedValue({ plans: [...goal.plans, { fromMonth: '2027-02', amountMinor: null, currency }] })
+    openSettings({ ...data, goal })
+    fireEvent.click(button(/Цель месяца/))
+    expect(input().value.replace(/\s/g, '')).toBe('40000')
+    fireEvent.click(button('Убрать цель'))
+    const confirm = () => screen.getByRole('alertdialog', { name: 'Убрать цель?' })
+    expect(plain(confirm())).toContain('Отметки ✓ у прошлых месяцев останутся.')
+    fireEvent.click(button('Отмена'))
+    expect(remove).not.toHaveBeenCalled()
+    fireEvent.click(button('Убрать цель'))
+    fireEvent.click(within(confirm()).getByRole('button', { name: 'Убрать' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(remove).toHaveBeenCalledWith(workspace.id, timeZone)
+    expect(button(/Цель месяца.*нет/)).toBeTruthy()
+  })
+
+  it('показывает сохранённую сумму без сети и не даёт менять её', () => {
+    render(<GoalSheet bootstrap={{ ...data, goal }} setBootstrap={vi.fn()} today={today} timeZone={timeZone} online={false} onClose={vi.fn()}/>)
+    expect(input().value.replace(/\s/g, '')).toBe('40000')
+    expect(button('Убрать цель').disabled).toBe(true)
+    expect(save().disabled).toBe(true)
+  })
+})

@@ -7,17 +7,19 @@ import { ACCENTS, DEFAULT_APPEARANCE, TEXT_SIZES, accentInfo } from '../appearan
 import type { Appearance } from '../appearance'
 import { completeRotationSafely } from '../recovery-flow'
 import type { AuthenticatedSession, Category, Expense, IncomeCategory, RecordKind, RecoveryPrepareResponse, SessionState, Tag, ThemePreference, WorkspaceMod, WorkspaceSummary } from '../types'
-import { PINNED_CURRENCIES, lastEmoji, localDateKey, workspaceCurrency } from '../utils'
+import { PINNED_CURRENCIES, appTimeZone, lastEmoji, localDateKey, workspaceCurrency } from '../utils'
 import { buildHistoryCsv } from '../history'
 import { CategoryMark, ChevronIcon, CurrencySheet, KindSwitch, ListSheet, TextSheet, Toast, copyText, tap, useConfirm, useDialog, useToast } from '../ui'
 import type { SelectOption } from '../ui'
-import { formatLinkLifetime, formatRelativeTime } from '../format'
+import { formatLinkLifetime, formatRelativeTime, money } from '../format'
 import type { Bootstrap } from '../format'
 import { TAG_COLORS, TAG_COLOR_NAMES, TagEditor } from '../tags'
 import { categoryLayout, incomeLayout, inOrder, tagLayout } from '../screen-order'
 import { BLOCK_SCREENS, SCREENS, blocksOf, hiddenBlockCount } from '../screen-blocks'
 import type { BlockScreen } from '../screen-blocks'
 import { RecoverySave } from './Access'
+import { GoalSheet } from './Goal'
+import { goalFor } from '../money-math'
 
 // Ссылка приглашения или подключения: на телефоне главное действие — «Поделиться», сам URL человеку читать не нужно
 // и он показывается только если ни копирование, ни системное меню недоступны.
@@ -69,11 +71,11 @@ export function SettingsRow({ label, value, tone, disabled = false, onClick }: {
   return <button type="button" className={className} disabled={disabled} onClick={() => { tap(4); onClick() }}><span>{label}</span><span className="settings-row-value">{value !== undefined && <span>{value}</span>}{tone !== 'danger' && <ChevronIcon/>}</span></button>
 }
 
-export type AccessSheet = 'members' | 'devices' | 'workspace-name' | 'display-name' | 'currency' | null
+export type AccessSheet = 'members' | 'devices' | 'workspace-name' | 'display-name' | 'currency' | 'goal' | null
 
 // Две группы строк — «Пространство» и «Профиль»; списки участников и устройств живут в шитах, на первом уровне только счётчик.
 // `children` дописываются в «Пространство», `profileRows` — в «Профиль».
-export function AccessSettings({ user, workspace, bootstrap, setBootstrap, pendingCount, online, onSession, onNotice, onBusyChange, children, profileRows }: {
+export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), user, workspace, bootstrap, setBootstrap, pendingCount, online, onSession, onNotice, onBusyChange, children, profileRows }: {
   user: AuthenticatedSession
   workspace: WorkspaceSummary
   bootstrap: Bootstrap
@@ -84,6 +86,8 @@ export function AccessSettings({ user, workspace, bootstrap, setBootstrap, pendi
   onNotice: (message: string, urgent?: boolean) => void
   onBusyChange: (busy: boolean) => void
   children?: React.ReactNode
+  today?: string
+  timeZone?: string
   profileRows?: React.ReactNode
 }) {
   const [members, setMembers] = useState<import('../types').Participant[]>([])
@@ -198,6 +202,7 @@ export function AccessSettings({ user, workspace, bootstrap, setBootstrap, pendi
   // Валюта пространства общая для всех: в ней начинается новый расход и считаются итоги. Меняет её владелец; валюта,
   // которую он выбирал вручную, сбрасывается, чтобы его следующая запись сразу пошла в новой.
   const currency = workspaceCurrency(bootstrap)
+  const goal = goalFor(today.slice(0, 7), bootstrap, currency, today)
   // Короткий список шторки: текущая, встречавшиеся в записях и четыре ходовые — чтобы обычный выбор обходился без поиска.
   const usedCurrencies = [...new Set([currency, ...bootstrap.expenses.filter((item) => !item.deletedAt).map((item) => item.currency), ...PINNED_CURRENCIES])]
   const saveCurrency = (code: string) => runAction('currency', async () => {
@@ -216,6 +221,7 @@ export function AccessSettings({ user, workspace, bootstrap, setBootstrap, pendi
     <div className="settings-list" role="group" aria-labelledby="settings-space"><h2 id="settings-space">Пространство</h2><div className="settings-rows">
       <SettingsRow label="Название пространства" value={workspace.name} onClick={owner ? () => setSheet('workspace-name') : undefined} disabled={!online}/>
       <SettingsRow label="Валюта" value={currency} onClick={owner ? () => setSheet('currency') : undefined} disabled={!online}/>
+      <SettingsRow label="Цель месяца" value={goal ? money(goal.amountMinor, goal.currency, bootstrap.currencies) : 'нет'} onClick={() => setSheet('goal')}/>
       <SettingsRow label="Участники" value={loading ? '…' : owner ? `${members.length} · пригласить` : String(members.length)} onClick={() => setSheet('members')}/>
       {children}
     </div></div>
@@ -226,6 +232,7 @@ export function AccessSettings({ user, workspace, bootstrap, setBootstrap, pendi
       {profileRows}
     </div></div>
     {sheet === 'workspace-name' && <TextSheet title="Название пространства" value={workspace.name} placeholder="Например, Дом или Поездка" onClose={() => setSheet(null)} onSave={saveWorkspaceName}/>}
+    {sheet === 'goal' && <GoalSheet bootstrap={bootstrap} setBootstrap={setBootstrap} today={today} timeZone={timeZone} online={online} onClose={() => setSheet(null)}/>}
     {sheet === 'currency' && <CurrencySheet currencies={bootstrap.currencies} used={usedCurrencies} selected={currency} onClose={() => setSheet(null)} onSelect={(code) => { setSheet(null); if (code !== currency) void saveCurrency(code) }}/>}
     {sheet === 'display-name' && <TextSheet title="Ваше имя" value={user.user.displayName} onClose={() => setSheet(null)} onSave={saveDisplayName}/>}
     {sheet === 'members' && <ListSheet title="Участники" dismissible={!busy} onClose={() => setSheet(null)}>
@@ -319,7 +326,7 @@ export type SettingsSheet = 'categories' | 'tags' | 'appearance' | 'screens' | n
 // строка = одно понятие, всё, что требует экрана, открывается шитом.
 // Вкладка живёт, пока открыто пространство, поэтому мемоизирована: перерисовывается от своих данных и колбэков
 // (родитель отдаёт их стабильными), а не от каждого рендера приложения.
-export const SettingsView = memo(function SettingsView({ user, workspace, workspaceId, bootstrap, setBootstrap, pendingCount, refreshPending, onLogout, appearance=DEFAULT_APPEARANCE, onAppearanceChange=()=>{}, onEditScreen=()=>{}, onSession, online, mods=null, onOpenMods=()=>{}, loadOlderExpenses }: { user: AuthenticatedSession; workspace:WorkspaceSummary; workspaceId:string; bootstrap:Bootstrap; setBootstrap:React.Dispatch<React.SetStateAction<Bootstrap>>; pendingCount:number; refreshPending:()=>void;onLogout:()=>void;appearance?:Appearance;onAppearanceChange?:(patch:Partial<Appearance>)=>void;onEditScreen?:(screen:BlockScreen)=>void;onSession:(session:SessionState)=>Promise<void>;online:boolean;mods?:WorkspaceMod[]|null;onOpenMods?:()=>void;loadOlderExpenses?:()=>Promise<Expense[]> }) {
+export const SettingsView = memo(function SettingsView({ today, timeZone, user, workspace, workspaceId, bootstrap, setBootstrap, pendingCount, refreshPending, onLogout, appearance=DEFAULT_APPEARANCE, onAppearanceChange=()=>{}, onEditScreen=()=>{}, onSession, online, mods=null, onOpenMods=()=>{}, loadOlderExpenses }: { today?:string;timeZone?:string;user: AuthenticatedSession; workspace:WorkspaceSummary; workspaceId:string; bootstrap:Bootstrap; setBootstrap:React.Dispatch<React.SetStateAction<Bootstrap>>; pendingCount:number; refreshPending:()=>void;onLogout:()=>void;appearance?:Appearance;onAppearanceChange?:(patch:Partial<Appearance>)=>void;onEditScreen?:(screen:BlockScreen)=>void;onSession:(session:SessionState)=>Promise<void>;online:boolean;mods?:WorkspaceMod[]|null;onOpenMods?:()=>void;loadOlderExpenses?:()=>Promise<Expense[]> }) {
   const [sheet,setSheet]=useState<SettingsSheet>(null)
   const [categoryKind,setCategoryKind]=useState<RecordKind>('expense')
   const [editing,setEditing]=useState<{category:Category|IncomeCategory;adding?:boolean}|null>(null)
@@ -432,7 +439,7 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
   const hasRecords=bootstrap.expenses.some((expense)=>!expense.deletedAt)||(bootstrap.incomes??[]).some((income)=>!income.deletedAt)
   const arrangeHint='Плитки и ряд тегов на «Расходе» каждый раскладывает сам, прямо на нём: удержите плитку.'
   return <section className="page settings-page">
-    <AccessSettings user={user} workspace={workspace} bootstrap={bootstrap} setBootstrap={setBootstrap} pendingCount={pendingCount} online={online} onSession={onSession} onNotice={accessNotice} onBusyChange={setAccessBusy}
+    <AccessSettings today={today} timeZone={timeZone} user={user} workspace={workspace} bootstrap={bootstrap} setBootstrap={setBootstrap} pendingCount={pendingCount} online={online} onSession={onSession} onNotice={accessNotice} onBusyChange={setAccessBusy}
       profileRows={<>
         <SettingsRow label="Внешний вид" value={<AppearanceValue appearance={appearance}/>} onClick={()=>setSheet('appearance')}/>
         <SettingsRow label="Мои экраны" value={hiddenBlocks?`убрано ${hiddenBlocks}`:'всё на месте'} onClick={()=>setSheet('screens')}/>

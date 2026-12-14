@@ -3051,10 +3051,12 @@ button.settings-row:disabled .settings-row-value {
   border-radius: 3px;
 }
 
+.goal-check i.in,
 .balance-card i.in {
   background: var(--income);
 }
 
+.goal-check i.out,
 .balance-card i.out {
   background: var(--text-tertiary);
 }
@@ -3090,6 +3092,93 @@ button.settings-row:disabled .settings-row-value {
 .balance-row.net b small.balance-minus,
 .chart-card p.balance-minus {
   color: var(--pending);
+}
+
+.balance-row.balance-goal {
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  text-align: left;
+}
+
+.balance-goal > i {
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
+.balance-goal b {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.balance-goal .chevron {
+  width: 16px;
+  height: 16px;
+  color: var(--text-tertiary);
+  transform: rotate(-90deg);
+}
+
+.balance-goal .set-goal,
+.balance-goal .set-goal .chevron {
+  color: var(--sage);
+}
+
+.balance-goal > span .goal-caption {
+  display: block;
+  font-size: calc(11px * var(--text-scale));
+  font-weight: 500;
+}
+
+.goal-mark {
+  height: 12px;
+  color: var(--income);
+  font-size: 12px;
+  line-height: 12px;
+  font-weight: 800;
+}
+
+.goal-sheet .goal-check {
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-radius: 16px;
+}
+
+.goal-check .balance-months {
+  margin-top: 8px;
+}
+
+.goal-check .balance-bars {
+  position: relative;
+  width: 100%;
+  height: 48px;
+}
+
+.goal-check .balance-bars i {
+  width: 20px;
+}
+
+.goal-check .balance-bars .goal-line {
+  position: absolute;
+  width: 100%;
+  border-top: 1.5px dashed var(--ink);
+  border-radius: 0;
+  opacity: .5;
+}
+
+.goal-check .place-hint {
+  margin: 6px 0 0;
+}
+
+.goal-sheet input:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sage) 22%, transparent);
+}
+
+.goal-sheet .danger-link {
+  font-size: calc(12px * var(--text-scale));
 }
 
 .balance-sources {
@@ -3264,6 +3353,10 @@ button.settings-row:disabled .settings-row-value {
   justify-self: center;
   min-width: min(44px, 100%);
   padding: 8px;
+}
+
+.balance-months > button,
+.goal-check .balance-months > div {
   display: flex;
   flex-direction: column;
   align-items: center;
