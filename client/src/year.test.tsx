@@ -45,6 +45,17 @@ describe('Карточка «Осталось за год»', () => {
     expect(within(card()).queryByRole('group')).toBeNull()
   })
 
+  it('показывает −300 и +300 даже рядом с нулём и ограничивает большой минус', () => {
+    const left = [-300, 300, 0, -50_000]
+    const paid = incomes.slice(0, left.length)
+    const spent = paid.map((row, i) => ({ ...row, categoryId: 'products', amountMinor: row.amountMinor - left[i] * 100 }))
+    render(<AnalyticsView {...props} bootstrap={{ ...bootstrap, incomes: paid, expenses: spent }}/>)
+    const buttons = chart().getAllByRole('button')
+    expect(buttons.map((button) => getComputedStyle(button.querySelector('i')!).height)).toEqual(['4px', '3px', '0px', '12px'])
+    fireEvent.click(buttons[0])
+    expect(plain(chart().getByRole('status'))).toContain('Осталось−300 RSD')
+  })
+
   it('своя сумма меняет результат и подпись цели только в марте', () => {
     const { rerender } = render(<AnalyticsView {...props}/>)
     const before = chart().getAllByRole('button').map(plain)

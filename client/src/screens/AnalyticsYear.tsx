@@ -64,8 +64,8 @@ function YearChart({ months, currency, currencies }: {
               {goalMinor !== null && previous != null && previous !== goalMinor && <span className="goal-step"
                 style={{ bottom: height(Math.min(previous, goalMinor)), height: height(Math.abs(previous - goalMinor)) }}/>}
               {leftMinor < 0
-                ? <i className="out" style={{ height: Math.min(12, height(-leftMinor)) }}/>
-                : <i className={reached ? 'in' : undefined} style={{ height: height(leftMinor) }}/>}
+                ? <i className="out" style={{ height: Math.min(12, Math.max(4, height(-leftMinor))) }}/>
+                : <i className={reached ? 'in' : undefined} style={{ height: leftMinor ? Math.max(3, height(leftMinor)) : 0 }}/>}
             </span>
             <small>{shortMonth(month)}</small>
             {hasLine && <span className="goal-mark">{reached && '✓'}</span>}
