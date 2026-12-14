@@ -1,6 +1,7 @@
 // После stand.mjs demo. Два телефона WebKit 430×932, у Саши светлая тема, у Жени тёмная.
 // node client/e2e/gw-stocks.mjs --port=4610 --shots=/tmp/10-shots
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { guard, pinLocalState, sleep } from './common.mjs'
@@ -53,7 +54,9 @@ const dialog = (page, name) => page.getByRole('dialog', { name, exact: true })
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 const tile = (page, name) => page.locator('.money-place', { has: page.getByText(name, { exact: true }) })
 const stock = (sheet, name) => sheet.getByRole('button').filter({ hasText: name })
-const hint = (sheet) => sheet.getByRole('status')
+const hint = (sheet) => sheet.getByRole('status', { name: '', exact: true })
+const editor = (sheet) => sheet.getByRole('group', { name: 'Акция или фонд', exact: true })
+const subtotal = (sheet) => editor(sheet).getByRole('status', { name: 'Стоимость акции' })
 const types = (sheet) => sheet.getByRole('group', { name: 'Тип кошелька' })
 const close = async (sheet) => {
   await button(sheet, 'Закрыть').click()
@@ -127,17 +130,35 @@ async function assertStocksOnly(sheet) {
   assert.equal(await sheet.getByText(/Свободные .* на счёте|Сумма складывается из акций|Цену пока вписываете сами/).count(), 0)
 }
 
+async function checkPriceLayout(sheet, action, value) {
+  const input = editor(sheet).getByLabel(price)
+  const save = button(sheet, action)
+  const measure = async () => ({ height: (await sheet.boundingBox()).height, top: (await save.boundingBox()).y })
+  await input.click()
+  await sleep(350) // Дожидаемся раскрытия строки до замеров.
+  const before = await measure()
+  for (const digits of ['', value[0], value]) {
+    await input.fill(digits)
+    assert.equal(Boolean(await text(subtotal(sheet))), !!digits)
+    const after = await measure()
+    assert.ok(Math.abs(after.height - before.height) <= 2, `${action} · высота ${before.height} → ${after.height}`)
+    assert.ok(Math.abs(after.top - before.top) <= 2, `${action} · верх кнопки ${before.top} → ${after.top}`)
+  }
+}
+
 async function addDraftFund(page, sheet) {
   await button(sheet, '＋ Акция или фонд').click()
-  const fund = dialog(page, 'Акция или фонд')
-  assert.match(await text(fund.getByLabel('Валюта', { exact: true })), /^RSD/)
+  const fund = editor(sheet)
+  await fund.getByLabel('Название').waitFor()
+  assert.equal(await page.getByRole('dialog').count(), 1)
+  assert.ok(await fund.getByLabel('Название').evaluate((node) => node === document.activeElement))
+  assert.equal(await text(button(fund, 'Валюта')), 'RSD')
   await choose(fund, page, 'Валюта', 'USD')
+  assert.equal(await text(button(fund, 'Валюта')), '$')
   await fund.getByLabel('Название').fill('Новый фонд')
   await fund.getByLabel(count).fill('10')
-  await fund.getByLabel(price).fill('500')
-  assert.equal(await text(hint(fund)), '= 5 000 $')
-  await button(fund, 'Сохранить').click()
-  await stock(sheet, 'Новый фонд').waitFor()
+  await checkPriceLayout(sheet, 'Добавить', '500')
+  assert.equal(await text(subtotal(sheet)), '= 5 000 $')
 }
 
 async function openPlaces(device) {
@@ -182,7 +203,7 @@ async function openPlaces(device) {
   await assertStocksOnly(sheet)
   await addDraftFund(page, sheet)
   assert.equal(await text(hint(sheet)), fundTotal)
-  await title.focus()
+  await editor(sheet).getByLabel(price).blur()
   await shot(device, '4.3-shares')
   await close(sheet)
 
@@ -198,13 +219,14 @@ async function openPlaces(device) {
   assert.match(await text(stock(list, 'Акция A')), /100 шт\. × 1 802 ₽/)
 }
 
-async function edit(page, name, label, value) {
-  const list = dialog(page, 'Брокер')
-  await stock(list, name).click()
-  const sheet = dialog(page, name)
-  await sheet.getByLabel(label).fill(value)
+async function saveWallet(sheet) {
   await button(sheet, 'Сохранить').click()
-  await list.waitFor()
+  await sheet.waitFor({ state: 'hidden' })
+}
+
+async function edit(sheet, name, label, value) {
+  await stock(sheet, name).click()
+  await editor(sheet).getByLabel(label).fill(value)
 }
 
 // Размер «Крупный» включаем только на этой странице после обычных снимков.
@@ -266,18 +288,56 @@ async function brokerShots(device) {
     assert.ok((await text(line)).endsWith(suffix))
     assert.ok((await line.boundingBox()).height >= 44)
   }
-  await shot(device, '5.4')
   await stock(list, 'Акция A').click()
-  const sheet = dialog(page, 'Акция A')
-  const currency = sheet.getByLabel('Валюта', { exact: true })
-  assert.equal(await currency.isDisabled(), true)
-  assert.match(await text(currency), /^RUB/)
-  await sheet.locator('input:focus').waitFor()
-  assert.equal(await sheet.getByLabel(price).evaluate((input) => document.activeElement === input), true)
-  assert.equal(await text(hint(sheet)), `= 184 000 ₽ · ${date} было 1 802 ₽ · ▲ 2,1%`)
-  await shot(device, '5.5')
-  await close(sheet)
+  assert.equal(await button(editor(list), 'Валюта').count(), 0)
+  assert.equal(await text(subtotal(list)), '= 184 000 ₽ · ▲ 2,1%')
+  assert.equal(await page.getByRole('dialog').count(), 1)
+  await shot(device, '5.4')
   await close(list)
+}
+
+// Архивировать акцию можно только один раз. Повторяем покупку на копии тех же трёх
+// бумаг и удаляем Фонд C там, чтобы следующий прогон начинался с целого демо.
+async function checkRemoval(first, second) {
+  const name = `Проверка ${Date.now().toString(36)}`
+  const initial = prices.map((row, index) => ({
+    id: randomUUID(), name: positions[index].name, currency: 'RUB', shares: row.sharesE6 / 1e6, price: row.priceE4 / 1e4,
+  }))
+  const { place } = await api(port, 'POST', `${home}/places`, { name, kind: 'shares', day: then, positions: initial })
+  const path = `${home}/places/${place.id}`
+  try {
+    await api(port, 'PUT', path, { day: today, positions: initial.map(({ id }, index) => ({
+      id, shares: [110, 40, 1900][index], price: [1840, 2410, 27.10][index],
+    })) })
+    await foreground(first)
+    await tile(first, name).click()
+    const sheet = dialog(first, name)
+    const before = totalInRsd(350290) + ' ' + gainInRsd(3190)
+    assert.equal(await text(hint(sheet)), before)
+    const removeFund = async () => {
+      await stock(sheet, 'Фонд C').click()
+      await button(editor(sheet), 'Убрать акцию').click()
+      assert.equal(await first.getByRole('alertdialog').count(), 0)
+      assert.equal(await text(hint(sheet)), totalInRsd(298800) + ' ' + gainInRsd(3000))
+    }
+    await removeFund()
+    await button(sheet, 'Вернуть').click()
+    assert.equal(await text(hint(sheet)), before)
+    await removeFund()
+    await saveWallet(sheet)
+    const saved = await bootstrap()
+    const fund = initial[2].id
+    assert.equal(saved.positions.find((item) => item.id === fund).archivedDay, today)
+    assert.ok(saved.positionDays.some((item) => item.positionId === fund && item.day === then && item.sharesE6 === 1900_000_000 && item.priceE4 === 27_0000))
+    await foreground(second)
+    await tile(second, name).click()
+    const other = dialog(second, name)
+    assert.equal(await text(hint(other)), totalInRsd(298800) + ' ' + gainInRsd(3000))
+    assert.equal(await stock(other, 'Фонд C').count(), 0)
+    await close(other)
+  } finally {
+    await api(port, 'DELETE', path, {})
+  }
 }
 
 const sasha = await open('Саша', 'light')
@@ -294,31 +354,46 @@ try {
 
   // 2. Изменилась только цена A. Проверяем на обоих телефонах без перезагрузки.
   changed.add(0)
-  await edit(first, 'Акция A', price, '1840')
-  assert.match(await text(stock(list, 'Акция A')), /▲ 2,1%$/)
+  await stock(list, 'Акция A').click()
+  await checkPriceLayout(list, 'Сохранить', '1840')
+  assert.equal(await text(subtotal(list)), '= 184 000 ₽ · ▲ 2,1%')
   const growth = gainInRsd(3800)
   assert.equal(await text(hint(list)), totalInRsd(332500) + ' ' + growth)
+  assert.equal(await text(hint(other)), totalInRsd(328700))
+  await saveWallet(list)
   await foreground(second)
   await hint(other).filter({ hasText: growth }).waitFor()
+  assert.match(await text(stock(other, 'Акция A')), /▲ 2,1%$/)
 
   // 3. Докупку записывает Женя, а Саша видит те же 3 800 ₽.
-  await edit(second, 'Акция A', count, '110')
+  await edit(other, 'Акция A', count, '110')
   assert.equal(await text(hint(other)), totalInRsd(350900) + ' ' + growth)
+  await saveWallet(other)
   await foreground(first)
-  await hint(list).filter({ hasText: totalInRsd(350900) }).waitFor()
-  assert.ok((await text(hint(list))).endsWith(growth))
+  await tile(first, 'Брокер').filter({ hasText: rsd(350900, 'RUB') }).click()
+  assert.equal(await text(hint(list)), totalInRsd(350900) + ' ' + growth)
   const saved = (await bootstrap()).positionDays.filter((item) => item.positionId === positions[0].id)
   assert.deepEqual(saved.filter((item) => item.day === today).map((item) => item.sharesE6), [110_000_000])
   assert.deepEqual(saved.find((item) => item.day === then), prices[0])
 
-  // Для 5.4 и 5.5 нужны все три новые цены и исходные 100 штук A.
-  await edit(first, 'Акция A', count, '100')
+  // Три правки в открытом кошельке, одно сохранение. Цена A уже сохранена.
+  await edit(list, 'Акция A', count, '100')
   changed.add(1)
-  await edit(first, 'Акция B', price, '2410')
+  await edit(list, 'Акция B', price, '2410')
   changed.add(2)
-  await edit(first, 'Фонд C', price, '27,10')
+  await edit(list, 'Фонд C', price, '27,10')
+  assert.equal(await editor(list).count(), 1)
+  assert.equal(await text(hint(list)), totalInRsd(331890) + ' ' + gainInRsd(3190))
+  const put = first.waitForResponse((response) => response.request().method() === 'PUT' && new URL(response.url()).pathname === `${home}/places/${broker.id}`)
+  await saveWallet(list)
+  const responseBody = (await put).request().postDataJSON()
+  assert.equal(responseBody.positions.length, 3)
   await foreground(second)
-  for (const device of [sasha, zhenya]) await brokerShots(device)
+  for (const device of [sasha, zhenya]) {
+    await tile(device.page, 'Брокер').filter({ hasText: rsd(331890, 'RUB') }).click()
+    await brokerShots(device)
+  }
+  await checkRemoval(first, second)
 
   // 4. Фонд сохраняется вместе с кошельком. На обоих телефонах сразу 10 шт. × 500 $.
   await button(first.locator('.money-card'), 'Добавить кошелёк').click()
@@ -363,8 +438,10 @@ try {
   await tile(first, renamed).click()
   const portfolio = dialog(first, renamed)
   await stock(portfolio, 'Новый фонд').click()
-  await button(dialog(first, 'Новый фонд'), 'Убрать акцию').click()
-  await button(first.getByRole('alertdialog', { name: 'Убрать «Новый фонд»?' }), 'Убрать').click()
+  await button(editor(portfolio), 'Убрать акцию').click()
+  assert.equal(await text(hint(portfolio)), 'Всего ≈ 0 RSD')
+  await saveWallet(portfolio)
+  await tile(first, renamed).click()
   await hint(portfolio).filter({ hasText: 'Всего ≈ 0 RSD' }).waitFor()
   assert.equal(await types(portfolio).count(), 0)
   await assertStocksOnly(portfolio)
@@ -374,7 +451,7 @@ try {
   createdId = null
   for (const page of [first, second]) await checkNarrowHints(page)
   assert.deepEqual(errors, [])
-  console.log('Саша и Женя · 4.2, 4.3, 5.4, 5.5 · цены, докупка, создание кошелька, переименование и удаление проверены')
+  console.log('Саша и Женя · 4.2, 4.3, 5.4 · правка в строке, цены, докупка, создание кошелька, переименование и удаление проверены')
 } finally {
   await sasha.close()
   await zhenya?.close()
