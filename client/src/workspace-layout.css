@@ -3816,13 +3816,15 @@ button.incomes-card {
   text-align: left;
 }
 
-.incomes-card .balance-empty {
+.incomes-card .balance-empty,
+.money-months-card .balance-empty {
   margin-top: 8px;
   font-size: calc(12px * var(--text-scale));
   line-height: 1.45;
 }
 
-.incomes-card.small h2 {
+.incomes-card.small h2,
+.money-months-card.small h2 {
   font-size: calc(12px * var(--text-scale));
 }
 
@@ -3863,7 +3865,7 @@ button.incomes-card {
 
 /* «Деньги»: всё вместе по курсу на сегодня, рост с 1-го и места — сумма в валюте пространства и когда обновляли.
    ▲ — зелёный дохода (--income приходит с этапом доходов, до него — тот же цвет запасным), ▼ — нейтральный. */
-.money-card .money-total {
+.chart-card .money-total {
   margin: 10px 0 0;
   color: var(--ink);
   font-size: 26px;
@@ -3873,14 +3875,28 @@ button.incomes-card {
   line-height: 1.1;
 }
 
-.money-card .money-total small {
+.chart-card .money-total small {
   color: var(--muted);
   font-size: calc(13px * var(--text-scale));
   font-weight: 700;
   letter-spacing: normal;
 }
 
-.money-card .money-total.small {
+.money-months-card .money-total {
+  font-size: 22px;
+}
+
+.money-months-card .line-chart {
+  height: 120px;
+  margin-top: 6px;
+}
+
+.money-months-card.small .line-chart {
+  height: 28px;
+  margin-top: 4px;
+}
+
+.chart-card .money-total.small {
   margin-top: 8px;
   font-size: 20px;
 }

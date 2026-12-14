@@ -4,7 +4,7 @@ import { WorkspaceApiError as ApiError, getAnalytics, saveMemberSettings } from 
 import { patchSettings } from '../settings'
 import type { SettingsPatch } from '../settings'
 import type { Accent, AccountSettings, AnalyticsData, AnalyticsPeriod, AnalyticsRange, BlockLayout, Expense, Income, IncomeCategory, Tag } from '../types'
-import { chartColors } from '../appearance'
+import { accentInfo, chartColors } from '../appearance'
 import { appTimeZone, cachedNumberFormat, convertExpense, countCalendarWeekdays, hasRate, localDateKey, monthDateRange, shiftDateKey, startOfWeekDateKey, weekDateRange, weekdayFromDateKey, workspaceCurrency } from '../utils'
 import { expenseTagNames } from '../history'
 import { BREAKDOWN_REST, breakdownColors, categoryBreakdown, expenseGroupKeys } from '../breakdown'
@@ -17,7 +17,8 @@ import type { BlockScreen, Blocks } from '../screen-blocks'
 import { CalendarSheet } from './History'
 import { ChartNumbers, useChartSelection } from '../ChartPoints'
 import { BalanceCard, useBalance } from './AnalyticsBalance'
-import { balancePeriod } from '../balance'
+import { balancePeriod, inMonth, monthOf, shortMonth } from '../balance'
+import { changeTone, formatChange, formatCompactChange, formatDayMonth, moneyMonths } from '../places'
 import { currentMonth, goalMonths, tempo, weekFromMonth } from '../money-math'
 import { weekCaption } from './Week'
 import { GoalSheet } from './Goal'
@@ -321,6 +322,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     {statusLine&&<div className={`rate-caption${analyticsOffline?' cached':''}`} role="status">{statusLine}</div>}</div>
     {editing?<AnalyticsBlocksEditor blocks={analyticsBlocks} onChange={(next)=>onScreensChange({analyticsBlocks:toBlockLayout(next)})}/>:<div className="analytics-cards">{analyticsBlocks.shown.map((block)=>block.id==='balance'?balanceCard(isSmall(analyticsBlocks,'balance'))
       :block.id==='incomes'?balance&&<IncomesCard key="incomes" data={balance.data} source={balanceSource} timeZone={timeZone} today={today} small={isSmall(analyticsBlocks,'incomes')} onNewIncome={onNewIncome}/>
+      :block.id==='money-months'?<MoneyMonthsCard key="money-months" bootstrap={bootstrap} today={today} small={isSmall(analyticsBlocks,block.id)} theme={theme} accent={accent}/>
       :block.id==='pace'&&pace?<MonthPace key="pace" pace={pace} small={isSmall(analyticsBlocks,'pace')} target={target} divisor={divisor} currencies={bootstrap.currencies}/>
       :isSmall(analyticsBlocks,block.id)?smallCard(block.id)
       :block.id==='money'?<MoneyCard key="money" bootstrap={bootstrap} online={online} today={today} onOpen={showMoneySheet}/>
@@ -338,6 +340,42 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     {currencySheet && <CurrencySheet currencies={bootstrap.currencies} used={[...new Set([...bootstrap.expenses,...incomes].filter((item)=>!item.deletedAt).map((item)=>item.currency))]} selected={target} onClose={()=>setCurrencySheet(false)} onSelect={(code)=>{setBootstrap((data)=>({...data,settings:patchSettings(data.settings,{analyticsCurrency:code})}));saveMemberSettings(userId,workspaceId,{analyticsCurrency:code});setCurrencySheet(false)}}/>}
   </section>
 })
+
+function MoneyMonthsCard({ bootstrap, today, small, theme, accent }: {
+  bootstrap: Bootstrap; today: string; small: boolean; theme: Theme; accent: Accent
+}) {
+  const { places, placeAmounts, positions, positionDays, rates, currencies } = bootstrap
+  const currency = workspaceCurrency(bootstrap)
+  const { firstMonth, series } = useMemo(() => moneyMonths({ places, placeAmounts, positions, positionDays, rates }, currency, today),
+    [places, placeAmounts, positions, positionDays, rates, currency, today])
+  const caption = series?.since ? `с ${monthOf(series.since)}` : 'за год'
+  const color = accentInfo(accent)[theme]
+  return <div className={`chart-card money-months-card${small ? ' small' : ''}`}>
+    <h2>Деньги по месяцам</h2>
+    <GlideSlot className="money-body" view={series ? 'line' : firstMonth ? 'first' : 'empty'}>
+      {!series ? <>
+        {firstMonth && <p>Кошельки завели в {inMonth(firstMonth)}</p>}
+        <p className="balance-empty">Линия появится, когда наберётся два месяца.</p>
+      </> : <>
+        <p>{small ? caption : 'Все кошельки вместе, на конец месяца и сейчас'}</p>
+        <p className={small ? 'money-total small' : 'money-total'}>
+          <span className={`money-${changeTone(Math.round(series.change))}`}>{small ? formatCompactChange(series.change) : formatChange(series.change)}</span>
+          {!small && <small> {caption}</small>}
+        </p>
+        <div className="line-chart">
+          <Suspense fallback={<ChartSkeleton/>}>
+            <AnalyticsChart key={`${today}:${series.points.length}`} kind="line" moneyMonths compact={small} target={currency} currencies={currencies}
+              labels={series.points.map(({ day }) => day === today ? 'сейчас' : shortMonth(day))}
+              pointLabels={series.points.map(({ day }) => day === today ? 'Сейчас' : formatDayMonth(day, today))}
+              values={series.points.map(({ total }) => total)} pointRadius={small ? 0 : 2.6} maxTicksLimit={7}
+              color={color} fillColor={`${color}24`} textColor={theme === 'dark' ? '#858681' : '#8a8f86'}
+              gridColor={theme === 'dark' ? '#303131' : '#d0cec6'}/>
+          </Suspense>
+        </div>
+      </>}
+    </GlideSlot>
+  </div>
+}
 
 function MonthPace({ pace, small, target, divisor, currencies }: {
   pace: NonNullable<ReturnType<typeof tempo>>; small: boolean; target: string; divisor: number; currencies: Bootstrap['currencies']
@@ -441,6 +479,7 @@ const BLOCK_ICONS:Record<string,React.ReactNode>={
   incomes:<path d="M10 3.5v9M6.25 8.75 10 12.5l3.75-3.75M4 16.25h12"/>,
   money:<><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5H15v2"/><rect x="3.5" y="7.5" width="13" height="9" rx="2.2"/><circle cx="13.2" cy="12" r="1" fill="currentColor" stroke="none"/></>,
   trend:<path d="M3 14l4.2-4.2 3.3 3 6.5-6.8"/>,
+  'money-months':<path d="M3 13l4.2-4.2 3.3 3 6.5-6.8M3 16h14"/>,
   categories:<><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5V10l4.6 4.6"/></>,
   tags:<><path d="M3.5 4.3v4.9c0 .3.1.5.3.7l6.6 6.6c.4.4 1 .4 1.4 0l4.6-4.6c.4-.4.4-1 0-1.4L9.8 3.8c-.2-.2-.4-.3-.7-.3H4.3c-.4 0-.8.4-.8.8z"/><circle cx="7" cy="7" r=".9" fill="currentColor" stroke="none"/></>,
   weekdays:<path d="M4.5 16.5v-5M8.2 16.5v-9M11.8 16.5v-6.5M15.5 16.5v-11"/>,

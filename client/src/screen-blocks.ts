@@ -96,6 +96,7 @@ export const SCREENS: Readonly<Record<BlockScreen, ScreenInfo>> = {
       { id: 'weekdays', name: 'По дням недели', hint: 'в какие дни тратите больше, за месяц', resizable: true },
       { id: 'calendar', name: 'Календарь', hint: 'дни, окрашенные по сумме трат', optional: true, resizable: true },
       { id: 'incomes', name: 'Доходы', hint: 'откуда пришло, полгода по источникам', optional: true, resizable: true },
+      { id: 'money-months', name: 'Деньги по месяцам', hint: 'как растёт всё вместе', optional: true, resizable: true },
     ],
   },
 }

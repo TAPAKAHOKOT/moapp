@@ -2,11 +2,13 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AnalyticsView } from './screens/Analytics'
-import { record, timeZone } from './test/fixtures/february-2027'
+import { broker, record, timeZone } from './test/fixtures/february-2027'
 import type { WorkspaceBootstrap } from './types'
 
+const drawn: string[] = []
 // У jsdom нет размеров и рисования. Попадание в точку, столбик или дугу определяет настоящий Chart.js.
 beforeEach(() => {
+  drawn.length = 0
   const reset = document.createElement('style')
   reset.textContent = '* { padding: 0; margin: 0; border: 0; box-sizing: border-box }'
   document.head.append(reset)
@@ -14,7 +16,8 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: true }))
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 160))
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
-    const context = { canvas: this, measureText: (text: string) => ({ width: text.length * 6 }) }
+    const context = { canvas: this, measureText: (text: string) => ({ width: text.length * 6 }),
+      fillText: (text: string, _x: number, _y: number) => { drawn.push(String(text).replace(/\s/g, ' ')) } }
     return new Proxy(context, { get: (obj, key) => Reflect.get(obj, key) ?? (() => {}) }) as CanvasRenderingContext2D
   })
   return () => reset.remove()
@@ -58,6 +61,56 @@ async function show(small: boolean, range?: { from: string; to: string }) {
 const card = (name: string) => within(screen.getByRole('heading', { name }).closest<HTMLElement>('.chart-card')!)
 const tap = (name: string, x: number, y: number) => fireEvent.click(card(name).getByRole('img'), { clientX: x, clientY: y })
 const numbers = (name: string) => card(name).queryByRole('status')?.textContent?.replace(/\s/g, ' ')
+
+describe('Деньги по месяцам без сети', () => {
+  const name = 'Деньги по месяцам'
+  const blocks = { shown: ['money-months'], hidden: ['money', 'trend', 'weekdays', 'categories', 'tags'] }
+  const props = { userId: 'test', workspaceId: 'test', theme: 'light' as const, online: false, timeZone, today: '2027-02-15', blocks }
+  const wallet = { ...broker, kind: 'sum' as const }
+  const amount = (day: string, value: number) => ({ placeId: wallet.id, day, amountMinor: value * 100, scale: 2 })
+  const bootstrap = { ...data, places: [wallet], placeAmounts: [amount('2026-02-15', 1_100_000), amount(props.today, 1_551_453)] }
+
+  it('показывает год и сегодня в валюте пространства даже при выборе давних дат и другой валюты аналитики', async () => {
+    const { rerender } = render(<AnalyticsView {...props} bootstrap={bootstrap} period="range" range={{ from: '2025-03-01', to: '2025-03-02' }}/>)
+    await screen.findByRole('img', { name: 'Деньги по месяцам в валюте RSD' })
+    expect(card(name).getByText('Все кошельки вместе, на конец месяца и сейчас')).toBeTruthy()
+    expect(card(name).getByText('▲ 451 453')).toBeTruthy()
+    expect(card(name).getByText('за год')).toBeTruthy()
+    expect(card(name).getAllByRole('row')).toHaveLength(14)
+    expect(drawn).toEqual(expect.arrayContaining(['1,0 млн', '1,3 млн', '1,6 млн', 'фев', 'апр', 'июн', 'авг', 'окт', 'дек', 'сейчас']))
+    expect(drawn).not.toContain('мар')
+    tap(name, 316, 60)
+    expect(numbers(name)).toBe('СейчасВсего1 551 453 RSD')
+    tap(name, 316, 60)
+    expect(numbers(name)).toBeUndefined()
+
+    rerender(<AnalyticsView {...props} bootstrap={bootstrap} theme="dark" blocks={{ ...blocks, small: blocks.shown }}/>)
+    expect(card(name).getByText('за год')).toBeTruthy()
+    expect(card(name).getByText('▲ 451 тыс.')).toBeTruthy()
+    expect(card(name).queryByText(/Все кошельки/)).toBeNull()
+    tap(name, 4, 10)
+    expect(numbers(name)).toBe('28 февраля 2026Всего1 100 000 RSD')
+  })
+
+  it('ждёт двух закрытых месяцев, показывает падение с месяца первой суммы и убирает линию после удаления', async () => {
+    const view = (placeAmounts: typeof bootstrap.placeAmounts) => <AnalyticsView {...props} bootstrap={{ ...bootstrap, placeAmounts }}/>
+    const { rerender } = render(view([amount(props.today, 30)]))
+    expect(card(name).getByText('Кошельки завели в феврале')).toBeTruthy()
+    expect(card(name).getByText('Линия появится, когда наберётся два месяца.')).toBeTruthy()
+    expect(card(name).queryByRole('img')).toBeNull()
+    rerender(view([amount('2027-01-31', 45), amount(props.today, 30)]))
+    expect(card(name).getByText('Кошельки завели в январе')).toBeTruthy()
+    expect(card(name).queryByRole('img')).toBeNull()
+    rerender(view([amount('2026-12-31', 80), amount('2027-01-31', 45), amount(props.today, 30)]))
+    await card(name).findByRole('img')
+    expect(card(name).getByText('▼ 50')).toBeTruthy()
+    expect(card(name).getByText('с декабря')).toBeTruthy()
+    rerender(<AnalyticsView {...props} bootstrap={data}/>)
+    expect(card(name).queryByRole('img')).toBeNull()
+    expect(card(name).queryByText(/завели/)).toBeNull()
+    expect(card(name).getByText(/Линия появится/)).toBeTruthy()
+  })
+})
 
 describe.each([false, true])('цифры на графиках, маленькая карточка — %s', (small) => {
   it('находит ближайший день и без видимых точек, повторное касание и касание мимо убирают сумму', async () => {

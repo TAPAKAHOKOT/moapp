@@ -23,6 +23,7 @@ ChartJS.register(ArcElement, BarElement, CategoryScale, Filler, Legend, LinearSc
 
 type LineChartProps = {
   kind: 'line'
+  moneyMonths?: boolean
   pointLabels?: string[]
   labels: string[]
   values: number[]
@@ -192,7 +193,7 @@ function chartAccessibility(props: AnalyticsChartProps): ChartAccessibility {
 
   if (props.kind === 'line') {
     return {
-      title: `Динамика расходов в валюте ${props.target}`,
+      title: `${props.moneyMonths ? 'Деньги по месяцам' : 'Динамика расходов'} в валюте ${props.target}`,
       description: `Линейный график содержит ${props.labels.length} значений. ${range} Точные значения доступны в таблице после графика.`,
       dimensionLabel: 'Период',
     }
@@ -213,17 +214,19 @@ function ChartDataAlternative({
   labels,
   values,
   target,
+  amountLabel,
 }: ChartAccessibility & {
   descriptionId: string
   labels: string[]
   values: number[]
   target: string
+  amountLabel: string
 }) {
   return <>
     <p id={descriptionId} className="sr-only">{description}</p>
     <table className="sr-only">
       <caption>{title}. Точные значения</caption>
-      <thead><tr><th scope="col">{dimensionLabel}</th><th scope="col">Расходы, {target}</th></tr></thead>
+      <thead><tr><th scope="col">{dimensionLabel}</th><th scope="col">{amountLabel}, {target}</th></tr></thead>
       <tbody>{labels.map((label, index) => <tr key={`${label}-${index}`}><th scope="row">{label}</th><td>{exactAmount(values[index] ?? 0, target)}</td></tr>)}</tbody>
     </table>
   </>
@@ -239,14 +242,43 @@ const chartOptions = {
   plugins: { legend: { display: false } },
 }
 
+// В «Деньгах по месяцам» шкала охватывает изменение суммы. В маленьком виде линия занимает всю высоту.
+function moneyScales(values: number[], labels: string[], compact: boolean, color: string, gridColor: string): ChartOptions<'line'>['scales'] {
+  const low = Math.min(...values)
+  const high = Math.max(...values)
+  const unit = 10 ** Math.floor(Math.log10((high - low) / 2 || high || 1))
+  const min = Math.max(0, (Math.ceil(low / unit) - 1) * unit)
+  const max = Math.max(min + unit, Math.ceil(high / unit) * unit)
+  if (compact) return { x: { display: false }, y: { display: false, min: low === high ? min : low, max: low === high ? max : high } }
+  const last = labels.length - 1
+  // Отступаем от «сейчас» через месяц, чтобы рядом с длинной подписью всегда было место.
+  const font = { size: 10 }
+  return {
+    x: { grid: { display: false }, border: { display: false }, ticks: {
+      color, font, autoSkip: false, maxRotation: 0, align: 'inner', padding: 2,
+      callback: (_, index) => (last - index) % 2 === 0 ? labels[index] : '',
+    } },
+    y: { min, max, border: { display: false }, grid: { color: gridColor, drawTicks: false }, ticks: {
+      color, font, count: 3, autoSkip: false, padding: 2,
+      callback: (value) => cachedNumberFormat('ru-RU', { notation: 'compact', minimumFractionDigits: Number(value) >= 1_000_000 ? 1 : 0,
+        maximumFractionDigits: 3 }).format(Number(value)),
+    } },
+  }
+}
+
 // Данные и настройки собираются заново только от своих пропсов. Новый объект на каждый рендер обёртка react-chartjs-2
 // принимает за новые данные и зовёт chart.update(), а Chart.js на каждый такой вызов заново запускает анимацию.
-function LineChart({ labels, values, color, fillColor, pointRadius, target, textColor, gridColor, maxTicksLimit, compact, canvas, reduced }: LineChartProps & ChartSetup) {
-  const data = useMemo<ChartData<'line'>>(() => ({ labels, datasets: [{ data: values, borderColor: color, backgroundColor: fillColor, fill: true, tension: .38, pointRadius, pointBackgroundColor: color, borderWidth: 2 }] }), [labels, values, color, fillColor, pointRadius])
+function LineChart({ labels, values, moneyMonths, color, fillColor, pointRadius, target, textColor, gridColor, maxTicksLimit, compact, canvas, reduced }: LineChartProps & ChartSetup) {
+  const data = useMemo<ChartData<'line'>>(() => ({ labels, datasets: [{
+    data: values, borderColor: color, backgroundColor: fillColor, fill: true, pointRadius, pointBackgroundColor: color,
+    borderWidth: 2, ...(moneyMonths ? { tension: 0, pointBorderWidth: 0 } : { tension: .38 }),
+  }] }), [labels, values, color, fillColor, pointRadius, moneyMonths])
   const options = useMemo<ChartOptions<'line'>>(() => ({
     ...chartOptions,
     animation: chartAnimation(reduced),
-    scales: compact ? { x: { display: false }, y: { display: false, beginAtZero: true } } : {
+    layout: moneyMonths ? { padding: { top: compact ? 6 : 16, right: 4, bottom: compact ? 4 : 0, left: compact ? 4 : 0 } } : {},
+    scales: moneyMonths ? moneyScales(values, labels, !!compact, textColor, gridColor)
+      : compact ? { x: { display: false }, y: { display: false, beginAtZero: true } } : {
       x: { grid: { display: false }, ticks: { maxTicksLimit, color: textColor } },
       y: {
         beginAtZero: true,
@@ -255,7 +287,7 @@ function LineChart({ labels, values, color, fillColor, pointRadius, target, text
         ticks: { color: textColor, maxTicksLimit: 4, callback: (value) => formatCompactNumber(Number(value)) },
       },
     },
-  }), [reduced, target, compact, maxTicksLimit, textColor, gridColor])
+  }), [reduced, target, compact, maxTicksLimit, textColor, gridColor, moneyMonths, values, labels])
   return <Line data={data} options={options} plugins={linePlugins} {...canvas}/>
 }
 
@@ -314,7 +346,8 @@ function chartNumbers(props: AnalyticsChartProps, hit: ChartHit) {
   if (value === undefined) return null
   const decimals = currencies.find((item) => item.code === target)?.decimals ?? 2
   const amount = money(Math.round(value * 10 ** decimals), target, currencies)
-  const rows: [string, string][] = [[props.kind === 'bar' ? 'В среднем' : 'Ушло', amount]]
+  const name = props.kind === 'bar' ? 'В среднем' : props.kind === 'line' && props.moneyMonths ? 'Всего' : 'Ушло'
+  const rows: [string, string][] = [[name, amount]]
   if (props.kind === 'doughnut') {
     const total = props.total ?? values.reduce((sum, item) => sum + item, 0)
     rows.push(['Доля', `${Math.round(value / total * 100)}%`])
@@ -359,7 +392,8 @@ function AnalyticsChart(props: AnalyticsChartProps) {
   const dataAlternative = <ChartDataAlternative
     {...accessibility}
     descriptionId={descriptionId}
-    labels={props.labels}
+    labels={props.kind === 'line' && props.moneyMonths ? props.pointLabels ?? props.labels : props.labels}
+    amountLabel={props.kind === 'line' && props.moneyMonths ? 'Всего' : 'Расходы'}
     values={props.values}
     target={props.target}
   />

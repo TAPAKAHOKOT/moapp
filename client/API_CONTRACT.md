@@ -216,7 +216,7 @@ on every member's phone once anyone records the first income. Put there by «+»
 |---|---|---|
 | «Расход» | `today`* and `usual`*, `keypad` and `tiles` (cannot be removed), `note`, `tags` | the amount and «Сохранить» |
 | «История» | `filters`, `total`, `day-totals` (stays by the dates) | the list, reminders, card review |
-| «Аналитика» (cards can be small) | `balance`*, `money`*, `trend`, `pace`*, `categories`, `top`*, `tags`, `weekdays` (month only), `calendar`*, `incomes`* | the total and the period switch |
+| «Аналитика» (cards can be small) | `balance`*, `money`*, `trend`, `pace`*, `categories`, `top`*, `tags`, `weekdays` (month only), `calendar`*, `incomes`*, `money-months`* | the total and the period switch |
 
 \* Optional blocks, off until the person adds them. `today` shows what was spent today in the totals currency; `usual`
 offers up to four expenses repeated at least three times in the last 90 days (same category, amount, currency and tags),
@@ -228,6 +228,11 @@ out and what is left (see «Incomes»). `money` («Деньги») is about toda
 has something to show once the workspace has a place that is not deleted, and then, for whoever has not decided about
 it, stands first or, when `balance` stands, right after it; «+» on its dashed slot puts the empty card, and «−»
 removes it while the places stay.
+
+`money-months` («Деньги по месяцам») is opt-in. The phone uses the cached amounts, positions and rates of live
+wallets in the workspace currency. From the first amount it plots up to 12 closed month ends and the current
+«Деньги» total, independently of the selected period. The line needs two closed months. The change starts
+on the same day a year ago (February 28 for February 29) or on the first amount day if later.
 
 Without the `filters` block the saved history filters do not apply (they return with the block). Without the `categories` or
 `tags` card the analytics focus on a category or tag does not apply.
