@@ -3475,12 +3475,8 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .place-history.coin .place-history-row {
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(0, 76px);
   overflow-wrap: anywhere;
-}
-
-.place-history.coin .place-history-row:has(> em) {
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 76px);
 }
 
 .place-history-row > span {
