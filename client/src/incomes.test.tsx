@@ -701,7 +701,7 @@ describe('income categories in the settings', () => {
   }
   const names = (sheet: HTMLElement) => [...sheet.querySelectorAll('h3, .drag-row')].map((node) => node.tagName === 'H3' ? `# ${node.textContent}` : node.querySelector('.category-name')?.textContent)
 
-  it('lists income categories at the bottom in their own group, hides the archived ones and adds a new one', async () => {
+  it('показывает категории открытой вкладки и создаёт в ней новую', async () => {
     quietAccess()
     const create = vi.spyOn(workspaceApi, 'createIncomeCategory').mockImplementation(async (_workspaceId, category) => ({ ...salary, ...category, emoji: category.emoji ?? null, sortOrder: 3, version: 1 }))
     render(<SettingsHarness initial={bootstrapWith()}/>)
@@ -710,15 +710,16 @@ describe('income categories in the settings', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Категории/ }))
     const sheet = screen.getByRole('dialog', { name: 'Категории' })
     // Скрытая категория дохода ждёт ниже, её можно вернуть.
-    expect(names(sheet)).toEqual(['Продукты', '# Доходы', 'Зарплата', 'Подработка', '# Скрытые доходы'])
+    expect(names(sheet)).toEqual(['Продукты'])
+    fireEvent.click(within(sheet).getByRole('radio', { name: 'Доходы' }))
+    expect(names(sheet)).toEqual(['Зарплата', 'Подработка', '# Скрытые'])
     expect(within(sheet).getByText('Подарки').closest('.hidden-category')?.querySelector('button')?.textContent).toBe('Вернуть')
     expect(within(sheet).queryByRole('button', { name: 'Перетащить, чтобы изменить порядок' })).toBeNull()
     expect(within(sheet).getAllByRole('button', { name: /^Новая категория/ })).toHaveLength(1)
     fireEvent.click(within(sheet).getByRole('button', { name: 'Новая категория' }))
     const editor = screen.getByRole('dialog', { name: 'Новая категория' })
-    expect(within(editor).getByRole('radio', { name: 'Расход', checked: true })).toBeTruthy()
+    expect(within(editor).queryByRole('radio')).toBeNull()
     fireEvent.change(within(editor).getByLabelText('Название'), { target: { value: 'Кешбэк' } })
-    fireEvent.click(within(editor).getByRole('radio', { name: 'Доход' }))
     expect(within(editor).getByRole('button', { name: 'Значок 💼' })).not.toBeNull()
     fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить' }))
     await waitFor(() => expect(create).toHaveBeenCalledWith('workspace-a', expect.objectContaining({ name: 'Кешбэк', sortOrder: 2 })))
@@ -737,17 +738,19 @@ describe('income categories in the settings', () => {
       fireEvent.change(editor.getByLabelText('Название'), { target: { value: 'Кешбэк' } })
       return editor
     }
-    const editor = open()
-    for (const kind of ['Расход', 'Доход', 'Расход', 'Доход']) {
-      fireEvent.click(editor.getByRole('radio', { name: kind }))
-      await act(async () => { fireEvent.click(editor.getByRole('button', { name: 'Сохранить' })) })
+    for (const name of ['Расходы', 'Доходы']) {
+      fireEvent.click(screen.getByRole('radio', { name }))
+      const editor = open()
+      expect(editor.queryByRole('radio')).toBeNull()
+      for (let i = 0; i < 2; i++) await act(async () => { fireEvent.click(editor.getByRole('button', { name: 'Сохранить' })) })
+      fireEvent.click(editor.getByRole('button', { name: 'Закрыть' }))
     }
     const ids = expense.mock.calls.map((call) => call[1].id)
     const earnings = income.mock.calls.map((call) => call[1].id)
     expect(ids).toEqual([expect.any(String), ids[0]])
     expect(earnings).toEqual([expect.any(String), earnings[0]])
     expect(earnings[0]).not.toBe(ids[0])
-    fireEvent.click(editor.getByRole('button', { name: 'Закрыть' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Расходы' }))
     const next = open()
     await act(async () => { fireEvent.click(next.getByRole('button', { name: 'Сохранить' })) })
     expect(expense.mock.calls[2]![1].id).not.toBe(ids[0])
@@ -758,6 +761,7 @@ describe('income categories in the settings', () => {
     const initial = bootstrapWith()
     const { rerender } = render(<SettingsHarness initial={initial} online={false}/>)
     fireEvent.click(screen.getByRole('button', { name: /^Категории/ }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Доходы' }))
     expect(screen.getByText('Без сети категории не меняются')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Новая категория' }).hasAttribute('disabled')).toBe(true)
     rerender(<SettingsHarness initial={initial}/>)

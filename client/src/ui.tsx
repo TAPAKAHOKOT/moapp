@@ -6,8 +6,8 @@ export type Theme = 'light' | 'dark'
 
 const RECORD_KINDS = ['expense', 'income'] as const
 
-export function KindSwitch({ value, onChange, history = false }: { value: RecordKind; history?: boolean; onChange?: (kind: RecordKind) => void }) {
-  const labels = history ? { expense: 'Расходы', income: 'Доходы' } : { expense: 'Расход', income: 'Доход' }
+export function KindSwitch({ value, onChange, history = false, categories = false }: { value: RecordKind; history?: boolean; categories?: boolean; onChange?: (kind: RecordKind) => void }) {
+  const labels = history || categories ? { expense: 'Расходы', income: 'Доходы' } : { expense: 'Расход', income: 'Доход' }
   // Как у обычной группы переключателей: в неё попадают одной табуляцией, а вид меняют стрелками.
   const arrows = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0
@@ -18,7 +18,7 @@ export function KindSwitch({ value, onChange, history = false }: { value: Record
     onChange(next)
     event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[data-kind="${next}"]`)?.focus()
   }
-  return <div className="eyebrow kind-switch" role="radiogroup" aria-label={history ? 'Что показывать' : 'Что записываем'}>
+  return <div className="eyebrow kind-switch" role="radiogroup" aria-label={categories ? 'Вид категорий' : history ? 'Что показывать' : 'Что записываем'}>
     {RECORD_KINDS.map((kind, index) => <Fragment key={kind}>
       {index > 0 && <span aria-hidden="true">·</span>}
       <button type="button" role="radio" data-kind={kind} aria-checked={value === kind} tabIndex={onChange ? value === kind ? 0 : -1 : -1} className={value === kind ? 'selected' : undefined} onKeyDown={arrows} onClick={() => { if (value !== kind && onChange) { tap(4); onChange(kind) } }}>

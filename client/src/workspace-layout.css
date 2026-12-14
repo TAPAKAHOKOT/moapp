@@ -4001,10 +4001,6 @@ button.settings-row:disabled .settings-row-value {
   color: var(--text-tertiary);
 }
 
-.editor .kind-switch {
-  margin-left: 0;
-}
-
 .kind-switch > span {
   opacity: .7;
 }

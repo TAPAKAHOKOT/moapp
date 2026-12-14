@@ -321,11 +321,10 @@ export type SettingsSheet = 'categories' | 'tags' | 'appearance' | 'screens' | n
 // (родитель отдаёт их стабильными), а не от каждого рендера приложения.
 export const SettingsView = memo(function SettingsView({ user, workspace, workspaceId, bootstrap, setBootstrap, pendingCount, refreshPending, onLogout, appearance=DEFAULT_APPEARANCE, onAppearanceChange=()=>{}, onEditScreen=()=>{}, onSession, online, mods=null, onOpenMods=()=>{}, loadOlderExpenses }: { user: AuthenticatedSession; workspace:WorkspaceSummary; workspaceId:string; bootstrap:Bootstrap; setBootstrap:React.Dispatch<React.SetStateAction<Bootstrap>>; pendingCount:number; refreshPending:()=>void;onLogout:()=>void;appearance?:Appearance;onAppearanceChange?:(patch:Partial<Appearance>)=>void;onEditScreen?:(screen:BlockScreen)=>void;onSession:(session:SessionState)=>Promise<void>;online:boolean;mods?:WorkspaceMod[]|null;onOpenMods?:()=>void;loadOlderExpenses?:()=>Promise<Expense[]> }) {
   const [sheet,setSheet]=useState<SettingsSheet>(null)
-  const [editing,setEditing]=useState<Category|null>(null)
-  const [adding,setAdding]=useState<{expense:Category;income:IncomeCategory}|null>(null)
+  const [categoryKind,setCategoryKind]=useState<RecordKind>('expense')
+  const [editing,setEditing]=useState<{category:Category|IncomeCategory;adding?:boolean}|null>(null)
   const [editingTag,setEditingTag]=useState<Tag|null>(null)
   const [addingTag,setAddingTag]=useState(false)
-  const [editingIncome,setEditingIncome]=useState<IncomeCategory|null>(null)
   const [accessBusy,setAccessBusy]=useState(false)
   const {toast:notice,notify:setNotice,dismiss:hideNotice}=useToast()
   const accessNotice=useCallback((message:string,urgent=false)=>setNotice(message,undefined,urgent),[setNotice])
@@ -343,7 +342,7 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
         if(optimistic&&!matchesOptimistic(optimistic))return b
         return{...b,categories:[saved,...b.categories.filter((x)=>x.id!==category.id&&x.id!==saved.id)]}
       })
-      setEditing(null);setAdding(null)
+      setEditing(null)
       setNotice(category.archivedAt?'Категория скрыта'
         :restored?`Категория «${saved.name}» вернулась вместе со старыми расходами`
         :previous?.archivedAt?`Категория «${saved.name}» вернулась`
@@ -378,7 +377,7 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
         if(optimistic&&!matchesOptimistic(optimistic))return b
         return{...b,incomeCategories:[saved,...list.filter((x)=>x.id!==category.id&&x.id!==saved.id)]}
       })
-      setEditingIncome(null);setAdding(null)
+      setEditing(null)
       setNotice(category.archivedAt?'Категория скрыта'
         :restored?`Категория «${saved.name}» вернулась вместе со старыми доходами`
         :previous?.archivedAt?`Категория «${saved.name}» вернулась`
@@ -402,6 +401,9 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
   // раскладывает сам, прямо на «Расходе»; списки идут в его порядке.
   const activeCategories=inOrder(categoryLayout(bootstrap.categories,bootstrap.settings?.categoryOrder))
   const activeCount=activeCategories.length
+  const incomeTab=categoryKind==='income'
+  const visible=incomeTab?activeIncome:activeCategories
+  const hidden:(Category|IncomeCategory)[]=incomeTab?hiddenIncome:hiddenCategories
   const tags=bootstrap.tags??[]
   const orderedTags=inOrder(tagLayout(tags,bootstrap.settings?.tagOrder))
   const saveTag=async(name:string,color:string|null)=>{
@@ -451,32 +453,21 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
       <a className="settings-row" href="https://t.me/tapakahokot" target="_blank" rel="noopener noreferrer" onClick={()=>tap(4)}><span>Telegram</span><span className="settings-row-value"><span>@tapakahokot</span><ChevronIcon/></span></a>
     </div><p className="settings-caption">Если что-то не работает или есть идея — напишите, прочитаю.</p></div>
     {sheet==='categories'&&<ListSheet title="Категории" onClose={()=>setSheet(null)}>
+      <KindSwitch categories value={categoryKind} onChange={setCategoryKind}/>
       {!online&&<p className="sheet-copy">Без сети категории не меняются</p>}
-      {activeCount>0?<div className="drag-list category-list">{activeCategories.map((category)=><div className="drag-row" key={category.id}>
+      {visible.length?<div className="drag-list category-list">{visible.map((category)=><div className="drag-row" key={category.id}>
         <CategoryMark category={category}/>
-        <button type="button" className="category-name" disabled={!online} onClick={()=>setEditing(category)}>{category.name}</button>
+        <button type="button" className="category-name" disabled={!online} onClick={()=>setEditing({category})}>{category.name}</button>
       </div>)}</div>:<p className="sheet-copy">Категорий пока нет.</p>}
-      {hiddenCategories.length>0&&<><h3>Скрытые</h3>
-        {hiddenCategories.map((category)=><div className="management-row hidden-category" key={category.id}>
+      {hidden.length>0&&<><h3>Скрытые</h3>
+        {hidden.map((category)=><div className="management-row hidden-category" key={category.id}>
           <CategoryMark category={category}/>
-          <span>{category.name}<small>остаётся у старых расходов</small></span>
-          <button type="button" disabled={!online} onClick={()=>void save({...category,archivedAt:null})}>Вернуть</button>
+          <span>{category.name}<small>остаётся у старых {incomeTab?'доходов':'расходов'}</small></span>
+          <button type="button" disabled={!online} onClick={()=>void ('placement' in category
+            ?save({...category,archivedAt:null})
+            :saveIncomeCategory({...category,archivedAt:null},{archivedAt:null}))}>Вернуть</button>
         </div>)}</>}
-      {/* Доходы — внизу, своим списком. Старая копия данных без категорий доходов раздела не показывает. */}
-      {incomeCategories.length>0&&<>
-        <h3>Доходы</h3>
-        {activeIncome.length>0&&<div className="drag-list category-list">{activeIncome.map((category)=><div className="drag-row" key={category.id}>
-          <CategoryMark category={category}/>
-          <button type="button" className="category-name" disabled={!online} onClick={()=>setEditingIncome(category)}>{category.name}</button>
-        </div>)}</div>}
-        {hiddenIncome.length>0&&<><h3>Скрытые доходы</h3>
-          {hiddenIncome.map((category)=><div className="management-row hidden-category" key={category.id}>
-            <CategoryMark category={category}/>
-            <span>{category.name}<small>остаётся у старых доходов</small></span>
-            <button type="button" disabled={!online} onClick={()=>void saveIncomeCategory({...category,archivedAt:null},{archivedAt:null})}>Вернуть</button>
-          </div>)}</>}
-      </>}
-      <button type="button" className="primary sheet-action" disabled={!online} onClick={()=>setAdding({expense:blankSpendingCategory(),income:blankIncomeCategory()})}>Новая категория</button>
+      <button type="button" className="primary sheet-action" disabled={!online} onClick={()=>setEditing({category:incomeTab?blankIncomeCategory():blankSpendingCategory(),adding:true})}>Новая категория</button>
     </ListSheet>}
     {sheet==='tags'&&<ListSheet title="Теги" onClose={()=>setSheet(null)}>
       {tags.length>0&&<div className="drag-list">{orderedTags.map((tag)=><div className="drag-row" key={tag.id}>
@@ -497,11 +488,11 @@ export const SettingsView = memo(function SettingsView({ user, workspace, worksp
       })}</div>
       <p className="sheet-copy">Экран откроется в режиме настройки: «−» убирает блок, пунктир возвращает. Видно только вам — на любом вашем устройстве.</p>
     </ListSheet>}
-    {(editing||editingIncome||adding)&&<CategoryEditor category={editing??editingIncome} kind={editingIncome?'income':'expense'} workspaceName={workspace.name}
-      onClose={()=>{setEditing(null);setEditingIncome(null);setAdding(null)}}
-      onSave={(fields,kind)=>kind==='income'
-        ?saveIncomeCategory({...(editingIncome??adding!.income),...fields},editingIncome?changedIncomeFields(fields,editingIncome):undefined)
-        :save({...(editing??adding!.expense),...fields})}/>}
+    {editing&&<CategoryEditor category={editing.adding?null:editing.category} kind={categoryKind} workspaceName={workspace.name}
+      onClose={()=>setEditing(null)}
+      onSave={(fields)=>'placement' in editing.category
+        ?save({...editing.category,...fields})
+        :saveIncomeCategory({...editing.category,...fields},editing.adding?undefined:changedIncomeFields(fields,editing.category))}/>}
     {(editingTag||addingTag)&&<TagEditor tag={editingTag} onClose={()=>{setEditingTag(null);setAddingTag(false)}} onSave={saveTag} onDelete={editingTag?()=>removeTag(editingTag):undefined}/>}
     {notice&&<Toast toast={notice} onDismiss={hideNotice}/>}
   </section>
@@ -529,11 +520,9 @@ type EditableCategory = Pick<Category, 'name' | 'color' | 'emoji' | 'archivedAt'
 
 const blankSpendingCategory = (): Category => { const now = new Date().toISOString(); return { id: crypto.randomUUID(), name: '', color: TAG_COLORS[0]!, emoji: null, placement: 'additional', sortOrder: 999, createdAt: now, updatedAt: now, archivedAt: null, version: 1 } }
 
-// Вид выбирают только у новой категории. При переключении введённые поля остаются.
-function CategoryEditor({ category, workspaceName, onClose, onSave, kind: initialKind }:{
-  category:EditableCategory|null;workspaceName:string;onClose:()=>void;onSave:(fields:EditableCategory,kind:RecordKind)=>Promise<void>;kind:RecordKind
+function CategoryEditor({ category, workspaceName, onClose, onSave, kind }:{
+  category:EditableCategory|null;workspaceName:string;onClose:()=>void;onSave:(fields:EditableCategory)=>Promise<void>;kind:RecordKind
 }) {
-  const [kind,setKind]=useState(initialKind)
   const [draft,setDraft]=useState<EditableCategory>(()=>({
     name:category?.name??'',color:category?category.color:TAG_COLORS[0]!,emoji:category?.emoji??null,archivedAt:category?.archivedAt??null,
   }))
@@ -547,14 +536,13 @@ function CategoryEditor({ category, workspaceName, onClose, onSave, kind: initia
     const name=next.name.trim()
     if(!name&&!next.archivedAt){setValidation('Введите название категории.');return}
     setValidation('');setBusy(true)
-    try{await onSave({...next,name:name||next.name},kind)}finally{setBusy(false)}
+    try{await onSave({...next,name:name||next.name})}finally{setBusy(false)}
   }
   const custom=draft.emoji&&!choices.includes(draft.emoji)?draft.emoji:''
   // В поле всегда один значок: новый эмодзи заменяет прежний, буквы не проходят, пустое поле снимает значок.
   const typeEmoji=(value:string)=>{const emoji=lastEmoji(value);if(emoji)setDraft({...draft,emoji});else if(!value)setDraft({...draft,emoji:null})}
   return <><div className="sheet-backdrop" onMouseDown={()=>{if(!busy)onClose()}}><form ref={dialogRef as React.Ref<HTMLFormElement>} className="bottom-sheet editor" role="dialog" aria-modal="true" aria-labelledby="category-editor-title" noValidate onSubmit={(e)=>{e.preventDefault();void submit(draft)}} onMouseDown={(e)=>e.stopPropagation()}>
     <div className="sheet-handle"/><div className="sheet-title"><h2 id="category-editor-title">{category?(income?'Категория дохода':'Категория'):'Новая категория'}</h2><button type="button" className="icon-button" data-dialog-initial-focus disabled={busy} aria-label="Закрыть" onClick={onClose}>×</button></div>
-    {!category&&<KindSwitch value={kind} onChange={busy?undefined:setKind}/>}
     <label>Название<input maxLength={40} aria-invalid={Boolean(validation)} value={draft.name} onChange={(e)=>{setValidation('');setDraft({...draft,name:e.target.value})}}/></label>
     {validation&&<p className="form-error" role="alert">{validation}</p>}
     <fieldset><legend>Значок</legend><div className="emoji-choices">

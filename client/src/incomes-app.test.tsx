@@ -231,7 +231,8 @@ async function openCategories() {
   nav('Настройки')
   fireEvent.click(await screen.findByRole('button', { name: /^Категории/ }, WAIT))
   const sheet = screen.getByRole('dialog', { name: 'Категории' })
-  const names = () => [...[...sheet.querySelectorAll('.drag-list')].at(-1)!.querySelectorAll('.drag-row .category-name')].map((node) => node.textContent)
+  fireEvent.click(within(sheet).getByRole('radio', { name: 'Доходы' }))
+  const names = () => [...sheet.querySelectorAll('.drag-row .category-name')].map((node) => node.textContent)
   return { sheet, names }
 }
 
