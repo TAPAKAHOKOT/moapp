@@ -91,6 +91,22 @@ async function choose(sheet, page, label, code) {
   await picker.waitFor({ state: 'hidden' })
 }
 
+async function fillNewAmount(sheet, label, value) {
+  const field = sheet.getByLabel(label)
+  const add = button(sheet, 'Добавить')
+  const layout = async () => ({ height: (await sheet.boundingBox()).height, addTop: (await add.boundingBox()).y })
+  // Сравниваем при открытом поле, когда шторка уже на месте.
+  await field.click()
+  assert.equal(await field.inputValue(), '')
+  const before = await layout()
+  await field.fill(value[0])
+  assert.match(await text(hint(sheet)), /^≈ [\d ]+ RSD$/)
+  assert.deepEqual(await layout(), before, `${label} · первая цифра`)
+  await field.fill(value)
+  assert.match(await text(hint(sheet)), /^≈ [\d ]+ RSD$/)
+  assert.deepEqual(await layout(), before, `${label} · вся сумма`)
+}
+
 async function openPlaces(device) {
   const { page } = device
   await page.locator('.bottom-nav button:has-text("Аналитика")').click()
@@ -105,7 +121,7 @@ async function openPlaces(device) {
   const sum = dialog(page, 'Т-Банк')
   await sum.getByLabel('Сколько сейчас').fill('52300')
   assert.equal(await types(sum).count(), 0)
-  assert.match(await text(hint(sum)), /▲ 7 340 ₽/)
+  assert.match(await text(hint(sum)), /^≈ [\d ]+ RSD · ▲ 7 340 ₽ с /)
   await shot(device, '4.2')
   await close(sum)
 
@@ -115,7 +131,7 @@ async function openPlaces(device) {
   await title.fill('Наличные')
   assert.equal(await button(types(sheet), 'Валюта').getAttribute('aria-pressed'), 'true')
   await choose(sheet, page, 'Валюта', 'EUR')
-  await sheet.getByLabel('Сколько сейчас').fill('800')
+  await fillNewAmount(sheet, 'Сколько сейчас', '800')
   await title.focus()
   await shot(device, '4.3-sum')
 
@@ -123,7 +139,7 @@ async function openPlaces(device) {
   assert.equal(await title.inputValue(), 'Наличные')
   await title.fill('Холодный кошелёк')
   await choose(sheet, page, 'Монета', 'BTC')
-  await sheet.getByLabel('Сколько монет').fill('0,12')
+  await fillNewAmount(sheet, 'Сколько монет', '0,12')
   await title.focus()
   await shot(device, '4.3-crypto')
 
@@ -131,7 +147,7 @@ async function openPlaces(device) {
   assert.equal(await title.inputValue(), 'Холодный кошелёк')
   await title.fill('Брокер')
   await choose(sheet, page, 'Валюта счёта', 'RUB')
-  await sheet.getByLabel(cash).fill('800')
+  await fillNewAmount(sheet, cash, '800')
   await title.focus()
   await shot(device, '4.3-shares')
   await close(sheet)

@@ -158,7 +158,7 @@ try {
   await page.getByRole('dialog', { name: 'Валюта' }).locator('.currency-list button', { hasText: 'EUR' }).first().click()
   assert.match(plain(await sheet.getByLabel('Валюта', { exact: true }).textContent()), /^EUR · /)
   await sheet.getByLabel('Сколько сейчас').fill('250')
-  assert.match(plain(await sheet.locator('.place-hint').textContent()), /^≈ [\d ]+ RSD по курсу на сегодня\.$/)
+  assert.match(plain(await sheet.locator('.place-hint').textContent()), /^≈ [\d ]+ RSD$/)
   const created = page.waitForResponse((response) => response.request().method() === 'POST' && /\/places$/.test(new URL(response.url()).pathname))
   await sheet.getByRole('button', { name: 'Добавить' }).click()
   const { place } = await (await created).json()
