@@ -74,6 +74,8 @@ export type GoalMonth = {
   goal: GoalAmount | null
   /** Нет доходов или не все записи удалось пересчитать. */
   leftMinor: number | null
+  /** «Отложили» в списке — только по записям, как в «Итоге». */
+  recordedLeftMinor: number | null
 }
 
 export function leftFor({ incomeMinor, expenseMinor }: { incomeMinor: number; expenseMinor: number }) {
@@ -87,6 +89,7 @@ export function goalMonths(source: GoalHistory, currency: string, today: string,
   const incomeCategories = source.incomeCategories ?? []
   const period = { from: `${current}-01`, to: today, seriesFrom: monthDateRange(today, -12).from }
   const { data, incomplete } = phoneBalance({ ...source, incomes, incomeCategories }, currency, period, timeZone)
+  const recordedLeftMinor = data.incomeCount > 0 && !incomplete.has(current) ? leftFor(data) : null
   // Ожидаемое учитываем только для цели идущего месяца. В записанный «Итог» оно не попадает.
   const convert = balanceConverter(source, currency)
   let expected = 0
@@ -99,9 +102,10 @@ export function goalMonths(source: GoalHistory, currency: string, today: string,
   return data.months.map(({ month, incomeMinor, expenseMinor }) => {
     const closed = month < current
     const received = incomeMinor + (closed ? 0 : expected)
+    const leftMinor = received && !incomplete.has(month) ? leftFor({ incomeMinor: received, expenseMinor }) : null
     return {
       month, closed, currency, goal: goalFor(month, source, currency, today),
-      leftMinor: received && !incomplete.has(month) ? leftFor({ incomeMinor: received, expenseMinor }) : null,
+      leftMinor, recordedLeftMinor: closed ? leftMinor : recordedLeftMinor,
     }
   })
 }
@@ -113,7 +117,7 @@ export function monthsList(source: GoalHistory, currency: string, today: string,
   const months = goalMonths(source, currency, today, timeZone).filter((item) => !item.closed || recorded.has(item.month))
   for (let offset = 1; offset <= 12; offset++) {
     const month = monthDateRange(today, offset).from.slice(0, 7)
-    months.push({ month, closed: false, currency, goal: goalFor(month, source, currency, today), leftMinor: null })
+    months.push({ month, closed: false, currency, goal: goalFor(month, source, currency, today), leftMinor: null, recordedLeftMinor: null })
   }
   const own = new Set(source.goal?.months?.map((item) => item.month))
   return months.map((item) => ({ ...item, own: own.has(item.month) }))

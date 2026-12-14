@@ -187,6 +187,14 @@ describe('Цель по месяцам', () => {
   const source = { expenses, incomes, incomeCategories, currencies: [], rates, goal }
   const list = monthsList(source, currency, today, timeZone)
 
+  it('2 февраля в «отложили» попадают только записанные доходы, даже если ещё ждём зарплату', () => {
+    const february = (incomes: typeof recorded) => monthsList({ ...source, incomes }, currency, '2027-02-02', timeZone)
+      .find((item) => item.month === month)
+    expect(february(recorded)).toMatchObject({ recordedLeftMinor: null, leftMinor: 145_000_00 })
+    expect(february([...recorded, record('2027-02-01', 'freelance', 70_000)]))
+      .toMatchObject({ recordedLeftMinor: 5_000_00, leftMinor: 215_000_00 })
+  })
+
   it('показывает год с доходами, текущий месяц и следующие двенадцать, без отметок до конца месяца', () => {
     expect(list).toHaveLength(25)
     expect(list[0].month).toBe('2026-02')

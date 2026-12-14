@@ -233,6 +233,14 @@ describe('По месяцам', () => {
     fireEvent.click(button(/Цель месяца/))
   }
 
+  it('2 февраля до зарплаты показывает «пока —», без ожидаемых 145 000', () => {
+    const early = { ...data, goal, incomes: incomes.filter((item) => item.occurredAt < '2027-02-01') }
+    render(<GoalSheet bootstrap={early} setBootstrap={vi.fn()} today="2027-02-02" timeZone={timeZone} online onClose={vi.fn()}/>)
+    const february = plain(button(/Февраль\s*2027/))
+    expect(february).toContain('пока —')
+    expect(february).not.toContain('145 000')
+  })
+
   it('открывает список из «Итога», оставляет прошлые месяцы без кнопок, при правке общей суммы возвращает проверку', () => {
     render(analytics({ ...data, goal }, '2027-02'))
     fireEvent.click(button(/Цель февраля/))

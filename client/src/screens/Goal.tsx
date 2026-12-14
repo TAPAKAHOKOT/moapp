@@ -61,10 +61,10 @@ function GoalList({ months, currencies, onSelect }: {
     <div className="goal-months-header"><h3 id="goal-months-title">По месяцам</h3><span>цель</span><span>отложили</span></div>
     <div ref={list} role="group" aria-labelledby="goal-months-title">
       {months.map((item, index) => {
-        const { month, closed, currency, goal, leftMinor, own } = item
+        const { month, closed, currency, goal, recordedLeftMinor, own } = item
         const name = monthName(month)
         const amount = goal ? money(goal.amountMinor, goal.currency, currencies, goal.currency !== currency) : '—'
-        const left = leftMinor === null ? '—' : money(leftMinor, currency, currencies, false)
+        const left = recordedLeftMinor === null ? '—' : money(recordedLeftMinor, currency, currencies, false)
         return <SettingsRow key={month} label={<>
           <span>{name[0].toUpperCase() + name.slice(1)}<span className="sr-only"> {month.slice(0, 4)}, {own ? 'своя цель' : 'цель'}</span></span>
           <span className="goal-month-amount">{own ? <strong>{amount}</strong> : amount}</span>
