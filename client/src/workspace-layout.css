@@ -3012,6 +3012,10 @@ button.settings-row:disabled .settings-row-value {
   margin-top: 8px;
 }
 
+.pace-card .danger {
+  color: var(--danger);
+}
+
 /* «Итог»: пришло, ушло и что осталось — строками, как в выписке, и полгода парами столбиков. Цвет дохода смысловой, не
    цвет темы; траты — нейтральные. Месяц в минус — без красного: подпись «в минус» цветом предупреждения. Высоты
    столбиков без переходов: смена периода — не анимация. */
@@ -3105,7 +3109,6 @@ button.settings-row:disabled .settings-row-value {
   letter-spacing: 0;
 }
 
-.pace-card .balance-minus,
 .balance-row.net b small.balance-minus,
 .chart-card p.balance-minus {
   color: var(--pending);

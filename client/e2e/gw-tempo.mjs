@@ -160,15 +160,15 @@ async function checkMinus(page, theme, small) {
   const loss = Math.abs(saved < 0 ? saved : savedWithoutRent)
   const value = card(page).getByText(small ? `≈ −${compact(loss, 0)}` : `≈ −${amount(loss)} RSD`, { exact: true })
   await value.waitFor()
-  const { actual, pending } = await value.evaluate((node) => {
+  const { actual, danger } = await value.evaluate((node) => {
     const probe = document.createElement('span')
-    probe.style.color = 'var(--pending)'
+    probe.style.color = 'var(--danger)'
     document.body.append(probe)
-    const pending = getComputedStyle(probe).color
+    const danger = getComputedStyle(probe).color
     probe.remove()
-    return { actual: getComputedStyle(node).color, pending }
+    return { actual: getComputedStyle(node).color, danger }
   })
-  assert.equal(actual, pending, 'Минус в «Отложится» выделен тем же цветом, что «в минус» в «Итоге»')
+  assert.equal(actual, danger, 'Отрицательная сумма «Отложится» выделена красным (--danger)')
   await shot(page, theme, small, '-minus')
 }
 

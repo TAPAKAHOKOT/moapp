@@ -351,7 +351,7 @@ function MonthPace({ pace, small, target, divisor, currencies }: {
   const saved = savedMinor === null ? null : savedMinor / divisor
   const minus = saved !== null && saved < 0
   const sign = minus ? '−' : ''
-  const savedClass = minus ? 'balance-minus' : undefined
+  const savedClass = minus ? 'danger' : undefined
   if (small) return <div className={className}>
     {heading}
     <p className="pace-value small">≈ {formatCompactNumber(total)}</p>
