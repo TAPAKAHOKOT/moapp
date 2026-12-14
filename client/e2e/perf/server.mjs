@@ -36,10 +36,18 @@ app.db.transaction(() => {
     const date = new Date(now.getTime() - back * 86_400_000).toISOString().slice(0, 10)
     const wave = Math.sin(back / 17)
     insert.run(date, 'EUR', 'EUR', 1, now.toISOString())
-    insert.run(date, 'EUR', 'RSD', 117.1 + wave * 0.3, now.toISOString())
+    const rsd = 117.1 + wave * 0.3
+    insert.run(date, 'EUR', 'RSD', rsd, now.toISOString())
     insert.run(date, 'EUR', 'USD', 1.08 + wave * 0.02, now.toISOString())
     insert.run(date, 'EUR', 'RUB', 96 + wave * 3, now.toISOString())
     insert.run(date, 'EUR', 'GBP', 0.85 + wave * 0.01, now.toISOString())
+    // В базе — монет за евро. У BTC заметен рост за последние 20 дней и колебания внутри них.
+    const btc = 5_169_660 - Math.min(back, 30) * 12_500 + Math.sin(back * 1.4) * 44_000
+    insert.run(date, 'EUR', 'BTC', rsd / btc, now.toISOString())
+    insert.run(date, 'EUR', 'ETH', rsd / (288_000 + wave * 17_000), now.toISOString())
+    insert.run(date, 'EUR', 'USDT', rsd / (108.5053 + wave * 1.2), now.toISOString())
+    insert.run(date, 'EUR', 'USDC', rsd / (108.48 + wave * 1.3), now.toISOString())
+    insert.run(date, 'EUR', 'SOL', rsd / (15_800 + wave * 2_000), now.toISOString())
   }
 })()
 

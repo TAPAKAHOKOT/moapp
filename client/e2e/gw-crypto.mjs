@@ -1,0 +1,166 @@
+// Этап 09 после stand.mjs demo. WebKit, iPhone 16 Plus, обе темы.
+//   node client/e2e/gw-crypto.mjs --port=4609 --shots=/tmp/09-shots
+import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { guard, pinLocalState, sleep } from './common.mjs'
+import { GW_VIEWPORT, gwStand, openGwStand } from './gw-stand.mjs'
+import { api, parseArgs } from './perf/common.mjs'
+
+guard(240_000, 'gw-crypto')
+const { flags } = parseArgs(process.argv.slice(2))
+const port = Number(flags.port ?? 4609)
+const shots = typeof flags.shots === 'string' ? flags.shots : null
+if (shots) mkdirSync(shots, { recursive: true })
+const stand = await gwStand(port)
+const home = `/api/workspaces/${stand.workspaceId}`
+const data = await api(port, 'GET', `${home}/bootstrap?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`)
+const wallet = 'Холодный кошелёк'
+assert.ok(data.places.some((place) => place.name === wallet && place.currency === 'BTC'), 'Нужны данные stand.mjs demo')
+const errors = []
+const plain = (text) => (text ?? '').replace(/\s+/g, ' ').trim()
+const text = async (node) => plain(await node.textContent())
+const row = (page, name) => page.locator('.money-place', { has: page.getByText(name, { exact: true }) })
+const dialog = (page, name) => page.getByRole('dialog', { name, exact: true })
+const button = (scope, name) => scope.getByRole('button', { name, exact: true })
+
+async function open(as, theme) {
+  const opened = await openGwStand({
+    stand, as, theme,
+    setup: async (context) => {
+      await pinLocalState(context)
+      context.on('page', (page) => page.on('pageerror', (error) => errors.push(`${as} · ${theme} · ${error.message}`)))
+    },
+  })
+  assert.deepEqual(opened.page.viewportSize(), GW_VIEWPORT)
+  return opened
+}
+
+async function shot(page, theme, figure) {
+  if (!shots) return
+  await sleep(500)
+  const path = join(shots, `${theme}-${figure}.png`)
+  await page.screenshot({ path, scale: 'css' })
+  console.log(path)
+}
+
+async function analytics(page) {
+  await page.locator('.bottom-nav button:has-text("Аналитика")').click()
+  const card = page.locator('.analytics-cards > .money-card:not(.small)')
+  await card.locator('.money-add').waitFor()
+  await sleep(600)
+  await card.evaluate((node) => {
+    const slot = node.closest('.page-slot')
+    slot.scrollTop += node.getBoundingClientRect().top - slot.getBoundingClientRect().top - 10
+  })
+  return card
+}
+
+async function foreground(page) {
+  const fresh = page.waitForResponse((response) => response.ok() && new URL(response.url()).pathname === `${home}/bootstrap`)
+  await page.evaluate(() => {
+    for (const state of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
+      Object.defineProperty(document, 'hidden', { configurable: true, value: state === 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    }
+    delete document.visibilityState
+    delete document.hidden
+  })
+  await fresh
+}
+
+for (const theme of ['light', 'dark']) {
+  const sasha = await open('Саша', theme)
+  let zhenya, createdId
+  try {
+    zhenya = await open('Женя', theme)
+    const page = sasha.page
+    const partner = zhenya.page
+    const card = await analytics(page)
+    await analytics(partner)
+    assert.match(await text(row(page, wallet)), /0,12 BTC · 20 дней назад$/)
+    assert.match(await text(row(page, 'Биржа')), /1 500 USDT · 20 дней назад$/)
+    const bounds = await card.boundingBox()
+    assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= (await page.locator('.bottom-nav').boundingBox()).y, 'вся карточка над капсулой')
+    await shot(page, theme, '4.1')
+
+    await button(card, 'Добавить место').click()
+    const sheet = dialog(page, 'Новое место')
+    await sheet.getByLabel('Название').fill(wallet)
+    await button(sheet, 'Валюта').click()
+    const picker = dialog(page, 'Валюта')
+    await picker.getByRole('heading', { name: 'Крипта' }).waitFor()
+    assert.deepEqual(await picker.locator('.currency-list b').allTextContents(), ['RSD', 'EUR', 'RUB', 'USD', 'BTC', 'ETH', 'USDT', 'USDC', 'SOL'])
+    const btc = picker.getByRole('button', { name: /BTC/ })
+    await btc.click()
+    assert.equal(await text(button(sheet, 'Валюта')), 'BTC · биткоин')
+    await button(sheet, 'Валюта').click()
+    assert.equal(await btc.getAttribute('aria-pressed'), 'true')
+    await shot(page, theme, '5.1')
+    await btc.click()
+
+    const input = sheet.getByLabel('Сколько сейчас')
+    await input.fill('0,1')
+    assert.match(await text(sheet.locator('.place-hint')), /^≈ [\d ]+ RSD по курсу на сегодня\. Дальше сумма в динарах пересчитывается каждый день сама\.$/)
+    await input.fill('0,12')
+    assert.equal(await input.inputValue(), '0,12')
+    const converted = await text(row(page, wallet).locator('b'))
+    assert.equal(await text(sheet.locator('.place-hint b')), `${converted} RSD`)
+    await shot(page, theme, '5.2')
+
+    // Сохраняем отдельное место, чтобы не менять данные demo. Второй телефон не перезагружаем.
+    const name = `Кошелёк ${Date.now().toString(36)}`
+    await sheet.getByLabel('Название').fill(name)
+    const created = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname === `${home}/places`)
+    await button(sheet, 'Добавить').click()
+    const response = await created
+    assert.equal(response.status(), 201)
+    const { place, amount } = await response.json()
+    createdId = place.id
+    assert.deepEqual([place.currency, amount.amountMinor, amount.scale], ['BTC', 12_000_000, 8])
+    await sheet.waitFor({ state: 'detached' })
+    await foreground(partner)
+    assert.match(await text(row(partner, name)), /0,12 BTC · сегодня$/)
+
+    await row(page, name).click()
+    await button(dialog(page, name), 'Удалить место').click()
+    await button(page.getByRole('alertdialog', { name: `Удалить «${name}»?` }), 'Удалить').click()
+    await row(page, name).waitFor({ state: 'detached' })
+    createdId = null
+    await foreground(partner)
+    await row(partner, name).waitFor({ state: 'detached' })
+
+    await row(page, wallet).click()
+    const detail = dialog(page, wallet)
+    assert.equal(await detail.getByLabel('Сколько сейчас').inputValue(), '0,12')
+    assert.match(await text(detail.locator('.place-hint')), /RSD по курсу на сегодня · ▲ [\d ]+ с .+ — выросла цена BTC$/)
+    await detail.getByRole('img', { name: /^В динарах, с / }).waitFor()
+    assert.match(await text(detail.getByRole('group', { name: 'Раньше' })), /место добавлено\s*0,12 BTC/)
+    await detail.getByLabel('Сколько сейчас').blur()
+    await shot(page, theme, '5.3')
+    await button(detail, 'Закрыть').click()
+    await detail.waitFor({ state: 'detached' })
+
+    await row(partner, 'Биржа').click()
+    const exchange = dialog(partner, 'Биржа')
+    assert.equal(plain(await exchange.getByLabel('Сколько сейчас').inputValue()), '1 500')
+    await exchange.getByRole('img', { name: /^В динарах, с / }).waitFor()
+    assert.match(await text(exchange.getByRole('group', { name: 'Раньше' })), /1 500 USDT/)
+    await button(exchange, 'Закрыть').click()
+
+    await page.locator('.bottom-nav button:has-text("Расход")').click()
+    await page.locator('.entry-view .entry-card:not(.aside) .amount-row button').click()
+    await picker.waitFor()
+    assert.equal(await picker.getByText('Крипта').count(), 0)
+    await button(picker, 'Другая валюта…').click()
+    await picker.getByLabel('Поиск валюты').fill('BTC')
+    await picker.getByText(/валют не найдено/).waitFor()
+    assert.deepEqual(errors, [])
+    console.log(`${theme} · Саша и Женя · 4.1, 5.1–5.3 и «Расход» проверены`)
+  } finally {
+    await sasha.close()
+    await zhenya?.close()
+    if (createdId) await api(port, 'DELETE', `${home}/places/${createdId}`, {})
+  }
+}
