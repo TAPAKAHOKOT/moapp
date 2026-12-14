@@ -35,18 +35,25 @@ const today = dateKey(now)
 const { key, days, elapsed } = gwMonths(now).at(-1)
 const span = elapsed < 7 ? 28 : elapsed
 const start = dateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - span))
-let total = 0, other = 0
+const rent = OBLIGATORY.find((item) => item.name === 'Аренда')
+const rentId = marked.find((item) => item.name === rent.name).id
+let total = 0, other = 0, rentPaid = 0
 for (const item of data.expenses) {
   if (item.deletedAt || item.voidedAt) continue
   const day = dateKey(new Date(item.occurredAt))
   if (day.startsWith(key) && day <= today) total += item.amountMinor / 100
-  if (day >= start && day < today && !ids.includes(item.categoryId)) other += item.amountMinor / 100
+  if (day >= start && day < today) {
+    if (!ids.includes(item.categoryId)) other += item.amountMinor / 100
+    if (item.categoryId === rentId) rentPaid += item.amountMinor / 100
+  }
 }
 const obligatory = OBLIGATORY.reduce((sum, item) => sum + item.amount, 0)
 const weekly = Math.round(other * 7 / span / 50) * 50
 const forecast = obligatory + other * days / span
 const saved = SALARY.amount - forecast
 const sign = saved < 0 ? '−' : ''
+// Если снять отметку с аренды, она попадёт в траты по вчера. В конце месяца и так может остаться плюс.
+const savedWithoutRent = SALARY.amount - (obligatory - rent.amount + (other + rentPaid) * days / span)
 const old = total / (elapsed + 1) * days
 const prefix = elapsed + 1 < days ? '≈ ' : ''
 
@@ -94,8 +101,13 @@ async function checkCard(page, theme, small) {
   assert.equal(box.width, small ? 194 : 398)
   assert.ok(await pace.evaluate((node) => [node, ...node.querySelectorAll('p, span, b')].every((el) => el.scrollWidth <= el.clientWidth + 1)),
     'Весь текст карточки помещается')
+  await shot(page, theme, small)
+  if (saved < 0) await checkMinus(page, theme, small)
+}
+
+async function shot(page, theme, small, suffix = '') {
   if (shots) {
-    const path = join(shots, `${theme}-3.4${small ? '-small' : ''}.png`)
+    const path = join(shots, `${theme}-3.4${suffix}${small ? '-small' : ''}.png`)
     await page.screenshot({ path, scale: 'css' })
     console.log(path)
   }
@@ -122,7 +134,7 @@ async function clearMarks(page) {
   assert.doesNotMatch(await card(page).innerText(), /отложится/i)
 }
 
-async function checkSecondPhone(page) {
+async function foreground(page) {
   const fresh = page.waitForResponse((r) => r.ok() && new URL(r.url()).pathname === home + '/bootstrap')
   await page.evaluate(() => {
     for (const state of ['hidden', 'visible']) {
@@ -134,10 +146,30 @@ async function checkSecondPhone(page) {
     delete document.hidden
   })
   await fresh
+}
+
+async function checkSecondPhone(page) {
+  await foreground(page)
   const pace = card(page)
   await pace.getByText(/^Прошлый месяц целиком/).waitFor()
   assert.equal(plain(await pace.locator('.pace-value').textContent()), `${prefix}${amount(old)} RSD`)
   assert.doesNotMatch(await pace.innerText(), /обязательные|Отложится/)
+}
+
+async function checkMinus(page, theme, small) {
+  const loss = Math.abs(saved < 0 ? saved : savedWithoutRent)
+  const value = card(page).getByText(small ? `≈ −${compact(loss, 0)}` : `≈ −${amount(loss)} RSD`, { exact: true })
+  await value.waitFor()
+  const { actual, pending } = await value.evaluate((node) => {
+    const probe = document.createElement('span')
+    probe.style.color = 'var(--pending)'
+    document.body.append(probe)
+    const pending = getComputedStyle(probe).color
+    probe.remove()
+    return { actual: getComputedStyle(node).color, pending }
+  })
+  assert.equal(actual, pending, 'Минус в «Отложится» выделен тем же цветом, что «в минус» в «Итоге»')
+  await shot(page, theme, small, '-minus')
 }
 
 function tempoLayout(small) {
@@ -168,6 +200,15 @@ try {
       await checkCard(zhenya.page, theme, true)
       await clearMarks(zhenya.page)
       await checkSecondPhone(sasha.page)
+      if (saved >= 0 && savedWithoutRent < 0) {
+        await request('Саша', 'PUT', home + '/goal', { obligatoryCategoryIds: ids.filter((id) => id !== rentId), tz: TZ })
+        await foreground(sasha.page)
+        await foreground(zhenya.page)
+        await checkMinus(sasha.page, theme, false)
+        await checkMinus(zhenya.page, theme, true)
+      } else if (saved >= 0) {
+        console.log(`${theme} · на этих данных «Отложится» без минуса даже со снятой отметкой аренды`)
+      }
       console.log(`✓ ${theme} · оба размера, «Отложится» и прежний расчёт после снятия отметок у обоих участников`)
     } finally {
       await zhenya?.close()
