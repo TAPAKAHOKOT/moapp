@@ -101,10 +101,12 @@ async function shot(page, theme, name) {
 async function checkList(page) {
   const box = await list(page).evaluate((node) => ({
     up: node.scrollTop, down: node.scrollHeight - node.scrollTop - node.clientHeight,
+    firstVisible: [...node.children].findIndex((row) => row.offsetTop + row.offsetHeight > node.scrollTop + 1),
     heights: [...node.children].map((row) => row.offsetHeight),
     past: [...node.children].slice(0, -13).map((row) => row.innerText),
   }))
   assert.ok(box.up > 0 && box.down > 0, 'Список листается в обе стороны')
+  assert.equal(box.firstVisible, box.past.length - 2, 'При открытии сверху видны два прошлых месяца')
   assert.equal(box.heights.length, 25)
   assert.ok(box.heights.every((height) => height >= 44))
   assert.match(plain(box.past.at(-2)), /40 000.*44 000 ✓/)
@@ -136,6 +138,10 @@ for (const theme of ['light', 'dark']) {
     await checkAmount(page, 1, '60 000', true)
     await checkAmount(page, 4, '20 000', true)
     assert.equal(plain(await input(page).inputValue()), '40 000')
+    // WebKit может прокрутить список при locator.tap() на неактивной странице.
+    await closeSheet(page)
+    await showList(page, '40 000')
+    await checkList(page)
     await shot(page, theme, '2.2-edit')
     await month(page, 1).tap()
     assert.equal(plain(await editor(page).getByRole('textbox').inputValue()), '60 000')

@@ -241,6 +241,13 @@ describe('По месяцам', () => {
     expect(february).not.toContain('145 000')
   })
 
+  it('подписывает год у первой строки и каждого января', () => {
+    open()
+    const years = within(group()).getAllByText(/^\d{4}$/)
+    expect(years.map((year) => plain(year.parentElement!)?.split(',')[0]))
+      .toEqual(['Февраль 2026', 'Январь 2027', 'Январь 2028'])
+  })
+
   it('открывает список из «Итога», оставляет прошлые месяцы без кнопок, при правке общей суммы возвращает проверку', () => {
     render(analytics({ ...data, goal }, '2027-02'))
     fireEvent.click(button(/Цель февраля/))

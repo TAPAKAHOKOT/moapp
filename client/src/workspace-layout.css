@@ -3242,6 +3242,10 @@ button.settings-row:disabled .settings-row-value {
 
 .goal-month-amount {
   text-align: right;
+}
+
+.goal-month-year,
+.goal-month-amount {
   color: var(--muted);
   font-weight: 400;
 }

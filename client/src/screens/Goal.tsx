@@ -63,10 +63,15 @@ function GoalList({ months, currencies, onSelect }: {
       {months.map((item, index) => {
         const { month, closed, currency, goal, recordedLeftMinor, own } = item
         const name = monthName(month)
+        const year = month.slice(0, 4)
+        const showYear = index === 0 || month.endsWith('-01')
         const amount = goal ? money(goal.amountMinor, goal.currency, currencies, goal.currency !== currency) : '—'
         const left = recordedLeftMinor === null ? '—' : money(recordedLeftMinor, currency, currencies, false)
         return <SettingsRow key={month} label={<>
-          <span>{name[0].toUpperCase() + name.slice(1)}<span className="sr-only"> {month.slice(0, 4)}, {own ? 'своя цель' : 'цель'}</span></span>
+          <span>{name[0].toUpperCase() + name.slice(1)}
+            {showYear && <span className="goal-month-year"> {year}</span>}
+            <span className="sr-only">{!showYear && ` ${year}`}, {own ? 'своя цель' : 'цель'}</span>
+          </span>
           <span className="goal-month-amount">{own ? <strong>{amount}</strong> : amount}</span>
         </>} value={closed ? <b>{left}{goalReached(item) && <span className="goal-mark"> ✓</span>}</b>
           : index === current ? `пока ${left}` : undefined}
