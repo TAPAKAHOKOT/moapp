@@ -1,6 +1,6 @@
 // WebKit, 430×932. После demo: node client/e2e/gw-card-year.mjs --port=4612 --shots=<папка>
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdirSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { goTab, guard, pinClock, pinLocalState, sleep } from './common.mjs'
 import { gwStand, openGwStand } from './gw-stand.mjs'
@@ -47,12 +47,7 @@ async function scenario(theme) {
     assert.ok(box && nav && box.x >= 0 && box.x + box.width <= 430 && box.y >= 0 && box.y + box.height <= nav.y + 1,
       `${id}: карточка целиком над вкладками, ${JSON.stringify({ box, nav })}`)
     assert.ok(await item.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), 'карточка помещается по ширине')
-    if (shots) {
-      const path = join(shots, `${theme}-${id}.png`)
-      await page.screenshot({ path, scale: 'css' })
-      // В списке снимков большой вид назван 6.4, в макете это нижняя карточка 6.3.
-      if (id === '6.4') copyFileSync(path, join(shots, `${theme}-6.3.png`))
-    }
+    if (shots) await page.screenshot({ path: join(shots, `${theme}-${id}.png`), scale: 'css' })
     console.log(`✓ ${theme} ${id}`)
     return box
   }
@@ -84,7 +79,7 @@ async function scenario(theme) {
       'Доход минус все траты · 12 месяцев', '421 000 RSD', 'в среднем 35 100 в месяц · цель вышла в 7 из 12',
       'Пунктир — цель месяца. ✓ — отложили не меньше.',
     ])
-    const box = await shot('6.4')
+    const box = await shot('6.3')
     assert.equal(box.width, 398)
     const bars = await buttons.evaluateAll((items) => items.map((item) => {
       const bar = item.querySelector('i'), caption = item.querySelector('small')
