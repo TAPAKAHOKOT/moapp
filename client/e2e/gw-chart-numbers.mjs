@@ -113,6 +113,19 @@ async function checkChart(page, id, tag, prefix) {
   await card.locator('h2').tap()
   await popup.waitFor({ state: 'detached' })
   assert.equal((await card.boundingBox()).height, height, 'высота после закрытия')
+  if (id === 'trend' || id === 'weekdays') {
+    const canvas = await card.locator('canvas').boundingBox()
+    const bottom = canvas.y + canvas.height - 2
+    await page.touchscreen.tap(point.x, bottom)
+    assert.equal(plain(await popup.locator(':scope > b').textContent()), title, 'в ряду подписей выбран тот же день')
+    await page.touchscreen.tap(point.x, bottom)
+    await popup.waitFor({ state: 'detached' })
+    await page.touchscreen.tap(canvas.x + 2, center(canvas).y)
+    const first = await popup.locator(':scope > b').textContent()
+    assert.ok(id === 'trend' ? parseInt(first, 10) === 1 : first === weekdays[0], 'у левого края выбран первый день')
+    await page.touchscreen.tap(canvas.x + 2, bottom)
+    await popup.waitFor({ state: 'detached' })
+  }
   console.log(prefix, charts[id], title, amount)
 }
 
@@ -167,6 +180,31 @@ async function pan(page, point, dx, dy) {
   await page.evaluate(() => { window.finishPan(); delete window.finishPan })
 }
 
+async function holdCard(page, id) {
+  const point = await aim(page, cardFor(page, id), id)
+  // В режиме настройки карточка исчезает. Проверяем и время до открытия настройки.
+  const watch = await page.evaluateHandle(({ x, y, id }) => {
+    const target = document.elementFromPoint(x, y)
+    if (!target.matches(id === 'trend' ? 'canvas' : '.calendar-heat button')) throw new Error('Удержание мимо графика')
+    const card = target.closest('.chart-card')
+    let selected = false
+    const observer = new MutationObserver(() => { if (card.querySelector('.chart-numbers')) selected = true })
+    observer.observe(card, { childList: true, subtree: true })
+    return () => { observer.disconnect(); return selected }
+  }, { ...point, id })
+  await touchDrag(page, null, point, point, { steps: 1, holdMs: 650 })
+  // touchDrag не посылает клик при отпускании пальца. Приложение должно его погасить.
+  const cancelled = await page.evaluate(({ x, y }) => !document.elementFromPoint(x, y).dispatchEvent(
+    new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y })), point)
+  assert.ok(cancelled, 'клик после удержания погашен')
+  await page.locator('.analytics.arranging .edit-cards').waitFor()
+  assert.equal(await watch.evaluate((finish) => finish()), false, 'при удержании не было выбора')
+  await watch.dispose()
+  await page.locator('.screen-edit-done').click()
+  await page.locator('.analytics-cards').waitFor()
+  assert.equal(await page.locator('.analytics .chart-numbers, .analytics .chart-selection').count(), 0)
+}
+
 async function gestures(page, small) {
   const trend = cardFor(page, 'trend')
   const slot = page.locator('.page-slot:has(.analytics-cards)')
@@ -180,9 +218,8 @@ async function gestures(page, small) {
   await pan(page, from, from.x > 215 ? -240 : 240, 0)
   await page.locator('.bottom-nav button[aria-current="page"]', { hasText: from.x > 215 ? 'Настройки' : 'История' }).waitFor()
   await goTab(page, 'Аналитика')
-  const hold = await aim(page, cardFor(page, 'calendar'), 'calendar')
-  await touchDrag(page, null, hold, hold, { steps: 1, holdMs: 650 })
-  await page.locator('.analytics.arranging .edit-cards').waitFor()
+  await holdCard(page, 'trend')
+  await holdCard(page, 'calendar')
   console.log(small ? 'Маленькие' : 'Большие', '— прокрутка, свайп и удержание прошли')
 }
 
