@@ -122,7 +122,7 @@ test("bad places are refused before anything is written", async () => {
   const cases: Array<[Record<string, unknown>, string]> = [
     [{ id: "not-a-uuid", name: "Карта", currency: "RSD", amountMinor: 1, day: today }, "id"],
     [{ name: " ", currency: "RSD", amountMinor: 1, day: today }, "name"],
-    [{ name: "Карта", currency: "BTC", amountMinor: 1, day: today }, "currency"],
+    [{ name: "Карта", currency: "TON", amountMinor: 1, day: today }, "currency"],
     [{ name: "Карта", currency: "RSD", amountMinor: -1, day: today }, "amountMinor"],
     [{ name: "Карта", currency: "RSD", amountMinor: 1.5, day: today }, "amountMinor"],
     [{ name: "Карта", currency: "RSD", amountMinor: 1, day: shift(today, 3) }, "day"],
@@ -315,4 +315,25 @@ test("writes need the app origin and a JSON body", async () => {
   });
   assert.equal(foreign.statusCode, 403, foreign.body);
   assert.equal(app.db.prepare("SELECT count(*) FROM places WHERE workspace_id=? AND id=?").pluck().get(workspaceId, id), 0);
+});
+
+test("only places take the five coins, always at scale eight, also on replacement by the other member", async () => {
+  for (const currency of ["BTC", "ETH", "USDT", "USDC", "SOL"]) {
+    const id = randomUUID();
+    const result = await api("POST", "/places", { id, name: "Кошелёк", currency: currency.toLowerCase(), amountMinor: 1, day: today });
+    assert.equal(result.statusCode, 201, result.body);
+    assert.equal(result.json().place.currency, currency);
+    assert.deepEqual(result.json().amount, { placeId: id, day: today, amountMinor: 1, scale: 8 });
+    const updated = await call(partner, "PUT", `/places/${id}/amounts/${today}`, { amountMinor: 12_000_000 });
+    assert.deepEqual(updated.json(), { placeId: id, day: today, amountMinor: 12_000_000, scale: 8 });
+    assert.deepEqual(amountsOf(id), [{ day: today, amount_minor: 12_000_000 }]);
+
+    for (const [path, categoryId] of [["/expenses", "products"], ["/incomes", "salary"]]) {
+      const response = await api("POST", path, { id: randomUUID(), amountMinor: 100, categoryId, occurredAt: now, currency });
+      assert.equal(response.statusCode, 400, response.body);
+      assert.match(response.json().error.message, /currency/);
+    }
+    const conversion = await app.inject({ method: "GET", url: `/api/rates/convert?amount=1&from=${currency}&to=RSD`, headers: owner.headers });
+    assert.equal(conversion.statusCode, 400);
+  }
 });

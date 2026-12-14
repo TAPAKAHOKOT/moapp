@@ -196,14 +196,17 @@ independently of expense tiles (`categoryOrder`). Both use `{shown: string[], mo
 ids respectively, without overlap. Send `null` to restore the starting layout. Bootstrap returns only this member's
 settings. Changing the layout leaves the shared income categories and their `sortOrder` intact.
 
-`ratesToRsd` is the number of RSD per major unit of the source currency and always contains `RSD: 1`. `defaultAnalyticsCurrency` equals `workspace.currency`; the field keeps its historical name so cached bootstraps stay readable. The day rates (`rates.daily`, by the calendar of `timeZone`) are given for the days that have an income or an expense of the loaded window; days of older expenses fetched later are not in it. They come from the rates already stored: bootstrap never downloads rates. Each day carries RSD, EUR and USD, the workspace currency, the analytics currency of the member asking (`settings.analyticsCurrency`) and the record currencies of the loaded window, so the offline totals match the server's in that analytics currency, including one nobody records in. Other currencies are not in `daily`, to keep bootstrap small: a currency picked as the analytics currency offline has no day rates until the next bootstrap, and the client has to treat its totals as incomplete or take the server's. A day is listed only when an RSD rate is stored (on that day, before it or, before the first one, after it), and inside a day a currency appears only when its own rate is stored (EUR, the base, always does); with an empty rate cache `daily` is `{}`. A client that does not know incomes ignores `incomeCategories` and `incomes`.
+`ratesToRsd` is the number of RSD per major unit of the source currency and always contains `RSD: 1`. `defaultAnalyticsCurrency` equals `workspace.currency`; the field keeps its historical name so cached bootstraps stay readable. The day rates (`rates.daily`, by the calendar of `timeZone`) are given for the days that have an income or an expense of the loaded window; days of older expenses fetched later are not in it. These records use stored rates. Only a workspace with a live coin place can trigger a download during bootstrap. Each day carries RSD, EUR and USD, the workspace currency, the analytics currency of the member asking (`settings.analyticsCurrency`) and the record currencies of the loaded window, so the offline totals match the server's in that analytics currency, including one nobody records in. Other currencies are not in `daily`, to keep bootstrap small: a currency picked as the analytics currency offline has no day rates until the next bootstrap, and the client has to treat its totals as incomplete or take the server's. A day is listed only when an RSD rate is stored (on that day, before it or, before the first one, after it), and inside a day a currency appears only when its own rate is stored (EUR, the base, always does); with an empty rate cache `daily` is `{}`. A client that does not know incomes ignores `incomeCategories` and `incomes`.
 
 The bootstrap also carries the places of «Деньги» (see [Places](#places)): `places` lists the live places of the workspace
 (archived ones are left out) in `sortOrder`, and `placeAmounts` holds their day amounts from the first day of the month
 12 months back (the same 13-month window as expenses, in the `?tz=` calendar) plus, for every place, its last amount
 before that window, so a place nobody updated for years still has a sum on every day on screen. When the workspace has
 places, `rates.daily` also contains today and the 1st of the current month (both in the `?tz=` calendar) with the place
-currencies and the workspace currency, each the last known rate on or before that day:
+currencies and the workspace currency. For each coin in use, daily rates start with its first amount, limited to the same
+13 calendar months. Bootstrap checks for missing quotes even inside ranges already covered for fiat, using the same
+Frankfurter request queue, retry interval and nearest-rate fallback as analytics. The latest rates include all stored
+coins for a preview before creating a place. The fiat catalogue stays unchanged.
 
 ```ts
 type WorkspaceBootstrap = {
@@ -370,7 +373,7 @@ renames, updates and deletes them. They change only online, like categories (the
 type Place = {
   id: string
   name: string
-  currency: string // ISO 4217 fiat for now
+  currency: string // ISO 4217 fiat or BTC, ETH, USDT, USDC, SOL
   kind: 'sum'
   sortOrder: number
   version: number
@@ -383,7 +386,7 @@ type PlaceAmount = {
   placeId: string
   day: string // YYYY-MM-DD, the calendar day of the phone
   amountMinor: number // >= 0
-  scale: number // minor digits of amountMinor: for fiat the same as expenses in that currency
+  scale: number // 8 for coins, the expense scale for fiat
 }
 ```
 
@@ -583,7 +586,7 @@ Rate routes are global rather than workspace-scoped, but still require a normal 
 
 - `GET /api/rates/status` returns `{rateDate:string|null,fetchedAt:string|null,count:number}`.
 - `POST /api/rates/refresh` is a JSON mutation (send `{}`) and returns `{fetched:number,dates:string[]}`; an upstream failure returns `502 RATES_UNAVAILABLE`.
-- `GET /api/rates/convert?amount=10&from=EUR&to=RSD&date=2026-08-03` converts a major-unit amount and returns `{amount,rateDate,currency}`; no cached conversion returns `503 RATE_MISSING`.
+- `GET /api/rates/convert?amount=10&from=EUR&to=RSD&date=2026-08-03` converts a fiat major-unit amount and returns `{amount,rateDate,currency}`; no cached conversion returns `503 RATE_MISSING`.
 
 A day takes the last rate known on or before it; a day before the first known rate takes the nearest later one. Bootstrap day rates, both analytics routes and `/rates/convert` follow this one rule. Before converting, the analytics routes and `/rates/convert` download the days of `[from − 7, to]` — the period and the week before it, so a weekend at the start gets Friday's rate — that no download has brought yet. Each missing piece is a download of its own; at most four downloads of missing days run at once and the rest wait their turn. The refresh of the latest rates (`POST /api/rates/refresh` and the daily scheduled run) is a separate single request outside this limit. The server remembers which days the source has actually returned. Which days an answer covers depends on the kind of source, told by the configured `FRANKFURTER_URL`: Frankfurter v2 (an address ending in `/v2`, the default) publishes a rate for every calendar day, so exactly the returned dates are covered; a compatible v1 mirror (any other address) publishes workdays only, so the returned dates and every day between two neighbouring known dates — its weekends and holidays — are covered, the known dates being the returned ones and, when an earlier download covered them, the days right before and after the piece. An answer without a single good date of the piece covers nothing with either source, even between two covered neighbours: such days are asked again, at most once per half hour. The days after the last known date stay uncovered. Dates outside the requested piece are dropped, neither stored nor covered, and an answer holding only such dates covers nothing. An answer is refused whole when any row is in another base or has none, or when its form is broken: neither an array nor a v1 object, a row that is not an object, a row or a v1 object without a calendar date. A refused answer stores and covers nothing, the stored rates stay, and it counts as a failed attempt. A row whose rate is not a finite positive number (like `"N/A"` or `0`) or whose currency code is empty — in a v1 object, such a currency of `rates` — is skipped alone: it is not stored, the stored rate stays, and its day is not covered, even inside a workday gap, so the day is asked again after half an hour; the other rows are stored and cover their days. Rates and their coverage are written in one transaction: if the coverage cannot be written, the rates are not kept either. Today and later days are never covered, as the source keeps refining a day until it is over. Rates stored without this record (an older base, the daily download of the latest rates) count as not downloaded, so each requested period is downloaded once more. Migration 18 drops stored rates that are not finite positive numbers — an older server could store text such as `"N/A"` or an infinite rate — so such a day counts by the nearest good rate. Days tried in the last 30 minutes, whatever the answer was, and days being downloaded or waiting for their turn are never asked again; the half hour counts from the moment a download calls the source, not from when it was queued; a request waits for every download that touches its `[from − 7, to]`, its own and those started before it, instead of answering from the old cache.
 

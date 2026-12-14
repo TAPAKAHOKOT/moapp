@@ -1023,3 +1023,65 @@ test("access removed while rates load leaves the period unread", async () => {
     }
   } finally { await close(); }
 });
+
+test("bootstrap fills coin gaps inside covered dates and returns daily values since the first holding of each coin", async (t) => {
+  const { app, sasha, zhenya, call, covered, known, close } = await stand();
+  try {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-02-15T08:40:00Z") });
+    covered("2026-01-01", "2026-02-14");
+    known(days("2026-02-01", "2026-02-15"), { RSD: 120 });
+    known(["2026-02-11", "2026-02-14"], { BTC: 0.000024 });
+    const boot = async () => (await call(zhenya, "GET", "/bootstrap?tz=Europe/Belgrade")).json();
+    await boot();
+    assert.deepEqual(asked, []);
+    for (const [currency, day] of [["BTC", "2026-02-11"], ["USDT", "2026-02-13"]]) {
+      const response = await call(sasha, "POST", "/places", { id: randomUUID(), name: "Кошелёк", currency, day, amountMinor: 12_000_000 });
+      assert.equal(response.statusCode, 201, response.body);
+    }
+    source.set("2026-02-12", { BTC: 0.000025 });
+    source.set("2026-02-14", { USDT: 1.1 });
+    source.set("2026-02-15", { BTC: 0.000023, USDT: 1.08, USDC: 1.09 });
+    const { rates, currencies, placeAmounts } = await boot();
+    assert.deepEqual(asked, ["2026-02-12..2026-02-15"]);
+    assert.equal(currencies.some((item: {code: string}) => ["BTC", "USDT"].includes(item.code)), false);
+    assert.deepEqual(placeAmounts.map((row: {scale: number}) => row.scale), [8, 8]);
+    assert.equal(rates.daily["2026-02-01"].BTC, undefined);
+    assert.equal(rates.daily["2026-02-11"].BTC, 120 / 0.000024);
+    assert.equal(rates.daily["2026-02-12"].USDT, undefined);
+    assert.equal(rates.daily["2026-02-13"].BTC, 120 / 0.000025, "the previous price on a missing day");
+    assert.equal(rates.daily["2026-02-13"].USDT, 120 / 1.1, "before the first price use the closest later one");
+    assert.equal(rates.daily["2026-02-15"].BTC, 120 / 0.000023);
+    assert.equal(rates.ratesToRsd.USDC, 120 / 1.09, "a preview is available before choosing the coin");
+    assert.equal(rates.daily["2026-02-15"].USDC, undefined);
+    await boot();
+    assert.equal(asked.length, 1, "a missing quote respects the half-hour retry interval");
+  } finally { await close(); }
+});
+
+test("old coin histories are limited to the bootstrap window and a failed download keeps the cached quote", async (t) => {
+  const { sasha, call, known, close } = await stand();
+  try {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-02-15T08:40:00Z") });
+    known(["2024-03-01"], { RSD: 120, USDC: 1.2 });
+    failing = () => true;
+    const result = await call(sasha, "POST", "/places", { name: "Биржа", currency: "USDC", day: "2024-03-01", amountMinor: 100_000_000 });
+    assert.equal(result.statusCode, 201, result.body);
+    const { daily } = (await call(sasha, "GET", "/bootstrap")).json().rates;
+    assert.deepEqual(Object.keys(daily).sort(), days("2025-02-01", "2026-02-15"));
+    assert.equal(daily["2025-02-01"].USDC, 100);
+    assert.equal(daily["2026-02-15"].USDC, 100);
+  } finally { await close(); }
+});
+
+test("bootstrap rechecks membership after fetching coin rates", async () => {
+  const { app, workspaceId, sasha, zhenya, call, close } = await stand();
+  try {
+    const hold = holdSource();
+    await call(sasha, "POST", "/places", { name: "Кошелёк", currency: "SOL", amountMinor: 1 });
+    const pending = call(zhenya, "GET", "/bootstrap").then((response) => response.statusCode);
+    await until(() => running > 0);
+    app.db.prepare("DELETE FROM memberships WHERE workspace_id=? AND user_id=?").run(workspaceId, zhenya.userId);
+    hold.release();
+    assert.equal(await pending, 404);
+  } finally { await close(); }
+});

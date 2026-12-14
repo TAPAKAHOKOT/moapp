@@ -59,7 +59,7 @@ export const rateSource = (url: string): RateSource => (/\/v2\/?$/i.test(url) ? 
 const LAST_DAY = "9999-12-31";
 
 /* Дни с `first` по `last` включительно. На последнем поддерживаемом дне перебор останавливается: следующий не вычисляется. */
-function daysFrom(first: string, last: string): string[] {
+export function daysFrom(first: string, last: string): string[] {
   const list: string[] = [];
   for (let date = first; date <= last; date = shiftDate(date, 1)) {
     list.push(date);
@@ -101,15 +101,19 @@ function coverSpan(db: FastifyInstance["db"], from: string, to: string): void {
   db.prepare("INSERT INTO exchange_rate_coverage(from_date,to_date) VALUES (?,?)").run(start, end);
 }
 
-/* Покрытые дни (по возрастанию) записываются отрезками подряд идущих дней. */
-function cover(db: FastifyInstance["db"], days: string[]): void {
-  let run: Span | undefined;
+/* Дни по возрастанию собираем в отрезки подряд идущих дней. */
+function spans(days: string[]): Span[] {
+  const pieces: Span[] = [];
   for (const day of days) {
-    if (run && day === shiftDate(run.to, 1)) { run.to = day; continue; }
-    if (run) coverSpan(db, run.from, run.to);
-    run = { from: day, to: day };
+    const last = pieces.at(-1);
+    if (last && day === shiftDate(last.to, 1)) last.to = day;
+    else pieces.push({ from: day, to: day });
   }
-  if (run) coverSpan(db, run.from, run.to);
+  return pieces;
+}
+
+function cover(db: FastifyInstance["db"], days: string[]): void {
+  for (const run of spans(days)) coverSpan(db, run.from, run.to);
 }
 
 /*
@@ -236,10 +240,22 @@ function without(pieces: Span[], cut: Span): Span[] {
 }
 
 /* Куски [from, to], которых ещё не отдавала ни одна загрузка. В старой базе покрытия нет: там это весь период. */
-function uncoveredRates(app: FastifyInstance, from: string, to: string): Span[] {
+function uncoveredRates(app: FastifyInstance, from: string, to: string, coins?: ReadonlyMap<string, string>): Span[] {
   const covered = app.db.prepare(`SELECT from_date AS "from", to_date AS "to" FROM exchange_rate_coverage
     WHERE to_date>=? AND from_date<=? ORDER BY from_date`).all(from, to) as Span[];
-  return covered.reduce(without, [{ from, to }]);
+  const missing = covered.reduce(without, [{ from, to }]);
+  if (!coins?.size) return missing;
+
+  // Старое покрытие могло прийти без монет. Проверяем дни в пределах истории каждого кошелька,
+  // включая пропуски между двумя известными ценами. Один запрос к источнику приносит все валюты.
+  const needed = new Set(missing.flatMap((piece) => daysFrom(piece.from, piece.to)));
+  const stored = app.db.prepare(`SELECT rate_date FROM exchange_rates
+    WHERE base_currency='EUR' AND quote_currency=? AND rate_date BETWEEN ? AND ?`).pluck();
+  for (const [code, start] of coins) {
+    const known = new Set(stored.all(code, start, to));
+    for (const day of daysFrom(start, to)) if (!known.has(day)) needed.add(day);
+  }
+  return spans([...needed].sort());
 }
 
 /*
@@ -250,14 +266,15 @@ function uncoveredRates(app: FastifyInstance, from: string, to: string): Span[] 
  * считают по одним курсам. Полчаса попытки отсчитываются от её обращения к источнику: пока кусок ждёт места в очереди,
  * его защищает сама загрузка, а время ставится, когда место получено. `now` — момент вызова или часы.
  */
-export async function ensureRates(app: FastifyInstance, from: string, to: string, now: number | (() => number) = Date.now): Promise<void> {
+export async function ensureRates(app: FastifyInstance, from: string, to: string, now: number | (() => number) = Date.now,
+  coins?: ReadonlyMap<string, string>): Promise<void> {
   const clock = typeof now === "number" ? () => now : now;
   const state = downloads(app);
   const time = clock();
   state.attempts = state.attempts.filter((attempt) => attempt.download || time - attempt.at < RATE_RETRY_MS);
   const period = { from: shiftDate(from, -7), to };
   const waits = state.attempts.flatMap((attempt) => (attempt.download && overlaps(attempt, period) ? [attempt.download] : []));
-  const missing = state.attempts.reduce(without, uncoveredRates(app, period.from, period.to));
+  const missing = state.attempts.reduce(without, uncoveredRates(app, period.from, period.to, coins));
   for (const piece of missing) {
     const attempt: Attempt = { ...piece, at: time };
     attempt.download = (async () => {

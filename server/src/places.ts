@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
-import { hasHiddenCharacters, isCalendarDate, isUuid, jsonError, minorDigits, normalizeCurrencyCode } from "./validation.js";
+import { hasHiddenCharacters, isCalendarDate, isUuid, jsonError, normalizePlaceCurrency, placeScale, PLACE_COINS } from "./validation.js";
 
 /*
  * Места «Денег»: карта, наличные, кошелёк, брокер. У места имя, валюта и одна сумма на день — её обновляют руками,
@@ -89,6 +89,16 @@ export function bootstrapPlaces(app: FastifyInstance, workspaceId: string, today
   return { places: places.map(placeJson), placeAmounts: amounts.map(placeAmountJson) };
 }
 
+// История начинается в день первой суммы по календарю телефона. created_at — время запроса (у demo это сегодня).
+export function coinStarts(app: FastifyInstance, workspaceId: string, today: string) {
+  const rows = app.db.prepare(`SELECT p.currency,MIN(a.day) AS first_day
+    FROM places p JOIN place_amounts a ON a.workspace_id=p.workspace_id AND a.place_id=p.id
+    WHERE p.workspace_id=? AND p.archived_at IS NULL AND p.currency IN (${PLACE_COINS.map(() => "?").join(",")})
+    GROUP BY p.currency`).all(workspaceId, ...PLACE_COINS) as Array<{ currency: string; first_day: string }>;
+  const since = bootstrapWindowStart(today);
+  return new Map(rows.map(({ currency, first_day }) => [currency, first_day < since ? since : first_day > today ? today : first_day]));
+}
+
 export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
   const prefix = "/api/workspaces/:workspaceId/places";
   const requireMutation = (request: FastifyRequest, reply: FastifyReply) => requireMutationOrigin(app, request, reply);
@@ -120,8 +130,8 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     if (!isUuid(id)) return reply.code(400).send(jsonError("VALIDATION", "id must be a UUID"));
     const name = normalizePlaceName(body.name);
     if (!name) return reply.code(400).send(jsonError("VALIDATION", "name must contain 1-80 characters"));
-    const currency = normalizeCurrencyCode(body.currency);
-    if (!currency) return reply.code(400).send(jsonError("VALIDATION", "currency must be an ISO 4217 code"));
+    const currency = normalizePlaceCurrency(body.currency);
+    if (!currency) return reply.code(400).send(jsonError("VALIDATION", "currency must be an ISO 4217 code or a supported coin"));
     if (!isPlaceAmount(body.amountMinor)) return reply.code(400).send(jsonError("VALIDATION", "amountMinor must be a non-negative safe integer"));
     const amountMinor = body.amountMinor;
     const createRequest = JSON.stringify([name, currency, amountMinor, body.day ?? null,
@@ -130,7 +140,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     // Первая сумма ложится на сегодняшний день телефона; без day — на сегодня по поясу tz (или поясу по умолчанию).
     const day = body.day === undefined ? localDateKey(now, requestTimeZone(body.tz)) : body.day;
     if (!isPlaceDay(day, now)) return reply.code(400).send(jsonError("VALIDATION", "day must be a calendar date that is not in the future"));
-    const scale = minorDigits(currency);
+    const scale = placeScale(currency);
     const outcome = app.db.transaction(() => {
       if (!hasWorkspaceMembership(app, workspaceId, userId)) return { member: false as const };
       const existing = byId(workspaceId, id);
@@ -225,7 +235,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
       if (!hasWorkspaceMembership(app, workspaceId, userId)) return { member: false as const };
       const place = byId(workspaceId, placeId);
       if (!place || place.archived_at) return { member: true as const, missing: true as const };
-      writeAmount(workspaceId, placeId, day, amountMinor, minorDigits(place.currency));
+      writeAmount(workspaceId, placeId, day, amountMinor, placeScale(place.currency));
       return { member: true as const, amount: amountOf(workspaceId, placeId, day)! };
     })();
     if (!outcome.member) return sendWorkspaceNotFound(reply);
