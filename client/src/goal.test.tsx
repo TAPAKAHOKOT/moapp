@@ -294,6 +294,7 @@ describe('Сетка месяцев', () => {
     expect(history.queryByRole('button')).toBeNull()
     expect(screen.queryByRole('textbox')).toBeNull()
     const cells = (name: RegExp) => within(history.getByRole('row', { name })).getAllByRole('cell').map(plain)
+    expect(cells(/Ноябрь 2026/)).toEqual(['−8 000', '40 000'])
     expect(cells(/Декабрь 2026/)).toEqual(['44 000 ✓', '40 000'])
     expect(cells(/Январь 2027/)).toEqual(['21 000', '40 000'])
     expect(history.queryByRole('row', { name: /Февраль 2027/ })).toBeNull()

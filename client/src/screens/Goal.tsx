@@ -62,7 +62,7 @@ function GoalHistory({ months, currencies }: { months: Months; currencies: Boots
         const { month, goal, currency, recordedLeftMinor } = item
         return <tr key={month}>
           <th scope="row">{title(month)} <small>{year(month)}</small></th>
-          <td><b>{recordedLeftMinor === null ? '—' : money(recordedLeftMinor, currency, currencies, false)}</b>
+          <td><b>{recordedLeftMinor === null ? '—' : money(recordedLeftMinor, currency, currencies, false).replace(/^-/, '−')}</b>
             {goalReached(item) && <span className="goal-mark"> ✓</span>}</td>
           <td>{goal ? money(goal.amountMinor, goal.currency, currencies, goal.currency !== currency) : '—'}</td>
         </tr>
