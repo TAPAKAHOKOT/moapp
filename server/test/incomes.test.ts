@@ -340,6 +340,54 @@ test("sources=6 covers six local months for both members without extending the b
   }
 });
 
+test("split=1 groups the card month by local day and the preceding year by month, independently of the balance", async () => {
+  const id = randomUUID();
+  const first = member("Разбивка", id);
+  const second = member("Участник", id, first);
+  const spend = async (who: Member, occurredAt: string, amountMinor: number, currency = "RSD", categoryId = "products") => {
+    const result = await call(who, "POST", "/expenses", { id: randomUUID(), amountMinor, currency, categoryId, occurredAt });
+    assert.equal(result.statusCode, 201, result.body);
+    return result.json().id;
+  };
+  await spend(first, "2025-12-31T22:59:00Z", 1);
+  await spend(first, "2025-12-31T23:00:00Z", 10);
+  await spend(second, "2026-01-20T09:00:00Z", 20);
+  await spend(second, "2026-06-10T12:00:00Z", 1_00, "EUR");
+  await spend(first, "2026-06-15T12:00:00Z", 1_00, "EUR");
+  await spend(first, "2026-07-15T12:00:00Z", 1_00, "GBP");
+  await spend(first, "2026-12-31T23:05:00Z", 100);
+  await spend(second, "2027-01-01T12:00:00Z", 200);
+  await spend(second, "2027-01-01T13:00:00Z", 500, "RSD", "home");
+  await spend(second, "2027-01-31T22:59:00Z", 400);
+  await spend(first, "2027-01-31T23:00:00Z", 1);
+  await spend(stranger, "2027-01-01T09:00:00Z", 1);
+  const gone = await spend(first, "2027-01-01T09:00:00Z", 1);
+  await call(first, "DELETE", `/expenses/${gone}`, { version: 1 });
+  const voided = await spend(first, "2027-01-02T09:00:00Z", 1);
+  app.db.prepare("UPDATE expenses SET voided_at=? WHERE workspace_id=? AND id=?").run(now, first.workspaceId, voided);
+  await call(first, "POST", "/incomes", income({ occurredAt: "2027-01-01T09:00:00Z", amountMinor: 245_000_00 }));
+  const path = "/analytics/balance?from=2027-01-15&to=2027-01-31&currency=RSD&tz=Europe/Belgrade&sources=6";
+  const plain = (await call(first, "GET", path)).json();
+  assert.equal(plain.split, undefined);
+  const { split, ...totals } = (await call(second, "GET", path + "&split=1")).json();
+  assert.deepEqual(totals, plain);
+  assert.equal(totals.expenseMinor, 400);
+  assert.equal(split.incomeMinor, 245_000_00);
+  assert.equal(split.ratesToRsd.EUR, 117);
+  assert.deepEqual(split.expenses.sort((a: { date: string; categoryId: string }, b: typeof a) =>
+    a.date.localeCompare(b.date) || a.categoryId.localeCompare(b.categoryId)), [
+    { date: "2026-01", categoryId: "products", amountMinor: 30 },
+    { date: "2026-06", categoryId: "products", amountMinor: 235_00 },
+    { date: "2026-07", categoryId: "products", amountMinor: null },
+    { date: "2027-01-01", categoryId: "home", amountMinor: 500 },
+    { date: "2027-01-01", categoryId: "products", amountMinor: 300 },
+    { date: "2027-01-31", categoryId: "products", amountMinor: 400 }
+  ]);
+  for (const value of ["", "0", "2", "1&split=1"]) {
+    assert.equal((await call(first, "GET", path + "&split=" + value)).statusCode, 400);
+  }
+});
+
 test("the balance follows the client's calendar at the edge of a month", async () => {
   const workspace = member("Полночь");
   // 23:30 UTC 31 октября — это уже 1 ноября в Белграде.

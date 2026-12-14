@@ -710,6 +710,11 @@ All four query parameters are optional: `from` defaults to the first day of the 
   missingCurrencies: string[]
   months: { month: string; incomeMinor: number; expenseMinor: number }[]
   sourcesByMonth?: { month: string; sources: { categoryId: string; amountMinor: number; lastDay: number; missingRate?: boolean }[] }[]
+  split?: {
+    expenses: { categoryId: string; date: string; amountMinor: number | null }[]
+    incomeMinor: number | null
+    ratesToRsd: Record<string, number>
+  }
   complete?: boolean
   incomeCategories: { categoryId: string; name: string; color: string | null; emoji: string | null; amountMinor: number; count: number }[]
 }
@@ -718,6 +723,13 @@ All four query parameters are optional: `from` defaults to the first day of the 
 Totals and `incomeCategories` cover `[from, to]`; `months` lists every calendar month of `[seriesFrom, to]` (empty months included, at most 240), so one request gives a period and the months before it. `seriesFrom` defaults to `from` and may not be later than it. Spending counts every category, without declined or reversed card payments. Amounts are converted by the rate of each record's day, one record at a time, exactly like the expense analytics.
 
 Add `sources=6` for «Доходы». Any other value returns `400 VALIDATION`. Only this option adds `sourcesByMonth` and `complete`. The client chooses the card month with `to`. The six calendar months run from the first day five months earlier through `to`, inclusive, independently of `from` and `seriesFrom`. Each month lists the categories with recorded income, including archived categories. Empty months have an empty list. Each sum uses the analytics currency and each record’s day rate. `lastDay` is the last payment day of that category in the month in `tz`. `complete` indicates full record coverage (the server reads all six months without pagination). A source with a missing rate keeps its known subtotal and carries `missingRate: true`. The other fields keep their original period boundaries.
+
+Add `split=1` for «Обязательные и остальные» when the phone lacks history. Other values return `400 VALIDATION`.
+The optional `split` groups expenses by category and local day (`YYYY-MM-DD`) from the first of the month through
+`to`, and by category and month (`YYYY-MM`) for the preceding 12 months. `incomeMinor` includes only recorded
+income in the month through `to`. Each sum uses the analytics currency and per-record day rates. A missing rate
+makes that sum null. `ratesToRsd` supplies the available rates on `to` for the goal currencies, EUR, RSD and
+the analytics currency. This option works with `sources=6` and leaves the other response fields unchanged.
 
 Rate routes are global rather than workspace-scoped, but still require a normal session and expected-context headers:
 
