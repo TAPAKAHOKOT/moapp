@@ -387,13 +387,17 @@ type Goal = {
 Any member may change the shared goal. All routes return the full `Goal` in ascending month order, as does
 `bootstrap.goal`. The last save wins. No version is required.
 
-- `PUT /api/workspaces/:workspaceId/goal` accepts `{amountMinor, tz}`. The amount is a positive safe integer
-  in minor units representing whole units of the workspace currency. The first plan starts at `0000-01`.
-  Changes replace the plan for the current month (`YYYY-MM` in the device time zone), leaving past months intact.
-- `PUT /api/workspaces/:workspaceId/goal/months/:month` accepts `{amountMinor, tz}` for a single `YYYY-MM`.
-  A positive whole amount in the same units overrides the plan, even if equal to it. A null amount clears
-  the override. A past month in the device time zone returns `409 GOAL_MONTH_CLOSED` for either action.
-  An invalid month, invalid amount or setting an override without an active plan returns `400 VALIDATION`.
+- `PUT /api/workspaces/:workspaceId/goal` accepts `{amountMinor?, months?: [{month, amountMinor: number | null}], tz}`.
+  The server saves the entire draft in one transaction. Omitted fields and unlisted months stay unchanged.
+  - The top-level `amountMinor` sets the shared plan. The first plan starts at `0000-01`. Later changes
+    start in the current month in the device time zone (`tz`) and leave earlier months intact.
+  - Each `months` entry targets a distinct `YYYY-MM`. A number sets an override even when it equals the
+    shared amount. A null `amountMinor` clears the override and restores the shared amount.
+  - All amounts must be positive safe integers in minor units representing whole units of the workspace
+    currency. An empty draft (no shared amount and no month entries), invalid amounts, malformed or duplicate
+    months, or month changes without an existing or supplied plan return `400 VALIDATION`.
+  - Setting or clearing an override for a past month returns `409 GOAL_MONTH_CLOSED` with the affected
+    `YYYY-MM` in `error.details.month`. No part of the draft is saved.
 - `DELETE /api/workspaces/:workspaceId/goal?tz=…` ends the current goal with a null amount from this month
   and deletes current and future overrides atomically. Repeating it is harmless. Previous marks remain available.
 

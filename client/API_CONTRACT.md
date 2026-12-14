@@ -508,12 +508,18 @@ amount if present, otherwise the last plan starting on or before it. A null plan
 Any member can make changes online. All calls return the full `Goal` ordered by month. Replace the cached goal on success. Changes
 do not go through the outbox. The other member sees them on the next bootstrap.
 
-- `PUT /api/workspaces/:workspaceId/goal` with `{amountMinor, tz}` sets a positive whole amount in the
-  workspace currency, sent in minor units. The first plan begins at `0000-01`, changes take effect in
-  the current month in the device time zone.
-- `PUT /api/workspaces/:workspaceId/goal/months/:month` with `{amountMinor, tz}` sets a separate amount
-  for `YYYY-MM` under an active plan (same rules as above), even if equal to the plan. Send `null` for
-  `amountMinor` to restore the plan. Past months return `409 GOAL_MONTH_CLOSED` for both operations.
+- `PUT /api/workspaces/:workspaceId/goal` accepts `{amountMinor?, months?: [{month, amountMinor: number | null}], tz}`.
+  The server saves the entire draft in one transaction. Omitted fields and unlisted months stay unchanged.
+  - The top-level `amountMinor` sets the shared plan. The first plan starts at `0000-01`. Later changes
+    start in the current month in the device time zone (`tz`) and leave earlier months intact.
+  - Each `months` entry targets a distinct `YYYY-MM`. A number sets an override even when it equals the
+    shared amount. A null `amountMinor` clears the override and restores the shared amount.
+  - All amounts must be positive safe integers in minor units representing whole units of the workspace
+    currency. An empty draft (no shared amount and no month entries), invalid amounts, malformed or duplicate
+    months, or month changes without an existing or supplied plan return `400 VALIDATION`.
+  - Setting or clearing an override for a past month returns `409 GOAL_MONTH_CLOSED` with the affected
+    `YYYY-MM` in `error.details.month`. No part of the draft is saved.
+    Drop only that month from the draft and let the member save the remaining changes.
 - `DELETE /api/workspaces/:workspaceId/goal?tz=…` removes the goal and overrides from this month onwards.
 
 Compare in the currency of «Итог» using `rates.daily` for the month end or today for open months.
