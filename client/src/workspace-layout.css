@@ -3086,6 +3086,65 @@ button.settings-row:disabled .settings-row-value {
   font-size: calc(13px * var(--text-scale));
 }
 
+/* Плашка занимает противоположную от выбранной точки сторону графика.
+   Нижний ряд подписей остаётся виден, нажатия проходят к точкам под плашкой. */
+.chart-points {
+  position: relative;
+}
+
+.chart-points > button {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-icon);
+  background: transparent;
+  font: inherit;
+}
+
+.chart-points > button[aria-pressed="true"] {
+  background: var(--soft);
+  box-shadow: inset 0 0 0 1px var(--accent-muted);
+}
+
+.chart-numbers {
+  position: absolute;
+  bottom: 16px;
+  left: 0;
+  z-index: 1;
+  pointer-events: none;
+  width: max-content;
+  max-width: 100%;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--card);
+  box-shadow: 0 3px 14px #0002;
+  font-size: calc(11px * var(--text-scale));
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.chart-numbers.right {
+  right: 0;
+  left: auto;
+}
+
+.chart-numbers > b {
+  display: block;
+  text-transform: capitalize;
+}
+
+.chart-numbers > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.chart-numbers span {
+  color: var(--muted);
+}
+
 .balance-months {
   display: grid;
   grid-auto-columns: minmax(0, 1fr);
@@ -3094,7 +3153,7 @@ button.settings-row:disabled .settings-row-value {
   margin-top: 14px;
 }
 
-.balance-months > div {
+.balance-months > button {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3121,7 +3180,8 @@ button.settings-row:disabled .settings-row-value {
   font-weight: 600;
 }
 
-.balance-months .current small {
+.balance-months small.current,
+.balance-months [aria-pressed="true"] small {
   color: var(--ink);
   font-weight: 800;
 }

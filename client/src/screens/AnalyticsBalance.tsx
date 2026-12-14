@@ -4,7 +4,8 @@ import { readOutbox, subscribeOutbox } from '../workspace-offline'
 import type { BalanceData, Currency, IncomeCategory, RateSnapshot, WorkspaceOutboxItem } from '../types'
 import { BALANCE_MONTHS, balanceCaption, fallbackBalance, monthName, shortMonth } from '../balance'
 import type { BalancePeriod, BalanceSource } from '../balance'
-import { formatAnalyticsAmount, formatCompactNumber } from '../format'
+import { ChartPoints } from '../ChartPoints'
+import { formatAnalyticsAmount, formatCompactNumber, money } from '../format'
 import { cachedNumberFormat } from '../utils'
 
 // Ответа на итог ждут не дольше этого: зависший запрос иначе оставил бы «Считаем…» навсегда.
@@ -202,7 +203,7 @@ export function BalanceCard({ data, local, failed = false, waits = false, queued
     const emoji = category ? category.emoji : item.emoji
     return `${emoji ? `${emoji} ` : ''}${category?.name || item.name || 'Скрытая категория'}`
   }
-  const monthsLabel = `По месяцам: ${months.map((month) => `${monthName(month.month)} — пришло ${formatAnalyticsAmount(month.incomeMinor / divisor, target)}, ушло ${formatAnalyticsAmount(month.expenseMinor / divisor, target)}`).join('; ')}`
+  const amount = (minor: number) => money(minor, target, currencies)
   return <div className="chart-card balance-card">
     <div><h2>Итог</h2><p>{caption}</p></div>
     {notOnPhone ? <div className="balance-empty">{waitText}</div> : hasIncome || data.expenseCount
@@ -213,12 +214,19 @@ export function BalanceCard({ data, local, failed = false, waits = false, queued
         {hasIncome && <div className="balance-row net"><span>{ongoing ? 'Пока осталось' : 'Осталось'}</span><b>{minus ? `−${formatAnalyticsAmount(Math.abs(net), target)}` : formatAnalyticsAmount(net, target)}{minus ? <small className="balance-minus">в минус{ongoing && ' · месяц ещё идёт'}</small> : ongoing ? <small>месяц ещё идёт</small> : share > 0 && <small>{share}% дохода</small>}</b></div>}
       </div>
       : <div className="balance-empty">В этом месяце ещё нет записей</div>}
-    {!incompleteHere && filled > 1 && <div className="balance-months" role="img" aria-label={monthsLabel}>
-      {months.map((month) => <div key={month.month} className={month.month === current ? 'current' : undefined}>
-        <span className="balance-bars" aria-hidden="true"><i className="in" style={bar(month.incomeMinor)} /><i className="out" style={bar(month.expenseMinor)} /></span>
-        <small aria-hidden="true">{shortMonth(month.month)}</small>
-      </div>)}
-    </div>}
+    {!incompleteHere && filled > 1 && <ChartPoints key={current} label="По месяцам" className="balance-months"
+      points={months.map(({ month, incomeMinor, expenseMinor }) => ({
+        id: month, label: `${monthName(month)} ${month.slice(0, 4)}`,
+        content: <>
+          <span className="balance-bars" aria-hidden="true"><i className="in" style={bar(incomeMinor)}/><i className="out" style={bar(expenseMinor)}/></span>
+          <small className={month === current ? 'current' : undefined}>{shortMonth(month)}</small>
+        </>,
+        values: [
+          ['Пришло', amount(incomeMinor)],
+          ['Ушло', amount(expenseMinor)],
+          ['Осталось', amount(incomeMinor - expenseMinor)],
+        ],
+      }))}/>}
     {!notOnPhone && data.missingCurrencies.length > 0 && <p className="balance-note">Не все суммы удалось перевести в {target}</p>}
   </div>
 }

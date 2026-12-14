@@ -394,7 +394,9 @@ block the list shows expenses.
 
 «Итог» (`balance`) asks `getBalance(workspaceId, {from,to,seriesFrom}, currency)`, which waits up to 5 s for the
 workspace's earlier sends like `getAnalytics`. The client requests the month containing the analytics end date,
-capped at today for periods spanning today, including custom dates. The bars cover six months including that month. Offline, or while the outbox of the
+capped at today for periods spanning today, including custom dates. The bars cover six months including that month.
+Selecting a month shows its income, spending and remainder over the chart in the analytics currency.
+Selecting it again, pressing Escape or tapping elsewhere closes the overlay. Offline, or while the outbox of the
 workspace holds an operation the server has not confirmed yet (status `queued`), the card shows the same sums computed
 on the phone (`fallbackBalance` in `balance.ts`) and does not ask the server. It reads the outbox itself and hears of
 every change to it (`subscribeOutbox` in `workspace-offline.ts`) instead of the outbox counts the app refreshes from
