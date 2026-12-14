@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { checkGoal, expectedIncomes, goalFor, goalMonths, goalReached, goalScore, goalShortfall, recurringIncomes } from './money-math'
+import { checkGoal, expectedIncomes, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, recurringIncomes } from './money-math'
 import { currency, expenses, goal, incomeCategories, incomes, now, record, timeZone } from './test/fixtures/february-2027'
 import { fallbackBalance } from './balance'
+import { localDateKey } from './utils'
 
 const month = '2027-02'
 const beforePay = new Date('2027-02-02T09:40:00+01:00')
@@ -138,5 +139,44 @@ describe('Цель месяца', () => {
     expect(goalScore(history, '2027-01')).toEqual({ reached: 2, total: 3 })
     expect(checkGoal(21_000_00, history).results.some((item) => item.month === '2026-12')).toBe(false)
     expect(checkGoal(21_000_00, goalMonths({ ...source, incomes: [] }, currency, today, timeZone)).total).toBe(0)
+  })
+})
+
+describe('«Доходы» за полгода', () => {
+  const today = localDateKey(now, timeZone)
+  const breakdown = (entries = incomes, to = today) => {
+    const source = { incomes: entries, currencies: [], rates: { base: 'RSD' as const, date: today, ratesToRsd: { RSD: 1 } } }
+    return incomeBreakdown(incomeSourcesByMonth(source, currency, to, timeZone), incomeCategories, 2)
+  }
+
+  it('показывает зарплату 5-го, подработку только в январе и среднее до сотен', () => {
+    const { rows, months, average } = breakdown()
+    expect(rows.map(({ name, day, current }) => [name, day, current?.amountMinor ?? 0])).toEqual([
+      ['Зарплата', 5, 210_000_00], ['Подработка', undefined, 0],
+    ])
+    expect(months.map(({ month }) => month)).toEqual(['2026-09', '2026-10', '2026-11', '2026-12', '2027-01', '2027-02'])
+    expect(months.map(({ totalMinor }) => totalMinor)).toEqual([210_000_00, 210_000_00, 210_000_00, 210_000_00, 245_000_00, 210_000_00])
+    expect(months.at(-2)?.sources.get('salary')?.amountMinor).toBe(210_000_00)
+    expect(months.at(-2)?.sources.get('freelance')?.amountMinor).toBe(35_000_00)
+    expect(average).toBe(215_800)
+  })
+
+  it('делит на число месяцев с записями, без ожидаемых, удалённых, будущих и вышедших за полгода', () => {
+    const result = breakdown([
+      record('2026-08-31', 'old', 500), record('2026-12-05', 'salary', 300), record('2027-01-05', 'salary', 400),
+      { ...record('2027-02-01', 'freelance', 90), deletedAt: today }, record('2027-02-16', 'salary', 700),
+    ])
+    expect(result.rows).toHaveLength(1)
+    expect(result.months.at(-1)?.totalMinor).toBe(0)
+    expect(result.average).toBe(400)
+    expect(breakdown([])).toMatchObject({ rows: [], average: 0 })
+  })
+
+  it('показывает день последней выплаты только у повторяющегося источника и суммирует части', () => {
+    const last = { ...record('2027-02-08', 'salary', 200), occurredAt: '2027-02-08T23:15:00Z' }
+    const { rows } = breakdown([last, ...incomes, record('2027-02-07', 'freelance', 70)])
+    expect(rows[0]).toMatchObject({ day: 9, current: { amountMinor: 210_200_00 } })
+    expect(rows[1]?.day).toBeUndefined()
+    expect(breakdown([{ ...last, currency: 'GBP' }]).missingRate).toBe(true)
   })
 })

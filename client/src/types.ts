@@ -200,6 +200,9 @@ export type AnalyticsData = {
   calendar: { date: string; amountMinor: number; count: number }[]
 }
 
+export type IncomeSource = { categoryId: string; amountMinor: number; lastDay: number; missingRate?: boolean }
+export type IncomeMonth = { month: string; sources: IncomeSource[] }
+
 /** Пришло и ушло за период и по месяцам ряда (`seriesFrom`…`to`), в одной валюте по курсу дня каждой записи. */
 export type BalanceData = {
   currency: string
@@ -213,6 +216,8 @@ export type BalanceData = {
   expenseCount: number
   missingCurrencies: string[]
   months: { month: string; incomeMinor: number; expenseMinor: number }[]
+  sourcesByMonth?: IncomeMonth[]
+  complete?: boolean
   incomeCategories: { categoryId: string; name: string; color: string | null; emoji?: string | null; amountMinor: number; count: number }[]
 }
 

@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { balancePeriod, fallbackBalance } from './balance'
+import { incomeSourcesByMonth } from './money-math'
+import * as february from './test/fixtures/february-2027'
 import type { BalancePeriod } from './balance'
 import type { BalanceData, Income, WorkspaceBootstrap } from './types'
 import { localDateKey, monthDateRange, shiftDateKey } from './utils'
@@ -81,10 +83,27 @@ async function member(name: string) {
 
 type Member = Awaited<ReturnType<typeof member>>
 const snapshot = async (who: Member) => await who.call('GET', `/bootstrap?tz=${encodeURIComponent(TZ)}`) as WorkspaceBootstrap
-const routeBalance = async (who: Member, period: BalancePeriod, currency: string) =>
+const routeBalance = async (who: Member, period: BalancePeriod & { sources?: '6' }, currency: string) =>
   await who.call('GET', `/analytics/balance?${new URLSearchParams({ ...period, currency, tz: TZ })}`) as BalanceData
 const phoneBalance = (data: WorkspaceBootstrap, period: BalancePeriod, currency: string, incomes = data.incomes ?? []) =>
   fallbackBalance({ expenses: data.expenses, incomes, incomeCategories: data.incomeCategories ?? [], currencies: data.currencies, rates: data.rates }, currency, period, TZ)
+
+it('сверяет источники всех шести месяцев на записях сквозного примера', async () => {
+  const who = await member('Полгода')
+  const date = localDateKey(february.now, february.timeZone)
+  const period = balancePeriod(date, date)
+  for (const row of february.incomes) {
+    await who.write('incomes', row.amountMinor, row.currency, row.occurredAt, row.categoryId === 'freelance' ? 'side-job' : row.categoryId)
+  }
+  // У сессии настоящие часы, у примера — свой календарь. Закрываем запрос курсов для фиксированных дат примера.
+  app.db.prepare('INSERT OR IGNORE INTO exchange_rate_coverage(from_date,to_date) VALUES (?,?)').run('2026-08-01', date)
+  const data = await snapshot(who)
+  const phone = incomeSourcesByMonth({ ...data, incomes: data.incomes ?? [] }, february.currency, date, february.timeZone)
+  const response = await routeBalance(who, { ...period, sources: '6' }, february.currency)
+  expect(response.complete).toBe(true)
+  expect(response.sourcesByMonth).toEqual(phone)
+  expect(phone.at(-2)?.sources.map((item) => item.amountMinor)).toEqual([210_000_00, 35_000_00])
+})
 
 describe('«Итог» on the phone and on the server', () => {
   let home: Member
@@ -122,6 +141,9 @@ describe('«Итог» on the phone and on the server', () => {
       const phone = phoneBalance(data, period, currency)
       expect(phone.missingCurrencies).toEqual([])
       expect(phone).toEqual(await routeBalance(home, period, currency))
+      const sources = incomeSourcesByMonth({ ...data, incomes: data.incomes ?? [] }, currency, period.to, TZ)
+      const response = await routeBalance(home, { ...period, sources: '6' }, currency)
+      expect(response.sourcesByMonth).toEqual(sources)
     }
   })
 

@@ -1,5 +1,6 @@
-import { balanceConverter, phoneBalance } from './balance'
-import type { Income, WorkspaceBootstrap } from './types'
+import { BALANCE_MONTHS, balanceConverter, balanceMonths, phoneBalance } from './balance'
+import type { BalanceSource } from './balance'
+import type { Income, IncomeCategory, IncomeMonth, IncomeSource, WorkspaceBootstrap } from './types'
 import { localDateKey, monthDateRange } from './utils'
 
 type RecurringIncome = Pick<Income, 'categoryId' | 'amountMinor' | 'currency'> & { day: number }
@@ -115,4 +116,52 @@ export function checkGoal(amountMinor: number, months: GoalMonth[]) {
   const recent = months.filter((item) => item.closed && item.leftMinor !== null).slice(-6)
   const results = recent.map(({ month, leftMinor }) => ({ month, leftMinor: leftMinor!, reached: leftMinor! >= amountMinor }))
   return { results, reached: results.filter((item) => item.reached).length, total: results.length }
+}
+
+/** Все записанные доходы есть на телефоне. Граница и курсы дня те же, что у «Итога». */
+export function incomeSourcesByMonth(source: Pick<BalanceSource, 'incomes' | 'currencies' | 'rates'>, target: string, to: string, timeZone: string): IncomeMonth[] {
+  const from = monthDateRange(to, 1 - BALANCE_MONTHS).from
+  const months = new Map(balanceMonths(from, to).map((month) => [month, new Map<string, IncomeSource>()]))
+  const convert = balanceConverter(source, target)
+  for (const income of source.incomes) {
+    if (income.deletedAt) continue
+    const date = localDateKey(income.occurredAt, timeZone)
+    if (date < from || date > to) continue
+    const group = months.get(date.slice(0, 7))!
+    const { categoryId } = income
+    const item = group.get(categoryId) ?? { categoryId, lastDay: 0, amountMinor: 0 }
+    item.lastDay = Math.max(item.lastDay, Number(date.slice(8)))
+    const amount = convert(income, date)
+    if (amount === undefined) item.missingRate = true
+    else item.amountMinor += amount
+    group.set(categoryId, item)
+  }
+  return [...months].map(([month, group]) => ({
+    month, sources: [...group.values()].sort((a, b) => a.categoryId.localeCompare(b.categoryId)),
+  }))
+}
+
+/** Один порядок источников для строк и всех столбиков. Среднее округляется один раз, до сотен единиц валюты. */
+export function incomeBreakdown(series: IncomeMonth[], categories: IncomeCategory[], decimals: number) {
+  const byId = new Map(categories.map((category) => [category.id, category]))
+  const months = series.map(({ month, sources }) => ({
+    month, sources: new Map(sources.map((item) => [item.categoryId, item])),
+    totalMinor: sources.reduce((sum, item) => sum + item.amountMinor, 0),
+  }))
+  const paid = months.filter(({ sources }) => sources.size)
+  const total = paid.reduce((sum, item) => sum + item.totalMinor, 0)
+  const average = paid.length ? Math.round(total / (paid.length * 10 ** decimals * 100)) * 100 : 0
+  const ids = new Set(paid.flatMap(({ sources }) => [...sources.keys()]))
+  const rows = [...ids].map((id) => {
+    const category = byId.get(id)
+    const current = months.at(-1)?.sources.get(id)
+    // Как у recurringIncomes, два предшествующих месяца определяют повторение.
+    // Здесь показываем день фактического поступления в выбранном месяце.
+    const recurring = months.at(-2)?.sources.has(id) && months.at(-3)?.sources.has(id)
+    return {
+      id, name: category?.name ?? 'Скрытая категория', color: category?.color,
+      order: category?.sortOrder ?? Infinity, current, day: recurring ? current?.lastDay : undefined,
+    }
+  }).sort((a, b) => a.order - b.order)
+  return { rows, months, average, missingRate: series.some(({ sources }) => sources.some((item) => item.missingRate)) }
 }
