@@ -16,7 +16,7 @@ import { hideBlock, isShown, isSmall, readyBlocks, reorderBlocks, screenBlocks, 
 import type { BlockScreen, Blocks } from '../screen-blocks'
 import { CalendarSheet } from './History'
 import { BalanceCard, useBalance } from './AnalyticsBalance'
-import { balanceCaption, balancePeriod } from '../balance'
+import { balancePeriod } from '../balance'
 import { MoneyCard, MoneySheets, MoneySmallCard } from './Money'
 import type { MoneySheet } from './Money'
 
@@ -214,12 +214,12 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   // человеком раньше показывает, что ушло, и «пока ничего» в строке «Пришло».
   const incomes=bootstrap.incomes??NO_INCOMES
   const balanceShown=isShown(analyticsBlocks,'balance')
-  const balanceRange=useMemo(()=>balancePeriod(period,from,analyticsTo,today),[period,from,analyticsTo,today])
+  const balanceEnd=period==='range'?selectedRange.to:analyticsTo
+  const balanceRange=useMemo(()=>balancePeriod(balanceEnd,today),[balanceEnd,today])
   const balanceSource=useMemo(()=>({expenses:bootstrap.expenses,incomes,incomeCategories:bootstrap.incomeCategories??NO_INCOME_CATEGORIES,currencies:bootstrap.currencies,rates:bootstrap.rates}),[bootstrap.expenses,incomes,bootstrap.incomeCategories,bootstrap.currencies,bootstrap.rates])
   const incomeRevision=useMemo(()=>balanceShown?expensesRevision(incomes):'',[balanceShown,incomes])
   const balance=useBalance({userId,workspaceId,online,shown:balanceShown,source:balanceSource,target,period:balanceRange,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone})
-  const balanceLabel=balanceCaption(balanceRange,today)
-  const balanceCard=(small:boolean)=>balance&&<BalanceCard key="balance" data={balance.data} local={balance.local} failed={balance.failed} waits={balance.waits} queued={balance.queued} onRetry={balance.retry} onPhoneFrom={bootstrap.olderExpenses&&bootstrap.expensesSince?bootstrap.expensesSince:null} online={online} small={small} caption={balanceLabel} currencies={bootstrap.currencies} categories={bootstrap.incomeCategories??NO_INCOME_CATEGORIES} emptyText={balanceRange.kind==='range'?'В эти дни ещё нет записей':'В этом месяце ещё нет записей'}/>
+  const balanceCard=(small:boolean)=>balance&&<BalanceCard key="balance" data={balance.data} local={balance.local} failed={balance.failed} waits={balance.waits} queued={balance.queued} onRetry={balance.retry} onPhoneFrom={bootstrap.olderExpenses&&bootstrap.expensesSince?bootstrap.expensesSince:null} online={online} small={small} today={today} currencies={bootstrap.currencies} categories={bootstrap.incomeCategories??NO_INCOME_CATEGORIES}/>
   // Удержание любой карточки открывает настройку экрана — и в пустом пространстве: «Деньгам» записи не нужны.
   const holdRef=useHold(!editing?()=>onEditScreen('analytics','hold'):undefined,(target)=>Boolean(target.closest('.chart-card')))
   const sectionRef=useCallback((node:HTMLElement|null)=>{pageRef.current=node;holdRef(node)},[holdRef])

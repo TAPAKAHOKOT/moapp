@@ -81,11 +81,10 @@ async function member(name: string) {
 
 type Member = Awaited<ReturnType<typeof member>>
 const snapshot = async (who: Member) => await who.call('GET', `/bootstrap?tz=${encodeURIComponent(TZ)}`) as WorkspaceBootstrap
-const routeBalance = async (who: Member, period: Pick<BalancePeriod, 'from' | 'to' | 'seriesFrom'>, currency: string) =>
+const routeBalance = async (who: Member, period: BalancePeriod, currency: string) =>
   await who.call('GET', `/analytics/balance?${new URLSearchParams({ ...period, currency, tz: TZ })}`) as BalanceData
-const phoneBalance = (data: WorkspaceBootstrap, period: Pick<BalancePeriod, 'from' | 'to' | 'seriesFrom'>, currency: string, incomes = data.incomes ?? []) =>
+const phoneBalance = (data: WorkspaceBootstrap, period: BalancePeriod, currency: string, incomes = data.incomes ?? []) =>
   fallbackBalance({ expenses: data.expenses, incomes, incomeCategories: data.incomeCategories ?? [], currencies: data.currencies, rates: data.rates }, currency, period, TZ)
-const pick = ({ from, to, seriesFrom }: BalancePeriod) => ({ from, to, seriesFrom })
 
 describe('«Итог» on the phone and on the server', () => {
   let home: Member
@@ -106,14 +105,15 @@ describe('«Итог» on the phone and on the server', () => {
     await home.write('expenses', 1_50, 'USD', local(before.to, '23:50'), 'products')
     // Отменённая банком и удалённая траты не считаются ни там, ни там.
     const voided = await home.write('expenses', 5_000_00, 'RSD', local(day(previous, 6)), 'products')
-    app.db.prepare('UPDATE expenses SET voided_at=? WHERE id=?').run(now, voided.id)
+    app.db.prepare('UPDATE expenses SET voided_at=? WHERE workspace_id=? AND id=?').run(now, home.workspaceId, voided.id)
     const removed = await home.write('expenses', 6_000_00, 'USD', local(day(previous, 7)), 'products')
     await home.call('DELETE', `/expenses/${removed.id}`, { version: removed.version })
   })
 
   const periods = () => [
-    pick(balancePeriod('month', previous.from, previous.to, today)),
-    pick(balancePeriod('range', day(before, 9), day(previous, 17), today)),
+    balancePeriod(previous.to, today),
+    balancePeriod(day(previous, 17), today),
+    { from: day(before, 9), to: day(previous, 17), seriesFrom: before.from },
   ]
 
   it.each(['RSD', 'EUR', 'USD', 'GBP', 'JPY'])('counts the same totals, months and sources in %s', async (currency) => {
@@ -134,7 +134,7 @@ describe('«Итог» on the phone and on the server', () => {
   it('does not count a record written after the snapshot by a rate of another day, and counts like the server after a fresh one', async () => {
     const data = await snapshot(home)
     const late = await home.write('incomes', 13_00, 'USD', local(today, '00:05'), 'side-job') as Income
-    const period = pick(balancePeriod('month', monthDateRange(today).from, today, today))
+    const period = balancePeriod(today, today)
     // Курса дня этой записи в прошлом снимке нет: телефон её не считает и говорит, что посчитал не всё (с сетью итог
     // считает сервер). Последний курс к её дню не подставляется.
     for (const currency of ['RSD', 'EUR', 'GBP']) expect(phoneBalance(data, period, currency, [late, ...data.incomes ?? []]).missingCurrencies).toEqual(['USD'])
@@ -153,7 +153,7 @@ describe('«Итог» in the analytics currency of a member', () => {
     const tables = Object.values(data.rates.daily ?? {})
     expect(tables.length).toBeGreaterThan(0)
     for (const table of tables) expect(table).toHaveProperty('GBP')
-    const period = pick(balancePeriod('month', previous.from, previous.to, today))
+    const period = balancePeriod(previous.to, today)
     const phone = phoneBalance(data, period, 'GBP')
     expect(phone.missingCurrencies).toEqual([])
     expect(phone).toEqual(await routeBalance(flat, period, 'GBP'))
@@ -171,7 +171,7 @@ describe('«Итог» in the analytics currency of a member', () => {
     const data = await snapshot(flat)
     expect(data.rates.date).toBe(today)
     expect(Object.values(data.rates.daily ?? {}).some((table) => 'GBP' in table)).toBe(false)
-    const period = pick(balancePeriod('month', monthDateRange(today).from, today, today))
+    const period = balancePeriod(today, today)
     const phone = phoneBalance(data, period, 'GBP')
     expect([phone.incomeMinor, phone.incomeCount, phone.missingCurrencies]).toEqual([0, 1, ['RSD']])
     // Сервер считает по курсу дня записи: 11 700 / 117,35 × 0,9 = 89,73 GBP, а не 99,70 по завтрашнему курсу.

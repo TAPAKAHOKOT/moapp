@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getBalance } from '../workspace-api'
 import { readOutbox, subscribeOutbox } from '../workspace-offline'
 import type { BalanceData, Currency, IncomeCategory, RateSnapshot, WorkspaceOutboxItem } from '../types'
-import { BALANCE_MONTHS, fallbackBalance, monthName, shortMonth } from '../balance'
+import { BALANCE_MONTHS, balanceCaption, fallbackBalance, monthName, shortMonth } from '../balance'
 import type { BalancePeriod, BalanceSource } from '../balance'
 import { formatAnalyticsAmount, formatCompactNumber } from '../format'
+import { cachedNumberFormat } from '../utils'
 
 // Ответа на итог ждут не дольше этого: зависший запрос иначе оставил бы «Считаем…» навсегда.
 export const BALANCE_WAIT_MS = 15000
@@ -109,7 +110,7 @@ export function useQueuedChanges(userId: string, workspaceId: string, enabled: b
  */
 export function useBalance({ userId, workspaceId, online, shown, source, target, period, revision, snapshot, timeZone }: {
   userId: string; workspaceId: string; online: boolean; shown: boolean; source: BalanceSource; target: string
-  period: Pick<BalancePeriod, 'from' | 'to' | 'seriesFrom'>; revision: string; snapshot: string; timeZone: string
+  period: BalancePeriod; revision: string; snapshot: string; timeZone: string
 }): { data: BalanceData; local: boolean; failed: boolean; waits: boolean; queued: boolean; retry: () => void } | null {
   const { from, to, seriesFrom } = period
   const fallback = useMemo(() => shown ? fallbackBalance(source, target, { from, to, seriesFrom }, timeZone) : null, [shown, source, target, from, to, seriesFrom, timeZone])
@@ -149,9 +150,9 @@ export function useBalance({ userId, workspaceId, online, shown, source, target,
  * Месяц в минус — без красного: «Осталось −8 000 RSD» и подпись «в минус» цветом предупреждения. Без доходов за период
  * карточка, которую человек поставил сам, показывает, что ушло, а в строке «Пришло» — «пока ничего».
  */
-export function BalanceCard({ data, local, failed = false, waits = false, queued = false, onRetry = () => {}, onPhoneFrom, online, small, caption, currencies, categories, emptyText }: {
-  data: BalanceData; local: boolean; failed?: boolean; waits?: boolean; queued?: boolean; onRetry?: () => void; onPhoneFrom: string | null; online: boolean; small: boolean; caption: string
-  currencies: Currency[]; categories: IncomeCategory[]; emptyText: string
+export function BalanceCard({ data, local, failed = false, waits = false, queued = false, onRetry = () => {}, onPhoneFrom, online, small, today, currencies, categories }: {
+  data: BalanceData; local: boolean; failed?: boolean; waits?: boolean; queued?: boolean; onRetry?: () => void; onPhoneFrom: string | null; online: boolean; small: boolean; today: string
+  currencies: Currency[]; categories: IncomeCategory[]
 }) {
   const divisor = 10 ** (currencies.find((currency) => currency.code === data.currency)?.decimals ?? 2)
   const target = data.currency
@@ -163,7 +164,10 @@ export function BalanceCard({ data, local, failed = false, waits = false, queued
   const net = netMinor / divisor
   const hasIncome = data.incomeCount > 0
   const minus = hasIncome && netMinor < 0
-  const lower = caption.charAt(0).toLowerCase() + caption.slice(1)
+  const ongoing = data.from.slice(0, 7) === today.slice(0, 7)
+  const caption = balanceCaption(data, today, !small)
+  const lower = caption.toLowerCase()
+  const number = cachedNumberFormat('ru-RU', { maximumFractionDigits: 0 })
   // Доходы телефон хранит все, а траты — за последний год. Итог периода старше года без сервера был бы «всё пришло,
   // ничего не ушло»: такой не показываем, а пока сервер считает, говорим об этом. Так же — неполный итог телефона,
   // пока есть сеть: его столбики и пометка о курсах тоже ждут сервера.
@@ -178,7 +182,11 @@ export function BalanceCard({ data, local, failed = false, waits = false, queued
   if (small) return <div className="chart-card small balance-card">
     <h2>Итог</h2>
     {notOnPhone ? <p className="mini-empty">{!online ? 'Не загружено' : failed ? <>Не посчитано. {retry}</> : queued ? 'Ждёт отправки' : 'Считаем…'}</p> : <>{hasIncome
-      ? <><p className={`pace-value small${netMinor > 0 ? ' income' : ''}`}>{netMinor > 0 ? '+' : netMinor < 0 ? '−' : ''}{formatCompactNumber(Math.abs(net))}</p><p className={`mini-empty${minus ? ' balance-minus' : ''}`}>{minus ? 'в минус' : 'осталось'} {lower}</p></>
+      ? <>
+        <p>{ongoing ? 'пока осталось' : 'осталось'}</p>
+        <p className="pace-value small">{minus ? '−' : ''}{Math.abs(net) >= 1_000_000 ? formatCompactNumber(Math.abs(net)) : number.format(Math.abs(net))}</p>
+        <p className={`mini-empty${minus ? ' balance-minus' : ''}`}>{minus ? 'в минус' : 'осталось'} {lower}</p>
+      </>
       : <p className="mini-empty">{data.expenseCount ? `Доходов ${lower} нет` : 'Пока пусто'}</p>}{incomplete}</>}
   </div>
   const sources = data.incomeCategories.filter((item) => item.amountMinor > 0)
@@ -200,11 +208,11 @@ export function BalanceCard({ data, local, failed = false, waits = false, queued
     {notOnPhone ? <div className="balance-empty">{waitText}</div> : hasIncome || data.expenseCount
       ? <div className="balance-rows">
         <div className="balance-row"><i className="in" /><span>Пришло{sources.length === 1 && <small> · {sourceName(sources[0]!)}</small>}</span><b className={hasIncome ? 'income' : 'quiet'}>{hasIncome ? `+${formatAnalyticsAmount(income, target)}` : 'пока ничего'}</b></div>
-        {sources.length > 1 && <div className="balance-sources">{sources.slice(0, 5).map((item) => <div key={item.categoryId}><span>{sourceName(item)}</span><b>{formatAnalyticsAmount(item.amountMinor / divisor, target)}</b></div>)}{sources.length > 5 && <small>и ещё {sources.length - 5}</small>}</div>}
+        {sources.length > 1 && <div className="balance-sources">{sources.slice(0, 5).map((item) => <div key={item.categoryId}><span>{sourceName(item)}</span><b>{number.format(item.amountMinor / divisor)}</b></div>)}{sources.length > 5 && <small>и ещё {sources.length - 5}</small>}</div>}
         <div className="balance-row"><i className="out" /><span>Ушло</span><b>{expense ? `−${formatAnalyticsAmount(expense, target)}` : formatAnalyticsAmount(0, target)}</b></div>
-        {hasIncome && <div className="balance-row net"><span>Осталось</span><b>{minus ? `−${formatAnalyticsAmount(Math.abs(net), target)}` : formatAnalyticsAmount(net, target)}{minus ? <small className="balance-minus">в минус</small> : share > 0 && <small>{share}% дохода</small>}</b></div>}
+        {hasIncome && <div className="balance-row net"><span>{ongoing ? 'Пока осталось' : 'Осталось'}</span><b>{minus ? `−${formatAnalyticsAmount(Math.abs(net), target)}` : formatAnalyticsAmount(net, target)}{minus ? <small className="balance-minus">в минус{ongoing && ' · месяц ещё идёт'}</small> : ongoing ? <small>месяц ещё идёт</small> : share > 0 && <small>{share}% дохода</small>}</b></div>}
       </div>
-      : <div className="balance-empty">{emptyText}</div>}
+      : <div className="balance-empty">В этом месяце ещё нет записей</div>}
     {!incompleteHere && filled > 1 && <div className="balance-months" role="img" aria-label={monthsLabel}>
       {months.map((month) => <div key={month.month} className={month.month === current ? 'current' : undefined}>
         <span className="balance-bars" aria-hidden="true"><i className="in" style={bar(month.incomeMinor)} /><i className="out" style={bar(month.expenseMinor)} /></span>

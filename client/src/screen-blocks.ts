@@ -78,7 +78,7 @@ export const SCREENS: Readonly<Record<BlockScreen, ScreenInfo>> = {
   analytics: {
     title: 'Аналитика', setting: 'analyticsBlocks',
     blocks: [
-      { id: 'balance', name: 'Итог', hint: 'пришло, ушло, осталось — если есть доходы', optional: true, resizable: true,
+      { id: 'balance', name: 'Итог', hint: 'пришло, ушло, осталось и цель', optional: true, resizable: true,
         waitsFor: (data) => (data.incomes ?? []).some((income) => !income.deletedAt) },
       // «Деньги» — про сегодня, а не про период: стоят первыми, а с «Итогом» (этап 01) — сразу за ним. Ждут, пока в
       // пространстве не появится первое место (08-places.md).

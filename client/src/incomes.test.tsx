@@ -50,21 +50,12 @@ function bootstrapWith(overrides: Partial<WorkspaceBootstrap> = {}): WorkspaceBo
 }
 
 describe('balance of a month', () => {
-  it('counts a week inside its month up to today, a month up to today and own dates as they are', () => {
-    // Прошлая неделя целиком в октябре: итог за весь октябрь, а ряд — полгода по октябрь.
-    expect(balancePeriod('week', '2026-10-26', '2026-11-01', '2026-11-20')).toEqual({ from: '2026-11-01', to: '2026-11-20', seriesFrom: '2026-06-01', kind: 'month' })
-    expect(balancePeriod('week', '2026-10-19', '2026-10-25', '2026-11-20')).toEqual({ from: '2026-10-01', to: '2026-10-31', seriesFrom: '2026-05-01', kind: 'month' })
-    expect(balancePeriod('month', '2026-11-01', '2026-11-20', '2026-11-20')).toEqual({ from: '2026-11-01', to: '2026-11-20', seriesFrom: '2026-06-01', kind: 'month' })
-    expect(balancePeriod('range', '2026-11-03', '2026-11-17', '2026-11-20')).toEqual({ from: '2026-11-03', to: '2026-11-17', seriesFrom: '2026-06-01', kind: 'range' })
-    // Ряд не начинается позже самих дат: сервер иначе откажет.
-    expect(balancePeriod('range', '2025-01-10', '2026-11-17', '2026-11-20').seriesFrom).toBe('2025-01-10')
+  it('берёт месяц конца периода, в идущем месяце — по сегодня', () => {
+    expect(balancePeriod('2027-01-14', '2027-02-15')).toEqual({ from: '2027-01-01', to: '2027-01-31', seriesFrom: '2026-08-01' })
+    expect(balancePeriod('2027-02-02', '2027-02-15')).toEqual({ from: '2027-02-01', to: '2027-02-15', seriesFrom: '2026-09-01' })
     expect(balanceMonths('2026-10-15', '2027-01-02')).toEqual(['2026-10', '2026-11', '2026-12', '2027-01'])
-  })
-
-  it('names the month in the caption, with the year only when it is not this one', () => {
-    expect(balanceCaption({ from: '2026-11-01', kind: 'month' }, '2026-11-20')).toBe('За ноябрь')
-    expect(balanceCaption({ from: '2025-05-01', kind: 'month' }, '2026-11-20')).toBe('За май 2025')
-    expect(balanceCaption({ from: '2026-11-03', kind: 'range' }, '2026-11-20')).toBe('За выбранные дни')
+    expect(balanceCaption({ from: '2027-02-01' }, '2027-02-15')).toBe('За февраль, по 15-е')
+    expect(balanceCaption({ from: '2026-05-01' }, '2027-02-15')).toBe('За май 2026')
   })
 
   it('adds up incomes and spending in one currency, by month and by income category, like the server', () => {
@@ -583,6 +574,18 @@ describe('«Итог» in the analytics', () => {
   const view = (bootstrap: WorkspaceBootstrap, blocks?: { shown: string[]; hidden: string[]; small?: string[] }) => render(<AnalyticsView userId="user-a" workspaceId="workspace-a" bootstrap={bootstrap} theme="light" online={false} blocks={blocks}/>)
   const titles = (container: HTMLElement) => [...container.querySelectorAll('.chart-card h2')].map((node) => node.textContent)
 
+  it('в «Датах» показывает весь последний месяц, в феврале — один источник в строке и остаток без плюса', () => {
+    const bootstrap = bootstrapWith({ expenses: february.expenses, incomes: february.incomes, incomeCategories: february.incomeCategories })
+    const props = { ...historyProps, bootstrap, today: '2027-02-15', timeZone: february.timeZone, theme: 'light' as const, online: false }
+    const { container, rerender } = render(<AnalyticsView {...props} period="range" range={{ from: '2026-12-29', to: '2027-01-07' }}/>)
+    const card = () => container.querySelector('.balance-card')!
+    expect(plain(card().textContent)).toContain('За январьПришло+245 000 RSDЗарплата210 000Подработка35 000Ушло−224 000 RSDОсталось21 000 RSD9% дохода')
+    rerender(<AnalyticsView {...props} period="month"/>)
+    expect(plain(card().textContent)).toContain('За февраль, по 15-еПришло · Зарплата+210 000 RSDУшло−128 700 RSDПока осталось81 300 RSDмесяц ещё идёт')
+    rerender(<AnalyticsView {...props} period="month" blocks={{ shown: ['balance'], hidden: [], small: ['balance'] }}/>)
+    expect([...card().querySelectorAll('p')].map((item) => plain(item.textContent))).toEqual(['пока осталось', '81 300', 'осталось за февраль'])
+  })
+
   it('shows what came in, what went out and what is left this month, above the spending cards', () => {
     const now = new Date()
     const today = localDateKey(now)
@@ -590,11 +593,11 @@ describe('«Итог» in the analytics', () => {
     const { container } = view(bootstrap)
     expect(titles(container)[0]).toBe('Итог')
     const card = container.querySelector('.balance-card')!
-    expect(card.textContent).toContain(balanceCaption({ from: today, kind: 'month' }, today))
+    expect(card.textContent).toContain(balanceCaption({ from: today }, today))
     const rows = [...card.querySelectorAll('.balance-row')].map((row) => plain(row.textContent))
     expect(rows[0]).toMatch(/^Пришло\+120 000 RSD$/)
     expect(rows[1]).toMatch(/^Ушло−40 000 RSD$/)
-    expect(rows[2]).toMatch(/^Осталось80 000 RSD67% дохода$/)
+    expect(rows[2]).toMatch(/^Пока осталось80 000 RSDмесяц ещё идёт$/)
     // Источники видны, когда их больше одного.
     expect([...card.querySelectorAll('.balance-sources span')].map((node) => node.textContent)).toEqual(['💼 Зарплата', '💻 Подработка'])
     // Сумма в шапке аналитики — по-прежнему только траты.
@@ -605,7 +608,7 @@ describe('«Итог» in the analytics', () => {
     const now = new Date().toISOString()
     const minus = view(bootstrapWith({ expenses: [spent('a', 50_000_00, now)], incomes: [earned('pay', 30_000_00, now)] }))
     const net = minus.container.querySelector('.balance-row.net')!
-    expect(plain(net.textContent)).toMatch(/^Осталось−20 000 RSDв минус$/)
+    expect(plain(net.textContent)).toMatch(/^Пока осталось−20 000 RSDв минус · месяц ещё идёт$/)
     expect(net.querySelector('small')?.classList.contains('balance-minus')).toBe(true)
     expect(net.classList.contains('over')).toBe(false)
     expect(minus.container.textContent).not.toMatch(/ерерасход/)
@@ -632,7 +635,7 @@ describe('«Итог» in the analytics', () => {
     const now = new Date().toISOString()
     const small = view(bootstrapWith({ expenses: [spent('a', 10_000_00, now)], incomes: [earned('pay', 30_000_00, now)] }), { shown: ['balance', 'trend'], hidden: [], small: ['balance'] })
     const card = small.container.querySelector('.chart-card.small.balance-card')!
-    expect(card.querySelector('.pace-value')?.textContent).toMatch(/^\+20/)
+    expect(card.querySelector('.pace-value')?.textContent).toMatch(/^20/)
     expect(card.textContent).toContain('осталось за')
   })
 
@@ -699,7 +702,7 @@ describe('«Итог» in the analytics', () => {
     const now = new Date().toISOString()
     const { container } = view(bootstrapWith({ incomes: [earned('pay', 30_000_00, now), earned('odd', 5_00, now, { currency: 'XXX' })] }), { shown: ['balance', 'trend'], hidden: [], small: ['balance'] })
     const card = container.querySelector('.chart-card.small.balance-card')!
-    expect(card.querySelector('.pace-value')?.textContent).toMatch(/^\+30/)
+    expect(card.querySelector('.pace-value')?.textContent).toMatch(/^30/)
     // Без названия валюты: курс динара есть, не хватает курса другой.
     expect(card.querySelector('.mini-empty.balance-minus')?.textContent).toBe('Посчитано не всё')
   })
@@ -772,12 +775,12 @@ describe('«Итог» in the analytics', () => {
     const { container } = render(<AnalyticsView userId="user-a" workspaceId="workspace-a" bootstrap={bootstrap} theme="light" online/>)
     await waitFor(() => expect(balance).toHaveBeenCalled())
     expect(balance.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ from: `${today.slice(0, 8)}01`, to: today }))
-    await waitFor(() => expect(plain(container.querySelector('.balance-row.net')?.textContent)).toMatch(/^Осталось93 000 RSD93% дохода$/))
+    await waitFor(() => expect(plain(container.querySelector('.balance-row.net')?.textContent)).toMatch(/^Пока осталось93 000 RSDмесяц ещё идёт$/))
     expect(get).toHaveBeenCalled()
   })
 
   // Остаток ровно на границе округления: 500,50 и −500,50 RSD. Разность дробных сумм дала бы 500,4999… и 500.
-  const halves = [[1_000_04, 499_54, 'Осталось501 RSD50% дохода'], [499_54, 1_000_04, 'Осталось−501 RSDв минус']] as const
+  const halves = [[1_000_04, 499_54, 'Пока осталось501 RSDмесяц ещё идёт'], [499_54, 1_000_04, 'Пока осталось−501 RSDв минус · месяц ещё идёт']] as const
 
   it('rounds what is left from whole minor units on the phone', () => {
     const now = new Date().toISOString()

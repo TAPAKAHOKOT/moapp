@@ -1,27 +1,18 @@
-import type { AnalyticsPeriod, BalanceData, Currency, Expense, Income, IncomeCategory, RateSnapshot } from './types'
+import type { BalanceData, Currency, Expense, Income, IncomeCategory, RateSnapshot } from './types'
 import { localDateKey, monthDateRange } from './utils'
-
-/*
- * «Итог»: сколько пришло, сколько ушло и что осталось. Доходы и траты живут каждый в своём списке и встречаются только
- * здесь. Доход приходит раз в месяц, поэтому итог — помесячный: за неделю он считается за её месяц, а свои даты — как
- * есть. Рядом — шесть месяцев до него, чтобы было с чем сравнить.
- */
 
 export const BALANCE_MONTHS = 6
 
-export type BalancePeriod = { from: string; to: string; seriesFrom: string; kind: 'month' | 'range' }
+export type BalancePeriod = { from: string; to: string; seriesFrom: string }
 
-/**
- * Период итога по периоду аналитики: для недели и месяца — месяц, в котором кончается выбранный период, по сегодняшний
- * день; для своих дат — сами даты. `to` уже не дальше сегодняшнего дня.
- */
-export function balancePeriod(period: AnalyticsPeriod, from: string, to: string, today: string): BalancePeriod {
-  const month = monthDateRange(to)
-  const start = period === 'range' ? from : month.from
-  const end = period === 'range' ? to : month.to < today ? month.to : today
-  // Сервер принимает ряд, только если он начинается не позже самого периода.
-  const series = monthDateRange(end, 1 - BALANCE_MONTHS).from
-  return { from: start, to: end, seriesFrom: series < start ? series : start, kind: period === 'range' ? 'range' : 'month' }
+/** «Итог» за месяц окончания периода. В идущем месяце считаем по сегодня включительно. */
+export function balancePeriod(end: string, today: string): BalancePeriod {
+  const month = monthDateRange(end)
+  return {
+    from: month.from,
+    to: month.from <= today && today < month.to ? today : month.to,
+    seriesFrom: monthDateRange(end, 1 - BALANCE_MONTHS).from,
+  }
 }
 
 export type BalanceSource = { expenses: Expense[]; incomes: Income[]; incomeCategories: IncomeCategory[]; currencies: Currency[]; rates: RateSnapshot }
@@ -54,7 +45,7 @@ function eurRate(rates: RateSnapshot, code: string, date: string): number | unde
  * итога и округляется до копеек отдельно для каждой записи. Поэтому суммы совпадают до копейки и на дробных числах,
  * где другой порядок действий сдвигает округление.
  */
-export function fallbackBalance(source: BalanceSource, target: string, period: Pick<BalancePeriod, 'from' | 'to' | 'seriesFrom'>, timeZone?: string): BalanceData {
+export function fallbackBalance(source: BalanceSource, target: string, period: BalancePeriod, timeZone?: string): BalanceData {
   const digits = (code: string) => source.currencies.find((currency) => currency.code === code)?.decimals ?? 2
   const decimals = digits(target)
   const months = balanceMonths(period.seriesFrom, period.to)
@@ -116,11 +107,11 @@ export function fallbackBalance(source: BalanceSource, target: string, period: P
 const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
 const SHORT_MONTHS = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']
 
-/** «За ноябрь», а для прошлого года — «За ноябрь 2025». Свои даты — «За выбранные дни». */
-export function balanceCaption(period: Pick<BalancePeriod, 'from' | 'kind'>, today: string) {
-  if (period.kind === 'range') return 'За выбранные дни'
-  const name = MONTHS[Number(period.from.slice(5, 7)) - 1]
-  return `За ${name}${period.from.slice(0, 4) === today.slice(0, 4) ? '' : ` ${period.from.slice(0, 4)}`}`
+/** Год нужен только для другого года, день — для идущего месяца. */
+export function balanceCaption({ from }: Pick<BalancePeriod, 'from'>, today: string, withDay = true) {
+  const year = from.slice(0, 4) === today.slice(0, 4) ? '' : ` ${from.slice(0, 4)}`
+  const day = withDay && from.slice(0, 7) === today.slice(0, 7) ? `, по ${Number(today.slice(8))}-е` : ''
+  return `За ${monthName(from)}${year}${day}`
 }
 
 export const shortMonth = (month: string) => SHORT_MONTHS[Number(month.slice(5, 7)) - 1]!

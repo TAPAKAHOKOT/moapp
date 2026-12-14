@@ -3003,7 +3003,11 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .balance-card i.out {
-  background: color-mix(in srgb, var(--ink) 30%, transparent);
+  background: var(--text-tertiary);
+}
+
+.balance-bars i.out {
+  opacity: .55;
 }
 
 .balance-row.net {
@@ -3038,15 +3042,15 @@ button.settings-row:disabled .settings-row-value {
 .balance-sources {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: -3px;
-  padding: 0 0 9px 16px;
+  padding-left: 16px;
 }
 
 .balance-sources > div {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  min-height: 26px;
+  gap: 8px;
   color: var(--muted);
   font-size: calc(12px * var(--text-scale));
 }
@@ -3131,8 +3135,15 @@ button.settings-row:disabled .settings-row-value {
   text-underline-offset: 3px;
 }
 
-.chart-card .pace-value.income {
-  color: var(--income);
+.balance-card.small .pace-value {
+  font-size: calc(20px * var(--text-scale));
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.balance-card.small .pace-value + .mini-empty:not(.balance-minus) {
+  margin-top: 5px;
+  color: var(--muted);
 }
 
 /* «Деньги»: всё вместе по курсу на сегодня, рост с 1-го и места — сумма в валюте пространства и когда обновляли.
