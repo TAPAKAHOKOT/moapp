@@ -56,6 +56,8 @@ const tile = (page, name) => page.locator('.money-place', { has: page.getByText(
 const stock = (sheet, name) => sheet.getByRole('button').filter({ hasText: name })
 const hint = (sheet) => sheet.getByRole('status', { name: '', exact: true })
 const editor = (sheet) => sheet.getByRole('group', { name: 'Акция или фонд', exact: true })
+const firstLine = (sheet) => editor(sheet).locator('.position')
+const lineTotal = (sheet) => firstLine(sheet).locator(':scope > b')
 const subtotal = (sheet) => editor(sheet).getByRole('status', { name: 'Стоимость акции' })
 const types = (sheet) => sheet.getByRole('group', { name: 'Тип кошелька' })
 const close = async (sheet) => {
@@ -130,34 +132,89 @@ async function assertStocksOnly(sheet) {
   assert.equal(await sheet.getByText(/Свободные .* на счёте|Сумма складывается из акций|Цену пока вписываете сами/).count(), 0)
 }
 
-async function checkPriceLayout(sheet, action, value) {
+// Шторка вырастает вверх. Внутри неё начало названия и правый край суммы остаются на месте.
+const lineLayout = (line) => line.evaluate((node) => {
+  const sheet = node.closest('[role="dialog"]').getBoundingClientRect()
+  const title = node.querySelector('.stock-name')
+  const font = getComputedStyle(title)
+  const name = title.getBoundingClientRect()
+  const amount = node.querySelector(':scope > b').getBoundingClientRect()
+  return {
+    font: [font.fontFamily, font.fontSize, font.fontWeight, font.lineHeight],
+    left: name.left - sheet.left, top: name.top - sheet.top, height: name.height,
+    right: sheet.right - amount.right, amountTop: amount.top - sheet.top, lineHeight: node.getBoundingClientRect().height,
+  }
+})
+
+function sameLayout(before, after) {
+  for (const [key, expected] of Object.entries(before)) {
+    if (key === 'font') assert.deepEqual(after.font, expected)
+    else assert.ok(Math.abs(after[key] - expected) <= 2, `${key} · ${expected} → ${after[key]}`)
+  }
+}
+
+async function checkFirstLine(sheet) {
+  const original = stock(sheet, 'Акция A')
+  const line = firstLine(sheet)
+  const name = line.getByLabel('Название')
+  const before = await lineLayout(original)
+  const closed = (await sheet.boundingBox()).height
+  await original.click()
+  await sleep(350)
+  sameLayout(before, await lineLayout(line))
+  assert.equal(await name.inputValue(), 'Акция A')
+  assert.equal(await text(lineTotal(sheet)), '184 000 ₽')
+  const opened = (await sheet.boundingBox()).height
+  await name.fill('Обновлённая акция')
+  sameLayout(before, await lineLayout(line))
+  sameLayout({ opened }, { opened: (await sheet.boundingBox()).height })
+  await button(line, 'Свернуть акцию').click()
+  await sleep(350)
+  const renamed = stock(sheet, 'Обновлённая акция')
+  sameLayout(before, await lineLayout(renamed))
+  sameLayout({ closed }, { closed: (await sheet.boundingBox()).height })
+  await renamed.click()
+  await sleep(350)
+  assert.equal(await name.inputValue(), 'Обновлённая акция')
+  await name.fill('Акция A')
+  await name.blur()
+  sameLayout(before, await lineLayout(line))
+  sameLayout({ opened }, { opened: (await sheet.boundingBox()).height })
+}
+
+async function checkPriceLayout(sheet, action, steps) {
   const input = editor(sheet).getByLabel(price)
   const save = button(sheet, action)
-  const measure = async () => ({ height: (await sheet.boundingBox()).height, top: (await save.boundingBox()).y })
+  const measure = async () => ({
+    ...await lineLayout(firstLine(sheet)), rowHeight: (await editor(sheet).boundingBox()).height,
+    sheetHeight: (await sheet.boundingBox()).height, buttonTop: (await save.boundingBox()).y,
+  })
   await input.click()
   await sleep(350) // Дожидаемся раскрытия строки до замеров.
   const before = await measure()
-  for (const digits of ['', value[0], value]) {
+  for (const [digits, total] of [['', '—'], ...steps]) {
     await input.fill(digits)
+    assert.equal(await text(lineTotal(sheet)), total)
     assert.equal(Boolean(await text(subtotal(sheet))), !!digits)
-    const after = await measure()
-    assert.ok(Math.abs(after.height - before.height) <= 2, `${action} · высота ${before.height} → ${after.height}`)
-    assert.ok(Math.abs(after.top - before.top) <= 2, `${action} · верх кнопки ${before.top} → ${after.top}`)
+    sameLayout(before, await measure())
   }
 }
 
 async function addDraftFund(page, sheet) {
   await button(sheet, '＋ Акция или фонд').click()
   const fund = editor(sheet)
-  await fund.getByLabel('Название').waitFor()
+  const name = firstLine(sheet).getByLabel('Название')
+  await name.waitFor()
   assert.equal(await page.getByRole('dialog').count(), 1)
-  assert.ok(await fund.getByLabel('Название').evaluate((node) => node === document.activeElement))
+  assert.ok(await name.evaluate((node) => node === document.activeElement))
+  assert.equal(await name.inputValue(), '')
+  assert.equal(await text(lineTotal(sheet)), '—')
   assert.equal(await text(button(fund, 'Валюта')), 'RSD')
   await choose(fund, page, 'Валюта', 'USD')
   assert.equal(await text(button(fund, 'Валюта')), '$')
-  await fund.getByLabel('Название').fill('Новый фонд')
+  await name.fill('Новый фонд')
   await fund.getByLabel(count).fill('10')
-  await checkPriceLayout(sheet, 'Добавить', '500')
+  await checkPriceLayout(sheet, 'Добавить', [['5', '50 $'], ['500', '5 000 $']])
   assert.equal(await text(subtotal(sheet)), '= 5 000 $')
 }
 
@@ -288,7 +345,7 @@ async function brokerShots(device) {
     assert.ok((await text(line)).endsWith(suffix))
     assert.ok((await line.boundingBox()).height >= 44)
   }
-  await stock(list, 'Акция A').click()
+  await checkFirstLine(list)
   assert.equal(await button(editor(list), 'Валюта').count(), 0)
   assert.equal(await text(subtotal(list)), '= 184 000 ₽ · ▲ 2,1%')
   assert.equal(await page.getByRole('dialog').count(), 1)
@@ -355,7 +412,7 @@ try {
   // 2. Изменилась только цена A. Проверяем на обоих телефонах без перезагрузки.
   changed.add(0)
   await stock(list, 'Акция A').click()
-  await checkPriceLayout(list, 'Сохранить', '1840')
+  await checkPriceLayout(list, 'Сохранить', [['1', '100 ₽'], ['1840', '184 000 ₽']])
   assert.equal(await text(subtotal(list)), '= 184 000 ₽ · ▲ 2,1%')
   const growth = gainInRsd(3800)
   assert.equal(await text(hint(list)), totalInRsd(332500) + ' ' + growth)
@@ -367,6 +424,7 @@ try {
 
   // 3. Докупку записывает Женя, а Саша видит те же 3 800 ₽.
   await edit(other, 'Акция A', count, '110')
+  assert.equal(await text(lineTotal(other)), '202 400 ₽')
   assert.equal(await text(hint(other)), totalInRsd(350900) + ' ' + growth)
   await saveWallet(other)
   await foreground(first)
