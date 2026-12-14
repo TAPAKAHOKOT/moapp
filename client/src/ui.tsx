@@ -690,28 +690,25 @@ export function CurrencySheet({ currencies, used = [], coins, selected, onClose,
   const [all, setAll] = useState(false)
   const dialogRef = useDialog(onClose)
   // Первыми стоят валюты, которые в пространстве уже встречались, и текущая: обычно это и есть весь список.
-  const familiar = [...new Set(coins ? [...used, selected] : [selected, ...used])].map((code) => currencies.find((currency) => currency.code === code)).filter((currency): currency is Currency => Boolean(currency))
-  const matches = (currency: CurrencyChoice) => `${currency.code} ${currency.name}`.toLowerCase().includes(query.toLowerCase())
-  const filtered = currencies.filter(matches)
+  const familiar = coins?.pinned ?? [...new Set([selected, ...used])].map((code) => currencies.find((currency) => currency.code === code)).filter((currency): currency is Currency => Boolean(currency))
   const showAll = all || familiar.length === 0
   // В поиске у пяти знакомых монет узнаём оба названия, показываем русское.
-  const localized = (coin: CurrencyChoice) => coins?.pinned.find((item) => item.code === coin.code) ?? coin
-  const matchingCoins = showAll ? coins?.all.filter((coin) => matches(coin) || matches(localized(coin))) : coins?.pinned
+  const localized = (item: CurrencyChoice) => coins?.pinned.find((coin) => coin.code === item.code) ?? item
+  const matches = (item: CurrencyChoice) => `${item.code} ${item.name}`.toLowerCase().includes(query.toLowerCase())
+  const choices = showAll ? (coins?.all ?? currencies).filter((item) => matches(item) || (coins && matches(localized(item)))) : familiar
   const row = (currency: CurrencyChoice, disabled = false) => <button type="button" key={currency.code} disabled={disabled} aria-pressed={selected === currency.code} onClick={() => onSelect(currency.code)}>
     <span><b>{currency.code}</b><small>{currency.name}</small></span>
     <span>{selected === currency.code ? <CheckIcon/> : coins ? null : currency.symbol}</span>
   </button>
   return <div className="sheet-backdrop" onMouseDown={onClose}>
     <section ref={dialogRef} className={`bottom-sheet${showAll ? ' tall' : ''}`} role="dialog" aria-modal="true" aria-labelledby="currency-title" onMouseDown={(e) => e.stopPropagation()}>
-      <div className="sheet-handle"/><div className="sheet-title"><h2 id="currency-title">Валюта</h2><button type="button" className="icon-button" data-dialog-initial-focus onClick={onClose} aria-label="Закрыть">×</button></div>
-      {showAll && <input className="search" type="search" placeholder="Код или название" aria-label="Поиск валюты" value={query} onChange={(e) => setQuery(e.target.value)} />}
+      <div className="sheet-handle"/><div className="sheet-title"><h2 id="currency-title">{coins ? 'Монета' : 'Валюта'}</h2><button type="button" className="icon-button" data-dialog-initial-focus onClick={onClose} aria-label="Закрыть">×</button></div>
+      {showAll && <input className="search" type="search" placeholder="Код или название" aria-label={coins ? 'Поиск монеты' : 'Поиск валюты'} value={query} onChange={(e) => setQuery(e.target.value)} />}
       <div className={coins ? 'currency-list place-currencies' : 'currency-list'}>
-        {(showAll ? filtered : familiar).map((currency) => row(currency))}
-        {coins && !!matchingCoins?.length && <><h3>Крипта</h3>{matchingCoins.map((coin) =>
-          row(localized(coin), !showAll && !coins.all.some((item) => item.code === coin.code)))}</>}
+        {choices.map((item) => row(localized(item), coins && !showAll && !coins.all.some((coin) => coin.code === item.code)))}
       </div>
-      {!showAll && <button type="button" className="sheet-cancel currency-more" onClick={() => setAll(true)}>Другая валюта…</button>}
-      {showAll && !filtered.length && !matchingCoins?.length && <p className="sheet-empty" role="status">По запросу «{query}» валют не найдено.</p>}
+      {!showAll && <button type="button" className="sheet-cancel currency-more" onClick={() => setAll(true)}>{coins ? 'Другая монета…' : 'Другая валюта…'}</button>}
+      {showAll && !choices.length && <p className="sheet-empty" role="status">По запросу «{query}» {coins ? 'монет' : 'валют'} не найдено.</p>}
     </section>
   </div>
 }

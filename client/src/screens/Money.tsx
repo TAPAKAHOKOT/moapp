@@ -25,7 +25,7 @@ import type { MoneyRow } from '../places'
  * (Analytics.tsx), и её сохранение останавливается (useOwnSave).
  */
 
-/** Открытая шторка «Денег». `carry` — черновик шторки «Новое место», которая стала шторкой уже добавленного места. */
+/** Открытая шторка «Денег». `carry` — черновик шторки «Новый кошелёк», которая стала шторкой уже добавленного места. */
 export type MoneySheet = { kind: 'new' } | { kind: 'place'; placeId: string; carry?: PlaceCarry }
 
 const nothing = () => {}
@@ -62,15 +62,15 @@ export function MoneyCard({ bootstrap, online, today, onOpen }: CardProps) {
     <div><h2>Деньги</h2><p>{empty ? 'Где сколько лежит: карты, наличные, крипта, брокер' : totalCaption(currency)}</p></div>
     <GlideSlot view={empty ? 'empty' : 'places'} className="money-body">
       {empty ? <>
-        <p className="money-empty">Добавьте места и обновляйте суммы, когда захотите. Траты их не трогают.</p>
-        <div className="money-places"><AddPlace label="Добавить первое место" online={online} onClick={() => open({ kind: 'new' })}/></div>
+        <p className="money-empty">Добавьте кошельки и обновляйте суммы, когда захотите. Траты их не трогают.</p>
+        <div className="money-places"><AddPlace label="Добавить первый кошелёк" online={online} onClick={() => open({ kind: 'new' })}/></div>
       </> : <>
         <p className="money-total">{formatWhole(summary.total)} <small>{currency}</small></p>
         {summary.change !== null && <p className="money-change"><span className={tone(Math.round(summary.change))}>{formatChange(summary.change)}</span> с {formatDayMonth(summary.firstDay, today)}</p>}
         {missing && <p className="money-missing">{missing}</p>}
         <div className="money-places">
           <PlaceRows rows={summary.rows} currency={currency} onOpen={(placeId) => open({ kind: 'place', placeId })}/>
-          <AddPlace label="Добавить место" online={online} onClick={() => open({ kind: 'new' })}/>
+          <AddPlace label="Добавить кошелёк" online={online} onClick={() => open({ kind: 'new' })}/>
         </div>
       </>}
     </GlideSlot>
@@ -89,13 +89,13 @@ type SheetsProps = {
   checkDay?: () => void
 }
 
-/** Открытая шторка «Денег»: «Новое место» или шторка места. */
+/** Открытая шторка «Денег»: «Новый кошелёк» или шторка места. */
 export function MoneySheets({ sheet, onSheet, workspaceId, bootstrap, setBootstrap, online, today, checkDay = nothing }: SheetsProps) {
   const { currency, summary } = useMoney(bootstrap, today)
   const close = () => onSheet(null)
   const found = sheet.kind === 'place' ? summary.rows.find((row) => row.place.id === sheet.placeId) : undefined
   // Место, удалённое при открытой шторке (кем-то ещё или на другом устройстве), шторка держит до закрытия: в ней
-  // «Место уже удалено», а не внезапно пропавшая шторка.
+  // «Кошелёк уже удалён», а не внезапно пропавшая шторка.
   const lastRow = useRef<MoneyRow | undefined>(undefined)
   if (found) lastRow.current = found
   const editing = found ?? (sheet.kind === 'place' && lastRow.current?.place.id === sheet.placeId ? lastRow.current : undefined)
@@ -140,7 +140,7 @@ export function MoneySmallCard({ bootstrap, today }: Pick<CardProps, 'bootstrap'
       <p className="money-total small">{formatMoneyCompact(summary.total)}</p>
       {summary.change !== null && <p className="money-change"><span className={tone(Math.round(summary.change))}>{formatCompactChange(summary.change)}</span> с 1-го</p>}
       {missing && <p className="money-missing">{missing}</p>}
-    </> : <p className="mini-empty">Добавьте места</p>}
+    </> : <p className="mini-empty">Добавьте кошельки</p>}
   </div>
 }
 
@@ -281,7 +281,7 @@ function CoinChart({ place, bootstrap, currency, today }: { place: Place; bootst
 
 /** Без сети места не поменять — это предупреждение, цветом ожидания, а не обычное пояснение. */
 function OfflineNote({ online }: { online: boolean }) {
-  return online ? null : <p className="sheet-copy place-offline">Места можно менять только при подключении к сети.</p>
+  return online ? null : <p className="sheet-copy place-offline">Кошельки можно менять только при подключении к сети.</p>
 }
 
 /** Ошибка, конфликт или «нет сети» в шторке места — цветом ожидания (красное только у самого удаления). */
@@ -329,7 +329,7 @@ function useOwnSave(workspaceId: string): () => Own {
 type Sent = { minor: number; day: string }
 
 /**
- * Черновик шторки «Новое место», когда место уже было добавлено одной из прошлых попыток (409): название и сумма — те,
+ * Черновик шторки «Новый кошелёк», когда место уже было добавлено одной из прошлых попыток (409): название и сумма — те,
  * что человек поменял после попытки, которая место записала (не поменял — они уже у места, и место показывает своё,
  * даже если его потом поменял кто-то ещё); `sent` — сумма и день той попытки; `note` — строка под полями.
  */
@@ -348,7 +348,7 @@ type PlaceCarry = { name: string | null; amount: string | null; sent: Sent | nul
  * что-то не дошло, повтор отправит только недошедшее.
  *
  * Нетронутое поле следует за свежими данными: вернулось приложение на передний план, второй участник переименовал место
- * — в поле уже новое. Тронутое хранит ввод. Отправляется только то, что человек поменял. Шторку «Новое место», которая
+ * — в поле уже новое. Тронутое хранит ввод. Отправляется только то, что человек поменял. Шторку «Новый кошелёк», которая
  * стала шторкой этого места, человек уже заполнил: её черновик (`carry`) — тронутые поля.
  */
 function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, online, today, checkDay, onClose, onPlace, onAmount, onPosition, onGone }: {
@@ -387,35 +387,13 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
     [place.kind, place.id, positions, positionDays, today, unit.decimals])
   const history = useMemo(() => stocks ? [] : placeHistory(placeAmounts ?? [], place.id, today, { positions, positionDays }),
     [placeAmounts, positions, positionDays, place.id, today, stocks])
-  // Удалённое место держит последнюю историю: шторка не прыгает, пока человек читает «Место уже удалено».
+  // Удалённое место держит последнюю историю: шторка не прыгает, пока человек читает «Кошелёк уже удалён».
   const keptHistory = useRef(history)
   if (!removed) keptHistory.current = history
   const shownHistory = removed ? keptHistory.current : history
   const trimmed = name.trim()
   const valid = minor !== null && trimmed.length > 0
   const locked = busy || removed
-  const switchKind = async () => {
-    if (locked || !online || !trimmed) return
-    setProblem(null)
-    setBusy(true)
-    try {
-      const rename = nameEdit && trimmed !== nameEdit.from && trimmed !== place.name
-      const saved = await updatePlace(workspaceId, place.id, {
-        kind: stocks ? 'sum' : 'shares', version: rename ? nameEdit.version : place.version, ...(rename ? { name: trimmed } : {}),
-      })
-      onPlace(saved)
-      setNameEdit(null)
-    } catch (reason) {
-      const current = versionConflict(reason)
-      if (current) {
-        onPlace(current)
-        if (nameEdit) setNameEdit({ draft: name, from: current.name, version: current.version })
-      }
-      setProblem(errorText(reason, 'Не удалось изменить место. Проверьте связь и повторите.'))
-    } finally {
-      setBusy(false)
-    }
-  }
   const save = async () => {
     if (minor === null || !trimmed || busy || !online || removed) return
     // День записи — в момент нажатия, до всякого ожидания.
@@ -471,10 +449,10 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
       setProblem(`${putting ? 'Сумма сохранена. ' : ''}${nameConflict(renamed.name)}`)
     } catch (reason) {
       if (!mine.live()) return
-      // Место удалили, пока шторка была открыта: оно уходит из карточки, шторка остаётся с «Место уже удалено».
+      // Место удалили, пока шторка была открыта: оно уходит из карточки, шторка остаётся с «Кошелёк уже удалён».
       if (isObjectNotFound(reason)) { onGone(place.id); return }
       if (renamed) renamed = settle(renamed)
-      const failed = errorText(reason, 'Не удалось сохранить место. Проверьте связь и повторите.')
+      const failed = errorText(reason, 'Не удалось сохранить кошелёк. Проверьте связь и повторите.')
       setProblem(renamed ? `${failed} ${nameConflict(renamed.name)}` : failed)
     } finally {
       setBusy(false)
@@ -488,14 +466,14 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
       asked.current = asking
       const yes = await confirm({
         title: `Удалить «${asking}»?`,
-        message: 'Место пропадёт у всех участников, его суммы — и из прошлых месяцев в «Деньгах по месяцам». Записанные траты это не тронет.',
+        message: 'Кошелёк пропадёт у всех участников, его суммы — и из прошлых месяцев в «Деньгах по месяцам». Записанные траты это не тронет.',
         confirmLabel: 'Удалить',
         danger: true,
       })
       asked.current = null
       if (!mine.live() || now.current.removed) return
       // Подтверждение закрылось само, потому что пропала сеть (эффект выше): говорим, почему место осталось.
-      if (!now.current.online) { setProblem('Нет сети — место не удалено. Удалить можно при подключении.'); return }
+      if (!now.current.online) { setProblem('Нет сети — кошелёк не удалён. Удалить можно при подключении.'); return }
       // Место переименовали, пока подтверждение было открыто: спрашиваем заново, уже с нынешним названием.
       if (now.current.place.name !== asking) continue
       if (!yes) return
@@ -511,7 +489,7 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
       if (!mine.live()) return
       // Уже удалённое кем-то другим — то, чего и хотели.
       if (isObjectNotFound(reason)) { onGone(place.id); onClose(); return }
-      setProblem(errorText(reason, 'Не удалось удалить место. Проверьте связь и повторите.'))
+      setProblem(errorText(reason, 'Не удалось удалить кошелёк. Проверьте связь и повторите.'))
     } finally {
       setBusy(false)
     }
@@ -523,7 +501,6 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
     onChange={(event) => { const value = event.target.value; setProblem(null); setNameEdit((edit) => ({ draft: value, from: edit ? edit.from : place.name, version: edit ? edit.version : place.version })) }}/></label>
   const amount = <AmountField value={draft} currency={unit} focus={!stocks} disabled={locked}
     label={stocks ? cashLabel(unit.code) : undefined} onChange={(value) => { setProblem(null); setAmountDraft(value) }}/>
-  const link = !coin && !stocks?.rows.length && <KindLink shares={!!stocks} disabled={locked || !online || !trimmed} onClick={switchKind}/>
   return <><PlaceEditor title={place.name} busy={busy} onClose={onClose} onSave={save}>
     {stocks ? <>
       {nameField}
@@ -534,16 +511,14 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
       <button type="button" className="sheet-cancel add-position" disabled={locked || !online} onClick={() => setEditing('new')}>＋ Акция или фонд</button>
       {amount}
       {minor !== null && <StockTotal stocks={stocks} cash={minor} unit={unit} rates={bootstrap.rates} currency={currency} today={today}/>}
-      {link}
     </> : <>
       {amount}
       {!removed && <DraftHint place={place} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>}
-      {link}
       {coin && <CoinChart place={place} bootstrap={bootstrap} currency={currency} today={today}/>}
       {shownHistory.length > 0 && <div className={coin ? 'place-history coin' : 'place-history'} role="group" aria-labelledby="place-history-title">
         <h3 id="place-history-title">Раньше</h3>
         {shownHistory.map(({ day, amount, delta }) => <div key={day} className="place-history-row">
-          <span>{formatDayMonth(day, today)}{coin && delta === null && (amount.coinBase?.added ?? true) && ' · место добавлено'}</span>
+          <span>{formatDayMonth(day, today)}{coin && delta === null && (amount.coinBase?.added ?? true) && ' · кошелёк добавлен'}</span>
           <b>{formatPlaceMoney(amount.amountMinor, amount.scale, place.currency)}</b>
           {delta ? <em className={tone(delta)}>{formatPlaceDelta(delta, amount.scale)}</em> : null}
         </div>)}
@@ -551,9 +526,9 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
       {nameField}
     </>}
     <OfflineNote online={online}/>
-    <ProblemLine problem={removed ? 'Место уже удалено.' : problem}/>
+    <ProblemLine problem={removed ? 'Кошелёк уже удалён.' : problem}/>
     <button className="primary" disabled={locked || !online || !valid}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
-    <button type="button" className="danger-link" disabled={locked || !online} onClick={() => void remove()}>Удалить место</button>
+    <button type="button" className="danger-link" disabled={locked || !online} onClick={() => void remove()}>Удалить кошелёк</button>
   </PlaceEditor>{confirmation}</>
 }
 
@@ -580,12 +555,18 @@ function carryOver(earlier: Attempt[], place: Place, amount: PlaceAmount | null,
     name: changed(typed.name.trim(), place.name, earlier.map((item) => item.name)) ? typed.name : null,
     amount: same && changed<number | null>(typed.minor, saved, here.map((item) => item.minor)) ? typed.draft : null,
     sent: wrote ? { minor: wrote.minor, day: wrote.day } : null,
-    note: `Это место уже было добавлено${same ? '' : ` в ${place.currency} — валюту места не поменять`}. Нажмите «Сохранить», чтобы записать правки.`,
+    note: `Этот кошелёк уже был добавлен${same ? '' : ` в ${place.currency} — валюту кошелька не поменять`}. Нажмите «Сохранить», чтобы записать правки.`,
   }
 }
 
+const placeTypes = [
+  { value: 'sum', label: 'Валюта' },
+  { value: 'crypto', label: 'Крипта' },
+  { value: 'shares', label: 'Акции' },
+] as const
+
 /*
- * «Новое место»: название, валюта (та же шторка валют, что на «Расходе») и сколько там сейчас. Один id на шторку и
+ * «Новый кошелёк»: название, валюта (та же шторка валют, что на «Расходе») и сколько там сейчас. Один id на шторку и
  * один день на одну и ту же сумму: повтор после сбоя сети — тот же запрос, и сервер узнаёт его (200 с тем, что
  * сохранено); день суммы, которая уже ушла, остаётся её днём, что бы ни стало с названием. Если человек после сбоя
  * что-то поправил, а прошлая попытка всё-таки дошла, сервер отвечает 409 с сохранённым местом: оно ложится, и шторка
@@ -606,28 +587,39 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
   // Попытки без ответа — каждая могла записать место.
   const attempts = useRef<Attempt[]>([])
   const [name, setName] = useState('')
-  const [unit, setUnit] = useState(() => currencyInfo(bootstrap, currency))
+  const [type, setType] = useState<typeof placeTypes[number]['value']>('sum')
+  const shares = type === 'shares'
+  const coin = type === 'crypto'
+  const available = bootstrap.placeCoins ?? PLACE_COINS
+  // Имя общее. Количество монет не переносим в деньги и наоборот.
+  const [fields, setFields] = useState(() => {
+    const fiat = currencyInfo(bootstrap, currency)
+    const firstCoin = PLACE_COINS.find((item) => available.some(({ code }) => code === item.code)) ?? available[0] ?? PLACE_COINS[0]
+    return {
+      sum: { unit: fiat, draft: '' },
+      crypto: { unit: currencyInfo(bootstrap, firstCoin.code, COIN_SCALE), draft: '' },
+      shares: { unit: fiat, draft: '' },
+    }
+  })
+  const { unit, draft } = fields[type]
   const { code } = unit
-  const [draft, setDraft] = useState('')
+  const unitLabel = coin ? 'Монета' : shares ? 'Валюта счёта' : 'Валюта'
   const [currencyOpen, setCurrencyOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const own = useOwnSave(workspaceId)
-  const available = bootstrap.placeCoins ?? PLACE_COINS
-  const listed = unit.decimals !== COIN_SCALE || available.some((item) => item.code === code)
-  const entered = listed ? draftMinor(draft, unit) : null
+  const listed = !coin || available.some((item) => item.code === code)
+  const minor = listed ? draftMinor(shares && !draft ? '0' : draft, unit) : null
   const trimmed = name.trim()
-  const valid = entered !== null && trimmed.length > 0
+  const valid = minor !== null && trimmed.length > 0
   // Место из прошлой попытки уже удалили: на телефоне его больше нет, «Добавить» заведёт новое с новым id.
   const startOver = (placeId: string) => {
     onGone(placeId)
     id.current = crypto.randomUUID()
     attempts.current = []
-    setProblem('Это место уже успели удалить. «Добавить» заведёт его заново.')
+    setProblem('Этот кошелёк уже успели удалить. «Добавить» заведёт его заново.')
   }
-  const submit = async (shares = false) => {
-    if (shares && !trimmed) { setProblem('Сначала впишите название места.'); return }
-    const minor = shares && !draft ? 0 : entered
+  const submit = async () => {
     if (minor === null || !trimmed || busy || !online) return
     // Шторка могла простоять за полночь: место заводится с суммой на сегодня телефона, и приложение сразу на этом дне.
     const phoneDay = phoneToday()
@@ -644,43 +636,47 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
       if (place.archivedAt) { startOver(place.id); return }
       onAdd(place, amount, created.fresh)
       if (!conflict) {
-        if (shares) onExisting(place.id)
+        if (place.kind === 'shares') onExisting(place.id)
         else onClose()
         return
       }
       // Место добавила прошлая попытка, эта ничего не записала: шторка становится шторкой места с тем, что человек
-      // поменял. Сумма в другой валюте к месту не перейдёт — валюту места не поменять.
+      // поменял. Сумма в другой валюте к месту не перейдёт — валюту кошелька не поменять.
       onExisting(place.id, carryOver(earlier, place, amount, { name, currency: code, minor, draft }))
     } catch (reason) {
       if (!mine.live()) return
       // Отказ ничего не записал: могли записаться только прежние попытки.
       if (reason instanceof ApiError && reason.status >= 400 && reason.status < 500) attempts.current = earlier
-      setProblem(errorText(reason, 'Не удалось добавить место. Проверьте связь и повторите.'))
+      setProblem(errorText(reason, 'Не удалось добавить кошелёк. Проверьте связь и повторите.'))
     } finally {
       setBusy(false)
     }
   }
   return <>
-    <PlaceEditor title="Новое место" busy={busy} onClose={onClose} onSave={() => submit()}>
-      <p className="sheet-copy">Карта, наличные, кошелёк, брокер. Место видят все участники.</p>
+    <PlaceEditor title="Новый кошелёк" busy={busy} onClose={onClose} onSave={submit}>
+      <p className="sheet-copy">Карта, наличные, крипта, брокер. Кошелёк видят все участники.</p>
       <label>Название<input data-dialog-initial-focus maxLength={80} value={name} disabled={busy} onChange={(event) => { setProblem(null); setName(event.target.value) }}/></label>
-      <label>Валюта<button type="button" className="select-trigger" aria-label="Валюта" aria-haspopup="dialog" aria-expanded={currencyOpen} disabled={busy} onClick={() => setCurrencyOpen(true)}>
+      <div className="segmented" role="group" aria-label="Тип кошелька">
+        {placeTypes.map(({ value, label }) => <button key={value} type="button" disabled={busy} aria-pressed={type === value}
+          className={type === value ? 'selected' : ''} onClick={() => { setProblem(null); setType(value) }}>{label}</button>)}
+      </div>
+      <label>{unitLabel}<button type="button" className="select-trigger" aria-label={unitLabel} aria-haspopup="dialog" aria-expanded={currencyOpen} disabled={busy} onClick={() => setCurrencyOpen(true)}>
         <span>{code}{unit.name ? ` · ${unit.name}` : ''}</span><ChevronIcon/>
       </button></label>
-      <AmountField value={draft} currency={unit} disabled={busy} onChange={(value) => { setProblem(null); setDraft(value) }}/>
-      <DraftHint place={{ id: id.current, currency: code }} minor={entered} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>
-      {unit.decimals !== COIN_SCALE && <KindLink disabled={busy || !online || (!!draft && entered === null)} onClick={() => submit(true)}/>}
+      <AmountField label={coin ? 'Сколько монет' : shares ? cashLabel(code) : undefined} value={draft} currency={unit} disabled={busy}
+        onChange={(value) => { setProblem(null); setFields({ ...fields, [type]: { unit, draft: value } }) }}/>
+      {!shares && <DraftHint place={{ id: id.current, currency: code }} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>}
       <OfflineNote online={online}/>
       <ProblemLine problem={problem}/>
       <button className="primary" disabled={busy || !online || !valid}>{busy ? 'Добавляем…' : 'Добавить'}</button>
     </PlaceEditor>
-    {currencyOpen && <CurrencySheet currencies={bootstrap.currencies} used={['RSD', 'EUR', 'RUB', 'USD']} coins={{ pinned: PLACE_COINS, all: available }} selected={code} onClose={() => setCurrencyOpen(false)}
+    {currencyOpen && <CurrencySheet currencies={bootstrap.currencies} used={['RSD', 'EUR', 'RUB', 'USD']}
+        coins={coin ? { pinned: PLACE_COINS, all: available } : undefined} selected={code} onClose={() => setCurrencyOpen(false)}
         onSelect={(next) => {
           setCurrencyOpen(false)
           if (next === code) return
-          const nextUnit = currencyInfo(bootstrap, next)
-          setUnit(nextUnit)
-          setDraft((value) => placeInput(value, nextUnit) ?? '')
+          const unit = currencyInfo(bootstrap, next, coin ? COIN_SCALE : undefined)
+          setFields({ ...fields, [type]: { unit, draft: placeInput(draft, unit) ?? '' } })
         }}/>}
   </>
 }
@@ -699,12 +695,6 @@ function PlaceEditor({ title, busy, onClose, onSave, children }: {
       {children}
     </form>
   </div>
-}
-
-function KindLink({ shares, disabled, onClick }: { shares?: boolean; disabled: boolean; onClick: () => void }) {
-  return <button type="button" className="money-add place-kind" disabled={disabled} onClick={onClick}>
-    {shares ? 'Вести одной суммой' : 'Вести по акциям в штуках'}<ChevronIcon/>
-  </button>
 }
 
 const cashNames: Record<string, string> = { RUB: 'рубли', RSD: 'динары', EUR: 'евро', USD: 'доллары', GBP: 'фунты', CHF: 'франки' }
@@ -791,7 +781,7 @@ function PositionSheet({ row, placeId, unit, previousDay, workspaceId, online, t
   const remove = async () => {
     if (!online || busy || !position) return
     const yes = await confirm({
-      title: `Убрать «${position.name}»?`, message: 'С сегодняшнего дня акция не войдёт в сумму места. За прошлые дни всё останется как было.',
+      title: `Убрать «${position.name}»?`, message: 'С сегодняшнего дня акция не войдёт в сумму кошелька. За прошлые дни всё останется как было.',
       confirmLabel: 'Убрать', danger: true,
     })
     if (!yes) return

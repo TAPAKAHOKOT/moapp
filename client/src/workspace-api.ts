@@ -34,7 +34,6 @@ const SERVER_ERROR_MESSAGES: Record<string, string> = {
   MOD_NOT_ADDED: 'Этот мод уже убрали из пространства. Добавьте его снова в «Модах».',
   MOD_NOT_FOUND: 'Такого мода нет. Обновите приложение.',
   NOT_FOUND: 'Запрошенные данные не найдены.',
-  POSITIONS_REMAIN: 'Сначала уберите все акции и фонды.',
   OWNER_CANNOT_LEAVE: 'Сначала передайте владение пространством другому участнику.',
   RATES_UNAVAILABLE: 'Курсы валют временно недоступны.',
   RATE_MISSING: 'Для одной из валют пока нет курса.',
@@ -444,7 +443,7 @@ export function createPlace(workspaceId: string, input: { id: string; name: stri
   })
 }
 // Название сверяет версия, удалённое место сервер не возвращает: этим ответам `fresh` не нужен.
-export function updatePlace(workspaceId: string, placeId: string, update: { name?: string; sortOrder?: number; kind?: Place['kind']; version: number }, signal?: AbortSignal): Promise<Place> {
+export function updatePlace(workspaceId: string, placeId: string, update: { name?: string; sortOrder?: number; version: number }, signal?: AbortSignal): Promise<Place> {
   assertMutationsAllowed()
   return directChange(workspaceId, signal, () => request<Place>(placePath(workspaceId, placeId), { method: 'PATCH', body: JSON.stringify(update), signal })).then((answer) => answer.value)
 }

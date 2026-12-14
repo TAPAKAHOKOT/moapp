@@ -2718,8 +2718,8 @@ describe('appearance in the account', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => url === '/api/me/settings' && init?.method === 'PATCH'
       && String(init.body).includes('"money"'))).toBe(true))
     fireEvent.click(screen.getByRole('button', { name: 'Готово' }))
-    expect(await screen.findByRole('button', { name: 'Добавить первое место' })).not.toBeNull()
-    expect(screen.getByText('Добавьте места и обновляйте суммы, когда захотите. Траты их не трогают.')).not.toBeNull()
+    expect(await screen.findByRole('button', { name: 'Добавить первый кошелёк' })).not.toBeNull()
+    expect(screen.getByText('Добавьте кошельки и обновляйте суммы, когда захотите. Траты их не трогают.')).not.toBeNull()
     // История без трат по-прежнему без настройки.
     fireEvent.click(screen.getByRole('button', { name: 'История' }))
     expect(screen.queryByRole('button', { name: 'Настроить экран' })).toBeNull()

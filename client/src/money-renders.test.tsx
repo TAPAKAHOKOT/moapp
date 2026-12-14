@@ -137,21 +137,21 @@ describe('the «Деньги» card', () => {
     // Наличные обновляли больше 30 дней назад — дата подсвечена.
     expect(row('Наличные').querySelector('small')!.className).toBe('stale')
     expect(row('Т-Банк').querySelector('small')!.className).toBe('')
-    expect((screen.getByRole('button', { name: 'Добавить место' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: 'Добавить кошелёк' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('waits empty with a way to add the first place', () => {
     render(<Harness initial={workspace({ places: [], placeAmounts: [] })}/>)
     expect(screen.getByText('Где сколько лежит: карты, наличные, крипта, брокер')).toBeTruthy()
-    expect(screen.getByText('Добавьте места и обновляйте суммы, когда захотите. Траты их не трогают.')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Добавить первое место' })).toBeTruthy()
+    expect(screen.getByText('Добавьте кошельки и обновляйте суммы, когда захотите. Траты их не трогают.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Добавить первый кошелёк' })).toBeTruthy()
     expect(card().querySelector('.money-total')).toBeNull()
   })
 
   it('reads an old cache without places as an empty card', () => {
     const { places: _places, placeAmounts: _amounts, ...old } = workspace()
     render(<Harness initial={old}/>)
-    expect(screen.getByRole('button', { name: 'Добавить первое место' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Добавить первый кошелёк' })).toBeTruthy()
   })
 
   it('shows a place without a rate in its own currency and says it is out of the total', () => {
@@ -185,7 +185,8 @@ describe('the sheet of a place', () => {
     // ▼ — нейтральный, не красный.
     expect(history.querySelector('.money-down')).toBeTruthy()
     expect((within(sheet).getByLabelText('Название') as HTMLInputElement).value).toBe('Т-Банк')
-    expect(within(sheet).getByRole('button', { name: 'Вести по акциям в штуках' })).toBeTruthy()
+    expect(within(sheet).queryByRole('group', { name: 'Тип кошелька' })).toBeNull()
+    expect(within(sheet).queryByText(/Вести по акциям/)).toBeNull()
   })
 
   it('saves the new amount on today, and the card shows it at once', async () => {
@@ -418,11 +419,11 @@ describe('the sheet of a place', () => {
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '330000' } })
     fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' }))
     refresh(workspace({ places: PLACES.filter((item) => item.id !== 'broker'), placeAmounts: AMOUNTS.filter((item) => item.placeId !== 'broker') }))
-    expect(within(sheet).getByRole('alert').textContent).toBe('Место уже удалено.')
+    expect(within(sheet).getByRole('alert').textContent).toBe('Кошелёк уже удалён.')
     await answer.resolve({ ...PLACES[3]!, name: 'Брокерский счёт', version: 2 })
 
     expect(put).toHaveBeenCalledWith('workspace-a', 'broker', today, 33_000_000, signal)
-    expect(within(screen.getByRole('dialog', { name: 'Брокер' })).getByRole('alert').textContent).toBe('Место уже удалено.')
+    expect(within(screen.getByRole('dialog', { name: 'Брокер' })).getByRole('alert').textContent).toBe('Кошелёк уже удалён.')
     expect(screen.queryByText('Брокерский счёт', { selector: '.money-place > span' })).toBeNull()
     // 182 300 + 59 192 + 94 096 — без брокера и без пустого места на нуле.
     expect(textOf(card().querySelector('.money-total')!)).toBe('335 588 RSD')
@@ -446,7 +447,7 @@ describe('the sheet of a place', () => {
     expect(put).toHaveBeenLastCalledWith('workspace-a', 'tbank', '2027-02-15', 5_230_000, signal)
     expect(checkDay).not.toHaveBeenCalled()
     // Обрыв сети — своими словами, без «Load failed».
-    expect(within(sheet).getByRole('alert').textContent).toBe('Не удалось сохранить место. Проверьте связь и повторите.')
+    expect(within(sheet).getByRole('alert').textContent).toBe('Не удалось сохранить кошелёк. Проверьте связь и повторите.')
 
     // 00:00:04: тот же запрос повторяется на свой день — если первая попытка дошла, второй записи не будет. Приложение
     // при этом сразу переходит на новый день (app-places.test.tsx проверяет это на целом приложении).
@@ -511,7 +512,7 @@ describe('the sheet of a place', () => {
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Тинькофф' } })
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '52300' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
-    expect(within(sheet).getByRole('alert').textContent).toBe('Не удалось сохранить место. Проверьте связь и повторите.')
+    expect(within(sheet).getByRole('alert').textContent).toBe('Не удалось сохранить кошелёк. Проверьте связь и повторите.')
     expect(put).not.toHaveBeenCalled()
 
     setClock('2027-02-15T23:00:04.000Z') // 00:00:04, 16 февраля
@@ -531,7 +532,7 @@ describe('the sheet of a place', () => {
     expect(hint.querySelector('.money-up')).toBeTruthy()
   })
 
-  it('stays open with «Место уже удалено» when the place was deleted elsewhere, and nothing can be edited', async () => {
+  it('stays open with «Кошелёк уже удалён» when the place was deleted elsewhere, and nothing can be edited', async () => {
     vi.spyOn(workspaceApi, 'putPlaceAmount').mockRejectedValue(new workspaceApi.WorkspaceApiError(404, 'NOT_FOUND', 'Запрошенные данные не найдены.'))
     render(<Harness initial={workspace()}/>)
     fireEvent.click(row('Брокер'))
@@ -539,11 +540,11 @@ describe('the sheet of a place', () => {
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '330000' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить' })) })
     expect(screen.getByRole('dialog', { name: 'Брокер' })).toBe(sheet)
-    expect(within(sheet).getByRole('alert').textContent).toBe('Место уже удалено.')
+    expect(within(sheet).getByRole('alert').textContent).toBe('Кошелёк уже удалён.')
     expect((within(sheet).getByLabelText('Сколько сейчас') as HTMLInputElement).disabled).toBe(true)
     expect((within(sheet).getByLabelText('Название') as HTMLInputElement).disabled).toBe(true)
     expect((within(sheet).getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
-    expect((within(sheet).getByRole('button', { name: 'Удалить место' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(sheet).getByRole('button', { name: 'Удалить кошелёк' }) as HTMLButtonElement).disabled).toBe(true)
     // «Раньше» остаётся, место из карточки уже ушло.
     expect(within(sheet).getByRole('group', { name: 'Раньше' })).toBeTruthy()
     expect(screen.queryByText('Брокер', { selector: '.money-place > span' })).toBeNull()
@@ -551,12 +552,12 @@ describe('the sheet of a place', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('says «Место уже удалено» when a fresh snapshot no longer has the place', () => {
+  it('says «Кошелёк уже удалён» when a fresh snapshot no longer has the place', () => {
     render(<Harness initial={workspace()}/>)
     fireEvent.click(row('Наличные'))
     refresh(workspace({ places: PLACES.filter((item) => item.id !== 'cash'), placeAmounts: AMOUNTS.filter((item) => item.placeId !== 'cash') }))
     const sheet = screen.getByRole('dialog', { name: 'Наличные' })
-    expect(within(sheet).getByRole('alert').textContent).toBe('Место уже удалено.')
+    expect(within(sheet).getByRole('alert').textContent).toBe('Кошелёк уже удалён.')
     expect((within(sheet).getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
@@ -564,15 +565,15 @@ describe('the sheet of a place', () => {
     const remove = vi.spyOn(workspaceApi, 'deletePlace').mockResolvedValue({ ...PLACES[3]!, archivedAt: '2027-02-15T08:40:00.000Z', version: 2 })
     render(<Harness initial={workspace()}/>)
     fireEvent.click(row('Брокер'))
-    fireEvent.click(screen.getByRole('button', { name: 'Удалить место' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить кошелёк' }))
     const confirm = screen.getByRole('alertdialog', { name: 'Удалить «Брокер»?' })
-    expect(textOf(within(confirm).getByText(/Место пропадёт/))).toBe('Место пропадёт у всех участников, его суммы — и из прошлых месяцев в «Деньгах по месяцам». Записанные траты это не тронет.')
+    expect(textOf(within(confirm).getByText(/Кошелёк пропадёт/))).toBe('Кошелёк пропадёт у всех участников, его суммы — и из прошлых месяцев в «Деньгах по месяцам». Записанные траты это не тронет.')
     expect(within(confirm).getByRole('button', { name: 'Удалить' }).className).toBe('primary danger')
     fireEvent.click(within(confirm).getByRole('button', { name: 'Отмена' }))
     expect(remove).not.toHaveBeenCalled()
     expect(screen.getByRole('dialog', { name: 'Брокер' })).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Удалить место' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить кошелёк' }))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Удалить' })) })
     expect(remove).toHaveBeenCalledWith('workspace-a', 'broker', signal)
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -585,7 +586,7 @@ describe('the sheet of a place', () => {
     const remove = vi.spyOn(workspaceApi, 'deletePlace').mockResolvedValue({ ...PLACES[3]!, name: 'Брокерский счёт', archivedAt: '2027-02-15T08:40:00.000Z', version: 3 })
     render(<Harness initial={workspace()}/>)
     fireEvent.click(row('Брокер'))
-    fireEvent.click(screen.getByRole('button', { name: 'Удалить место' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить кошелёк' }))
     expect(screen.getByRole('alertdialog', { name: 'Удалить «Брокер»?' })).toBeTruthy()
     await act(async () => { refresh(workspace({ places: PLACES.map((item) => item.id === 'broker' ? { ...item, name: 'Брокерский счёт', version: 2 } : item) })) })
     expect(screen.queryByRole('alertdialog', { name: 'Удалить «Брокер»?' })).toBeNull()
@@ -600,11 +601,11 @@ describe('the sheet of a place', () => {
     const remove = vi.spyOn(workspaceApi, 'deletePlace')
     render(<Harness initial={workspace()}/>)
     fireEvent.click(row('Брокер'))
-    fireEvent.click(screen.getByRole('button', { name: 'Удалить место' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить кошелёк' }))
     await act(async () => { refresh(workspace({ places: PLACES.filter((item) => item.id !== 'broker'), placeAmounts: AMOUNTS.filter((item) => item.placeId !== 'broker') })) })
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(remove).not.toHaveBeenCalled()
-    expect(within(screen.getByRole('dialog', { name: 'Брокер' })).getByRole('alert').textContent).toBe('Место уже удалено.')
+    expect(within(screen.getByRole('dialog', { name: 'Брокер' })).getByRole('alert').textContent).toBe('Кошелёк уже удалён.')
   })
 
   // Ревью круга 2, замечание 12: без сети подтверждение закрывается, а сообщения — цветом ожидания, не красным.
@@ -612,13 +613,13 @@ describe('the sheet of a place', () => {
     const remove = vi.spyOn(workspaceApi, 'deletePlace')
     const { rerender } = render(<Harness initial={workspace()}/>)
     fireEvent.click(row('Брокер'))
-    fireEvent.click(screen.getByRole('button', { name: 'Удалить место' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить кошелёк' }))
     expect(screen.getByRole('alertdialog')).toBeTruthy()
     await act(async () => { rerender(<Harness initial={workspace()} online={false}/>) })
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(remove).not.toHaveBeenCalled()
     const alert = within(screen.getByRole('dialog', { name: 'Брокер' })).getByRole('alert')
-    expect(alert.textContent).toBe('Нет сети — место не удалено. Удалить можно при подключении.')
+    expect(alert.textContent).toBe('Нет сети — кошелёк не удалён. Удалить можно при подключении.')
     expect(alert.className).toBe('place-error')
     expect(row('Брокер')).toBeTruthy()
   })
@@ -627,24 +628,24 @@ describe('the sheet of a place', () => {
     vi.spyOn(workspaceApi, 'deletePlace').mockRejectedValue(new TypeError('Load failed'))
     render(<Harness initial={workspace()}/>)
     fireEvent.click(row('Брокер'))
-    fireEvent.click(screen.getByRole('button', { name: 'Удалить место' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить кошелёк' }))
     expect(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Удалить' }).className).toBe('primary danger')
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Удалить' })) })
     const alert = within(screen.getByRole('dialog', { name: 'Брокер' })).getByRole('alert')
-    expect(alert.textContent).toBe('Не удалось удалить место. Проверьте связь и повторите.')
+    expect(alert.textContent).toBe('Не удалось удалить кошелёк. Проверьте связь и повторите.')
     expect(alert.className).toBe('place-error')
-    expect(screen.getByRole('button', { name: 'Удалить место' }).className).toBe('danger-link')
+    expect(screen.getByRole('button', { name: 'Удалить кошелёк' }).className).toBe('danger-link')
   })
 
   it('shows cached data without a connection, but nothing can be changed', () => {
     render(<Harness initial={workspace()} online={false}/>)
-    expect((screen.getByRole('button', { name: 'Добавить место' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Добавить кошелёк' }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(row('Т-Банк'))
     const sheet = screen.getByRole('dialog', { name: 'Т-Банк' })
     expect(within(sheet).getByRole('group', { name: 'Раньше' })).toBeTruthy()
-    expect(within(sheet).getByText('Места можно менять только при подключении к сети.')).toBeTruthy()
+    expect(within(sheet).getByText('Кошельки можно менять только при подключении к сети.')).toBeTruthy()
     expect((within(sheet).getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
-    expect((within(sheet).getByRole('button', { name: 'Удалить место' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(sheet).getByRole('button', { name: 'Удалить кошелёк' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   /*
@@ -663,11 +664,11 @@ describe('the sheet of a place', () => {
     render(<Harness initial={data} online={false}/>)
     expect(screen.getByText('без GBP: нет курса').className).toBe('money-missing')
     fireEvent.click(row('Т-Банк'))
-    expect(within(screen.getByRole('dialog', { name: 'Т-Банк' })).getByText('Места можно менять только при подключении к сети.').className).toBe('sheet-copy place-offline')
+    expect(within(screen.getByRole('dialog', { name: 'Т-Банк' })).getByText('Кошельки можно менять только при подключении к сети.').className).toBe('sheet-copy place-offline')
     cleanup()
     render(<Harness initial={data}/>)
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
-    expect(within(screen.getByRole('dialog', { name: 'Новое место' })).getByText('Карта, наличные, кошелёк, брокер. Место видят все участники.').className).toBe('sheet-copy')
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить кошелёк' }))
+    expect(within(screen.getByRole('dialog', { name: 'Новый кошелёк' })).getByText('Карта, наличные, крипта, брокер. Кошелёк видят все участники.').className).toBe('sheet-copy')
   })
 })
 
@@ -678,16 +679,16 @@ describe('a new place', () => {
       { placeId: input.id, day: input.day, amountMinor: input.amountMinor, scale: 2 },
     ))
     render(<Harness initial={workspace()}/>)
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
-    const sheet = screen.getByRole('dialog', { name: 'Новое место' })
-    expect(within(sheet).getByText('Карта, наличные, кошелёк, брокер. Место видят все участники.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить кошелёк' }))
+    const sheet = screen.getByRole('dialog', { name: 'Новый кошелёк' })
+    expect(within(sheet).getByText('Карта, наличные, крипта, брокер. Кошелёк видят все участники.')).toBeTruthy()
     const add = within(sheet).getByRole('button', { name: 'Добавить' }) as HTMLButtonElement
     expect(add.disabled).toBe(true)
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
-    expect(textOf(within(sheet).getByRole('button', { name: 'Валюта' }))).toBe('RSD · сербский динар')
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Валюта' }))
+    expect(textOf(within(sheet).getByLabelText('Валюта'))).toBe('RSD · сербский динар')
+    fireEvent.click(within(sheet).getByLabelText('Валюта'))
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Валюта' })).getByRole('button', { name: /EUR/ }))
-    expect(textOf(within(sheet).getByRole('button', { name: 'Валюта' }))).toBe('EUR · евро')
+    expect(textOf(within(sheet).getByLabelText('Валюта'))).toBe('EUR · евро')
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '800' } })
     expect(textOf(within(sheet).getByRole('status'))).toBe('≈ 94 096 RSD по курсу на сегодня.')
     await act(async () => { fireEvent.click(add) })
@@ -713,12 +714,12 @@ describe('a new place', () => {
       .mockImplementationOnce(async (_workspace, input) => created(place(input.id, input.name, input.currency, 4), { placeId: input.id, day: input.day, amountMinor: input.amountMinor, scale: 2 }))
     setClock('2027-02-15T22:59:58.000Z')
     render(<Harness initial={workspace({ places: [], placeAmounts: [] })}/>)
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить первое место' }))
-    const sheet = screen.getByRole('dialog', { name: 'Новое место' })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить первый кошелёк' }))
+    const sheet = screen.getByRole('dialog', { name: 'Новый кошелёк' })
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '500' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
-    expect(within(sheet).getByRole('alert').textContent).toBe('Не удалось добавить место. Проверьте связь и повторите.')
+    expect(within(sheet).getByRole('alert').textContent).toBe('Не удалось добавить кошелёк. Проверьте связь и повторите.')
     setClock('2027-02-15T23:00:04.000Z')
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
     const [first, second] = create.mock.calls.map((call) => call[1])
@@ -742,10 +743,10 @@ describe('a new place', () => {
     const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockImplementation(written)
     const rename = vi.spyOn(workspaceApi, 'updatePlace')
     render(<Harness initial={workspace()}/>)
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
-    const sheet = screen.getByRole('dialog', { name: 'Новое место' })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить кошелёк' }))
+    const sheet = screen.getByRole('dialog', { name: 'Новый кошелёк' })
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Валюта' }))
+    fireEvent.click(within(sheet).getByLabelText('Валюта'))
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Валюта' })).getByRole('button', { name: /EUR/ }))
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '800' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
@@ -753,7 +754,7 @@ describe('a new place', () => {
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
     expect(create.mock.calls[1]![1].id).toBe(create.mock.calls[0]![1].id)
     const placeSheet = screen.getByRole('dialog', { name: 'Копилка' })
-    expect(within(placeSheet).getByRole('alert').textContent).toBe('Это место уже было добавлено. Нажмите «Сохранить», чтобы записать правки.')
+    expect(within(placeSheet).getByRole('alert').textContent).toBe('Этот кошелёк уже был добавлен. Нажмите «Сохранить», чтобы записать правки.')
     expect(valueOf(placeSheet, 'Сколько сейчас')).toBe('900')
     expect(put).not.toHaveBeenCalled()
     expect(textOf(row('Копилка'))).toBe('Копилка94 096800 € · сегодня')
@@ -772,8 +773,8 @@ describe('a new place', () => {
     const rename = vi.spyOn(workspaceApi, 'updatePlace').mockImplementation(async (_workspace, _id, update) => ({ ...saved(80_000).place, name: update.name!, version: 2 }))
     const put = vi.spyOn(workspaceApi, 'putPlaceAmount')
     render(<Harness initial={workspace()}/>)
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
-    const sheet = screen.getByRole('dialog', { name: 'Новое место' })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить кошелёк' }))
+    const sheet = screen.getByRole('dialog', { name: 'Новый кошелёк' })
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '800' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
@@ -781,7 +782,7 @@ describe('a new place', () => {
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
     // Человек добавлял в динарах, а сохранено в евро: валюту не поменять, сумма в динарах к месту не переходит.
     const placeSheet = screen.getByRole('dialog', { name: 'Копилка' })
-    expect(within(placeSheet).getByRole('alert').textContent).toBe('Это место уже было добавлено в EUR — валюту места не поменять. Нажмите «Сохранить», чтобы записать правки.')
+    expect(within(placeSheet).getByRole('alert').textContent).toBe('Этот кошелёк уже был добавлен в EUR — валюту кошелька не поменять. Нажмите «Сохранить», чтобы записать правки.')
     expect([valueOf(placeSheet, 'Название'), valueOf(placeSheet, 'Сколько сейчас')]).toEqual(['Кошелёк', '800'])
     expect(rename).not.toHaveBeenCalled()
 
@@ -798,14 +799,14 @@ describe('a new place', () => {
       .mockResolvedValueOnce(savedEarlier(saved(50_000, { archivedAt: '2027-02-15T09:00:00.000Z' })))
       .mockImplementationOnce(async (_workspace, input) => created(place(input.id, input.name, input.currency, 5), { placeId: input.id, day: input.day, amountMinor: input.amountMinor, scale: 2 }))
     render(<Harness initial={workspace()}/>)
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
-    const sheet = screen.getByRole('dialog', { name: 'Новое место' })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить кошелёк' }))
+    const sheet = screen.getByRole('dialog', { name: 'Новый кошелёк' })
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '500' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '600' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
-    expect(within(sheet).getByRole('alert').textContent).toBe('Это место уже успели удалить. «Добавить» заведёт его заново.')
+    expect(within(sheet).getByRole('alert').textContent).toBe('Этот кошелёк уже успели удалить. «Добавить» заведёт его заново.')
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
     expect(create.mock.calls[2]![1].id).not.toBe(create.mock.calls[0]![1].id)
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -824,8 +825,8 @@ describe('a new place', () => {
     const rename = vi.spyOn(workspaceApi, 'updatePlace').mockImplementation(async (_workspace, _id, update) => ({ ...zhenya.place, name: update.name!, version: 2 }))
     const put = vi.spyOn(workspaceApi, 'putPlaceAmount')
     render(<Harness initial={workspace()}/>)
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
-    const sheet = screen.getByRole('dialog', { name: 'Новое место' })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить кошелёк' }))
+    const sheet = screen.getByRole('dialog', { name: 'Новый кошелёк' })
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Карта' } })
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '800' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
@@ -850,8 +851,8 @@ describe('a new place', () => {
     const rename = vi.spyOn(workspaceApi, 'updatePlace')
     const put = vi.spyOn(workspaceApi, 'putPlaceAmount').mockImplementation(written)
     render(<Harness initial={workspace()}/>)
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
-    const sheet = screen.getByRole('dialog', { name: 'Новое место' })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить кошелёк' }))
+    const sheet = screen.getByRole('dialog', { name: 'Новый кошелёк' })
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Карта' } })
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '800' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
@@ -875,8 +876,8 @@ describe('a new place', () => {
       .mockImplementationOnce(async (_workspace, input) => created({ ...place(input.id, 'Копилка', 'RSD', 4), archivedAt: '2027-02-15T09:00:00.000Z', version: 2 }, { placeId: input.id, day: today, amountMinor: 80_000, scale: 2 }, true))
       .mockImplementationOnce(async (_workspace, input) => created(place(input.id, input.name, input.currency, 5), { placeId: input.id, day: input.day, amountMinor: input.amountMinor, scale: 2 }))
     render(<Harness initial={workspace()}/>)
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
-    const sheet = screen.getByRole('dialog', { name: 'Новое место' })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить кошелёк' }))
+    const sheet = screen.getByRole('dialog', { name: 'Новый кошелёк' })
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '800' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
@@ -885,7 +886,7 @@ describe('a new place', () => {
     refresh(workspace({ places: [...PLACES, place(firstId, 'Копилка', 'RSD', 4)], placeAmounts: [...AMOUNTS, { placeId: firstId, day: today, amountMinor: 80_000, scale: 2 }] }))
     expect(textOf(card().querySelector('.money-total')!)).toBe('769 136 RSD')
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
-    expect(within(sheet).getByRole('alert').textContent).toBe('Это место уже успели удалить. «Добавить» заведёт его заново.')
+    expect(within(sheet).getByRole('alert').textContent).toBe('Этот кошелёк уже успели удалить. «Добавить» заведёт его заново.')
     expect(screen.queryByText('Копилка', { selector: '.money-place > span' })).toBeNull()
     expect(textOf(card().querySelector('.money-total')!)).toBe('768 336 RSD')
 
@@ -906,8 +907,8 @@ describe('a new place', () => {
       .mockImplementationOnce(async (_workspace, input) => { id = input.id; throw new TypeError('Load failed') })
       .mockImplementationOnce(async (_workspace, input) => created(place(input.id, input.name, input.currency, 4), { placeId: input.id, day: today, amountMinor: 90_000, scale: 2 }))
     render(<Harness initial={workspace()}/>)
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
-    const sheet = screen.getByRole('dialog', { name: 'Новое место' })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить кошелёк' }))
+    const sheet = screen.getByRole('dialog', { name: 'Новый кошелёк' })
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '800' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
@@ -924,8 +925,8 @@ describe('a new place', () => {
   it('adds a place from the answer to a plain first-time add', async () => {
     vi.spyOn(workspaceApi, 'createPlace').mockImplementation(async (_workspace, input) => created(place(input.id, input.name, input.currency, 4), { placeId: input.id, day: input.day, amountMinor: input.amountMinor, scale: 2 }))
     render(<Harness initial={workspace()}/>)
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
-    const sheet = screen.getByRole('dialog', { name: 'Новое место' })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить кошелёк' }))
+    const sheet = screen.getByRole('dialog', { name: 'Новый кошелёк' })
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Копилка' } })
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '800' } })
     await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: 'Добавить' })) })
@@ -971,14 +972,14 @@ describe('on the analytics screen', () => {
     fireEvent.click(row('Т-Банк'))
     rerender(<AnalyticsView {...online} bootstrap={none}/>)
     expect(document.querySelector('.money-card')).toBeNull()
-    expect(within(screen.getByRole('dialog', { name: 'Т-Банк' })).getByRole('alert').textContent).toBe('Место уже удалено.')
+    expect(within(screen.getByRole('dialog', { name: 'Т-Банк' })).getByRole('alert').textContent).toBe('Кошелёк уже удалён.')
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Т-Банк' })).getByRole('button', { name: 'Закрыть' }))
 
     rerender(<AnalyticsView {...online} bootstrap={places}/>)
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
-    fireEvent.change(within(screen.getByRole('dialog', { name: 'Новое место' })).getByLabelText('Название'), { target: { value: 'Копилка' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить кошелёк' }))
+    fireEvent.change(within(screen.getByRole('dialog', { name: 'Новый кошелёк' })).getByLabelText('Название'), { target: { value: 'Копилка' } })
     rerender(<AnalyticsView {...online} bootstrap={none}/>)
-    expect((within(screen.getByRole('dialog', { name: 'Новое место' })).getByLabelText('Название') as HTMLInputElement).value).toBe('Копилка')
+    expect((within(screen.getByRole('dialog', { name: 'Новый кошелёк' })).getByLabelText('Название') as HTMLInputElement).value).toBe('Копилка')
     // Карточку убрали «−» (здесь или на другом телефоне) — шторки нет, и с возвратом карточки она не всплывает.
     rerender(<AnalyticsView {...online} bootstrap={places} blocks={{ shown: ['trend', 'categories'], hidden: ['money'] }}/>)
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -1029,31 +1030,31 @@ describe('coin places', () => {
     ],
   })
 
-  it('offers the five coins once below fiat, shows a daily estimate and submits eight decimals', async () => {
+  it('offers only the five coins, shows a daily estimate and submits eight decimals', async () => {
     const create = vi.spyOn(workspaceApi, 'createPlace').mockImplementation(async (_, input) => created(
       place(input.id, input.name, input.currency, 2),
       { placeId: input.id, day: input.day, amountMinor: input.amountMinor, scale: 8 },
     ))
     render(<Harness initial={coins}/>)
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
-    const sheet = within(screen.getByRole('dialog', { name: 'Новое место' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить кошелёк' }))
+    const sheet = within(screen.getByRole('dialog', { name: 'Новый кошелёк' }))
     fireEvent.change(sheet.getByLabelText('Название'), { target: { value: 'Запас' } })
-    const currency = sheet.getByRole('button', { name: 'Валюта' })
+    fireEvent.click(sheet.getByRole('button', { name: 'Крипта' }))
+    const currency = sheet.getByRole('button', { name: 'Монета' })
     fireEvent.click(currency)
-    const choice = screen.getByRole('dialog', { name: 'Валюта' })
-    expect(within(choice).getByRole('heading', { name: 'Крипта' })).toBeTruthy()
-    expect([...choice.querySelectorAll('button b')].map(textOf)).toEqual(['RSD', 'EUR', 'RUB', 'USD', 'BTC', 'ETH', 'USDT', 'USDC', 'SOL'])
+    const choice = screen.getByRole('dialog', { name: 'Монета' })
+    expect([...choice.querySelectorAll('button b')].map(textOf)).toEqual(['BTC', 'ETH', 'USDT', 'USDC', 'SOL'])
     fireEvent.click(within(choice).getByRole('button', { name: /BTC/ }))
     expect(textOf(currency)).toBe('BTC · биткоин')
     expect(sheet.queryByText(/Вести по акциям/)).toBeNull()
-    const input = sheet.getByLabelText('Сколько сейчас') as HTMLInputElement
+    const input = sheet.getByLabelText('Сколько монет') as HTMLInputElement
     fireEvent.change(input, { target: { value: '0,12' } })
     expect(textOf(sheet.getByRole('status'))).toBe('≈ 620 359 RSD по курсу на сегодня. Дальше сумма в динарах пересчитывается каждый день сама.')
     fireEvent.click(currency)
-    const again = within(screen.getByRole('dialog', { name: 'Валюта' }))
+    const again = within(screen.getByRole('dialog', { name: 'Монета' }))
     expect(again.getByRole('button', { pressed: true }).textContent).toContain('BTC')
-    fireEvent.click(again.getByRole('button', { name: 'Другая валюта…' }))
-    fireEvent.change(again.getByLabelText('Поиск валюты'), { target: { value: 'usdc' } })
+    fireEvent.click(again.getByRole('button', { name: 'Другая монета…' }))
+    fireEvent.change(again.getByLabelText('Поиск монеты'), { target: { value: 'usdc' } })
     fireEvent.click(again.getByRole('button', { name: /USD Coin/ }))
     fireEvent.change(input, { target: { value: '0,000000019' } })
     expect(input.value).toBe('0,00000001')
@@ -1073,17 +1074,20 @@ describe('coin places', () => {
       placeCoins: [{ code: 'ADA', name: 'Cardano' }, { code: 'BTC', name: 'Bitcoin' }, { code: 'LINK', name: 'Chainlink' }],
       rates: { ...rates, ratesToRsd: { ...rates.ratesToRsd, ADA: 60 } },
     }}/>)
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
-    const sheet = within(screen.getByRole('dialog', { name: 'Новое место' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить кошелёк' }))
+    const sheet = within(screen.getByRole('dialog', { name: 'Новый кошелёк' }))
     fireEvent.change(sheet.getByLabelText('Название'), { target: { value: 'Запас' } })
-    const currency = sheet.getByRole('button', { name: 'Валюта' })
+    fireEvent.click(sheet.getByRole('button', { name: 'Крипта' }))
+    const currency = sheet.getByRole('button', { name: 'Монета' })
     fireEvent.click(currency)
-    const picker = within(screen.getByRole('dialog', { name: 'Валюта' }))
+    const picker = within(screen.getByRole('dialog', { name: 'Монета' }))
     expect(picker.queryByText('ADA')).toBeNull()
     expect(picker.getByText('биткоин')).toBeTruthy()
     expect((picker.getByRole('button', { name: /SOL/ }) as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(picker.getByRole('button', { name: 'Другая валюта…' }))
-    const search = (value: string) => fireEvent.change(picker.getByLabelText('Поиск валюты'), { target: { value } })
+    fireEvent.click(picker.getByRole('button', { name: 'Другая монета…' }))
+    const search = (value: string) => fireEvent.change(picker.getByLabelText('Поиск монеты'), { target: { value } })
+    search('RSD')
+    expect(picker.getByText(/монет не найдено/)).toBeTruthy()
     search('Bitcoin')
     expect(picker.getByText('биткоин')).toBeTruthy()
     search('биткоин')
@@ -1093,7 +1097,7 @@ describe('coin places', () => {
     search('cardano')
     fireEvent.click(picker.getByRole('button', { name: /ADA/ }))
     expect(textOf(currency)).toBe('ADA · Cardano')
-    const input = sheet.getByLabelText('Сколько сейчас') as HTMLInputElement
+    const input = sheet.getByLabelText('Сколько монет') as HTMLInputElement
     fireEvent.change(input, { target: { value: '10000000' } })
     fireEvent.change(input, { target: { value: '10000000,00000001' } })
     expect(plain(input.value)).toBe('10 000 000')
@@ -1122,22 +1126,23 @@ describe('coin places', () => {
     fireEvent.change(sheet.getByLabelText('Сколько сейчас'), { target: { value: '0,00000001' } })
     await act(async () => { fireEvent.click(sheet.getByRole('button', { name: 'Сохранить' })) })
     expect(put).toHaveBeenCalledWith('workspace-a', 'old', today, 1, signal)
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Валюта' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Другая валюта…' }))
-    fireEvent.change(screen.getByLabelText('Поиск валюты'), { target: { value: 'LINK' } })
-    expect(screen.getByText(/валют не найдено/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить кошелёк' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Крипта' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Монета' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Другая монета…' }))
+    fireEvent.change(screen.getByLabelText('Поиск монеты'), { target: { value: 'LINK' } })
+    expect(screen.getByText(/монет не найдено/)).toBeTruthy()
   })
 
   it('keeps the fiat range but only accepts up to ten million coins in a new place', () => {
     render(<Harness initial={coins}/>)
-    fireEvent.click(screen.getByRole('button', { name: 'Добавить место' }))
-    const sheet = within(screen.getByRole('dialog', { name: 'Новое место' }))
-    const input = sheet.getByLabelText('Сколько сейчас') as HTMLInputElement
-    fireEvent.change(input, { target: { value: '10000001' } })
-    expect(plain(input.value)).toBe('10 000 001')
-    fireEvent.click(sheet.getByRole('button', { name: 'Валюта' }))
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Валюта' })).getByRole('button', { name: /BTC/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить кошелёк' }))
+    const sheet = within(screen.getByRole('dialog', { name: 'Новый кошелёк' }))
+    const fiat = sheet.getByLabelText('Сколько сейчас') as HTMLInputElement
+    fireEvent.change(fiat, { target: { value: '10000001' } })
+    expect(plain(fiat.value)).toBe('10 000 001')
+    fireEvent.click(sheet.getByRole('button', { name: 'Крипта' }))
+    const input = sheet.getByLabelText('Сколько монет') as HTMLInputElement
     expect(input.value).toBe('')
     fireEvent.change(input, { target: { value: '10000001' } })
     expect(input.value).toBe('')
@@ -1173,7 +1178,8 @@ describe('coin places', () => {
     expect(textOf(sheet.getByRole('status'))).toBe('≈ 620 359 RSD по курсу на сегодня · ▲ 20 359 с 26 января — выросла цена BTC')
     expect(sheet.getByRole('img', { name: 'В динарах, с 26 января' })).toBeTruthy()
     expect(sheet.queryByText(/Вести по акциям/)).toBeNull()
-    expect(textOf(sheet.getByRole('group', { name: 'Раньше' }))).toBe('Раньше26 января · место добавлено0,12 BTC')
+    expect(sheet.queryByRole('group', { name: 'Тип кошелька' })).toBeNull()
+    expect(textOf(sheet.getByRole('group', { name: 'Раньше' }))).toBe('Раньше26 января · кошелёк добавлен0,12 BTC')
     expect((sheet.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
@@ -1252,7 +1258,7 @@ describe('акции и фонды', () => {
     expect(textOf(row('Брокер'))).toContain('332 090 ₽ · сегодня')
   })
 
-  it('переименовывает место по штукам в «Деньгах» без записи свободных денег', async () => {
+  it('переименовывает кошелёк с акциями в «Деньгах» без записи свободных денег', async () => {
     const cash = vi.spyOn(workspaceApi, 'putPlaceAmount')
     const rename = vi.spyOn(workspaceApi, 'updatePlace').mockResolvedValue({ ...broker, name: 'Брокерский счёт', version: 2 })
     render(<Harness initial={data}/>)
@@ -1268,7 +1274,7 @@ describe('акции и фонды', () => {
     expect(textOf(row('Брокерский счёт'))).toContain('328 700 ₽ · 3 дня назад')
   })
 
-  it('при конфликте названия места по штукам сохраняет свободные деньги и оставляет название для повтора', async () => {
+  it('при конфликте названия кошелька с акциями сохраняет свободные деньги и оставляет название для повтора', async () => {
     const cash = vi.spyOn(workspaceApi, 'putPlaceAmount').mockImplementation(written)
     const rename = vi.spyOn(workspaceApi, 'updatePlace')
       .mockRejectedValueOnce(conflict({ ...broker, name: 'Вложения', version: 2 }))
@@ -1306,21 +1312,61 @@ describe('акции и фонды', () => {
     expect(textOf(row('Брокер'))).toContain('350 900 ₽ · сегодня')
   })
 
-  it('переводит место, добавляет акцию, после подтверждения убирает её и возвращает место к одной сумме', async () => {
-    vi.spyOn(workspaceApi, 'updatePlace').mockImplementation(async (_, id, update) => ({
-      ...PLACES[1], id, version: update.version + 1, kind: update.kind!,
-    }))
+  it('сохраняет название при выборе типа и разделяет фиат, монеты и свободные деньги', async () => {
+    render(<Harness initial={workspace({ placeCoins: [{ code: 'BTC', name: 'Bitcoin' }, { code: 'ADA', name: 'Cardano' }] })}/>)
+    await press('Добавить кошелёк')
+    const types = within(screen.getByRole('group', { name: 'Тип кошелька' }))
+    expect(types.getAllByRole('button').map(textOf)).toEqual(['Валюта', 'Крипта', 'Акции'])
+    expect(textOf(types.getByRole('button', { pressed: true }))).toBe('Валюта')
+    fill('Название', 'Запас')
+    fill('Сколько сейчас', '200')
+    for (const label of ['Валюта', 'Валюта счёта']) {
+      if (label === 'Валюта счёта') await press('Акции')
+      fireEvent.click(screen.getByLabelText(label))
+      const picker = within(screen.getByRole('dialog', { name: 'Валюта' }))
+      expect(picker.queryByText('Крипта')).toBeNull()
+      expect(picker.queryByText('BTC')).toBeNull()
+      fireEvent.click(picker.getByRole('button', { name: 'Другая валюта…' }))
+      fireEvent.change(picker.getByLabelText('Поиск валюты'), { target: { value: 'ADA' } })
+      expect(picker.getByText(/валют не найдено/)).toBeTruthy()
+      fireEvent.click(picker.getByRole('button', { name: 'Закрыть' }))
+    }
+    expect(input('Свободные динары на счёте').value).toBe('')
+    expect(input('Название').value).toBe('Запас')
+    await press('Крипта')
+    expect(input('Название').value).toBe('Запас')
+    expect(input('Сколько монет').value).toBe('')
+    expect(button('Добавить').disabled).toBe(true)
+    fill('Сколько монет', '0,12')
+    fireEvent.click(types.getByRole('button', { name: 'Валюта' }))
+    expect(input('Сколько сейчас').value).toBe('200')
+    expect(input('Название').value).toBe('Запас')
+  })
+
+  it('открывает кошелёк с акциями сразу после создания и сохраняет его тип после удаления фонда', async () => {
+    const create = vi.spyOn(workspaceApi, 'createPlace').mockImplementation(async (_, item) => created(
+      { ...broker, id: item.id, name: item.name, currency: item.currency, kind: item.kind! },
+      { placeId: item.id, day: item.day, amountMinor: item.amountMinor, scale: 2 },
+    ))
     vi.spyOn(workspaceApi, 'createPosition').mockImplementation(async (_, placeId, item) => ({
       position: { ...positions[0], placeId, id: item.id, name: item.name, createdDay: today },
       day: { positionId: item.id, day: today, sharesE6: 10_000_000, priceE4: 500_0000 },
     }))
     const remove = vi.spyOn(workspaceApi, 'deletePosition').mockImplementation(async (_, id) => ({
-      ...positions[0], id, placeId: 'tbank', archivedDay: today, archivedAt: MORNING.toISOString(),
+      ...positions[0], id, placeId: create.mock.calls[0][1].id, archivedDay: today, archivedAt: MORNING.toISOString(),
     }))
     render(<Harness initial={workspace()}/>)
-    await press(/Т-Банк/)
-    await press('Вести по акциям в штуках')
-    expect(plain(input('Свободные рубли на счёте').value)).toBe('44 960')
+    await press('Добавить кошелёк')
+    fill('Название', 'Портфель')
+    await press('Акции')
+    await press('Валюта счёта')
+    await press(/RUB/)
+    fill('Свободные рубли на счёте', '800')
+    await press('Добавить')
+    expect(create).toHaveBeenCalledWith('workspace-a', expect.objectContaining({ name: 'Портфель', kind: 'shares', currency: 'RUB', amountMinor: 800_00, day: today }), signal)
+    expect(screen.getByRole('dialog', { name: 'Портфель' })).toBeTruthy()
+    expect(screen.queryByRole('group', { name: 'Тип кошелька' })).toBeNull()
+    expect(input('Свободные рубли на счёте').value).toBe('800')
     await press(/Акция или фонд/)
     for (const field of ['Название', 'Сколько штук', 'Цена за штуку']) expect(input(field).value).toBe('')
     expect(button('Сохранить').disabled).toBe(true)
@@ -1329,32 +1375,20 @@ describe('акции и фонды', () => {
     fill('Цена за штуку', '500')
     expect(hint()).toBe('= 5 000 ₽')
     await press('Сохранить')
-    expect(hint()).toMatch(/^Всего 49 960 ₽ ≈ [\d ]+ RSD$/)
+    expect(hint()).toMatch(/^Всего 5 800 ₽ ≈ [\d ]+ RSD$/)
     await press(/^Фонд/)
     await press('Убрать акцию')
     await press('Отмена')
     expect(remove).not.toHaveBeenCalled()
     await press('Убрать акцию')
     await press('Убрать')
-    expect(hint()).toBe('Всего 44 960 ₽ ≈ 59 192 RSD')
-    await press('Вести одной суммой')
-    expect(plain(input('Сколько сейчас').value)).toBe('44 960')
-    expect(textOf(screen.getByRole('group', { name: 'Раньше' }))).toContain('6 февраля44 960 ₽')
+    expect(hint()).toBe('Всего 800 ₽ ≈ 1 053 RSD')
+    expect(screen.queryByText('Вести одной суммой')).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Тип кошелька' })).toBeNull()
+    expect(input('Свободные рубли на счёте').value).toBe('800')
   })
 
-  it('сохраняет введённое название при переходе к списку акций', async () => {
-    vi.spyOn(workspaceApi, 'updatePlace').mockImplementation(async (_, id, update) => ({
-      ...PLACES[1], id, version: update.version + 1, name: update.name ?? PLACES[1].name, kind: update.kind!,
-    }))
-    render(<Harness initial={workspace()}/>)
-    await press(/Т-Банк/)
-    fill('Название', 'Счёт в рублях')
-    await press('Вести по акциям в штуках')
-    expect(screen.getByRole('dialog', { name: 'Счёт в рублях' })).toBeTruthy()
-    expect(plain(input('Свободные рубли на счёте').value)).toBe('44 960')
-  })
-
-  it('начинает новое место в евро по штукам, сохраняет шесть и четыре знака и ноль штук', async () => {
+  it('создаёт кошелёк с акциями в евро без свободных денег, сохраняет шесть и четыре знака и ноль штук', async () => {
     vi.spyOn(workspaceApi, 'createPlace').mockImplementation(async (_, item) => created(
       { ...broker, id: item.id, name: item.name, currency: item.currency, kind: item.kind! },
       { placeId: item.id, day: item.day, amountMinor: item.amountMinor, scale: 2 },
@@ -1365,11 +1399,12 @@ describe('акции и фонды', () => {
     }))
     vi.spyOn(workspaceApi, 'putPositionDay').mockImplementation(async (_, id) => ({ positionId: id, day: today, sharesE6: 0, priceE4: 12345 }))
     render(<Harness initial={workspace()}/>)
-    await press('Добавить место')
+    await press('Добавить кошелёк')
     fill('Название', 'Фонды')
-    await press('Валюта')
+    await press('Акции')
+    await press('Валюта счёта')
     await press(/EUR/)
-    await press('Вести по акциям в штуках')
+    await press('Добавить')
     expect(input('Свободные евро на счёте').value).toBe('0')
     await press(/Акция или фонд/)
     fill('Название', 'Пай')

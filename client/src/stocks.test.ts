@@ -43,14 +43,14 @@ describe('Брокер, 15 февраля', () => {
     expect(placeAmountOnDay(brokerCash, broker.id, then, removed)?.amountMinor).toBe(328_700_00)
   })
 
-  it('свободные деньги сохраняются, «Раньше» и «с 1-го» учитывают акции даже после возврата к одной сумме', () => {
+  it('свободные деньги сохраняются, «Раньше» и «с 1-го» учитывают акции даже после удаления последней акции', () => {
     const amounts = [{ ...brokerCash[0], day: '2027-01-01', amountMinor: 800_00 }]
     const position = { ...positions[0], createdDay: '2027-01-20', archivedDay: today, archivedAt: now.toISOString() }
     const data = { positions: [position], positionDays: [
       { positionId: position.id, day: position.createdDay, sharesE6: 10_000_000, priceE4: 500_0000 },
       { positionId: position.id, day: then, sharesE6: 10_000_000, priceE4: 510_0000 },
     ] }
-    const summary = moneySummary({ places: [{ ...broker, kind: 'sum' }], amounts, ...data, currency: 'RUB', rates, today })
+    const summary = moneySummary({ places: [broker], amounts, ...data, currency: 'RUB', rates, today })
     expect(summary).toMatchObject({ total: 800, change: -5000 })
     expect(placeHistory(amounts, broker.id, today, data).map((row) => [row.day, row.amount.amountMinor, row.delta])).toEqual([
       [today, 800_00, -5100], [then, 5900_00, 100], ['2027-01-20', 5800_00, 5000], ['2027-01-01', 800_00, null],
@@ -58,7 +58,7 @@ describe('Брокер, 15 февраля', () => {
     expect(placeDraft({ amounts, place: broker, draftMajor: 800, scale: 2, rates, currency, today, ...data }).base).toEqual({ day: then, delta: -5100 })
   })
 
-  it('при переходе на штуки сохраняет 800 ₽, добавляет 5 000 ₽ без роста и не меняет вчера', () => {
+  it('к 800 ₽ свободных денег добавляет 5 000 ₽ без роста и не меняет вчера', () => {
     const amounts = [{ ...brokerCash[0], amountMinor: 800_00 }]
     const converted = { places: [broker], amounts, rates, today, currency: 'RUB' }
     expect(moneySummary(converted).total).toBe(800)

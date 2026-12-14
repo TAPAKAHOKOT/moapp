@@ -1440,15 +1440,6 @@ textarea,
   font-size: calc(14px * var(--text-scale));
 }
 
-.place-currencies h3 {
-  margin: 12px 0 4px 12px;
-  font-size: calc(11px * var(--text-scale));
-  font-weight: 700;
-  letter-spacing: 1.1px;
-  color: var(--text-tertiary);
-  text-transform: uppercase;
-}
-
 .place-currencies + .currency-more {
   min-height: 48px;
   border-color: var(--control-line);
@@ -4104,7 +4095,7 @@ button.incomes-card {
   text-align: right;
 }
 
-/* Ошибки, конфликты, «нет сети» и «место уже добавлено» в шторках мест — цветом ожидания: это «посмотрите и повторите»,
+/* Ошибки, конфликты, «нет сети» и «кошелёк уже добавлен» в шторках мест — цветом ожидания: это «посмотрите и повторите»,
    а не беда. Красное — только само действие удаления. Общий .form-error других экранов не трогаем. */
 .place-sheet .place-error {
   margin: 2px 0 12px;
@@ -4113,22 +4104,11 @@ button.incomes-card {
   line-height: 1.4;
 }
 
-/* «Места можно менять только при подключении к сети» — тоже предупреждение; обычные пояснения шторок остаются серыми. */
+/* «Кошельки можно менять только при подключении к сети» — тоже предупреждение; обычные пояснения шторок остаются серыми. */
 .place-sheet .place-offline {
   color: var(--pending);
 }
 
-.place-kind {
-  gap: 2px;
-  margin: 2px 0 12px;
-  border-top: 0;
-}
-
-.place-hint:has(+ .place-kind) {
-  margin-bottom: 0;
-}
-
-.place-kind .chevron,
 .position .chevron {
   width: 16px;
   height: 16px;
