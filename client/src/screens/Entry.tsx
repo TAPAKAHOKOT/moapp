@@ -153,10 +153,10 @@ export function DateSheet({ value, onClose, onPick }: { value: string; onClose: 
 }
 
 // Переносим местные дату и время, а не длительность месяца в миллисекундах.
-function previousMonthInput(value: string) {
+function previousMonthInput(value: string, firstDay = Number(value.slice(8, 10))) {
   const previous = monthDateRange(value.slice(0, 10), -1)
-  const day = Math.min(Number(value.slice(8, 10)), Number(previous.to.slice(8)))
-  return previous.from.slice(0, 8) + String(day).padStart(2, '0') + value.slice(10)
+  const day = Math.min(firstDay, Number(previous.to.slice(8)))
+  return { firstDay, date: previous.from.slice(0, 8) + String(day).padStart(2, '0') + value.slice(10) }
 }
 
 export const Keypad = memo(function Keypad({ onKey, inert = false }: { onKey: (key: string) => void; inert?: boolean }) {
@@ -193,7 +193,7 @@ const SAVED: Record<RecordKind, string> = { expense: 'Расход добавл�
 const FLIGHT_FRAME_LIMIT_MS = 40
 
 // `editing` — у сохранённой записи под «Сохранить» стоит ещё «Отменить»; у новой его нет. `record` — расход или доход:
-// у дохода свои плитки и нет тегов, а превью улетающего дохода лежит поверх карточки, которая уже снова записывает расход.
+// у дохода свои плитки и нет тегов, а превью улетающей записи лежит поверх новой карточки.
 export type LowerPreviewState = { key: string; categoryId: string | null; tagIds: string[]; note: string; saveLabel: string; canSave: boolean; editing: boolean; record?: RecordKind }
 
 // Подпись кнопки сохранения сама сообщает, чего не хватает: суммы, категории или изменений.
@@ -385,8 +385,8 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   const incomeCategories = bootstrap.incomeCategories ?? NO_INCOME_CATEGORIES
   const [form, setForm] = useState(EMPTY_FORM)
   // Подставленная дата следующей зарплаты сама по себе не делает пустую карточку черновиком.
-  const [backfillDate, setBackfillDate] = useState('')
-  const entryDate = form.occurredAt || (income && !current ? backfillDate : '')
+  const [backfill, setBackfill] = useState<{ date: string; firstDay: number } | null>(null)
+  const entryDate = form.occurredAt || (income && !current ? backfill?.date ?? '' : '')
   const pastIncome = income && !current && Boolean(entryDate) && entryDate.slice(0, 10) < today
   const [categorySheet, setCategorySheet] = useState(false)
   const [currencySheet, setCurrencySheet] = useState(false)
@@ -683,16 +683,15 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       if (!returned) notify('Изменения сохранены')
       insert()
     } else {
-      // Только прошлые доходы вносятся серией. После сегодняшнего дохода снова записываем расход.
-      const nextKind = pastIncome ? 'income' : 'expense'
-      const next = { ...EMPTY_FORM, currency: submittedKind === 'income' && !pastIncome ? defaultCurrencyFor('expense') : submittedForm.currency }
-      setBackfillDate(pastIncome ? previousMonthInput(entryDate) : '')
+      // 31 марта → 28 февраля → 31 января. Явный выбор даты начинает новую серию.
+      const next = { ...EMPTY_FORM, currency: submittedForm.currency }
+      setBackfill(pastIncome ? previousMonthInput(entryDate, form.occurredAt ? undefined : backfill?.firstDay) : null)
       draft.current = next
-      draftKind.current = nextKind
+      draftKind.current = submittedKind
       currencyChosen.current = false
       synced.current = { id: '', form: next }
       setForm(next)
-      setBlankKind(nextKind)
+      setBlankKind(submittedKind)
       // Открытая запись исчезла (её удалили в «Истории» или с другого телефона), и карточка сохранила новую запись её
       // вида. Дальше карточка — обычная пустая: вид больше не держится за исчезнувшую запись, а её id отпускается, когда
       // карточка доехала, — смена записи посреди полёта оборвала бы его.
@@ -760,7 +759,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       if (!submittedCurrent) {
         if (!currentIdRef.current && !formHasContent(formRef.current)) {
           // Отказанный новый доход возвращается в форму доходом.
-          setBackfillDate('')
+          setBackfill(null)
           draft.current = submittedForm
           draftKind.current = submittedKind
           synced.current = { id: '', form: submittedForm }
@@ -798,10 +797,10 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     if (current || next === kind) return
     if (currentId) setKindChosenFor(currentId)
     setBlankKind(next)
-    if (next === 'expense') setBackfillDate('')
+    if (next === 'expense') setBackfill(null)
     setForm((value) => {
       const fitted = fitForm(value, kind, next)
-      return next === 'expense' && (pastIncome || backfillDate) ? { ...fitted, occurredAt: '' } : fitted
+      return next === 'expense' && fitted.occurredAt ? { ...fitted, occurredAt: '' } : fitted
     })
     setCategorySheet(false)
   }
@@ -966,17 +965,17 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     switchKindRef.current('income')
   }, [incomeRequest])
 
+  // Уход и бездействие завершают только пустую карточку. Уже начатый доход сохраняет и вид, и дату.
+  const emptyIncome = income && !currentId && !formHasContent(form)
   useEffect(() => {
-    if (!pastIncome && !backfillDate) return
+    if (!emptyIncome) return
     const finish = () => {
-      setBackfillDate('')
-      if (currentId) return
       switchKindRef.current('expense')
       setDateSheet(false)
       setCurrencySheet(false)
       setNoteSheet(false)
     }
-    if (!active || currentId) { finish(); return }
+    if (!active) { finish(); return }
     const timeout = 10 * 60_000
     let deadline: number
     let timer: ReturnType<typeof setTimeout>
@@ -995,7 +994,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       clearTimeout(timer)
       for (const event of events) window.removeEventListener(event, reset, true)
     }
-  }, [pastIncome, backfillDate, active, currentId])
+  }, [emptyIncome, active])
 
   const swipeStartAt = (clientX: number, clientY: number, touchId: number | null = null) => {
     // Пока лента доезжает до соседа, новый жест перехватывать нельзя: подмена карточки дёрнет её из-под пальца.
@@ -1223,7 +1222,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     : unit.key === 'today' || unit.key === 'usual' ? <div key={unit.key}>{fixedBlock(unit.key)}</div>
     : unit.key === 'tiles' ? <CategoryTiles key="tiles" main={main} additional={additional} selectedId={selectedCategoryId} onPick={chooseCategory} onMore={() => setCategorySheet(true)}/>
     : <ExtrasRow key={unit.key} tags={tags} order={tagOrder} showNote={unit.ids.includes('note')} showTags={!income && unit.ids.includes('tags')} tagsFirst={unit.ids[0] === 'tags'} selected={form.tagIds} note={form.note} online={online} onChange={(tagIds) => setForm((value) => ({ ...value, tagIds }))} onNote={() => setNoteSheet(true)} onCreate={(name) => createTagOrReuse(workspaceId, name, TAG_COLORS[tags.length % TAG_COLORS.length] ?? null, publishTag)}/>
-  // Превью нижней части рисует свою запись: улетающий доход — плитками доходов, хотя карточка уже снова записывает расход.
+  // Превью нижней части рисует свою запись: улетающий доход — плитками доходов.
   const previewKind = swipePreview?.record ?? kind
   const previewTiles: { shown: TileCategory[]; more: TileCategory[] } = previewKind === 'income' ? incomeTiles : expenseTiles
   return <section ref={sectionRef} className={`entry-view${current ? ' editing' : ''}${editing ? ' arranging' : ''}${income ? ' income' : ''}`} aria-label="Ввод суммы" onPointerDown={swipeStart} onPointerMove={swipeMove} onPointerUpCapture={swipeEnd} onPointerCancel={swipeCancel}>

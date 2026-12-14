@@ -368,14 +368,16 @@ with. `describeOutboxIssue` and «Не отправлено» describe income op
 
 On «Расход» the blank card carries the «Расход · Доход» switch (a radio group) while at least one income category is
 open; a saved record shows «Сохранённый доход»/«Сохранённый расход» instead, and the card feed pages through records of
-the shown kind. The switch keeps the typed amount, currency, date and note and drops the chosen category, and so does a
+the shown kind. The switch keeps the typed amount, currency and note and drops the chosen category, and so does a
 draft that comes back on a blank card of the other kind: a category is chosen again, since the starter lists of both
 kinds share the id `other`. A draft that comes back on a blank card of its own kind keeps its category, as in `main`,
 also one hidden meanwhile: it is selected again once the category is back. The save checks the category: a record is
 saved with an open category of its kind or with the one it already has (the server keeps a hidden one on its record), so
-while the draft's category is hidden the button asks to choose a category. After today's income the blank card returns to expenses. A past income keeps
-income mode and proposes the same local time one month earlier, clamped to the last day of a shorter month.
-The proposed date is not a draft. Switching to expenses, leaving the screen or ten idle minutes ends the series. A new income starts in the currency of the last income and does not change the remembered expense
+while the draft's category is hidden the button asks to choose a category. Saving an income keeps the card in income mode.
+A past income proposes the same local time one month earlier, using the initial day of the series or the last day
+of a shorter month. Today's income leaves the date at «Сейчас». Switching to expenses resets the date.
+Leaving the screen or ten idle minutes returns an empty income card to expenses and «Сейчас», preserving any
+started draft. An automatically proposed date alone is not a draft. A new income starts in the currency of the last income and does not change the remembered expense
 currency (`lastCurrency`). Only an untouched blank card follows the currency of its kind: a currency picked by hand on
 the blank card stays through the switch even when nothing else is typed. A change of the workspace currency drops that
 choice on a blank expense card, as in `main`: an untouched card takes the new currency, one with a typed amount keeps

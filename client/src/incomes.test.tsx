@@ -210,6 +210,47 @@ describe('ввод прошлых доходов', () => {
     await act(async () => {})
   })
 
+  it('помнит первое число серии после короткого месяца', async () => {
+    start()
+    setMarch(31)
+    for (const date of [/28 февраля 2027/, /31 января 2027/, /31 декабря 2026/, /30 ноября 2026/]) {
+      repeat()
+      expect(screen.getByRole('button', { name: date })).toBeTruthy()
+    }
+    await act(async () => {})
+  })
+
+  it.each(['вкладка', 'бездействие'])('сегодняшний доход оставляет «Доход» и «Сейчас» до выхода — %s', async (reason) => {
+    const { props, rerender } = start()
+    repeat()
+    expect(checkedKind()).toBe('Доход')
+    expect(screen.getByRole('button', { name: /15 апреля 2027/ })).toBeTruthy()
+    if (reason === 'вкладка') {
+      rerender(<EntryHarness {...props} active={false}/>)
+      rerender(<EntryHarness {...props}/>)
+    } else act(() => vi.advanceTimersByTime(10 * 60_000))
+    expect(checkedKind()).toBe('Расход')
+    await act(async () => {})
+  })
+
+  it.each(['выбранная дата', 'дата серии'])('уход и десять минут без действий сохраняют черновик дохода — %s', async (source) => {
+    const { submit, props, rerender } = start()
+    setMarch(5)
+    if (source === 'дата серии') repeat()
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Подработка' }))
+    rerender(<EntryHarness {...props} active={false}/>)
+    rerender(<EntryHarness {...props}/>)
+    act(() => vi.advanceTimersByTime(10 * 60_000))
+    expect(checkedKind()).toBe('Доход')
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 5 RSD' }))
+    const call = submit.mock.calls.at(-1)!
+    expect(call[2]).toBe('createIncome')
+    expect(call[3]).toMatchObject({ amountMinor: 500, categoryId: 'freelance' })
+    expect(isoToLocalInput(call[3].occurredAt)).toBe(source === 'дата серии' ? '2027-02-05T09:40' : '2027-03-05T09:40')
+    await act(async () => {})
+  })
+
   it.each(['вкладка', 'переключатель', 'бездействие'])('после 31 марта предлагает 28 февраля, возвращает «Расход» и «Сейчас» — %s', async (reason) => {
     const { props, rerender } = start()
     setMarch(31)
@@ -222,7 +263,8 @@ describe('ввод прошлых доходов', () => {
       fireEvent.click(screen.getByRole('radio', { name: 'Расход' }))
     } else {
       act(() => vi.advanceTimersByTime(9 * 60_000))
-      fireEvent.click(screen.getByRole('button', { name: '5' }))
+      fireEvent.click(screen.getByRole('button', { name: /28 февраля 2027/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }))
       act(() => vi.advanceTimersByTime(9 * 60_000))
       expect(checkedKind()).toBe('Доход')
       act(() => vi.advanceTimersByTime(60_000))
@@ -280,9 +322,8 @@ describe('writing down an income', () => {
     expect(await screen.findByText('Записано. Домашних можно пригласить в настройках, строка «Участники»')).not.toBeNull()
     expect(screen.getByText('Доход добавлен', { selector: '.sr-only' })).not.toBeNull()
     expect(screen.queryByText('Доход добавлен', { selector: '.toast span' })).toBeNull()
-    // Следующая запись — снова расход: доход записывают редко.
-    expect(checkedKind()).toBe('Расход')
-    expect(screen.getByRole('button', { name: 'Продукты' })).not.toBeNull()
+    expect(checkedKind()).toBe('Доход')
+    expect(screen.getByRole('button', { name: 'Зарплата' })).not.toBeNull()
   })
 
   it('deletes a saved income with «Вернуть» right away and returns it on top of the deleted version', async () => {
@@ -325,11 +366,10 @@ describe('the kind of the entry card', () => {
     await waitFor(() => expect(submit).toHaveBeenCalled())
     expect(submit.mock.calls[0]?.[2]).toBe('createIncome')
     expect(submit.mock.calls[0]?.[3]).toEqual(expect.objectContaining({ categoryId: 'salary', amountMinor: 1_000_700 }))
-    // После сохранения карточка — обычная пустая: id исчезнувшей записи отпущен, и записывает она снова расход.
+    // После сохранения у пустой карточки остаётся тот же вид, id исчезнувшей записи отпущен.
     await waitFor(() => expect(outside.currentId).toBeNull())
-    expect(checkedKind()).toBe('Расход')
-    expect(container.querySelector('.entry-card:not(.aside) .amount-value')?.classList.contains('income')).toBe(false)
-    expect(screen.getByRole('button', { name: 'Продукты' })).not.toBeNull()
+    expect(checkedKind()).toBe('Доход')
+    expect(container.querySelector('.entry-card:not(.aside) .amount-value')?.textContent).toBe('+0')
   })
 
   it('lets the switch decide again after the open record vanished', () => {
