@@ -65,6 +65,15 @@ describe('Строка недели на «Расходе»', () => {
     expect(week()).toBeTruthy()
   })
 
+  it('без обязательных категорий показывает все траты в остальных и пропускает пустую строку', () => {
+    const ordinary = categories.map((category) => ({ ...category, obligatory: false }))
+    render(<Entry bootstrap={{ ...data, categories: ordinary }}/>)
+    const text = plain(open())
+    expect(text).not.toContain('Обязательные')
+    expect(text).toContain('Остальные траты · с 1 февраля−128 700')
+    expect(text).toContain('На 14 дней41 300 RSD')
+  })
+
   it('18-го в идущей неделе есть факт и «можно ещё», после холодильника — только факт', () => {
     const day = '2027-02-18'
     const view = render(<Entry bootstrap={less} day={day}/>)

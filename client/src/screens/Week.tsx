@@ -112,7 +112,10 @@ export function WeekSheet({ line, currencies, onClose }: {
       </>}
       <div className="balance-rows">
         <div className="balance-row"><i className="in"/><span>Доход {name}{note && <small> · {note}</small>}</span><b className="income">+{amount(line.incomeMinor)}</b></div>
-        <div className="balance-row"><i className="out"/><span>Обязательные <small>· {obligatoryCount} {pluralRu(obligatoryCount, ['категория', 'категории', 'категорий'])}</small></span><b>−{amount(line.obligatoryMinor)}</b></div>
+        {obligatoryCount > 0 && <div className="balance-row">
+          <i className="out"/><span>Обязательные <small>· {obligatoryCount} {pluralRu(obligatoryCount, ['категория', 'категории', 'категорий'])}</small></span>
+          <b>−{amount(line.obligatoryMinor)}</b>
+        </div>}
         <div className="balance-row"><i className="ring"/><span>Цель {name}</span><b>−{amount(line.goalMinor)}</b></div>
         <div className="balance-row"><i className="out"/><span>Остальные траты <small>· с 1 {name}</small></span><b>−{amount(line.spentMinor)}</b></div>
         <div className="balance-row net">
