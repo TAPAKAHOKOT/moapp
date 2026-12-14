@@ -553,15 +553,27 @@ type PlaceAmount = {
 }
 ```
 
-- `POST /api/workspaces/:workspaceId/places` with `{id,name,currency,amountMinor,day,kind?}` → `201 {place,amount}` (a retry of
-  the same request → `200`, any other request with that id or a deleted place → `409 IDEMPOTENCY_CONFLICT` with
-  `details.current = {place,amount}`; both carry the place as it is now and its latest amount).
-  The client sends today's phone day (a repeat of an amount already sent keeps that attempt's day) and keeps one id per
-  open sheet, so a retry after a lost answer is harmless. A retry with other fields that meets `409` puts the saved
-  place on the screen and turns the sheet into that place's own sheet with what the person changed since; nothing more
-  is sent until the next «Сохранить», which goes as ordinary `PATCH`/`PUT`.
-- `PATCH /api/workspaces/:workspaceId/places/:placeId` with `{version,name?,sortOrder?,kind?}` → `Place`; a stale version →
-  `409 VERSION_CONFLICT` with the current place.
+- `POST /api/workspaces/:workspaceId/places` sends `{id,name,currency,amountMinor,day,kind?,positions?}`.
+  Fiat and coin balances use the default `kind: "sum"`. For stocks the client sends `kind: "shares"`, a fiat
+  currency and free cash in `amountMinor`. It keeps draft positions locally until «Добавить».
+  - Only `"shares"` accepts `positions`, an optional ordered array of `{id,name,shares,price}`. Each entry has
+    a distinct UUID, a name of 1–80 characters and non-negative decimal quantities and prices with up to
+    6 and 4 decimal places respectively. An empty array and an omitted array are equivalent.
+  - One request creates the place, cash and initial positions with prices on the same phone day. The response is
+    `201 {place,amount}` for `"sum"` or `201 {place,amount,positions,positionDays}` for `"shares"`. The client applies
+    the returned records together. Position and price records use the [bootstrap types below](#positions).
+  - An invalid kind, a coin with `"shares"`, positions on a sum place, an invalid list or entry, a nested
+    `workspaceId` or a repeated position ID in the list returns `400 VALIDATION`. Nothing is created.
+  - The open sheet keeps its place and position UUIDs. A repeated amount keeps the day of the original attempt.
+    Retrying the same request, including the ordered, normalized positions, returns `200` with current data
+    in the same shape, even if another member has since edited a price.
+  - Reusing a place UUID with different fields or retrying a deleted place returns `409 IDEMPOTENCY_CONFLICT`
+    with the saved state in `details.current`. For a live place the sheet opens the saved positions and carries
+    over edits to the name and compatible cash amount. A position UUID already taken in this workspace on a
+    new place returns `409 IDEMPOTENCY_CONFLICT` without `details.current`. Neither conflict writes any data.
+- `PATCH /api/workspaces/:workspaceId/places/:placeId` sends `{version,name?,sortOrder?}` and returns the updated
+  `Place`. Sending `kind` or `currency` returns `400 VALIDATION`. A stale version returns `409 VERSION_CONFLICT`
+  with the current place in `details.current`.
 - `DELETE /api/workspaces/:workspaceId/places/:placeId` with `{}` → `200 Place` (archived); repeating it is harmless.
 - `PUT /api/workspaces/:workspaceId/places/:placeId/amounts/:day` with `{amountMinor}` → `PlaceAmount`; the last one who
   saved wins, the same day is replaced.
@@ -599,8 +611,8 @@ today and on the last day the quantity changed, starting with the first amount.
 
 ### Positions
 
-Only fiat places offer `kind: 'shares'`. The existing cash amounts stay in `placeAmounts`. Returning to
-`sum` requires removing all positions first. Bootstrap and the phone cache keep positions of live places
+A fiat place created with `kind: 'shares'` keeps that kind even when its last position is removed. Free cash
+stays in `placeAmounts`. Bootstrap and the phone cache keep positions of live places
 (including archived positions) and 13 months of days plus the last earlier day per position. Older caches
 treat missing arrays as empty. There are no offline writes.
 

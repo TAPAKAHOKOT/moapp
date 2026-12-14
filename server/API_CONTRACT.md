@@ -459,17 +459,26 @@ A `day` is a calendar date that is not later than the date in UTC+14 (where a da
 accepted, so a demo or an import can write history. Names are NFKC-normalized, trimmed, 1-80 characters, without
 invisible characters; two places may share a name.
 
-- `POST /api/workspaces/:workspaceId/places` accepts `{id?,name,currency,amountMinor,day?,tz?,kind?}` and creates the place
-  together with its first amount in one transaction, returning `201 {place,amount}`. Without `day` the amount lands on
-  today in `tz` (or the default time zone). New places go to the end (`sortOrder`). The place remembers the request
-  that created it: a retry of the same request — the same UUID, name, currency, kind (default `sum`), amount and `day` (without `day`, the
-  same `tz`) — returns `200 {place,amount}` whenever it comes, after midnight or after newer amounts included. Any other
-  request with that UUID, or a retry for a deleted place, returns `409 IDEMPOTENCY_CONFLICT` with
-  `details.current = {place,amount}`. Both answer with the place as it is now and its latest amount.
-- `PATCH /api/workspaces/:workspaceId/places/:placeId` accepts `{version,name?,sortOrder?,kind?}` and returns the updated
-  `Place`. A stale `version` returns `409 VERSION_CONFLICT` with the current place in `details.current`. The currency
-  is fixed. Only fiat places can have `kind: "shares"`. Returning to `sum` with any live positions returns
-  `409 POSITIONS_REMAIN`. Changing kind leaves cash and history intact.
+- `POST /api/workspaces/:workspaceId/places` accepts `{id?,name,currency,amountMinor,day?,tz?,kind?,positions?}`.
+  The default `kind` is `"sum"` for fiat or coins. Only fiat supports `"shares"`, where `amountMinor` is free cash.
+  The server appends the place to the list and writes the first amount, positions and prices in one transaction.
+  All entries use `day`, or today in `tz` (the default time zone if omitted).
+  - Only `"shares"` accepts `positions`, an ordered array of `{id,name,shares,price}`. Omitting it is equivalent to
+    sending `[]`. Each position requires a distinct UUID and follows the name rules above and the decimal limits
+    in [Positions](#positions). The workspace comes from the route.
+  - Success returns `201 {place,amount}` for `"sum"` or `201 {place,amount,positions,positionDays}` for `"shares"`.
+    The arrays contain this place's `PlacePosition` and `PositionDay` records in bootstrap format.
+  - `400 VALIDATION` covers an unknown kind, shares in a coin currency, a position list on a sum place,
+    a non-array list, an invalid entry, a nested `workspaceId` or duplicate position IDs. No partial write occurs.
+  - Repeating the same place UUID, name, currency, kind, cash amount, `day` (or `tz` if no day) and ordered,
+    normalized positions returns `200` with the current place, latest amount and, for shares, current positions and
+    days. Equivalent decimals such as `500` and `"500.00"` match. A retry never duplicates or rewrites positions.
+  - Different creation fields for the same place UUID or a retry after deletion return `409 IDEMPOTENCY_CONFLICT`.
+    `details.current` has the response shape for the saved kind. A new place that uses a position UUID already
+    taken in this workspace gets the same error without `details.current`. Nothing is written in either case.
+- `PATCH /api/workspaces/:workspaceId/places/:placeId` accepts `{version,name?,sortOrder?}` and returns the updated
+  `Place`. Supplying `currency` or `kind` returns `400 VALIDATION`, even if unchanged. A stale `version` returns
+  `409 VERSION_CONFLICT` with the current place in `details.current`.
 - `DELETE /api/workspaces/:workspaceId/places/:placeId` with a JSON body (`{}`) archives the place and returns the
   `Place` with `200`. Repeating it is harmless: an already deleted place answers `200` with the same archived place.
   Its amounts stay in the database.
