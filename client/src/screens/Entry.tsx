@@ -1181,6 +1181,27 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   const usualSpending = useMemo(() => showsUsual ? usualExpenses(bootstrap.expenses, bootstrap.categories, bootstrap.tags ?? []) : NO_USUAL, [showsUsual, bootstrap.expenses, bootstrap.categories, bootstrap.tags])
   const usualEarning = useMemo(() => income ? usualIncomes(incomes, incomeCategories) : NO_USUAL, [income, incomes, incomeCategories])
   const ids = entryBlocks.shown.map((block) => block.id)
+  // Клавиатуру «Расхода» раскладывает сам экран. Запоминаем её высоту для «Дохода»,
+  // в том числе при открытии записи из истории. При смене раскладки клавиатура
+  // может переехать в нижнюю часть экрана и стать другим элементом.
+  const layout = ids.join()
+  useLayoutEffect(() => {
+    const entry = entryRef.current
+    if (!entry) return
+    if (income) {
+      const reset = () => entry.style.removeProperty('--expense-keypad')
+      window.addEventListener('resize', reset)
+      return () => window.removeEventListener('resize', reset)
+    }
+    const pad = entry.querySelector('.keypad:not([inert])')
+    if (!pad || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      const height = pad.getBoundingClientRect().height
+      if (height) entry.style.setProperty('--expense-keypad', `0 1 ${height}px`)
+    })
+    observer.observe(pad)
+    return () => observer.disconnect()
+  }, [income, editing, layout])
   const { head, tail } = entryUnits(income
     ? [...(usualEarning.length ? ['usual'] : []), ...ids.filter((id) => id !== 'today' && id !== 'usual' && id !== 'tags')]
     : ids)

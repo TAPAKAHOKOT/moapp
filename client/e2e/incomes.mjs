@@ -23,7 +23,7 @@
 // и с самой первой загрузки: слушатель встаёт до неё.
 import { mkdirSync } from 'node:fs'
 import { openGwStand } from './gw-stand.mjs'
-import { guard, pinLocalState, sleep, touchDrag } from './common.mjs'
+import { ALL_BLOCKS, guard, patchSettings, pinLocalState, sleep, touchDrag } from './common.mjs'
 import { api, parseArgs, readGwMember, readGwProfile } from './perf/common.mjs'
 
 guard(10 * 60_000, 'incomes.mjs')
@@ -638,9 +638,52 @@ async function mainShots(theme) {
   } finally { await stand.close() }
 }
 
-// Этап 02. Снимаем демо до ввода прошлых зарплат. Временные настройки аналитики возвращаем после прогона.
+async function checkKeypadLayouts(page) {
+  const entry = slot(page, ENTRY)
+  const live = entry.locator('.entry-card:not(.aside)')
+  const measure = () => entry.evaluate((root) => {
+    const keypad = root.querySelector('.keypad:not([inert])')
+    const { width, height, top } = keypad.getBoundingClientRect()
+    const key = keypad.querySelector('button').getBoundingClientRect()
+    const amount = root.querySelector('.entry-card:not(.aside) .amount-value').getBoundingClientRect()
+    return { top, width, height, keyWidth: key.width, keyHeight: key.height, amountY: amount.top + amount.height / 2 }
+  })
+  const withTags = { shown: ['today', 'usual', 'tags', 'keypad', 'tiles', 'note'], hidden: [] }
+  const heights = []
+  for (const [name, entryBlocks] of [
+    ['«Сегодня» и «Как обычно»', ALL_BLOCKS.entryBlocks],
+    ['«Сегодня», «Как обычно» и теги над клавиатурой', withTags],
+    ['обычная раскладка', null],
+  ]) {
+    await patchSettings(page, { entryBlocks })
+    await page.reload()
+    await live.getByRole('radio', { name: 'Расход' }).waitFor()
+    // После загрузки из памяти телефона ждём именно ту раскладку, которая пришла с сервера.
+    await until(name, () => entry.evaluate((root, { extra, tagsAbove }) => {
+      const pad = root.querySelector('.keypad')
+      const tags = root.querySelector('.extras-row .tag-strip')
+      return pad && tags && !!root.querySelector('.entry-today') === extra && !!root.querySelector('.entry-usual') === extra
+        && (tags.getBoundingClientRect().top < pad.getBoundingClientRect().top) === tagsAbove
+    }, { extra: !!entryBlocks, tagsAbove: entryBlocks === withTags }))
+    const expense = await measure()
+    heights.push(expense.height)
+    await live.getByRole('radio', { name: 'Доход' }).click()
+    await checkUsual(page, 2)
+    const income = await measure()
+    await live.getByRole('radio', { name: 'Расход' }).click()
+    const back = await measure()
+    check(`430×932, ${name} — сумма, клавиатура и клавиши не сдвигаются при смене вида и обратно`,
+      [income, back].every((box) => Object.keys(expense).every((key) => Math.abs(box[key] - expense[key]) < 0.5)),
+      JSON.stringify({ expense, income, back }))
+  }
+  const [rows, rowsWithTags, standard] = heights
+  check('в «Расходе» каждый дополнительный ряд забирает часть высоты клавиатуры',
+    rowsWithTags < rows && rows < standard, JSON.stringify({ rows, rowsWithTags, standard }))
+}
+
+// Этап 02. Снимаем демо до ввода прошлых зарплат. Временные настройки возвращаем после прогона.
 async function design(theme) {
-  const { analyticsPeriod = null, analyticsBlocks = null } = await accountSettings(SASHA)
+  const { analyticsPeriod = null, analyticsBlocks = null, entryBlocks = null } = await accountSettings(SASHA)
   const stand = await open(undefined, theme)
   const { page, context } = stand
   const entry = slot(page, ENTRY)
@@ -655,17 +698,8 @@ async function design(theme) {
     await calendar.locator('.calendar-grid button:not(.other)').filter({ hasText: /^5$/ }).click()
   }
   try {
-    const keypad = () => entry.locator('.keypad:not([inert])').evaluate((node) => {
-      const { width, height } = node.getBoundingClientRect()
-      const key = node.querySelector('button').getBoundingClientRect()
-      return { width, height, keyWidth: key.width, keyHeight: key.height }
-    })
-    const expensePad = await keypad()
+    await checkKeypadLayouts(page)
     await live.getByRole('radio', { name: 'Доход' }).click()
-    await checkUsual(page, 2)
-    const incomePad = await keypad()
-    check('на 430×932 клавиатура и её клавиши одного размера в обоих видах',
-      Object.keys(expensePad).every((key) => Math.abs(expensePad[key] - incomePad[key]) < 0.5), JSON.stringify({ expensePad, incomePad }))
     await pickDate()
     await salary.click()
     const green = await varColor(page, '--income')
@@ -830,7 +864,7 @@ async function design(theme) {
     await checkSheet(page.getByRole('dialog', { name: 'Когда' }))
   } finally {
     await stand.close()
-    await api(port, 'PATCH', '/api/me/settings', { settings: { analyticsPeriod, analyticsBlocks } }, SASHA)
+    await api(port, 'PATCH', '/api/me/settings', { settings: { analyticsPeriod, analyticsBlocks, entryBlocks } }, SASHA)
   }
 }
 
