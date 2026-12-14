@@ -574,6 +574,18 @@ type PlaceAmount = {
     with the saved state in `details.current`. For a live place the sheet opens the saved positions and carries
     over edits to the name and, for sum places, a compatible amount. A position UUID already taken in this workspace on a
     new place returns `409 IDEMPOTENCY_CONFLICT` without `details.current`. Neither conflict writes any data.
+- `PUT /api/workspaces/:workspaceId/places/:placeId` saves a shares wallet in one transaction.
+  The body is `{day, name?, version?, positions}`. The phone sends today's calendar date. A wallet rename
+  includes the wallet version. The array contains only changes, with at most one entry per UUID.
+  - `{id, name, currency, shares, price}` adds a position under the same rules as creation. A matching retry
+    with the same id and day is harmless. A conflicting id returns `409 IDEMPOTENCY_CONFLICT`.
+  - `{id, shares, price}` replaces that day's quantity and price. Include `name` and `version` to rename
+    the position, or send just `{id, name, version}` to rename without writing a price. Currency stays fixed.
+  - `{id, removed: true}` archives a position from that day, preserving earlier days. Omitted positions stay intact.
+  - Success returns `200 {place, positions, positionDays}` for this wallet in bootstrap format.
+    Invalid changes return `400 VALIDATION`, an absent or archived wallet returns `404 NOT_FOUND`.
+    A conflicting rename returns `409 VERSION_CONFLICT` with the wallet in `details.current` or the position
+    in `details.position`. Any failure rolls back the entire save.
 - `PATCH /api/workspaces/:workspaceId/places/:placeId` sends `{version,name?,sortOrder?}` and returns the updated
   `Place`. Sending `kind` or `currency` returns `400 VALIDATION`. A stale version returns `409 VERSION_CONFLICT`
   with the current place in `details.current`.
@@ -638,10 +650,12 @@ type PositionDay = { positionId: string; day: string; sharesE6: number; priceE4:
 ```
 
 Paths below are relative to `/api/workspaces/:workspaceId`. Quantity and price are decimal strings in
-requests (up to 6 and 4 decimal places) and scaled integers in responses. Both creation routes require
-a fiat `currency` for each position. A missing, invalid or coin code returns `400 VALIDATION`, as does
+requests (up to 6 and 4 decimal places) and scaled integers in responses. All new positions require
+a fiat `currency`. A missing, invalid or coin code returns `400 VALIDATION`, as does
 sending `currency` to PATCH a position or PUT a day. The picker defaults to the last position’s currency
-in that wallet or the workspace currency for the first position.
+in that wallet or the workspace currency for the first position. While editing inline, a new position's
+currency remains editable until the wallet is saved. Removal can be undone locally. «Добавить» sends one
+POST for a new wallet. «Сохранить» sends one PUT for an existing wallet and keeps the draft on failure.
 
 - `POST /places/:placeId/positions` with `{id,name,currency,shares,price,day}` → `201 {position,day}`.
   Reusing an id with the same fields returns 200. Different fields return 409.

@@ -429,7 +429,7 @@ const placePath = (workspaceId: string, placeId = '', suffix = '') => workspaceP
  * создание: с номером отправки.
  */
 type PriceInput = { shares: string; price: string }
-type NewPosition = PriceInput & { id: string; name: string; currency: string }
+export type NewPosition = PriceInput & { id: string; name: string; currency: string }
 type SavedPlace = { place: Place; amount: PlaceAmount | null } & Pick<PlaceData, 'positions' | 'positionDays'>
 export type CreatedPlace = SavedPlace & { conflict: boolean }
 type NewPlace = { id: string; name: string; currency: string; day: string } & (
@@ -462,23 +462,17 @@ export function putPlaceAmount(workspaceId: string, placeId: string, day: string
   assertMutationsAllowed()
   return directChange(workspaceId, signal, () => request<PlaceAmount>(placePath(workspaceId, placeId, `/amounts/${encodeURIComponent(day)}`), { method: 'PUT', body: JSON.stringify({ amountMinor }), signal }))
 }
-// В запросе — десятичная запись из полей ввода. В ответе и кэше — целые sharesE6, priceE4.
-function changePosition<T>(workspaceId: string, path: string, method: string, body: object) {
+// Цена и количество уезжают парой только для изменённых строк. Новую отличает валюта.
+export type PositionChange = NewPosition | { id: string; removed: true }
+  | ({ id: string; name?: string; version?: number } & Partial<PriceInput>)
+export type SavedStocks = { place: Place; positions: PlacePosition[]; positionDays: PositionDay[] }
+
+export function saveStocks(workspaceId: string, placeId: string,
+  input: { day: string; name?: string; version?: number; positions: PositionChange[] }, signal?: AbortSignal) {
   assertMutationsAllowed()
-  return directChange(workspaceId, undefined, () => request<T>(workspacePath(workspaceId, path), { method, body: JSON.stringify(body) }))
-    .then((answer) => answer.value)
-}
-export function createPosition(workspaceId: string, placeId: string, input: NewPosition & { day: string }) {
-  return changePosition<{ position: PlacePosition; day: PositionDay }>(workspaceId, `/places/${encodeURIComponent(placeId)}/positions`, 'POST', input)
-}
-export function updatePosition(workspaceId: string, id: string, input: { version: number; name: string }) {
-  return changePosition<PlacePosition>(workspaceId, `/positions/${encodeURIComponent(id)}`, 'PATCH', input)
-}
-export function putPositionDay(workspaceId: string, id: string, day: string, input: PriceInput) {
-  return changePosition<PositionDay>(workspaceId, `/positions/${encodeURIComponent(id)}/days/${encodeURIComponent(day)}`, 'PUT', input)
-}
-export function deletePosition(workspaceId: string, id: string) {
-  return changePosition<PlacePosition>(workspaceId, `/positions/${encodeURIComponent(id)}`, 'DELETE', { tz: appTimeZone() })
+  return directChange(workspaceId, signal, () => request<SavedStocks>(placePath(workspaceId, placeId), {
+    method: 'PUT', body: JSON.stringify(input), signal,
+  }))
 }
 
 // Аналитику сервер считает по тому, что уже получил, поэтому запрос ждёт, пока уйдут изменения, сделанные до него.

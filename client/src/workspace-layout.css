@@ -4121,16 +4121,108 @@ button.incomes-card {
   color: var(--pending);
 }
 
-.position .chevron {
-  width: 16px;
-  height: 16px;
-  transform: rotate(-90deg);
+/* Те же 13 px, что между полями .editor. Высоту каждой строки ведёт GlideSlot. */
+.stock-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 13px;
+  margin-block: 13px;
+}
+
+.stock-fields .place-hint,
+.stock-fields .place-history,
+.stock-fields .sheet-cancel {
+  margin: 0;
 }
 
 .place-history.stocks {
-  padding-block: 12px;
-  margin-bottom: 0;
+  padding-block: 6px;
   border-radius: 16px;
+}
+
+.stock-slot {
+  display: flow-root;
+}
+
+.stock-slot + .stock-slot {
+  border-top: 1px solid var(--line);
+}
+
+.stock-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: end;
+  padding-top: 8px;
+}
+
+.stock-editor label {
+  margin: 0;
+}
+
+.stock-fold {
+  display: grid;
+  place-items: center;
+}
+
+.stock-fold .chevron {
+  transform: rotate(180deg);
+}
+
+.stock-price,
+.stock-editor .stock-value,
+.stock-editor .danger-link {
+  grid-column: 1 / -1;
+}
+
+.stock-price {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin-top: 13px;
+  color: var(--muted);
+}
+
+.stock-price .place-amount input {
+  margin: 0;
+  padding-right: 48px;
+}
+
+.stock-price .place-amount small {
+  top: 0;
+  right: 12px;
+}
+
+.stock-currency {
+  position: absolute;
+  inset: 0 0 0 auto;
+  min-width: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--sage);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.stock-editor .stock-value {
+  margin-top: 6px;
+  min-height: 1.5em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
+.stock-removed {
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+  overflow-wrap: anywhere;
+}
+
+.stock-removed .text-button {
+  min-height: 44px;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
 }
 
 .place-history-row.position {
@@ -4145,10 +4237,6 @@ button.incomes-card {
   color: var(--ink);
   text-align: left;
   overflow-wrap: anywhere;
-}
-
-.position + .position {
-  border-top: 1px solid var(--line);
 }
 
 .position > span {
@@ -4179,13 +4267,8 @@ button.incomes-card {
   color: var(--text-tertiary);
 }
 
-.add-position + .place-hint {
-  margin-top: 0;
-}
-
 .sheet-cancel.add-position {
   min-height: 48px;
-  margin: 10px 0 6px;
   border: 1px solid var(--control-line);
   color: var(--ink);
 }
