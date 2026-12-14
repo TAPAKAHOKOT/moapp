@@ -1,4 +1,4 @@
-// Вписываем акции на день последней суммы «Брокера» из 08. Более ранняя история остаётся в рублях.
+// После месячной истории A из 08 вписываем все три цены «Брокера» за три дня до сегодня.
 export const title = 'Акции в штуках (этап 10)'
 
 export default async function stocks(ctx) {
@@ -26,5 +26,5 @@ export default async function stocks(ctx) {
       await ctx.zhenya('POST', `${path}/positions`, { id, name, shares, price, day })
     }
   }
-  ctx.log(`Брокер · цены на ${day}, свободных 0 ₽`)
+  ctx.log(`Брокер · цены на ${day}`)
 }

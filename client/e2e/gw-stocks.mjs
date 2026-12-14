@@ -47,7 +47,6 @@ const close = async (sheet) => {
   await button(sheet, 'Закрыть').click()
   await sheet.waitFor({ state: 'hidden' })
 }
-const cash = 'Свободные рубли на счёте'
 const price = 'Цена за штуку'
 const count = 'Сколько штук'
 
@@ -95,7 +94,7 @@ async function choose(sheet, page, label, code) {
 async function fillNewAmount(sheet, label, value) {
   const field = sheet.getByLabel(label)
   const add = button(sheet, 'Добавить')
-  const expected = label === cash ? /^Всего [\d ]+ ₽ ≈ [\d ]+ RSD$/ : /^≈ [\d ]+ RSD$/
+  const expected = /^≈ [\d ]+ RSD$/
   const layout = async () => ({ height: (await sheet.boundingBox()).height, addTop: (await add.boundingBox()).y })
   // Сравниваем при открытом поле, когда шторка уже на месте.
   await field.click()
@@ -107,6 +106,12 @@ async function fillNewAmount(sheet, label, value) {
   await field.fill(value)
   assert.match(await text(hint(sheet)), expected)
   assert.deepEqual(await layout(), before, `${label} · вся сумма`)
+}
+
+async function assertStocksOnly(sheet) {
+  await sheet.getByLabel('Название').waitFor()
+  assert.equal(await sheet.getByRole('textbox').count(), 1)
+  assert.equal(await sheet.getByText(/Свободные .* на счёте|Сумма складывается из акций|Цену пока вписываете сами/).count(), 0)
 }
 
 async function addDraftFund(page, sheet) {
@@ -160,9 +165,9 @@ async function openPlaces(device) {
   assert.equal(await title.inputValue(), 'Холодный кошелёк')
   await title.fill('Брокер')
   await choose(sheet, page, 'Валюта счёта', 'RUB')
-  await fillNewAmount(sheet, cash, '800')
+  await assertStocksOnly(sheet)
   await addDraftFund(page, sheet)
-  assert.match(await text(hint(sheet)), /^Всего 5 800 ₽ ≈ [\d ]+ RSD$/)
+  assert.match(await text(hint(sheet)), /^Всего 5 000 ₽ ≈ [\d ]+ RSD$/)
   await title.focus()
   await shot(device, '4.3-shares')
   await close(sheet)
@@ -172,7 +177,7 @@ async function openPlaces(device) {
   if (!hasToday) assert.equal(await text(tile(page, 'Брокер').locator('small')), '328 700 ₽ · 3 дня назад')
   await tile(page, 'Брокер').click()
   const list = dialog(page, 'Брокер')
-  assert.equal(await list.getByLabel(cash).inputValue(), '0')
+  await assertStocksOnly(list)
   assert.equal(await types(list).count(), 0)
   assert.match(await text(hint(list)), /^Всего 328 700 ₽ ≈ [\d ]+ RSD$/)
   assert.match(await text(stock(list, 'Акция A')), /100 шт\. × 1 802 ₽/)
@@ -193,19 +198,24 @@ async function checkNarrowHints(page) {
   await page.evaluate(() => { document.documentElement.dataset.textSize = 'large' })
   const bank = data.places.find((item) => item.name === 'Т-Банк')
   const last = data.placeAmounts.filter((item) => item.placeId === bank.id && item.day < today).map((item) => item.day).sort().at(-1)
-  for (const [name, label, value, total, change] of [
-    ['Т-Банк', 'Сколько сейчас', '52300', /^≈ [\d ]+ RSD$/, '▲ 7 340 ₽ с ' + displayDate(last)],
-    ['Брокер', cash, '0', /^Всего 331 890 ₽ ≈ [\d ]+ RSD$/, '▲ 3 190 ₽ с ' + date],
+  for (const [name, total, change] of [
+    ['Т-Банк', /^≈ [\d ]+ RSD$/, '▲ 7 340 ₽ с ' + displayDate(last)],
+    ['Брокер', /^Всего 331 890 ₽ ≈ [\d ]+ RSD$/, '▲ 3 190 ₽ с ' + date],
   ]) {
     await tile(page, name).click()
     const sheet = dialog(page, name)
-    const field = sheet.getByLabel(label)
     const status = hint(sheet)
-    await field.click()
-    await field.fill('')
-    assert.equal(await text(status), '')
-    const reserved = await status.evaluate((node) => node.getBoundingClientRect().height)
-    await field.fill(value)
+    let reserved
+    if (name === 'Т-Банк') {
+      const field = sheet.getByLabel('Сколько сейчас')
+      await field.click()
+      await field.fill('')
+      assert.equal(await text(status), '')
+      reserved = await status.evaluate((node) => node.getBoundingClientRect().height)
+      await field.fill('52300')
+    } else {
+      await assertStocksOnly(sheet)
+    }
     await status.scrollIntoViewIfNeeded()
     const layout = await status.evaluate((node) => {
       const box = node.getBoundingClientRect()
@@ -224,7 +234,7 @@ async function checkNarrowHints(page) {
     assert.equal(layout.lines.length, 2, name)
     assert.match(plain(layout.lines[0]), total)
     assert.equal(plain(layout.lines[1]), plain(change))
-    assert.equal(layout.height, reserved, name + ' · высота при вводе')
+    if (reserved !== undefined) assert.equal(layout.height, reserved, name + ' · высота при вводе')
     assert.ok(layout.contentWidth <= layout.width, name + ' · текст шире подсказки')
     assert.ok(layout.visible, name + ' · часть подсказки за краем')
     await close(sheet)
@@ -304,8 +314,11 @@ try {
   assert.match(await text(hint(add)), /^Всего 5 000 ₽ ≈ [\d ]+ RSD$/)
   const created = first.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname === `${home}/places`)
   await button(add, 'Добавить').click()
-  const { place, positions: added } = await (await created).json()
+  const response = await created
+  const { place, amount, positions: added } = await response.json()
   createdId = place.id
+  assert.equal(Object.hasOwn(response.request().postDataJSON(), 'amountMinor'), false)
+  assert.equal(amount.amountMinor, 0)
   assert.equal(place.kind, 'shares')
   assert.deepEqual(added.map((item) => item.name), ['Новый фонд'])
   await add.waitFor({ state: 'hidden' })
@@ -335,7 +348,7 @@ try {
   await button(first.getByRole('alertdialog', { name: 'Убрать «Новый фонд»?' }), 'Убрать').click()
   await hint(portfolio).filter({ hasText: 'Всего 0 ₽' }).waitFor()
   assert.equal(await types(portfolio).count(), 0)
-  assert.equal(await portfolio.getByLabel(cash).inputValue(), '0')
+  await assertStocksOnly(portfolio)
   await button(portfolio, 'Удалить кошелёк').click()
   await button(first.getByRole('alertdialog', { name: `Удалить «${renamed}»?` }), 'Удалить').click()
   await tile(first, renamed).waitFor({ state: 'detached' })

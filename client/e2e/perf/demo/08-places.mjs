@@ -1,7 +1,7 @@
 // Места «Денег» (этап 08): четыре места примера из 00-architecture.md без крипты (кошельки — этап 09) и их история.
 // Даты — от сегодняшнего дня стенда; будущих дней нет. Суммы на конец каждого из 12 прошлых месяцев растут вместе
 // примерно на 30 000 RSD в месяц; у Т-Банка ещё 15-го и 25-го прошлого месяца и 6-го этого — как в «Раньше» на 4.2.
-// История пишется через PUT /places/:id/amounts/:day на прошлые дни: в интерфейсе прошлые суммы не вносят.
+// Историю пишем на прошлые дни через API сумм, у «Брокера» — через цены за штуку.
 // Повторный demo. Пока первая запись окна та же (обычно — в том же месяце), запрос создания тот же: сервер отвечает 200.
 // Когда она другая (другой месяц), место уже есть с другой первой суммой — 409 с ним самим. В обоих случаях
 // переписывается вся новая история, первая запись окна тоже: прогон с другим окном мог записать на её день другую сумму.
@@ -64,26 +64,36 @@ export default async function places(ctx) {
         return [day, Math.max(0, Math.round((place.amount - step * monthsBack) / place.round) * place.round)]
       })
     if (place.key === 'tbank') history.push(...tbankHistory.slice(0, -1))
-    // С этого дня стоимость «Брокера» дают акции из 10-stocks, свободных денег нет.
-    history.push([last, place.kind === 'shares' ? 0 : place.amount])
+    // Последние цены «Брокера» вписывает 10-stocks. До этого те же суммы на конец месяца дают 100 штук A.
+    if (place.kind !== 'shares') history.push([last, place.amount])
     for (const [day] of history) if (day >= today) throw new Error(`${place.name}: день ${day} не в прошлом (сегодня ${today})`)
     const [first] = history
-    let existing = null
+    const stock = place.kind === 'shares' ? { id: ctx.uuid('position:a'), name: 'Акция A', shares: 100 } : null
+    const initial = stock ? { kind: 'shares', positions: [{ ...stock, price: first[1] / stock.shares }] } : { amountMinor: minor(first[1]) }
+    let answer, existing = null
     try {
-      const answer = await call('POST', '/places', { id, name: place.name, currency: place.currency, kind: place.kind, amountMinor: minor(first[1]), day: first[0] })
+      answer = await call('POST', '/places', { id, name: place.name, currency: place.currency, day: first[0], ...initial })
       // Узнанный повтор (200) отвечает местом, каким оно стало, с последней суммой — она не на первый день истории.
       if (answer.place.version !== 1 || answer.amount?.day !== first[0]) existing = answer.place
     } catch (error) {
       if (error.status !== 409 || error.body?.error?.code !== 'IDEMPOTENCY_CONFLICT') throw error
-      existing = error.body.error.details?.current?.place
+      answer = error.body.error.details?.current
+      existing = answer?.place
       if (!existing) throw error
     }
     if (existing?.archivedAt) {
       ctx.log(`${place.name}: на стенде удалено — пропускаю, demo его не возвращает`)
       continue
     }
-    // Старый демо-кошелёк без акций нельзя перевести в другой тип или обнулить.
-    if (place.kind === 'shares' && existing?.kind === 'sum') continue
+    if (stock) {
+      const saved = answer.positions?.find((item) => item.id === stock.id)
+      if (!saved || saved.archivedAt) continue
+      for (const [day, amount] of history) {
+        if (day >= saved.createdDay) await call('PUT', `/positions/${stock.id}/days/${day}`, { shares: stock.shares, price: amount / stock.shares })
+      }
+      ctx.log(`${place.name}: цены на конец месяца с ${saved.createdDay}`)
+      continue
+    }
     // Все дни истории, первый тоже: место прошлого прогона (200 или 409) могло хранить на любой из них другую сумму, а
     // повторный PUT той же суммы ничего не портит.
     for (const [day, amount] of history) await call('PUT', `/places/${id}/amounts/${day}`, { amountMinor: minor(amount) })
