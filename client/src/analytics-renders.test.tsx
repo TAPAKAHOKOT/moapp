@@ -2,6 +2,8 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
 import type { CanvasHTMLAttributes, ReactNode } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AnalyticsSlot } from './analytics-visibility'
+import * as offline from './workspace-offline'
 import AnalyticsChart from './AnalyticsCharts'
 import { formatAnalyticsAmount } from './format'
 import { AnalyticsView, fallbackAnalytics } from './screens/Analytics'
@@ -239,6 +241,50 @@ describe('analytics total animation', () => {
 })
 
 describe('analytics recalculation', () => {
+  it('keeps hidden changes out of calculations, charts and requests until the page edge appears', async () => {
+    const first = workspace([spent('a', 100_000)], { incomes: [spent('pay', 500_000)] })
+    const get = vi.spyOn(workspaceApi, 'getAnalytics').mockImplementation(async (_, from, to, currency) => fallbackAnalytics(data, currency, from, to, null))
+    const balance = vi.spyOn(workspaceApi, 'getBalance').mockRejectedValue(new Error('offline'))
+    const read = vi.spyOn(offline, 'readOutbox').mockResolvedValue([])
+    vi.stubGlobal('indexedDB', {})
+    let data = first
+    const page = (visible: boolean) => <AnalyticsSlot visible={visible}><AnalyticsView {...props} bootstrap={data} online/></AnalyticsSlot>
+    const { rerender, container } = render(page(true))
+    await act(async () => {})
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(balance).toHaveBeenCalledTimes(1)
+    rerender(page(false))
+    forget()
+    get.mockClear(); balance.mockClear(); read.mockClear()
+    const { expenses, reads } = dated([spent('new', 200_000)])
+    for (let i = 0; i < 5; i++) {
+      data = { ...first, expenses: [spent(String(i), 100_000), ...expenses] }
+      rerender(page(false))
+    }
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await act(async () => {})
+    expect(reads.count).toBe(0)
+    expect(drawn.renders).toBe(0)
+    expect(get).not.toHaveBeenCalled()
+    expect(read).not.toHaveBeenCalled()
+    expect(balance).not.toHaveBeenCalled()
+    let release!: () => void
+    read.mockReturnValueOnce(new Promise((resolve) => { release = () => resolve([]) }))
+    rerender(page(true))
+    expect(container.querySelector('.analytics-title h1')?.textContent?.replace(/\s/g, '')).toBe('3000')
+    await act(async () => {})
+    expect(balance).not.toHaveBeenCalled()
+    await act(async () => release())
+    expect(balance).toHaveBeenCalledTimes(1)
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(drawn.updates).toEqual([TREND, DOUGHNUT])
+    rerender(page(false))
+    rerender(page(true))
+    await act(async () => {})
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
   it('does not go over the expenses again when only personal settings change', () => {
     const { expenses, reads } = dated([spent('a', 100_000), spent('b', 50_000, 'home', ['tag-coffee']), { ...spent('c', 1_000), currency: 'EUR' }])
     const bootstrap = workspace(expenses)

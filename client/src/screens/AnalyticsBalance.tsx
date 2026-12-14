@@ -41,15 +41,20 @@ const ratesNumber = (rates: RateSnapshot) => {
  */
 export const QUEUE_RETRY_MS = { first: 1000, longest: 30_000 }
 
-export function useQueuedChanges(userId: string, workspaceId: string, enabled: boolean): { queued: boolean | null; version: number } {
+export function useQueuedChanges(userId: string, workspaceId: string, enabled: boolean, visible = true): { queued: boolean | null; version: number } {
   const scope = `${userId}:${workspaceId}`
   const [state, setState] = useState<{ scope: string; queued: boolean | null; version: number }>({ scope: '', queued: null, version: 0 })
+  // Скрытая вкладка отмечает перемену без чтения IndexedDB и без рендера. При возврате
+  // читаем заново, даже если за время отсутствия очередь успела снова опустеть.
+  const dirty = useRef(false)
+  const seen = useRef<string | null>(null)
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled) { dirty.current = true; return }
+    if (!visible) return subscribeOutbox((user, workspace) => {
+      if (user === userId && (workspace === null || workspace === workspaceId)) dirty.current = true
+    })
     let alive = true
     let reads = 0
-    // Что лежало в очереди при последнем удачном чтении: операции и их состояние.
-    let seen: string | null = null
     let failures = 0
     let retry: ReturnType<typeof setTimeout> | undefined
     const read = (changed: boolean) => {
@@ -65,8 +70,8 @@ export function useQueuedChanges(userId: string, workspaceId: string, enabled: b
         if (!alive || number !== reads) return
         failures = 0
         const contents = items.map((item) => `${item.operationId}:${item.status ?? 'queued'}`).sort().join(' ')
-        const moved = !changed && seen !== null && contents !== seen
-        seen = contents
+        const moved = !changed && seen.current !== null && contents !== seen.current
+        seen.current = contents
         const queued = items.some((item) => !item.status || item.status === 'queued')
         setState((previous) => ({ scope, queued, version: previous.version + (moved ? 1 : 0) }))
       }, () => {
@@ -77,7 +82,8 @@ export function useQueuedChanges(userId: string, workspaceId: string, enabled: b
         retry = setTimeout(() => read(false), Math.min(QUEUE_RETRY_MS.longest, QUEUE_RETRY_MS.first * 2 ** failures++))
       })
     }
-    read(false)
+    read(dirty.current)
+    dirty.current = false
     const stop = subscribeOutbox((changedUser, changedWorkspace) => { if (changedUser === userId && (changedWorkspace === null || changedWorkspace === workspaceId)) read(true) })
     const back = () => { if (document.visibilityState === 'visible') read(false) }
     document.addEventListener('visibilitychange', back)
@@ -90,11 +96,10 @@ export function useQueuedChanges(userId: string, workspaceId: string, enabled: b
       document.removeEventListener('visibilitychange', back)
       window.removeEventListener('focus', back)
       window.removeEventListener('pageshow', back)
-      // Карточку убрали (или сменилось пространство): перемены очереди дальше идут мимо неё.
-      setState((previous) => ({ scope: previous.scope, queued: null, version: previous.version + 1 }))
+      setState((previous) => ({ ...previous, queued: null }))
     }
-  }, [userId, workspaceId, scope, enabled])
-  return { queued: enabled && state.scope === scope ? state.queued : null, version: state.version }
+  }, [userId, workspaceId, scope, enabled, visible])
+  return { queued: enabled && visible && state.scope === scope ? state.queued : null, version: state.version }
 }
 
 /*
@@ -112,16 +117,16 @@ export function useQueuedChanges(userId: string, workspaceId: string, enabled: b
  * после неё: когда очередь опустела, итог спрашивается заново, даже если записи и снимок те же — повтор отказанной
  * правки уже принят, а снимок с ним ещё в пути.
  */
-export function useBalance({ userId, workspaceId, online, shown, withSources, source, target, period, revision, snapshot, timeZone }: {
-  userId: string; workspaceId: string; online: boolean; shown: boolean; withSources?: boolean; source: BalanceSource; target: string
+export function useBalance({ userId, workspaceId, online, visible = true, shown, withSources, source, target, period, revision, snapshot, timeZone }: {
+  userId: string; workspaceId: string; online: boolean; visible?: boolean; shown: boolean; withSources?: boolean; source: BalanceSource; target: string
   period: BalancePeriod; revision: string; snapshot: string; timeZone: string
 }): { data: BalanceData; local: boolean; failed: boolean; waits: boolean; queued: boolean; retry: () => void } | null {
   const { from, to, seriesFrom } = period
   const sources = withSources ? BALANCE_MONTHS : undefined
   const fallback = useMemo(() => shown ? fallbackBalance(source, target, { from, to, seriesFrom }, timeZone) : null, [shown, source, target, from, to, seriesFrom, timeZone])
-  const { queued: queue, version: queueVersion } = useQueuedChanges(userId, workspaceId, shown)
+  const { queued: queue, version: queueVersion } = useQueuedChanges(userId, workspaceId, shown, visible)
   const settled = queue === false
-  const key = `${queueVersion}:${ratesNumber(source.rates)}:${snapshot}:${revision}:${from}:${to}:${seriesFrom}:${target}:${timeZone}:${sources ?? 0}`
+  const key = `${userId}:${workspaceId}:${queueVersion}:${ratesNumber(source.rates)}:${snapshot}:${revision}:${from}:${to}:${seriesFrom}:${target}:${timeZone}:${sources ?? 0}`
   // Ответы сервера по ключу — только с последней перемены очереди: прежние не годятся ни для какого периода.
   const cache = useRef({ version: queueVersion, answers: new Map<string, BalanceData>() })
   const [remote, setRemote] = useState<{ key: string; data: BalanceData } | null>(null)
@@ -137,6 +142,7 @@ export function useBalance({ userId, workspaceId, online, shown, withSources, so
     const controller = new AbortController()
     const timer = setTimeout(() => { controller.abort(); setFailure(key) }, BALANCE_WAIT_MS)
     getBalance(workspaceId, { from, to, seriesFrom, sources }, target, controller.signal).then((data) => {
+      if (controller.signal.aborted) return
       answers.set(key, data)
       if (answers.size > 24) answers.delete(answers.keys().next().value!)
       setRemote({ key, data })

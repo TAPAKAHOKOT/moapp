@@ -1,4 +1,5 @@
 import {
+  animator,
   ArcElement,
   BarElement,
   CategoryScale,
@@ -11,8 +12,9 @@ import {
 } from 'chart.js'
 import type { ChartData, ChartOptions, Plugin } from 'chart.js'
 import { renderText } from 'chart.js/helpers'
-import { memo, useId, useLayoutEffect, useMemo } from 'react'
+import { memo, useContext, useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { Bar, Doughnut, Line } from 'react-chartjs-2'
+import { AnalyticsVisible } from './analytics-visibility'
 import { ChartNumbers, useChartSelection } from './ChartPoints'
 import { money } from './format'
 import type { Currency } from './types'
@@ -68,7 +70,8 @@ type ChartAccessibility = {
 }
 
 /** Холст графика с названием и описанием для читалки. */
-type ChartCanvas = { onClick: React.MouseEventHandler<HTMLCanvasElement>; role: 'img'; 'aria-label': string; 'aria-describedby': string; fallbackContent: string }
+type ChartMotion = Pick<ChartJS, 'stop' | 'update'>
+type ChartCanvas = { ref: (chart?: ChartMotion | null) => void; onClick: React.MouseEventHandler<HTMLCanvasElement>; role: 'img'; 'aria-label': string; 'aria-describedby': string; fallbackContent: string }
 
 /** `reduced` — телефон просит обходиться без анимации. */
 type ChartSetup = { canvas: ChartCanvas; reduced: boolean }
@@ -357,7 +360,21 @@ function chartNumbers(props: AnalyticsChartProps, hit: ChartHit) {
     right={props.kind !== 'doughnut' && hit.x < hit.chart.width / 2}/>
 }
 
+// При уходе завершаем только ещё идущую анимацию. Один stop оставил бы на холсте промежуточные числа.
+function FinishAnimation({ chart }: { chart: React.RefObject<ChartMotion | null> }) {
+  const visible = useContext(AnalyticsVisible)
+  useLayoutEffect(() => {
+    const active = chart.current
+    if (!visible && active && animator.running(active)) {
+      active.stop()
+      active.update('none')
+    }
+  }, [visible, chart])
+  return null
+}
+
 function AnalyticsChart(props: AnalyticsChartProps) {
+  const chart = useRef<ChartMotion | null>(null)
   const { selected, toggle } = useChartSelection<ChartHit>()
   useLayoutEffect(() => {
     if (!selected) return
@@ -372,6 +389,7 @@ function AnalyticsChart(props: AnalyticsChartProps) {
   const descriptionId = useId()
   const accessibility = chartAccessibility(props)
   const canvas: ChartCanvas = {
+    ref: (instance) => { chart.current = instance ?? null },
     onClick(event) {
       const target = event.currentTarget
       const chart = ChartJS.getChart(target)
@@ -406,6 +424,7 @@ function AnalyticsChart(props: AnalyticsChartProps) {
       : <BarChart {...props} canvas={canvas} reduced={reduced}/>}
     {selected && props.kind === 'line' && <span className="chart-day" aria-hidden="true"
       style={{ left: selected.x, top: selected.y, height: selected.chart.chartArea.bottom - selected.y, color: props.color }}/>}
+    <FinishAnimation chart={chart}/>
     {dataAlternative}
     {selected && chartNumbers(props, selected)}
   </>

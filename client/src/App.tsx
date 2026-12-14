@@ -20,6 +20,7 @@ import type { Bootstrap } from './format'
 import { EntryView } from './screens/Entry'
 import { HistoryView } from './screens/History'
 import { AnalyticsView } from './screens/Analytics'
+import { AnalyticsSlot } from './analytics-visibility'
 import { SettingsView } from './screens/Settings'
 import { CardReviewView, ReviewOverlay } from './screens/Review'
 import { ModsOverlay, ModsView } from './screens/Mods'
@@ -46,9 +47,7 @@ function useResolvedTheme(preference: ThemePreference): Theme {
 }
 
 const tabs:{id:Tab;label:string}[]=[{id:'entry',label:'Расход'},{id:'history',label:'История'},{id:'analytics',label:'Аналитика'},{id:'settings',label:'Настройки'}]
-// Тяжёлые вкладки, которые ставятся заранее, пока телефон простаивает, — по одной за паузу, в этом порядке.
-const IDLE_MOUNT_ORDER:Tab[]=['history','analytics']
-// Пауза без касаний, клавиш и прокрутки, после которой ставится следующая из них.
+// Пауза без касаний, клавиш и прокрутки, после которой ставится «История».
 const IDLE_MOUNT_DELAY_MS=1200
 
 function NavIcon({ tab }: { tab: Tab }) {
@@ -171,7 +170,7 @@ function pagerTabsFor(tab: Tab): Tab[] {
 export default function App({ capability = null }: { capability?: CapabilityIntent | null }) {
   useInputModality()
   const [state,setState]=useState(()=>createAppState(capability))
-  const [pagerState,setPagerState]=useState<{workspaceId:string|null;tab:Tab;mounted:Tab[]}>({workspaceId:null,tab:'entry',mounted:['entry']})
+  const [pagerState,setPagerState]=useState<{workspaceId:string|null;tab:Tab;mounted:Tab[];analyticsEdge?:boolean}>({workspaceId:null,tab:'entry',mounted:['entry']})
   const [currentId,setCurrentId]=useState<string|null>(null)
   // Запись, открытая тапом в «Истории»: после «Сохранить» лента сама едет обратно туда, и строка этой записи на миг
   // подсвечивается (historyLight). Приложение помнит её, только пока человек на «Расходе» и на этой же записи.
@@ -253,7 +252,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     // перерисовывается один раз. Если transition не будет, а пространство успело смениться, страницы монтируются сразу.
     const shown=pagerStateRef.current
     const ready=shown.workspaceId===workspaceId&&wanted.every((item)=>shown.mounted.includes(item))
-    setPagerState((previous)=>previous.workspaceId!==workspaceId?{workspaceId,tab:next,mounted:ready?wanted:['entry']}:previous.tab===next?previous:{...previous,tab:next})
+    setPagerState((previous)=>previous.workspaceId!==workspaceId?{workspaceId,tab:next,mounted:ready?wanted:['entry']}:previous.tab===next&&!previous.analyticsEdge?previous:{...previous,tab:next,analyticsEdge:false})
     if(ready)return
     startTransition(()=>setPagerState((previous)=>{
       if(previous.workspaceId!==workspaceId)return {workspaceId,tab:next,mounted:wanted}
@@ -817,14 +816,13 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   // не нарисовали: тогда на место возвращается та же запись.
   const editKept=useCallback((id:string)=>{if(blankEntryAfterSlide.current===id){blankEntryAfterSlide.current=null;setCurrentId(id)}},[])
   useLayoutEffect(()=>{blankEntryAfterSlide.current=null},[currentId])
-  // «История» и «Аналитика», которых ещё не открывали, встают заранее, пока телефоном не пользуются: первый переход на
-  // них не ждёт их первой отрисовки, а у аналитики — ещё и загрузки графика. Любое касание, движение пальца, клавиша или
+  // «История» встаёт заранее, пока телефоном не пользуются. Любое касание, движение пальца, клавиша или
   // прокрутка откладывает установку; пока палец лежит на экране (долгое нажатие, медленная протяжка), пока приложение
   // свёрнуто и пока набирают сумму — не ставим ничего: большая страница отняла бы кадры у жеста и у клавиатуры. Пауза
   // отсчитывается заново, когда палец поднялся и когда приложение снова открыли. Рисуется страница в transition,
   // касание посреди отрисовки её прерывает.
   const idleWorkspaceId=state.phase==='workspace'&&state.activeWorkspaceId&&state.runtimes[state.activeWorkspaceId]?.bootstrap?state.activeWorkspaceId:null
-  const idleNext=idleWorkspaceId?IDLE_MOUNT_ORDER.find((item)=>!mountedTabs.includes(item)):undefined
+  const idleNext=idleWorkspaceId&&!mountedTabs.includes('history')?'history':undefined
   useEffect(()=>{
     if(!idleWorkspaceId||!idleNext||draftDirty)return
     let timer=0
@@ -832,7 +830,6 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     let pointing=false
     const mount=()=>{
       if(touching||pointing||document.hidden)return
-      if(idleNext==='analytics')void import('./AnalyticsCharts').catch(()=>{})
       startTransition(()=>setPagerState((previous)=>previous.workspaceId!==idleWorkspaceId||previous.mounted.includes(idleNext)?previous:{...previous,mounted:[...previous.mounted,idleNext]}))
     }
     const wait=()=>{window.clearTimeout(timer);timer=window.setTimeout(mount,IDLE_MOUNT_DELAY_MS)}
@@ -892,11 +889,12 @@ export default function App({ capability = null }: { capability?: CapabilityInte
       // Когда все страницы, которых касается лента, уже стоят, состояние не трогаем: setState с тем же значением сразу
       // после другого рендера стоил бы приложению лишнего рендера на каждый свайп.
       const shown=pagerStateRef.current
-      if(shown.workspaceId!==workspaceId||visible.some((item)=>!shown.mounted.includes(item)))setPagerState((previous)=>{
-        if(previous.workspaceId!==workspaceId)return {workspaceId,tab:'entry',mounted:visible}
+      const analyticsEdge=shown.tab!=='analytics'&&visible.includes('analytics')
+      if(shown.workspaceId!==workspaceId||Boolean(shown.analyticsEdge)!==analyticsEdge||visible.some((item)=>!shown.mounted.includes(item)))setPagerState((previous)=>{
+        if(previous.workspaceId!==workspaceId)return {workspaceId,tab:'entry',mounted:visible,analyticsEdge}
         // Страницы не размонтируются, пока открыто это пространство: повторное монтирование мигает и заново грузит аналитику.
         const mounted=[...previous.mounted,...visible.filter((item)=>!previous.mounted.includes(item))]
-        return mounted.length===previous.mounted.length?previous:{...previous,mounted}
+        return {...previous,mounted,analyticsEdge}
       })
     }
     armPagerSettle()
@@ -914,7 +912,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     const item=navigationTabs[Math.max(0,Math.min(navigationTabs.length-1,Math.round(node.scrollLeft/node.clientWidth)))]
     // Лента доехала до уже выставленной вкладки (после нажатия так всегда) — повторный setTab только разбудил бы приложение.
     const shown=pagerStateRef.current
-    if(item&&!(shown.workspaceId===stateRef.current.activeWorkspaceId&&shown.tab===item.id))setTab(item.id)
+    if(item&&(shown.analyticsEdge||!(shown.workspaceId===stateRef.current.activeWorkspaceId&&shown.tab===item.id)))setTab(item.id)
     // Вернулись из правки в «Историю» — «Расход» за краем экрана встаёт на новый расход. Вернулись на ходу обратно на
     // «Расход» или сервер, пока лента ехала, отказал и правка снова в форме несохранённой — она остаётся на экране.
     if(blankEntryAfterSlide.current!==null){if(item&&item.id!=='entry'&&!draftDirtyRef.current)setCurrentId(null);else blankEntryAfterSlide.current=null}
@@ -952,7 +950,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     <main className="pager" ref={pager} onScroll={onPagerScroll} onPointerDown={()=>{stopPagerAnimation();pagerTarget.current=null}} onTouchStart={()=>{stopPagerAnimation();pagerTarget.current=null}}>
       <div className="page-slot" inert={tab!=='entry'} aria-hidden={tab!=='entry'}>{mountedTabs.includes('entry')&&<EntryView userId={auth.user.id} workspaceId={workspaceId} workspace={workspace} bootstrap={sharedBootstrap} timeZone={timeZone} today={today} setBootstrap={setWorkspaceData} currentId={currentId} setCurrentId={setCurrentId} refreshPending={refreshPending} onDraftDirtyChange={setDraftDirty} onEditSaved={editSaved} onEditKept={editKept} onNotice={setNotice} active={tab==='entry'} newExpenseRequest={newExpenseRequest} expenseRequest={expenseRequest} incomeRequest={incomeRequest} onNewIncome={createNewIncome} blocks={auth.settings?.entryBlocks} editing={editingScreen==='entry'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
       <div className="page-slot" inert={tab!=='history'} aria-hidden={tab!=='history'}>{mountedTabs.includes('history')&&<HistoryView userId={auth.user.id} workspaceId={workspaceId} bootstrap={bootstrap} setBootstrap={setWorkspaceData} edit={editExpense} light={historyLight} createNew={createNewExpense} refreshPending={refreshPending} inbox={historyInbox} reminder={historyReminder} timeZone={timeZone} today={today} older={historyOlder} blocks={auth.settings?.historyBlocks} editing={editingScreen==='history'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
-      <div className="page-slot" inert={tab!=='analytics'} aria-hidden={tab!=='analytics'}>{mountedTabs.includes('analytics')&&<AnalyticsView userId={auth.user.id} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} theme={theme} accent={appearance.accent} online={serverAvailable} timeZone={timeZone} today={today} blocks={auth.settings?.analyticsBlocks} period={auth.settings?.analyticsPeriod} range={auth.settings?.analyticsRange} editing={editingScreen==='analytics'} onEditScreen={startEditing} onScreensChange={changeAccountSettings} onNewIncome={createNewIncome} checkDay={checkCalendar}/>}</div>
+      <div className="page-slot" inert={tab!=='analytics'} aria-hidden={tab!=='analytics'}>{mountedTabs.includes('analytics')&&<AnalyticsSlot visible={tab==='analytics'||Boolean(pagerState.analyticsEdge)}><AnalyticsView userId={auth.user.id} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} theme={theme} accent={appearance.accent} online={serverAvailable} timeZone={timeZone} today={today} blocks={auth.settings?.analyticsBlocks} period={auth.settings?.analyticsPeriod} range={auth.settings?.analyticsRange} editing={editingScreen==='analytics'} onEditScreen={startEditing} onScreensChange={changeAccountSettings} onNewIncome={createNewIncome} checkDay={checkCalendar}/></AnalyticsSlot>}</div>
       <div className="page-slot" inert={tab!=='settings'} aria-hidden={tab!=='settings'}>{mountedTabs.includes('settings')&&<SettingsView today={today} timeZone={timeZone} user={auth} workspace={workspace} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} pendingCount={stats.total} refreshPending={refreshPending} onLogout={logout} appearance={appearance} onAppearanceChange={changeAccountSettings} onEditScreen={startEditing} onSession={settingsSession} online={serverAvailable} mods={mods} onOpenMods={openMods} loadOlderExpenses={loadOlderExpenses}/>}</div>
     </main>
     <nav className="bottom-nav" ref={navRef} aria-label="Основная навигация"><span className="nav-lens" ref={navLens} aria-hidden="true"/>{navigationTabs.map((item)=><button type="button" key={item.id} aria-current={tab===item.id?'page':undefined} aria-label={item.id==='history'&&reviewCount?`История: ${reviewCount} операций с карты ждут разбора`:item.label} className={tab===item.id?'active':''} onClick={()=>{if(tab!==item.id)tap(4);else if(item.id==='entry'){if(currentId)setNewExpenseRequest((value)=>value+1);else setExpenseRequest((value)=>value+1)}setTab(item.id)}}><span><NavIcon tab={item.id}/>{item.id==='history'&&reviewCount>0&&<b className="nav-badge">{reviewCount>99?'99+':reviewCount}</b>}</span><small>{item.label}</small></button>)}</nav>

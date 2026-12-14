@@ -216,7 +216,7 @@ describe('tabs put up ahead of time', () => {
     act(() => { document.body.dispatchEvent(event) })
   }
 
-  it('puts up «История» and then «Аналитика» while the phone is left alone, one per pause', async () => {
+  it('prepares only «История» at idle and opens «Аналитика» on the first pixel of a swipe', async () => {
     await renderApp()
     vi.useFakeTimers()
     // Последнее касание — отсюда отсчитывается пауза (часы теста подменены уже после первого рендера).
@@ -227,8 +227,13 @@ describe('tabs put up ahead of time', () => {
     expect(historyMounted()).toBe(true)
     expect(analyticsMounted()).toBe(false)
 
-    await pause(1300)
+    await pause(3000)
+    expect(analyticsMounted()).toBe(false)
+    const pager = document.querySelector<HTMLElement>('.pager')!
+    pager.scrollLeft = 391
+    fireEvent.scroll(pager)
     expect(analyticsMounted()).toBe(true)
+    expect(screen.getByRole('button', { name: 'Расход' }).getAttribute('aria-current')).toBe('page')
   })
 
   it('puts it off with every touch', async () => {
@@ -266,7 +271,7 @@ describe('tabs put up ahead of time', () => {
     expect(analyticsMounted()).toBe(false)
     fingers('touchend', 0)
     await pause(1300)
-    expect(analyticsMounted()).toBe(true)
+    expect(analyticsMounted()).toBe(false)
   })
 
   it('puts nothing up while the app is in the background, and counts the pause anew once it is back', async () => {
@@ -317,14 +322,23 @@ describe('a filter tap on «История»', () => {
     expect(analytics.renders).toBe(0)
     expect(settingsRenders).not.toHaveBeenCalled()
 
-    // Новая трата меняет сами данные — её получают все, вместе с уже выбранным фильтром.
+    // Новую трату «Аналитика» получит только на первом кадре свайпа, даже после прогрева.
     vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(null)
     await tap('Расход')
     fireEvent.click(screen.getByRole('button', { name: '7' }))
     fireEvent.click(screen.getByRole('button', { name: 'Продукты' }))
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить 7 RSD' }))
     await act(async () => {})
-    expect(analytics.renders).toBeGreaterThan(0)
+    expect(analytics.renders).toBe(0)
     expect(settingsRenders).toHaveBeenCalled()
+    const pager = document.querySelector<HTMLElement>('.pager')!
+    pager.scrollLeft = 391
+    fireEvent.scroll(pager)
+    expect(analytics.renders).toBe(1)
+    pager.scrollLeft = 390
+    fireEvent.scroll(pager)
+    pager.scrollLeft = 400
+    fireEvent.scroll(pager)
+    expect(analytics.renders).toBe(1)
   })
 })

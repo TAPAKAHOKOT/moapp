@@ -1,6 +1,7 @@
-import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { WorkspaceApiError as ApiError, getAnalytics, saveMemberSettings } from '../workspace-api'
+import { AnalyticsVisible } from '../analytics-visibility'
 import { patchSettings } from '../settings'
 import type { SettingsPatch } from '../settings'
 import type { Accent, AccountSettings, AnalyticsData, AnalyticsPeriod, AnalyticsRange, BlockLayout, Expense, Income, IncomeCategory, Tag } from '../types'
@@ -44,6 +45,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   blocks?: BlockLayout; period?: AnalyticsPeriod; range?: AnalyticsRange; editing?: boolean; onEditScreen?: (screen: BlockScreen, how?: 'hold' | 'tap') => void; onScreensChange?: (patch: SettingsPatch<AccountSettings>) => void
   /** Для «Денег»: сверить календарь приложения с часами телефона (Money.tsx). */
   checkDay?: () => void }) {
+  const visible = useContext(AnalyticsVisible)
   // Валюта аналитики — выбранная человеком (её помнит аккаунт), а пока он не выбирал, валюта пространства,
   // в том числе после её смены в настройках.
   const target = bootstrap.settings?.analyticsCurrency || workspaceCurrency(bootstrap)
@@ -142,6 +144,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   // показан локальный расчёт по тем же курсам дня, так что число не меняется дважды.
   const cache=useRef(new Map<string,{data:AnalyticsData;previousTotalMinor:number|null}>())
   useEffect(()=>{
+    if(!visible)return
     let active=true;const controller=new AbortController()
     setAnalyticsError(null)
     if(!online){setAnalyticsOffline(true);setAnalyticsLoading(false);setRemote(null);return()=>controller.abort()}
@@ -157,10 +160,10 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
       setRemote({key:requestKey,...entry});setAnalyticsOffline(false);setAnalyticsLoading(false)
     }).catch((reason)=>{if(active&&!controller.signal.aborted){setRemote(null);setAnalyticsOffline(true);setAnalyticsError(reason instanceof ApiError?reason.message:'Сервер аналитики недоступен');setAnalyticsLoading(false)}})
     return()=>{active=false;controller.abort()}
-  },[workspaceId,from,analyticsTo,target,categoryId,tagId,previousFrom,previousTo,requestKey,online,retryEpoch])
+  },[visible,workspaceId,from,analyticsTo,target,categoryId,tagId,previousFrom,previousTo,requestKey,online,retryEpoch])
   // Индикатор загрузки появляется только если сервер думает дольше 300 мс, и не трогает раскладку.
   const [slowLoading,setSlowLoading]=useState(false)
-  useEffect(()=>{if(!analyticsLoading){setSlowLoading(false);return}const timer=setTimeout(()=>setSlowLoading(true),300);return()=>clearTimeout(timer)},[analyticsLoading])
+  useEffect(()=>{if(!visible||!analyticsLoading){setSlowLoading(false);return}const timer=setTimeout(()=>setSlowLoading(true),300);return()=>clearTimeout(timer)},[visible,analyticsLoading])
   const data=remote?.key===requestKey?remote.data:fallback
   const previousTotalMinor=remote?.key===requestKey?remote.previousTotalMinor:previousFallback.totalMinor
   const decimals=bootstrap.currencies.find((currency)=>currency.code===target)?.decimals??2
@@ -224,7 +227,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const balanceRange=useMemo(()=>balancePeriod(analyticsTo,today),[analyticsTo,today])
   const balanceSource=useMemo(()=>({expenses:bootstrap.expenses,incomes,incomeCategories:bootstrap.incomeCategories??NO_INCOME_CATEGORIES,currencies:bootstrap.currencies,rates:bootstrap.rates}),[bootstrap.expenses,incomes,bootstrap.incomeCategories,bootstrap.currencies,bootstrap.rates])
   const incomeRevision=useMemo(()=>needsBalance?expensesRevision(incomes):'',[needsBalance,incomes])
-  const balance=useBalance({userId,workspaceId,online,shown:needsBalance,withSources:incomesShown,source:balanceSource,target,period:balanceRange,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone})
+  const balance=useBalance({userId,workspaceId,online,visible,shown:needsBalance,withSources:incomesShown,source:balanceSource,target,period:balanceRange,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone})
   const [goalOpen,setGoalOpen]=useState(false)
   const hasIncomes=incomes.some((item)=>!item.deletedAt)
   const goals=useMemo(()=>balanceShown&&hasIncomes&&bootstrap.goal?.plans.length
@@ -313,7 +316,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     :id==='weekdays'?(weekdaysShown&&<div key="weekdays" className="chart-card small"><h2>По дням недели</h2>{data.convertedCount?<div className="mini-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="bar" compact labels={['П','В','С','Ч','П','С','В']} values={weekdays} color={chartColor} target={target} currencies={bootstrap.currencies} textColor={chartText} gridColor={chartGrid}/></Suspense></div>:<p className="mini-empty">{emptyShort}</p>}</div>)
     :null
   const statusLine=analyticsOffline?<>{analyticsError?'Не удалось обновить. ':''}Показаны сохранённые данные на {new Date(bootstrap.serverTime).toLocaleString('ru-RU')}{online&&<button type="button" onClick={()=>setRetryEpoch((value)=>value+1)}>Повторить</button>}</>:data.missingCurrencies.length?`Нет курса: ${data.missingCurrencies.join(', ')} — эти расходы не посчитаны`:null
-  return <section ref={sectionRef} className={`page analytics${editing?' arranging':''}`}><AnalyticsProgress on={slowLoading}/><div className="analytics-fixed" inert={editing}><header className="page-header analytics-title"><div><p className="eyebrow">{focusedName??'Все расходы'}</p><h1><TweenedAmount value={total}/>{hasForeign&&<button type="button" className="rate-info" aria-label="Как посчитана сумма" aria-expanded={rateInfo} onClick={()=>setRateInfo((value)=>!value)}>i</button>}</h1><p className="analytics-comparison"><TweenedAmount value={total/elapsedDays} currency={target}/> в день · {data.expenseCount} {pluralRu(data.expenseCount,['операция','операции','операций'])}</p><p className="analytics-comparison">{comparisonKnown?comparisonLabel(total,previousTotal,partial,period,periodDays):'\u00a0'}</p></div><button className="currency-choice" onClick={()=>setCurrencySheet(true)}>{target}<ChevronIcon/></button></header>
+  return <section ref={sectionRef} className={`page analytics${editing?' arranging':''}`}><AnalyticsProgress key={String(visible)} on={visible&&slowLoading}/><div className="analytics-fixed" inert={editing}><header className="page-header analytics-title"><div><p className="eyebrow">{focusedName??'Все расходы'}</p><h1><TweenedAmount key={String(visible)} value={total}/>{hasForeign&&<button type="button" className="rate-info" aria-label="Как посчитана сумма" aria-expanded={rateInfo} onClick={()=>setRateInfo((value)=>!value)}>i</button>}</h1><p className="analytics-comparison"><TweenedAmount key={String(visible)} value={total/elapsedDays} currency={target}/> в день · {data.expenseCount} {pluralRu(data.expenseCount,['операция','операции','операций'])}</p><p className="analytics-comparison">{comparisonKnown?comparisonLabel(total,previousTotal,partial,period,periodDays):'\u00a0'}</p></div><button className="currency-choice" onClick={()=>setCurrencySheet(true)}>{target}<ChevronIcon/></button></header>
     {rateInfo&&hasForeign&&<p className="rate-caption" role="note">Расходы в других валютах пересчитаны в {target} по курсу на день покупки.</p>}
     <div className="analytics-period" role="group" aria-label="Период аналитики"><button type="button" aria-pressed={period==='week'} className={period==='week'?'selected':''} onClick={()=>setPeriod('week')}>Неделя</button><button type="button" aria-pressed={period==='month'} className={period==='month'?'selected':''} onClick={()=>setPeriod('month')}>Месяц</button><button type="button" aria-pressed={period==='range'} aria-haspopup="dialog" className={period==='range'?'selected':''} onClick={()=>setPeriod('range')}>Даты</button></div>
     {period==='week'&&<div className="week-navigator"><button type="button" onClick={()=>setWeekOffset((value)=>value-1)} aria-label="Предыдущая неделя">‹</button><div><b>{weekOffset===0?'Текущая неделя':weekOffset===-1?'Прошлая неделя':'Выбранная неделя'}</b><span>{weekRange}</span></div><button type="button" onClick={()=>setWeekOffset((value)=>Math.min(0,value+1))} disabled={weekOffset===0} aria-label="Следующая неделя">›</button></div>}
