@@ -10,6 +10,7 @@ import {
   PointElement,
 } from 'chart.js'
 import type { ChartData, ChartOptions, Plugin } from 'chart.js'
+import { renderText } from 'chart.js/helpers'
 import { memo, useId, useLayoutEffect, useMemo } from 'react'
 import { Bar, Doughnut, Line } from 'react-chartjs-2'
 import { ChartNumbers, useChartSelection } from './ChartPoints'
@@ -113,7 +114,64 @@ export const settledLinePadding: Plugin<'line'> = {
     try { chart.update(mode) } finally { settling.delete(chart) }
   },
 }
-const linePlugins = [settledLinePadding]
+
+// Chart.js прореживает даты. Показываем и пропущенную дату, убирая только подписи,
+// которые на неё наложились бы. Раскладка осей и положение точек остаются прежними.
+const selectedDate: Plugin<'line'> = {
+  id: 'selectedDate',
+  afterDraw(chart) {
+    const [active] = chart.getActiveElements()
+    const axis = chart.scales.x
+    if (!active || !axis.options.display) return
+    const ticks = axis.getLabelItems()
+    const first = ticks[0]
+    const label = chart.data.labels?.[active.index]
+    if (!first?.options.translation || typeof label !== 'string') return
+    const ctx = chart.ctx
+    ctx.save()
+    ctx.font = first.font.string
+    // На узком экране Chart.js наклоняет даты и выравнивает их по правому краю.
+    const align = first.options.textAlign === 'right' ? 1 : .5
+    const [firstX, y] = first.options.translation
+    const x = active.element.x + firstX - axis.getPixelForTick(0)
+    const width = ctx.measureText(label).width
+    const left = Math.max(0, Math.min(chart.width - width, x - width * align))
+    ctx.clearRect(0, y - 2, chart.width, chart.height - y + 2)
+    for (const tick of ticks) {
+      if (!tick.options.translation) continue
+      const tickWidth = ctx.measureText(String(tick.label)).width
+      const tickLeft = tick.options.translation[0] - tickWidth * align
+      if (tickLeft + tickWidth + 4 < left || tickLeft > left + width + 4) {
+        renderText(ctx, tick.label, 0, tick.textOffset, tick.font, tick.options)
+      }
+    }
+    const color = getComputedStyle(chart.canvas).getPropertyValue('--ink').trim()
+    renderText(ctx, label, 0, first.textOffset, first.font, {
+      ...first.options, color, translation: [left + width * align, y],
+    })
+    ctx.restore()
+  },
+}
+const linePlugins = [settledLinePadding, selectedDate]
+
+// Берём готовые дуги Chart.js с теми же цветами, размерами и промежутками.
+const dimOtherArcs: Plugin<'doughnut'> = {
+  id: 'dimOtherArcs',
+  beforeDatasetDraw(chart, { meta }) {
+    const [active] = chart.getActiveElements()
+    if (!active) return
+    const ctx = chart.ctx
+    ctx.save()
+    for (const arc of meta.data) {
+      if (!(arc instanceof ArcElement)) continue
+      ctx.globalAlpha = arc === active.element ? 1 : .35
+      arc.draw(ctx)
+    }
+    ctx.restore()
+    return false
+  },
+}
+const doughnutPlugins = [dimOtherArcs]
 
 function chartAccessibility(props: AnalyticsChartProps): ChartAccessibility {
   if (props.kind === 'doughnut') {
@@ -206,8 +264,7 @@ function DoughnutChart({ labels, values, colors, target, canvas, reduced }: Doug
     labels,
     datasets: [{
       data: values, backgroundColor: colors, borderWidth: 0, spacing: 3,
-      borderAlign: 'inner', hoverBorderWidth: 2,
-      hoverBorderColor: ({ chart }) => getComputedStyle(chart.canvas).getPropertyValue('--accent-muted'),
+      borderAlign: 'inner', hoverBorderWidth: 0, hoverBackgroundColor: colors,
     }],
   }), [labels, values, colors])
   const options = useMemo<ChartOptions<'doughnut'>>(() => ({
@@ -215,7 +272,7 @@ function DoughnutChart({ labels, values, colors, target, canvas, reduced }: Doug
     animation: chartAnimation(reduced),
     cutout: '72%',
   }), [reduced, target])
-  return <Doughnut data={data} options={options} {...canvas}/>
+  return <Doughnut data={data} options={options} plugins={doughnutPlugins} {...canvas}/>
 }
 
 function BarChart({ labels, values, color, target, textColor, gridColor, compact, canvas, reduced }: BarChartProps & ChartSetup) {
@@ -239,30 +296,16 @@ function BarChart({ labels, values, color, target, textColor, gridColor, compact
 type ChartHit = { id: number; target: HTMLCanvasElement; chart: ChartJS; x: number; y: number }
 const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье']
 
-function selectionStyle({ chart, id, x, y }: ChartHit, compact = false) {
+function barSelectionStyle({ chart, id, x, y }: ChartHit, compact = false) {
   const pad = 8
   const points = chart.getDatasetMeta(0).data
   const point = points[id]
-  if (point instanceof BarElement) {
-    // Под буквами на холсте уже есть около 2 px в маленькой карточке и 5 px в большой.
-    const bar = point.getProps(['width', 'y'], true)
-    const paddedWidth = bar.width + 2 * pad
-    const width = compact ? Math.min(paddedWidth, chart.chartArea.width / points.length) : paddedWidth
-    return { left: x - width / 2, width, top: (bar.y ?? y) - pad, bottom: (compact ? 2 : 5) - pad }
-  }
-
-  // На линии даты подписаны через несколько точек. Оставляем ряд подписей за рамкой.
-  const area = chart.chartArea
-  const margin = PointElement.defaults.hoverRadius + pad
-  const step = points.length > 1 ? area.width / (points.length - 1) : 0
-  const half = Math.max(margin, step / 2)
-  // У первой точки слева до цифр оси Y всего 11 px.
-  return {
-    left: Math.max(x - half, area.left - (compact ? pad : 10)),
-    right: chart.width - Math.min(x + half, area.right + (compact ? pad : margin)),
-    top: compact ? -pad : Math.min(0, y - margin),
-    bottom: compact ? -pad : chart.height - Math.max(area.bottom, y + margin),
-  }
+  if (!(point instanceof BarElement)) return
+  // Под буквами на холсте уже есть около 2 px в маленькой карточке и 5 px в большой.
+  const bar = point.getProps(['width', 'y'], true)
+  const paddedWidth = bar.width + 2 * pad
+  const width = compact ? Math.min(paddedWidth, chart.chartArea.width / points.length) : paddedWidth
+  return { left: x - width / 2, width, top: (bar.y ?? y) - pad, bottom: (compact ? 2 : 5) - pad }
 }
 
 function chartNumbers(props: AnalyticsChartProps, hit: ChartHit) {
@@ -303,7 +346,9 @@ function AnalyticsChart(props: AnalyticsChartProps) {
       // Для дней учитываем весь холст, включая подписи обеих осей. У круга центр пуст.
       const mode = props.kind === 'doughnut' ? { intersect: true } : { axis: 'x', intersect: false, includeInvisible: true }
       const [hit] = chart.getElementsAtEventForMode(event.nativeEvent, 'nearest', mode, false)
-      toggle(hit ? { id: hit.index, target, chart, x: hit.element.x, y: hit.element.y } : null)
+      if (!hit) return toggle(null)
+      const { x, y } = hit.element.getProps(['x', 'y'], props.kind === 'line')
+      toggle({ id: hit.index, target, chart, x, y })
     },
     role: 'img',
     'aria-label': accessibility.title,
@@ -320,11 +365,13 @@ function AnalyticsChart(props: AnalyticsChartProps) {
   />
 
   return <>
-    {selected && props.kind !== 'doughnut' && <div className="chart-selection" aria-hidden="true"
-      style={selectionStyle(selected, props.compact)}/>}
+    {selected && props.kind === 'bar' && <div className="chart-selection" aria-hidden="true"
+      style={barSelectionStyle(selected, props.compact)}/>}
     {props.kind === 'line' ? <LineChart {...props} canvas={canvas} reduced={reduced}/>
       : props.kind === 'doughnut' ? <DoughnutChart {...props} canvas={canvas} reduced={reduced}/>
       : <BarChart {...props} canvas={canvas} reduced={reduced}/>}
+    {selected && props.kind === 'line' && <span className="chart-day" aria-hidden="true"
+      style={{ left: selected.x, top: selected.y, height: selected.chart.chartArea.bottom - selected.y, color: props.color }}/>}
     {dataAlternative}
     {selected && chartNumbers(props, selected)}
   </>

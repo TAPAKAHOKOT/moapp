@@ -3148,7 +3148,27 @@ button.settings-row:disabled .settings-row-value {
   touch-action: manipulation;
 }
 
-/* Подложка за точкой или столбиком, включая дни с нулём. */
+/* Точка поверх холста целиком видна и у его краёв, в том числе при нулевой сумме. */
+.chart-day {
+  position: absolute;
+  width: 1px;
+  background: var(--muted);
+  pointer-events: none;
+}
+
+.chart-day::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 2px var(--card);
+}
+
+/* Подложка за столбиком, включая дни с нулём. */
 .chart-selection {
   position: absolute;
   border-radius: var(--radius-icon);
