@@ -136,6 +136,11 @@ function GoalEditor({ bootstrap, setBootstrap, online, today, timeZone, onClose,
     }
   }
 
+  const preview = <>
+    {((!month && !saved) || invalid) && <p className="place-error" style={{ visibility: invalid ? 'visible' : 'hidden' }}>Укажите целую сумму больше нуля.</p>}
+    {showList ? children : !month && <GoalCheck bootstrap={bootstrap} today={today} timeZone={timeZone} months={months} amountMinor={valid ? minor : null}/>}
+  </>
+
   return <><div className="sheet-backdrop" onMouseDown={() => { if (!busy) onClose() }}>
     <form ref={dialogRef as React.Ref<HTMLFormElement>} className="bottom-sheet editor place-sheet goal-sheet"
       role="dialog" aria-modal="true" aria-labelledby={titleId} onMouseDown={(event) => event.stopPropagation()}
@@ -150,8 +155,7 @@ function GoalEditor({ bootstrap, setBootstrap, online, today, timeZone, onClose,
           onChange={(event) => { setDraft(event.target.value.replace(/\s/g, '')); setProblem('') }}/>
         <small aria-hidden="true">{currency}</small>
       </span></label>
-      {!showList && (!month || invalid) && <p className="place-error" style={{ visibility: invalid ? 'visible' : 'hidden' }}>Укажите целую сумму больше нуля.</p>}
-      {showList ? children : !month && <GoalCheck bootstrap={bootstrap} today={today} timeZone={timeZone} months={months} amountMinor={valid ? minor : null}/>}
+      {!month && saved ? <div className="goal-preview">{preview}</div> : preview}
       {estimate && <p className="place-hint">В среднем оставалось <b>{money(estimate.averageMinor, currency, bootstrap.currencies, false)}</b>, больше всего — <b>{money(estimate.bestMinor, currency, bootstrap.currencies, false)}</b> в {inMonth(estimate.month)}.</p>}
       {!online && <p className="sheet-copy place-offline">Без сети цель не меняется.</p>}
       {problem && <p className="place-error" role="alert">{problem}</p>}
