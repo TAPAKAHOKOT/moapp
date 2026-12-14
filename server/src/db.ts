@@ -80,7 +80,7 @@ const incomeSeeds = [
   ["other", "Другое", 4, "#A8A8A8"]
 ] as const;
 
-const LATEST_SCHEMA_VERSION = 22;
+const LATEST_SCHEMA_VERSION = 23;
 
 type TableCount = {
   categories: number;
@@ -837,6 +837,9 @@ export function openDatabase(path: string): Database.Database {
             updated_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
             PRIMARY KEY(workspace_id, month)
           );
+        `);
+        else if (version === 23) db.exec(`
+          ALTER TABLE categories ADD COLUMN obligatory INTEGER NOT NULL DEFAULT 0 CHECK(obligatory IN (0,1));
         `);
         // В этой ветке пока нет миграции 20 (акции). Не отмечаем пропущенную миграцию выполненной.
         else continue;

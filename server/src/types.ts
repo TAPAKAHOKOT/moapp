@@ -177,16 +177,4 @@ export type ExpenseRow = {
   deleted_at: string | null;
 };
 
-export type CategoryRow = {
-  workspace_id: string;
-  id: string;
-  name: string;
-  placement: "main" | "additional";
-  sort_order: number;
-  color: string | null;
-  emoji: string | null;
-  version: number;
-  created_at: string;
-  updated_at: string;
-  archived_at: string | null;
-};
+export type { CategoryRow } from "./categories.js";

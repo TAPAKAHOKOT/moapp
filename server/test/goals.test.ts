@@ -131,16 +131,20 @@ test("both members can set and reset individual months without changing the shar
   assert.equal((await putMonth("2028-12", 100_00)).statusCode, 200);
 });
 
-test("one save changes the plan, sets and resets months atomically, including on SQL failure", async (t) => {
-  const { base, put, putMonth, bootstrap } = home();
+test("one save changes the plan, months and obligatory categories atomically, including on SQL failure", async (t) => {
+  const { id, base, put, putMonth, remove, bootstrap } = home();
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2025-02-15T09:00:00Z") });
   const { plans } = (await put(40000_00)).json();
   const before = (await putMonth("2025-06", 20000_00)).json();
   const march = { month: "2025-03", amountMinor: 60000_00 };
   const reset = { month: "2025-06", amountMinor: null };
-  const save = (months: unknown) => app.inject({
-    method: "PUT", url: base + "/goal", headers: partner.headers, payload: { amountMinor: 45000_00, months, tz }
+  const original = (await bootstrap()).categories;
+  const save = (months: unknown, obligatoryCategoryIds = ["home"]) => app.inject({
+    method: "PUT", url: base + "/goal", headers: partner.headers, payload: { amountMinor: 45000_00, months, obligatoryCategoryIds, tz }
   });
+  assert.equal((await save([reset, march], ["home", "salary"])).statusCode, 400);
+  assert.deepEqual((await bootstrap()).goal, before);
+  assert.deepEqual((await bootstrap()).categories, original);
   for (const months of [null, {}, [null], [march, march], [reset, { ...march, amountMinor: 1 }]]) {
     assert.equal((await save(months)).statusCode, 400);
   }
@@ -150,12 +154,14 @@ test("one save changes the plan, sets and resets months atomically, including on
     assert.equal(closed.json().error.code, "GOAL_MONTH_CLOSED");
     assert.deepEqual(closed.json().error.details, { month: "2025-01" });
     assert.deepEqual((await bootstrap()).goal, before);
+    assert.deepEqual((await bootstrap()).categories, original);
   }
   app.db.exec(`CREATE TEMP TRIGGER refuse_month BEFORE INSERT ON goal_months
-    WHEN NEW.month='2025-03' BEGIN SELECT RAISE(ABORT, 'failed'); END`);
+    WHEN NEW.workspace_id='${id}' AND NEW.month='2025-03' BEGIN SELECT RAISE(ABORT, 'failed'); END`);
   try {
     assert.equal((await save([reset, march])).statusCode, 500);
     assert.deepEqual((await bootstrap()).goal, before);
+    assert.deepEqual((await bootstrap()).categories, original);
   } finally {
     app.db.exec("DROP TRIGGER refuse_month");
   }
@@ -163,8 +169,21 @@ test("one save changes the plan, sets and resets months atomically, including on
     plans: [...plans, { fromMonth: "2025-02", amountMinor: 45000_00, currency: "RSD" }],
     months: [{ ...march, currency: "RSD" }]
   };
-  assert.deepEqual((await save([reset, march])).json(), saved);
-  assert.deepEqual((await bootstrap()).goal, saved);
+  const { categories, ...goal } = (await save([reset, march])).json();
+  assert.deepEqual(goal, saved);
+  assert.equal(categories.find((row: { id: string }) => row.id === "home").obligatory, true);
+  const shared = await bootstrap();
+  assert.deepEqual(shared.goal, saved);
+  assert.deepEqual(shared.categories, categories);
+  await put(35000_00);
+  assert.deepEqual((await bootstrap()).categories, categories);
+  await remove();
+  assert.deepEqual((await bootstrap()).categories, categories);
+  const invalid = await app.inject({
+    method: "PUT", url: base + "/goal", headers: owner.headers, payload: { months: [march], obligatoryCategoryIds: [], tz }
+  });
+  assert.equal(invalid.statusCode, 400, "a selection alone cannot enable monthly overrides");
+  assert.deepEqual((await bootstrap()).categories, categories);
 });
 
 test("the device calendar closes a month for both saving and resetting", async (t) => {

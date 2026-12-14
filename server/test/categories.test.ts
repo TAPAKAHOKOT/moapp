@@ -5,6 +5,7 @@ import { createSession, sessionCookieName } from "../src/auth.js";
 import { seedWorkspaceCategories } from "../src/db.js";
 import { registerTenantDomainRoutes } from "../src/tenant-domain.js";
 import { createUser } from "../src/users.js";
+import { createWorkspace } from "../src/workspaces.js";
 import { buildTestApp, testConfig } from "./test-app.js";
 
 const config = testConfig();
@@ -116,4 +117,73 @@ test("a category carries one emoji for everybody, and a joined emoji fits into i
   }
   const products = (await api("GET", "/categories")).json().categories.find((item: { id: string }) => item.id === "products");
   assert.equal(products.emoji, null, "a category nobody gave an emoji keeps its colour square");
+});
+
+test("either member can replace all obligatory spending categories and bootstrap shows the saved set", async () => {
+  const partner = createUser(app.db, "Partner", now);
+  const login = createSession(app.db, config, { userId: partner.id });
+  const partnerHeaders = {
+    ...headers,
+    cookie: `${sessionCookieName(config)}=${app.signCookie(login.token)}`,
+    "x-moapp-expected-user-id": partner.id,
+    "x-moapp-expected-session-id": login.id
+  };
+  const home = randomUUID(), other = randomUUID(), foreign = randomUUID();
+  for (const id of [home, other]) createWorkspace(app.db, { id, name: "Дом", currency: "RSD", ownerUserId: owner.id });
+  app.db.prepare("INSERT INTO memberships(workspace_id,user_id,joined_at) VALUES (?,?,?)").run(home, partner.id, now);
+  await app.inject({ method: "POST", url: `/api/workspaces/${other}/categories`, headers,
+    payload: { id: foreign, name: "Чужая", placement: "main" } });
+  const put = (payload: object, auth = partnerHeaders, id = home) => app.inject({
+    method: "PUT", url: `/api/workspaces/${id}/goal`, headers: auth, payload
+  });
+  const bootstrap = async (id: string, auth = headers) => {
+    const reply = await app.inject({ method: "GET", url: `/api/workspaces/${id}/bootstrap`, headers: auth });
+    assert.equal(reply.statusCode, 200, reply.body);
+    return reply.json();
+  };
+  const marked = (data: { categories: { id: string; obligatory: boolean }[] }) =>
+    data.categories.filter((row) => row.obligatory).map((row) => row.id).sort();
+
+  const initial = await bootstrap(home);
+  assert.ok(initial.incomeCategories.some((item: { id: string }) => item.id === "salary"));
+  assert.ok(initial.categories.every((item: { obligatory: boolean }) => item.obligatory === false));
+  const selection = { obligatoryCategoryIds: ["home", "products"] };
+  const saved = await put(selection);
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.deepEqual(marked(saved.json()), selection.obligatoryCategoryIds);
+  assert.deepEqual((await bootstrap(home)).goal, { plans: [], months: [] });
+  assert.deepEqual((await bootstrap(home)).categories, saved.json().categories);
+  assert.deepEqual((await put(selection)).json(), saved.json());
+  assert.deepEqual(marked(await bootstrap(other)), []);
+  assert.equal((await put(selection, partnerHeaders, other)).statusCode, 404);
+  assert.equal((await put(selection, { ...headers, origin: "https://invalid.example" })).statusCode, 403);
+  for (const payload of [{}, { obligatoryCategoryIds: [], workspaceId: other }, { obligatoryCategoryIds: "home" },
+    { obligatoryCategoryIds: [1] }, { obligatoryCategoryIds: ["home", "home"] }, { obligatoryCategoryIds: ["other", "salary"] },
+    { obligatoryCategoryIds: ["other", foreign] }, { obligatoryCategoryIds: ["other", randomUUID()] }]) {
+    assert.equal((await put(payload)).statusCode, 400, JSON.stringify(payload));
+    assert.deepEqual((await bootstrap(home)).categories, saved.json().categories);
+  }
+  assert.deepEqual(marked((await put({ obligatoryCategoryIds: ["other"] }, headers)).json()), ["other"]);
+  assert.deepEqual(marked(await bootstrap(home, partnerHeaders)), ["other"]);
+  assert.deepEqual(marked((await put({ obligatoryCategoryIds: [] })).json()), []);
+});
+
+test("a hidden obligatory category keeps its flag when the active set changes and POST restores it by name", async () => {
+  const path = "/goal";
+  const input = { name: "Аренда", placement: "additional" };
+  const created = (await api("POST", "/categories", { ...input, obligatory: true })).json();
+  assert.equal(created.obligatory, false);
+  const saved = (await api("PUT", path, { obligatoryCategoryIds: [created.id] })).json();
+  const rent = saved.categories.find((row: { id: string }) => row.id === created.id);
+  const hidden = await api("PATCH", "/categories/" + created.id, { version: rent.version, archived: true, obligatory: false });
+  assert.equal(hidden.json().obligatory, true);
+  assert.ok(hidden.json().archivedAt);
+  const cleared = (await api("PUT", path, { obligatoryCategoryIds: [] })).json();
+  assert.deepEqual(cleared.categories.find((row: { id: string }) => row.id === created.id), hidden.json());
+  assert.equal((await api("PUT", path, { obligatoryCategoryIds: [created.id] })).statusCode, 400);
+  const restored = await api("POST", "/categories", { ...input, name: "аренда", obligatory: false });
+  assert.equal(restored.statusCode, 200, restored.body);
+  assert.equal(restored.json().id, created.id);
+  assert.equal(restored.json().archivedAt, null);
+  assert.equal(restored.json().obligatory, true);
 });

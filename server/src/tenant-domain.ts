@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { registerAnalyticsRoutes } from "./analytics.js";
-import { categoryJson, registerCategoryRoutes, type CategoryRow } from "./categories.js";
+import { readCategories, registerCategoryRoutes } from "./categories.js";
 import { EXPENSE_SELECT, expenseJson, registerExpenseRoutes, type ExpenseRow } from "./expenses.js";
 import { registerTagRoutes, TAGS_ORDERED, tagJson, type TagRow } from "./tags.js";
 import { INCOME_CATEGORIES_ORDERED, incomeCategoryJson, incomeJson, registerIncomeRoutes, type IncomeCategoryRow, type IncomeRow } from "./incomes.js";
@@ -93,8 +93,7 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     // После обращения к источнику заново проверяем членство и читаем свежие данные пространства.
     const workspace = getWorkspaceSummary(app.db, workspaceId, userId);
     if (!workspace) return reply.code(404).send(jsonError("WORKSPACE_NOT_FOUND", "Workspace not found"));
-    const categories = app.db.prepare(`SELECT * FROM categories WHERE workspace_id=?
-      ORDER BY CASE placement WHEN 'main' THEN 0 ELSE 1 END,sort_order,name`).all(workspaceId) as CategoryRow[];
+    const categories = readCategories(app, workspaceId, true);
     // Первичная загрузка отдаёт последние 12 месяцев по календарю клиента; более ранние записи считаются и
     // подгружаются с экрана истории по запросу (GET /expenses?to=…), чтобы стартовый ответ не рос вместе с историей.
     const allExpenses = app.db.prepare(`${EXPENSE_SELECT}
@@ -127,7 +126,7 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     return {
       workspaceId,
       workspace,
-      categories: categories.map(categoryJson),
+      categories,
       tags: tags.map(tagJson),
       expenses: expenses.map(expenseJson),
       expensesSince,

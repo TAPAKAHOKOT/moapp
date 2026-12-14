@@ -11,6 +11,7 @@ export type CategoryRow = {
   sort_order: number;
   color: string | null;
   emoji: string | null;
+  obligatory: number;
   version: number;
   created_at: string;
   updated_at: string;
@@ -35,11 +36,19 @@ export function categoryJson(row: CategoryRow) {
     sortOrder: row.sort_order,
     color: row.color,
     emoji: row.emoji,
+    obligatory: Boolean(row.obligatory),
     version: row.version,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     archivedAt: row.archived_at
   };
+}
+
+export function readCategories(app: FastifyInstance, workspaceId: string, includeArchived: boolean) {
+  const rows = app.db.prepare(`SELECT * FROM categories WHERE workspace_id=?
+    ${includeArchived ? "" : "AND archived_at IS NULL"}
+    ORDER BY CASE placement WHEN 'main' THEN 0 ELSE 1 END,sort_order,name`).all(workspaceId) as CategoryRow[];
+  return rows.map(categoryJson);
 }
 
 // Значок категории — один эмодзи, общий для пространства, как имя и цвет. undefined — поле не передано,
@@ -66,11 +75,7 @@ export async function registerCategoryRoutes(app: FastifyInstance): Promise<void
   app.get(prefix, { preHandler: app.requireWorkspaceMember, onSend: noStore }, async (request) => {
     const { workspaceId } = workspaceContext(request);
     const query = request.query as { includeArchived?: string };
-    const rows = app.db.prepare(`SELECT * FROM categories WHERE workspace_id=?
-      ${query.includeArchived === "true" ? "" : "AND archived_at IS NULL"}
-      ORDER BY CASE placement WHEN 'main' THEN 0 ELSE 1 END,sort_order,name`)
-      .all(workspaceId) as CategoryRow[];
-    return { categories: rows.map(categoryJson) };
+    return { categories: readCategories(app, workspaceId, query.includeArchived === "true") };
   });
 
   app.post(prefix, { preHandler: [app.requireWorkspaceMember, requireMutation], onSend: noStore }, async (request, reply) => {
@@ -174,13 +179,11 @@ export async function registerCategoryRoutes(app: FastifyInstance): Promise<void
         const { placement } = get.get(workspaceId, id) as { placement: "main" | "additional" };
         set.run(counts[placement]++, now, workspaceId, id);
       }
-      const rows = app.db.prepare(`SELECT * FROM categories WHERE workspace_id=? AND archived_at IS NULL
-        ORDER BY CASE placement WHEN 'main' THEN 0 ELSE 1 END,sort_order,name`).all(workspaceId) as CategoryRow[];
-      return { member: true as const, rows };
+      return { member: true as const, categories: readCategories(app, workspaceId, false) };
     })();
     if (!outcome.member) return sendWorkspaceNotFound(reply);
     if ("validation" in outcome) return reply.code(400).send(jsonError("VALIDATION", outcome.validation));
-    return { categories: outcome.rows.map(categoryJson) };
+    return { categories: outcome.categories };
   });
 
   app.patch(`${prefix}/:id`, { preHandler: [app.requireWorkspaceMember, requireMutation], onSend: noStore }, async (request, reply) => {
