@@ -184,7 +184,7 @@ const chartOptions = {
 // Данные и настройки собираются заново только от своих пропсов. Новый объект на каждый рендер обёртка react-chartjs-2
 // принимает за новые данные и зовёт chart.update(), а Chart.js на каждый такой вызов заново запускает анимацию.
 function LineChart({ labels, values, color, fillColor, pointRadius, target, textColor, gridColor, maxTicksLimit, compact, canvas, reduced }: LineChartProps & ChartSetup) {
-  const data = useMemo<ChartData<'line'>>(() => ({ labels, datasets: [{ data: values, borderColor: color, backgroundColor: fillColor, fill: true, tension: .38, pointRadius, pointHoverRadius: 5, pointBackgroundColor: color, borderWidth: 2 }] }), [labels, values, color, fillColor, pointRadius])
+  const data = useMemo<ChartData<'line'>>(() => ({ labels, datasets: [{ data: values, borderColor: color, backgroundColor: fillColor, fill: true, tension: .38, pointRadius, pointBackgroundColor: color, borderWidth: 2 }] }), [labels, values, color, fillColor, pointRadius])
   const options = useMemo<ChartOptions<'line'>>(() => ({
     ...chartOptions,
     animation: chartAnimation(reduced),
@@ -238,6 +238,31 @@ function BarChart({ labels, values, color, target, textColor, gridColor, compact
 
 type ChartHit = { id: number; target: HTMLCanvasElement; chart: ChartJS; x: number; y: number }
 const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье']
+
+function selectionStyle({ chart, id, x, y }: ChartHit, compact = false) {
+  const pad = 8
+  const points = chart.getDatasetMeta(0).data
+  const point = points[id]
+  if (point instanceof BarElement) {
+    // Под буквами на холсте уже есть около 2 px в маленькой карточке и 5 px в большой.
+    const bar = point.getProps(['width', 'y'], true)
+    const width = bar.width + 2 * pad
+    return { left: x - width / 2, width, top: (bar.y ?? y) - pad, bottom: (compact ? 2 : 5) - pad }
+  }
+
+  // На линии даты подписаны через несколько точек. Оставляем ряд подписей за рамкой.
+  const area = chart.chartArea
+  const margin = PointElement.defaults.hoverRadius + pad
+  const step = points.length > 1 ? area.width / (points.length - 1) : 0
+  const half = Math.max(margin, step / 2)
+  // У первой точки слева до цифр оси Y всего 11 px.
+  return {
+    left: Math.max(x - half, area.left - (compact ? pad : 10)),
+    right: chart.width - Math.min(x + half, area.right + (compact ? pad : margin)),
+    top: compact ? -pad : Math.min(0, y - margin),
+    bottom: compact ? -pad : chart.height - Math.max(area.bottom, y + margin),
+  }
+}
 
 function chartNumbers(props: AnalyticsChartProps, hit: ChartHit) {
   const { values, labels, target, currencies = [] } = props
@@ -295,7 +320,7 @@ function AnalyticsChart(props: AnalyticsChartProps) {
 
   return <>
     {selected && props.kind !== 'doughnut' && <div className="chart-selection" aria-hidden="true"
-      style={{ left: selected.x, width: props.kind === 'bar' ? selected.chart.chartArea.width / props.values.length : 16 }}/>}
+      style={selectionStyle(selected, props.compact)}/>}
     {props.kind === 'line' ? <LineChart {...props} canvas={canvas} reduced={reduced}/>
       : props.kind === 'doughnut' ? <DoughnutChart {...props} canvas={canvas} reduced={reduced}/>
       : <BarChart {...props} canvas={canvas} reduced={reduced}/>}

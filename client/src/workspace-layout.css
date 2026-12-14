@@ -3151,8 +3151,6 @@ button.settings-row:disabled .settings-row-value {
 /* Подложка за точкой или столбиком, включая дни с нулём. */
 .chart-selection {
   position: absolute;
-  inset-block: 0;
-  translate: -50% 0;
   border-radius: var(--radius-icon);
   pointer-events: none;
 }
