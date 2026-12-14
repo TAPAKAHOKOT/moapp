@@ -16,7 +16,9 @@ const stand = await gwStand(port)
 const home = `/api/workspaces/${stand.workspaceId}`
 const data = await api(port, 'GET', `${home}/bootstrap?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`)
 const wallet = 'Холодный кошелёк'
-assert.ok(data.places.some((place) => place.name === wallet && place.currency === 'BTC'), 'Нужны данные stand.mjs demo')
+const original = data.places.find((place) => place.name === wallet && place.currency === 'BTC')
+const firstAmount = data.placeAmounts.find((amount) => amount.placeId === original?.id)
+assert.ok(firstAmount, 'Нужны данные stand.mjs demo')
 const errors = []
 const plain = (text) => (text ?? '').replace(/\s+/g, ' ').trim()
 const text = async (node) => plain(await node.textContent())
@@ -36,6 +38,22 @@ async function assertOneLine(locator, count) {
   }))
   assert.equal(rows.length, count)
   for (const row of rows) assert.ok(row.singleLine, `Текст «${plain(row.text)}» должен помещаться в одну строку`)
+}
+
+async function assertWalletColumn(sheet, expected) {
+  const rows = sheet.getByRole('group', { name: 'Раньше' }).locator('.place-history-row')
+  await assertOneLine(rows, expected.length)
+  const amounts = await rows.evaluateAll((lines) => lines.map((line) => {
+    const amount = line.querySelector('b')
+    const { right } = amount.getBoundingClientRect()
+    return { text: amount.textContent, right, gap: line.getBoundingClientRect().right - right }
+  }))
+  assert.deepEqual(amounts.map((amount) => plain(amount.text)), expected)
+  // На 5.3 справа от суммы остаются 10 px отступа и 76 px для разницы.
+  assert.ok(Math.abs(amounts[0].gap - 86) <= 1, 'Сумма BTC должна стоять в средней колонке')
+  for (const amount of amounts.slice(1)) {
+    assert.ok(Math.abs(amount.right - amounts[0].right) <= 1, 'Суммы BTC должны стоять друг под другом')
+  }
 }
 
 async function open(as, theme) {
@@ -124,27 +142,33 @@ for (const theme of ['light', 'dark']) {
     assert.equal(await text(sheet.locator('.place-hint b')), `${converted} RSD`)
     await shot(page, theme, '5.2')
 
-    // Сохраняем отдельное место, чтобы не менять данные demo. Второй телефон не перезагружаем.
-    const name = `Кошелёк ${Date.now().toString(36)}`
-    await sheet.getByLabel('Название').fill(name)
+    // Для двух строк «Раньше» делаем копию с сегодняшней суммой. Кошелёк из demo остаётся для 5.3.
+    const copy = (scope) => row(scope, wallet).filter({ hasText: '0,24 BTC · сегодня' })
+    await input.fill('0,24')
     const created = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname === `${home}/places`)
     await button(sheet, 'Добавить').click()
     const response = await created
     assert.equal(response.status(), 201)
     const { place, amount } = await response.json()
     createdId = place.id
-    assert.deepEqual([place.currency, amount.amountMinor, amount.scale], ['BTC', 12_000_000, 8])
+    assert.deepEqual([place.currency, amount.amountMinor, amount.scale], ['BTC', 24_000_000, 8])
     await sheet.waitFor({ state: 'detached' })
+    await api(port, 'PUT', `${home}/places/${createdId}/amounts/${firstAmount.day}`, { amountMinor: firstAmount.amountMinor })
     await foreground(partner)
-    assert.match(await text(row(partner, name)), /0,12 BTC · сегодня$/)
+    await copy(partner).click()
+    const history = dialog(partner, wallet)
+    await history.getByText('▲ 0,12', { exact: true }).waitFor()
+    await assertWalletColumn(history, ['0,24 BTC', '0,12 BTC'])
+    await button(history, 'Закрыть').click()
+    await history.waitFor({ state: 'detached' })
 
-    await row(page, name).click()
-    await button(dialog(page, name), 'Удалить место').click()
-    await button(page.getByRole('alertdialog', { name: `Удалить «${name}»?` }), 'Удалить').click()
-    await row(page, name).waitFor({ state: 'detached' })
+    await copy(page).click()
+    await button(dialog(page, wallet), 'Удалить место').click()
+    await button(page.getByRole('alertdialog', { name: `Удалить «${wallet}»?` }), 'Удалить').click()
+    await copy(page).waitFor({ state: 'detached' })
     createdId = null
     await foreground(partner)
-    await row(partner, name).waitFor({ state: 'detached' })
+    await copy(partner).waitFor({ state: 'detached' })
 
     await row(page, wallet).click()
     const detail = dialog(page, wallet)
@@ -156,6 +180,7 @@ for (const theme of ['light', 'dark']) {
     await detail.getByRole('img', { name: /^В динарах, с / }).waitFor()
     assert.match(await text(detail.getByRole('group', { name: 'Раньше' })), /место добавлено\s*0,12 BTC/)
     await quantity.blur()
+    await assertWalletColumn(detail, ['0,12 BTC'])
     await shot(page, theme, '5.3')
     await quantity.fill('0,24')
     assert.equal(await quantity.inputValue(), '0,24')
@@ -169,7 +194,7 @@ for (const theme of ['light', 'dark']) {
     const exchange = dialog(partner, 'Биржа')
     assert.equal(plain(await exchange.getByLabel('Сколько сейчас').inputValue()), '1 500')
     await exchange.getByRole('img', { name: /^В динарах, с / }).waitFor()
-    const added = exchange.getByRole('group', { name: 'Раньше' }).locator('.place-history-row').filter({ hasText: 'место добавлено' })
+    const added = exchange.getByRole('group', { name: 'Раньше' }).locator('.place-history-row')
     assert.match(await text(added), /место добавлено\s*1 500 USDT$/)
     await assertOneLine(added, 1)
     await button(exchange, 'Закрыть').click()
