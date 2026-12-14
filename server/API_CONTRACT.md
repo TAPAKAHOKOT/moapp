@@ -481,6 +481,18 @@ invisible characters; two places may share a name.
   - Different creation fields for the same place UUID or a retry after deletion return `409 IDEMPOTENCY_CONFLICT`.
     `details.current` has the response shape for the saved kind. A new place that uses a position UUID already
     taken in this workspace gets the same error without `details.current`. Nothing is written in either case.
+- `PUT /api/workspaces/:workspaceId/places/:placeId` saves a shares wallet in one transaction.
+  The body is `{day, name?, version?, positions}`. The phone sends today's calendar date. A wallet rename
+  includes the wallet version. The array contains only changes, with at most one entry per UUID.
+  - `{id, name, currency, shares, price}` adds a position under the same rules as creation. A matching retry
+    with the same id and day is harmless. A conflicting id returns `409 IDEMPOTENCY_CONFLICT`.
+  - `{id, shares, price}` replaces that day's quantity and price. Include `name` and `version` to rename
+    the position, or send just `{id, name, version}` to rename without writing a price. Currency stays fixed.
+  - `{id, removed: true}` archives a position from that day, preserving earlier days. Omitted positions stay intact.
+  - Success returns `200 {place, positions, positionDays}` for this wallet in bootstrap format.
+    Invalid changes return `400 VALIDATION`, an absent or archived wallet returns `404 NOT_FOUND`.
+    A conflicting rename returns `409 VERSION_CONFLICT` with the wallet in `details.current` or the position
+    in `details.position`. Any failure rolls back the entire save.
 - `PATCH /api/workspaces/:workspaceId/places/:placeId` accepts `{version,name?,sortOrder?}` and returns the updated
   `Place`. Supplying `currency` or `kind` returns `400 VALIDATION`, even if unchanged. A stale `version` returns
   `409 VERSION_CONFLICT` with the current place in `details.current`.

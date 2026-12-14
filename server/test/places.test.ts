@@ -621,3 +621,80 @@ test("foreign positions get day rates and keep their currency when the workspace
     assert.equal((await request("POST", "/places", input)).statusCode, 200);
   });
 });
+
+test("one wallet save changes selected positions and the name together, repeats keep one price per day", async () => {
+  const yesterday = shift(today, -1);
+  const wallet = randomUUID();
+  const path = `/places/${wallet}`;
+  const [a, b, c, d] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()] as const;
+  const created = await api("POST", "/places", { id: wallet, name: "Брокер", kind: "shares", day: yesterday,
+    positions: [a, b, c].map((id, i) => ({ id, name: ["А", "Б", "В"][i], currency: "RUB", shares: 100, price: 1802 })) });
+  assert.equal(created.statusCode, 201);
+  const added = { id: d, name: "Фонд", currency: "USD", shares: "0.123456", price: "12.3456" };
+  const input = { version: 1, name: "Портфель", day: today, positions: [
+    { id: a, version: 1, name: "Акция", shares: 110, price: 1840 }, { id: c, removed: true }, added,
+  ] };
+  const saved = await call(partner, "PUT", path, input);
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.equal(saved.json().place.name, "Портфель");
+  assert.equal(saved.json().place.version, 2);
+  assert.deepEqual(saved.json().positions.map((row: { name: string }) => row.name), ["Акция", "Б", "В", "Фонд"]);
+  assert.equal(saved.json().positions[0].version, 2);
+  assert.equal(saved.json().positions[2].archivedDay, today);
+  assert.equal(saved.json().positions[3].currency, "USD");
+  const retry = await api("PUT", path, input);
+  assert.equal(retry.statusCode, 200);
+  assert.deepEqual(retry.json(), saved.json());
+  const replaced = await api("PUT", path, { day: today, positions: [{ id: a, shares: 120, price: 1850 }] });
+  assert.equal(replaced.statusCode, 200);
+  const data = await bootstrap(partner);
+  assert.deepEqual(data.positions.filter((row) => row.placeId === wallet), saved.json().positions);
+  const days = data.positionDays.filter((day) => [a, b, c, d].some((id) => day.positionId === id));
+  assert.deepEqual(days, replaced.json().positionDays);
+  assert.deepEqual(days.filter((day) => day.day === yesterday), created.json().positionDays);
+  assert.equal(days.length, 5);
+  assert.ok(days.some((row) => row.positionId === a && row.day === today && row.sharesE6 === 120_000_000 && row.priceE4 === 1850_0000));
+  assert.ok(days.some((row) => row.positionId === d && row.sharesE6 === 123456 && row.priceE4 === 123456));
+});
+
+test("wallet save rolls back renames, prices, additions and removal when the last price fails", async () => {
+  const wallet = randomUUID();
+  const path = `/places/${wallet}`;
+  const initial = ["А", "Б"].map((name) => ({ id: randomUUID(), name, currency: "RUB", shares: 1, price: 2 }));
+  const input = { id: wallet, name: "Брокер", kind: "shares", day: shift(today, -1), positions: initial };
+  assert.equal((await api("POST", "/places", input)).statusCode, 201);
+  const last = { ...initial[0], id: randomUUID(), name: "Фонд" };
+  const edits = { day: today, name: "Новый", version: 1, positions: [
+    { id: initial[0]!.id, name: "Другое", version: 1, shares: 3, price: 4 }, { id: initial[1]!.id, removed: true }, last,
+  ] };
+  const state = async () => {
+    const data = await bootstrap(partner);
+    return [data.places, data.positions, data.positionDays];
+  };
+  const before = await state();
+  app.db.exec(`CREATE TEMP TRIGGER fail_wallet_price BEFORE INSERT ON position_days
+    WHEN NEW.workspace_id='${workspaceId}' AND NEW.position_id='${last.id}'
+    BEGIN SELECT RAISE(ABORT, 'test write failure'); END`);
+  try {
+    assert.equal((await api("PUT", path, edits)).statusCode, 500);
+  } finally {
+    app.db.exec("DROP TRIGGER fail_wallet_price");
+  }
+  assert.deepEqual(await state(), before);
+  const other = await api("POST", "/places", { name: "Другой", kind: "shares", day: today });
+  const otherPath = `/places/${other.json().place.id}`;
+  assert.equal((await api("PUT", otherPath, edits)).statusCode, 400);
+  assert.equal((await api("PUT", path, { ...edits, version: 2 })).statusCode, 409);
+  const stale = await api("PUT", path, { ...edits, positions: [{ id: initial[0]!.id, name: "АА", version: 2 }] });
+  assert.equal(stale.statusCode, 409);
+  assert.equal(stale.json().error.details.position.name, "А");
+  for (const change of [{ ...last, currency: "BTC" }, { ...last, workspaceId }, { ...last, price: -1 }, { ...last, shares: "0.0000001" },
+    { id: initial[0]!.id, removed: true }]) {
+    assert.equal((await api("PUT", path, { ...edits, positions: [...edits.positions.slice(0, 2), change] })).statusCode, 400);
+  }
+  assert.equal((await api("PUT", path, { ...edits, positions: [{ ...initial[0], currency: "USD" }] })).statusCode, 409);
+  assert.equal((await call(stranger, "PUT", path, edits, otherWorkspaceId)).statusCode, 404);
+  assert.deepEqual((await state()).slice(1), before.slice(1));
+  assert.equal((await bootstrap()).places.find((place) => place.id === wallet)?.name, "Брокер");
+  assert.equal((await api("PUT", path, edits)).statusCode, 200);
+});

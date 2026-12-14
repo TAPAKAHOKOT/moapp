@@ -4,7 +4,7 @@ import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.
 import { coinCatalogue, convertMajor } from "./rates.js";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
 import { isPlaceDay, normalizePlaceName } from "./place-input.js";
-import { bootstrapPositions, insertPosition, positionInput, type NewPosition } from "./positions.js";
+import { bootstrapPositions, insertPosition, positionInput, preparePositionChanges, type NewPosition } from "./positions.js";
 import { getWorkspaceCurrency } from "./workspaces.js";
 import { isUuid, jsonError, isCurrency, minorDigits } from "./validation.js";
 
@@ -217,6 +217,37 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
         : reply.code(409).send(jsonError("IDEMPOTENCY_CONFLICT", "Place id already exists with different fields", { current }));
     }
     return reply.code(201).send({ place: placeJson(outcome.place), amount: placeAmountJson(outcome.amount), ...outcome.holdings });
+  });
+
+  app.put(`${prefix}/:placeId`, { preHandler: [app.requireWorkspaceMember, requireMutation], onSend: noStore }, async (request, reply) => {
+    const { workspaceId, userId } = workspaceContext(request);
+    const { placeId } = request.params as { placeId: string };
+    const body = request.body as Record<string, unknown>;
+    const { day, positions } = body;
+    const now = new Date();
+    const name = body.name === undefined ? undefined : normalizePlaceName(body.name);
+    if (Object.keys(body).some((key) => !["name", "version", "day", "positions"].includes(key)) ||
+      !isPlaceDay(day, now) || !Array.isArray(positions) ||
+      (body.name !== undefined && (!name || !Number.isSafeInteger(body.version)))) {
+      return reply.code(400).send(jsonError("VALIDATION", "Invalid wallet changes"));
+    }
+    const result = app.db.transaction(() => {
+      if (!hasWorkspaceMembership(app, workspaceId, userId)) return { status: 404, body: jsonError("WORKSPACE_NOT_FOUND", "Workspace not found") };
+      const place = byId(workspaceId, placeId);
+      if (!place || place.archived_at) return { status: 404, body: jsonError("NOT_FOUND", "Place not found") };
+      if (place.kind !== "shares") return { status: 400, body: jsonError("VALIDATION", "The place must hold shares") };
+      if (name && name !== place.name && body.version !== place.version) {
+        return { status: 409, body: jsonError("VERSION_CONFLICT", "Place was changed", { current: placeJson(place) }) };
+      }
+      const changes = preparePositionChanges(app, workspaceId, placeId, positions, day, now);
+      if ("status" in changes) return changes;
+      if (name && name !== place.name) {
+        app.db.prepare("UPDATE places SET name=?,version=version+1 WHERE workspace_id=? AND id=?").run(name, workspaceId, placeId);
+      }
+      changes.write();
+      return { status: 200, body: { place: placeJson(byId(workspaceId, placeId)!), ...bootstrapPositions(app, workspaceId, day, placeId) } };
+    })();
+    return reply.code(result.status).send(result.body);
   });
 
   // Имя и порядок — по version, как у категорий. Тип и валюта задаются только при создании.

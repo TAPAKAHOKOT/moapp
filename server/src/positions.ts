@@ -100,6 +100,64 @@ const invalid = (message: string) => ({ status: 400, body: jsonError("VALIDATION
 const missing = { status: 404, body: jsonError("NOT_FOUND", "Position or place not found") };
 type Result = { status: number; body: unknown };
 
+// В PUT кошелька передают только затронутые строки. Проверяем весь список до первой
+// записи, внутри той же транзакции, что и название кошелька.
+export function preparePositionChanges(app: FastifyInstance, workspaceId: string, placeId: string,
+  changes: unknown[], day: string, now: Date) {
+  const find = app.db.prepare("SELECT * FROM place_positions WHERE workspace_id=? AND id=?");
+  const ids = new Set<string>();
+  const writes: Array<() => void> = [];
+  let next = app.db.prepare("SELECT COALESCE(MAX(sort_order)+1,0) FROM place_positions WHERE workspace_id=? AND place_id=?")
+    .pluck().get(workspaceId, placeId) as number;
+  for (const change of changes) {
+    if (!change || typeof change !== "object" || Array.isArray(change) || rejectsWorkspaceId(change)) return invalid("Invalid position");
+    const item = change as Record<string, unknown>;
+    if (Object.keys(item).some((key) => !["id", "currency", "name", "version", "shares", "price", "removed"].includes(key))) {
+      return invalid("Unexpected position field");
+    }
+    const { id } = item;
+    if (!isUuid(id) || ids.has(id)) return invalid("Invalid or duplicate position id");
+    ids.add(id);
+    const current = find.get(workspaceId, id) as PositionRow | undefined;
+    if (item.currency !== undefined) {
+      const added = positionInput(item);
+      if (!added || item.removed !== undefined || item.version !== undefined) return invalid("Invalid new position");
+      if (current) {
+        if (!current.archived_at && current.create_request === positionRequest(placeId, added, day)) continue;
+        return { status: 409, body: jsonError("IDEMPOTENCY_CONFLICT", "Position id already exists") };
+      }
+      const order = next++;
+      writes.push(() => insertPosition(app, workspaceId, placeId, added, order, day, now));
+      continue;
+    }
+    if (!current || current.place_id !== placeId || day < current.created_day) return invalid("Invalid position or day");
+    if (item.removed === true) {
+      if (Object.keys(item).length !== 2) return invalid("Unexpected fields for removal");
+      if (!current.archived_at) writes.push(() => app.db.prepare(`UPDATE place_positions SET archived_at=?,archived_day=?,version=version+1
+        WHERE workspace_id=? AND id=?`).run(now.toISOString(), day, workspaceId, id));
+      continue;
+    }
+    if (current.archived_at || item.removed !== undefined) return invalid("Invalid position");
+    if (item.name !== undefined) {
+      const name = normalizePlaceName(item.name);
+      if (!name || !Number.isSafeInteger(item.version)) return invalid("Invalid position name or version");
+      if (name !== current.name) {
+        if (item.version !== current.version) {
+          return { status: 409, body: jsonError("VERSION_CONFLICT", "Position was changed", { position: positionJson(current) }) };
+        }
+        writes.push(() => app.db.prepare("UPDATE place_positions SET name=?,version=version+1 WHERE workspace_id=? AND id=?")
+          .run(name, workspaceId, id));
+      }
+    }
+    if (item.shares !== undefined || item.price !== undefined || item.name === undefined) {
+      const values = fields(item);
+      if (!values) return invalid("Invalid shares or price");
+      writes.push(() => writeDay(app, workspaceId, id, day, values));
+    }
+  }
+  return { write: () => { for (const write of writes) write(); } };
+}
+
 export async function registerPositionRoutes(app: FastifyInstance): Promise<void> {
   const root = "/api/workspaces/:workspaceId";
   const path = `${root}/positions/:positionId`;
