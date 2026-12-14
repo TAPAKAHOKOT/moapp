@@ -349,11 +349,13 @@ function MonthPace({ pace, small, target, divisor, currencies }: {
   const { forecastMinor, obligatoryMinor, previousWeeklyMinor, savedMinor, goal, missingIncomeRate } = pace
   const total = forecastMinor / divisor
   const saved = savedMinor === null ? null : savedMinor / divisor
-  const sign = saved !== null && saved < 0 ? '−' : ''
+  const minus = saved !== null && saved < 0
+  const sign = minus ? '−' : ''
+  const savedClass = minus ? 'balance-minus' : undefined
   if (small) return <div className={className}>
     {heading}
     <p className="pace-value small">≈ {formatCompactNumber(total)}</p>
-    {saved !== null && <p className="mini-empty">отложится ≈ {sign}{formatCompactNumber(Math.abs(saved), 0)}</p>}
+    {saved !== null && <p className="mini-empty">отложится <span className={savedClass}>≈ {sign}{formatCompactNumber(Math.abs(saved), 0)}</span></p>}
     {missingIncomeRate && <p className="mini-empty">Нет курса</p>}
   </div>
 
@@ -364,7 +366,7 @@ function MonthPace({ pace, small, target, divisor, currencies }: {
     {(saved !== null || missingIncomeRate) && <div className="balance-row">
       <i className="ring" aria-hidden="true"/>
       <span>Отложится{goal && <small> · цель {money(goal.amountMinor, goal.currency, currencies, goal.currency !== target)}</small>}</span>
-      <b>{saved === null ? 'Нет курса' : `≈ ${sign}${formatAnalyticsAmount(Math.abs(saved), target)}`}</b>
+      <b className={savedClass}>{saved === null ? 'Нет курса' : `≈ ${sign}${formatAnalyticsAmount(Math.abs(saved), target)}`}</b>
     </div>}
   </div>
 }

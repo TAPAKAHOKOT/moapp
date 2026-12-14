@@ -43,6 +43,19 @@ describe('«Темп» в аналитике', () => {
     expect(text()).toContain('отложится ≈ 21 тыс.')
   })
 
+  it.each([false, true])('выделяет только отрицательную сумму «Отложится» (маленькая карточка — %s)', (small) => {
+    const layout = small ? { ...blocks, small: ['pace'] } : blocks
+    const spent = { ...data, expenses: [...expenses, record(today, 'rent', 40_000)] }
+    const view = render(<AnalyticsView {...props} blocks={layout} bootstrap={spent}/>)
+    const warning = () => card().querySelector('.balance-minus')
+    expect(warning()?.textContent?.replace(/\s/g, ' ')).toBe(small ? '≈ −19 тыс.' : '≈ −18 700 RSD')
+    if (small) expect(text()).toContain('отложится ≈ −19 тыс.')
+
+    view.rerender(<AnalyticsView {...props} blocks={layout}/>)
+    expect(text()).toContain(small ? 'отложится ≈ 21 тыс.' : '≈ 21 300 RSD')
+    expect(warning()).toBeNull()
+  })
+
   it('2-го ждёт зарплату, после снятия отметок показывает прежние 742 000 и сравнение с январём', () => {
     const second = { ...props, today: '2027-02-02', bootstrap: early }
     const view = render(<AnalyticsView {...second}/>)

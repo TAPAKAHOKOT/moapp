@@ -3105,6 +3105,7 @@ button.settings-row:disabled .settings-row-value {
   letter-spacing: 0;
 }
 
+.pace-card .balance-minus,
 .balance-row.net b small.balance-minus,
 .chart-card p.balance-minus {
   color: var(--pending);
