@@ -195,14 +195,19 @@ async function balance(page, theme) {
   await row.tap()
   const sheet = page.getByRole('dialog', { name: 'Цель месяца', exact: true })
   const height = () => sheet.evaluate((node) => node.getBoundingClientRect().height)
-  await sheet.getByRole('group', { name: 'По месяцам' }).waitFor()
+  const grid = sheet.getByRole('group', { name: 'По месяцам' })
+  await grid.waitFor()
   const initial = await height()
-  await sheet.getByRole('textbox').fill('45000')
+  await grid.getByRole('button', { name: /^Каждый месяц/ }).tap()
+  await sheet.getByRole('textbox', { name: 'Откладывать каждый месяц' }).fill('45000')
   await sheet.getByRole('heading', { name: 'Прошлые месяцы' }).waitFor()
   assert.ok(Math.abs(await height() - initial) <= 2, 'При вводе шторка цели не прыгает')
   await sheet.getByRole('button', { name: 'Закрыть' }).tap()
-  await sheet.waitFor({ state: 'hidden' })
+  const exit = page.getByRole('alertdialog', { name: 'Выйти без сохранения?' })
+  await exit.getByRole('button', { name: 'Выйти', exact: true }).tap()
+  await exit.waitFor({ state: 'hidden' })
   await goTab(page, 'Расход')
+  assert.equal(await label(page), text, 'После выхода без сохранения строка недели не меняется')
 }
 
 async function offlineExpense(phone, before) {

@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as api from './workspace-api'
 import { EntryView } from './screens/Entry'
+import { GoalSheet } from './screens/Goal'
 import { categories, currency, expenses, goal, incomeCategories, incomes, now, record, timeZone } from './test/fixtures/february-2027'
 import type { BlockLayout, WorkspaceBootstrap } from './types'
 
@@ -63,6 +64,37 @@ describe('Строка недели на «Расходе»', () => {
     expect(screen.queryByText('Дальше')).toBeNull()
     fireEvent.click(screen.getByRole('radio', { name: 'Расход' }))
     expect(week()).toBeTruthy()
+  })
+
+  it('применяет свою цель и обязательную аренду после общего сохранения в сетке, пока зарплату ещё ждём', async () => {
+    vi.setSystemTime(now)
+    // В феврале аренду ещё не платили. После отметки отложим на неё 50 000 по прошлым месяцам.
+    const initial = {
+      ...early, expenses: expenses.filter((item) => item.categoryId !== 'rent' || !item.occurredAt.startsWith('2027-02')),
+      categories: categories.map((item) => item.id === 'rent' ? { ...item, obligatory: false } : item),
+    }
+    const february = { month: '2027-02', amountMinor: 50_000_00, currency }
+    vi.spyOn(api, 'putGoal').mockResolvedValue({ ...goal, months: [february, ...goal.months], categories })
+    function Phone() {
+      const [bootstrap, setBootstrap] = useState<WorkspaceBootstrap>(initial)
+      const [editing, setEditing] = useState(true)
+      return <>
+        <Entry bootstrap={bootstrap}/>
+        {editing && <GoalSheet bootstrap={bootstrap} setBootstrap={setBootstrap} online today={today}
+          timeZone={timeZone} onClose={() => setEditing(false)}/>}
+      </>
+    }
+    render(<Phone/>)
+    fireEvent.click(screen.getByRole('button', { name: /^Февраль 2027/ }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Только на февраль 2027' }), { target: { value: '50000' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Обязательные траты/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Аренда/ }))
+    expect(plain(screen.getByRole('button', { name: 'Неделя до цели', hidden: true }))).toContain('по 45 650 в неделю')
+    await act(async () => { fireEvent.click(button('Сохранить')) })
+    expect(plain(week())).toContain('по 15 650 в неделю если придёт зарплата')
+    const text = plain(open())
+    expect(text).toContain('Обязательные · 3 категории−68 700')
+    expect(text).toContain('Цель февраля−50 000')
   })
 
   it('без обязательных категорий показывает все траты в остальных и пропускает пустую строку', () => {
