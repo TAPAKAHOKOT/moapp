@@ -56,7 +56,8 @@ export type RateSource = "daily" | "workdays";
 export const rateSource = (url: string): RateSource => (/\/v2\/?$/i.test(url) ? "daily" : "workdays");
 
 type Coin = { code: string; name: string };
-const catalogues = new WeakMap<FastifyInstance, { at: number; result: Promise<Coin[] | undefined> }>();
+type CoinCatalogue = { at: number; current?: Coin[]; loading?: Promise<void> };
+const catalogues = new WeakMap<FastifyInstance, CoinCatalogue>();
 
 async function fetchCoins(app: FastifyInstance): Promise<Coin[]> {
   const response = await fetch(`${app.config.frankfurterUrl}/currencies`, { signal: AbortSignal.timeout(3_000) });
@@ -74,19 +75,20 @@ async function fetchCoins(app: FastifyInstance): Promise<Coin[]> {
   return Array.from(coins, ([code, name]) => ({ code, name }));
 }
 
-// Общий для всех пространств запрос, включая одновременные bootstrap и создание места.
+// Bootstrap берёт готовый список, а создание места ждёт общей для всех пространств загрузки.
 // После сбоя сохраняем последний список. До первого ответа запасной список у каждого пространства свой.
 export function coinCatalogue(app: FastifyInstance) {
   if (rateSource(app.config.frankfurterUrl) !== "daily") return undefined;
   const cached = catalogues.get(app);
   const at = Date.now();
-  if (cached && at - cached.at < 86_400_000) return cached.result;
-  const result = fetchCoins(app).catch((error) => {
-    app.log.warn({ err: error }, "Could not refresh the coin catalogue");
-    return cached?.result;
-  });
-  catalogues.set(app, { at, result });
-  return result;
+  if (cached && (cached.loading || at - cached.at < 86_400_000)) return cached;
+  const catalogue: CoinCatalogue = { ...cached, at };
+  catalogue.loading = fetchCoins(app)
+    .then((coins) => { catalogue.current = coins; })
+    .catch((error) => { app.log.warn({ err: error }, "Could not refresh the coin catalogue"); })
+    .finally(() => { delete catalogue.loading; });
+  catalogues.set(app, catalogue);
+  return catalogue;
 }
 
 /* Последний поддерживаемый день. Следующий — уже 10000 год: его дата пишется с «+» и сравнивается со строками неверно. */

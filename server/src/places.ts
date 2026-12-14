@@ -170,7 +170,8 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     // Первая сумма ложится на сегодняшний день телефона; без day — на сегодня по поясу tz (или поясу по умолчанию).
     const day = body.day === undefined ? localDateKey(now, requestTimeZone(body.tz)) : body.day;
     if (!isPlaceDay(day, now)) return reply.code(400).send(jsonError("VALIDATION", "day must be a calendar date that is not in the future"));
-    const catalogue = scale === COIN_SCALE ? await coinCatalogue(app) : undefined;
+    const catalogue = scale === COIN_SCALE ? coinCatalogue(app) : undefined;
+    if (catalogue?.loading) await catalogue.loading;
     const outcome = app.db.transaction(() => {
       if (!hasWorkspaceMembership(app, workspaceId, userId)) return { member: false as const };
       const existing = byId(workspaceId, id);
@@ -180,7 +181,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
       }
       // Пропавшая из каталога монета не мешает повтору создания уже записанного места.
       if (scale === COIN_SCALE) {
-        const coins = catalogue ?? fallbackCoins(coinStarts(app, workspaceId, day).keys());
+        const coins = catalogue?.current ?? fallbackCoins(coinStarts(app, workspaceId, day).keys());
         if (!coins.some((coin) => coin.code === currency)) return { member: true as const, invalidCurrency: true as const };
       }
       const { next } = app.db.prepare("SELECT COALESCE(MAX(sort_order)+1,0) next FROM places WHERE workspace_id=?")

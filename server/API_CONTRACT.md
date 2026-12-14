@@ -212,6 +212,8 @@ coins for a preview before creating a place. The fiat catalogue stays unchanged.
 `placeCoins` lists the coins allowed for new places. Bootstrap and coin creation share one in-memory catalogue
 per server. The first request and the first request after 24 hours fetch `/v2/currencies` from Frankfurter,
 taking the code and name of entries with `type` equal to `crypto`. Concurrent requests share the download.
+Bootstrap starts it in the background and returns the latest available list without waiting for the catalogue.
+Subsequent bootstraps use the refreshed list. Creating a coin place waits for a pending download.
 A failed refresh keeps the last successful list and counts towards the 24 hours. Before the first successful
 response, or on a v1 mirror, the list consists of BTC, ETH, USDT, USDC, SOL and the active coin places of
 the requested workspace. Codes stand in for missing names. Delisted coins leave the catalogue. Existing

@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import type { FastifyInstance } from "fastify";
 import { createSession, sessionCookieName } from "../src/auth.js";
 import { openDatabase } from "../src/db.js";
@@ -38,6 +39,8 @@ globalThis.fetch = (async (input: string | URL | Request) => {
   if (url.pathname === "/v2/currencies") {
     catalogueRequests++;
     if (!currencies) throw new Error("Currency list unavailable");
+    const hold = holds.find((item) => item.match("currencies"));
+    if (hold) await hold.gate;
     return Response.json(currencies);
   }
   const from = url.searchParams.get("from"), to = url.searchParams.get("to");
@@ -1107,17 +1110,51 @@ const ada = { type: "crypto", iso_code: "ADA", name: "Cardano", symbol: "₳" };
 const btc = { type: "crypto", iso_code: "BTC", name: "Bitcoin" };
 const fiat = { type: "fiat", iso_code: "USD", name: "US Dollar" };
 
-test("bootstrap and place creation share the crypto catalogue for 24 hours, including concurrent calls and failed refreshes", async (t) => {
+test("concurrent bootstraps without coin places return fallback or cached coins while one download is pending", async (t) => {
+  const { sasha, zhenya, call, close } = await stand();
+  try {
+    const start = Date.parse("2026-02-15T08:40:00Z");
+    t.mock.timers.enable({ apis: ["Date"], now: start });
+    const list = async (who: Member) => {
+      const response = await call(who, "GET", "/bootstrap");
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json().placeCoins;
+    };
+    const duringDownload = async (expected: { code: string; name: string }[]) => {
+      const held = holdSource((span) => span === "currencies");
+      try {
+        const both = watch(Promise.all([list(sasha), list(zhenya)]));
+        await until(() => both.done);
+        assert.deepEqual(await both.promise, [expected, expected]);
+      } finally { held.release(); }
+      await setImmediate();
+    };
+
+    currencies = [fiat, ada, btc, { type: "metal", iso_code: "TEST", name: "Other" }];
+    await duringDownload(["BTC", "ETH", "USDT", "USDC", "SOL"].map((code) => ({ code, name: code })));
+    const full = [{ code: "ADA", name: "Cardano" }, { code: "BTC", name: "Bitcoin" }];
+    assert.deepEqual(await list(sasha), full);
+    assert.equal(catalogueRequests, 1);
+
+    t.mock.timers.setTime(start + 86_400_000);
+    currencies = [];
+    await duringDownload(full);
+    assert.deepEqual(await list(zhenya), []);
+    assert.equal(catalogueRequests, 2);
+  } finally { await close(); }
+});
+
+test("bootstrap and place creation share the crypto catalogue for 24 hours, including failed refreshes", async (t) => {
   const { sasha, zhenya, call, close } = await stand();
   try {
     const start = Date.parse("2026-02-15T08:40:00Z");
     t.mock.timers.enable({ apis: ["Date"], now: start });
     const list = async (who: Member) => (await call(who, "GET", "/bootstrap")).json().placeCoins;
-    currencies = [fiat, ada, btc, { type: "metal", iso_code: "TEST", name: "Other" }];
-    const expected = [{ code: "ADA", name: "Cardano" }, { code: "BTC", name: "Bitcoin" }];
-    assert.deepEqual(await Promise.all([list(sasha), list(zhenya)]), [expected, expected]);
-    assert.equal(catalogueRequests, 1);
+    currencies = [ada, btc];
     const place = { name: "Кошелёк", currency: "DOT", amountMinor: 1 };
+    assert.equal((await call(sasha, "POST", "/places", place)).statusCode, 400);
+    assert.deepEqual(await list(zhenya), [{ code: "ADA", name: "Cardano" }, { code: "BTC", name: "Bitcoin" }]);
+    assert.equal(catalogueRequests, 1);
     currencies = [btc, { type: "crypto", iso_code: "DOT", name: "Polkadot" }];
     t.mock.timers.setTime(start + 86_400_000 - 1);
     assert.equal((await call(sasha, "POST", "/places", place)).statusCode, 400);
@@ -1169,10 +1206,10 @@ test("a listed coin gets missing day prices, eight digits and the limit, then re
     assert.equal(first.currencies.some((item: { code: string }) => item.code === "ADA"), false);
     currencies = [btc, fiat];
     t.mock.timers.setTime(start + 86_400_000);
+    assert.equal((await call(sasha, "POST", "/places", { ...data, id: randomUUID() })).statusCode, 400);
     const next = await boot();
     assert.deepEqual(next.placeCoins, [{ code: "BTC", name: "Bitcoin" }]);
     assert.equal(next.rates.daily["2026-02-16"].ADA, 60);
-    assert.equal((await call(sasha, "POST", "/places", { ...data, id: randomUUID() })).statusCode, 400);
     assert.equal((await call(sasha, "POST", "/places", data)).statusCode, 200, "a retry creates no new place");
     const update = await call(zhenya, "PUT", path, { amountMinor: 1 });
     assert.deepEqual(update.json(), { placeId: id, day: "2026-02-15", amountMinor: 1, scale: 8 });

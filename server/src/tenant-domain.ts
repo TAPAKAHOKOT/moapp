@@ -87,10 +87,8 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     const today = localDateKey(new Date(), timeZone);
     const coins = coinStarts(app, workspaceId, today);
     const first = [...coins.values()].sort()[0];
-    const [catalogue] = await Promise.all([
-      coinCatalogue(app),
-      first ? ensureRates(app, first, today, Date.now, coins) : undefined
-    ]);
+    const catalogue = coinCatalogue(app);
+    if (first) await ensureRates(app, first, today, Date.now, coins);
     // После обращения к источнику заново проверяем членство и читаем свежие данные пространства.
     const workspace = getWorkspaceSummary(app.db, workspaceId, userId);
     if (!workspace) return reply.code(404).send(jsonError("WORKSPACE_NOT_FOUND", "Workspace not found"));
@@ -127,7 +125,7 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
       places,
       placeAmounts,
       currencies: currencyList(),
-      placeCoins: catalogue ?? fallbackCoins(coins.keys()),
+      placeCoins: catalogue?.current ?? fallbackCoins(coins.keys()),
       rates: { ...bootstrapRates(app.db), daily: dailyRates(app, [...expenses, ...incomes], timeZone, [analyticsCurrency, workspace.currency], placeCurrencies, placeDays, coins) },
       timeZone,
       // Итоги по умолчанию показываются в валюте пространства; поле оставлено под именем, которое знают старые кэши.
