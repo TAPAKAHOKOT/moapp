@@ -373,14 +373,17 @@ draft that comes back on a blank card of the other kind: a category is chosen ag
 kinds share the id `other`. A draft that comes back on a blank card of its own kind keeps its category, as in `main`,
 also one hidden meanwhile: it is selected again once the category is back. The save checks the category: a record is
 saved with an open category of its kind or with the one it already has (the server keeps a hidden one on its record), so
-while the draft's category is hidden the button asks to choose a category. After an income the blank card writes an
-expense again. A new income starts in the currency of the last income and does not change the remembered expense
+while the draft's category is hidden the button asks to choose a category. After today's income the blank card returns to expenses. A past income keeps
+income mode and proposes the same local time one month earlier, clamped to the last day of a shorter month.
+The proposed date is not a draft. Switching to expenses, leaving the screen or ten idle minutes ends the series. A new income starts in the currency of the last income and does not change the remembered expense
 currency (`lastCurrency`). Only an untouched blank card follows the currency of its kind: a currency picked by hand on
 the blank card stays through the switch even when nothing else is typed. A change of the workspace currency drops that
 choice on a blank expense card, as in `main`: an untouched card takes the new currency, one with a typed amount keeps
 its own. Without a personal `incomeCategoryOrder`, tiles follow the shared starting order: all of them if four fit, otherwise the first
-three and «Ещё N». «Как обычно» in income mode offers up to four incomes that came at least twice in the last 183 days
-with the same category, amount and currency (`usualIncomes`).
+three and «Ещё N». In income mode «Как обычно» offers the last amount and currency of each open category
+from the first record, independently of expense blocks. «Сегодня» is hidden.
+`expectedIncomes` computes expectations locally from the last two completed months. Any record in that category in
+the current month, including a future one, replaces the expectation. No record is created.
 
 «История» shows the «Доходы» chip among its filters as soon as the workspace has an open income category or an income.
 It switches the list to incomes with filters of their own (period, category, currency, search); they live while the

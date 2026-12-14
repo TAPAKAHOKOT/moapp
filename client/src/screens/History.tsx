@@ -17,7 +17,7 @@ import type { BlockScreen } from '../screen-blocks'
 
 // Календарь для фильтра истории: первый тап — начало, второй — конец; один день — два тапа по одной дате.
 // Нативный <input type="date"> в iOS Safari закрывался сразу после открытия, поэтому даты выбираются в шите.
-export function CalendarSheet({ from, to, onClose, onPick }: { from: string; to: string; onClose: () => void; onPick: (from: string, to: string) => void }) {
+export function CalendarSheet({ from, to, single = false, onClose, onPick }: { from: string; to: string; single?: boolean; onClose: () => void; onPick: (from: string, to: string) => void }) {
   const today = localDateKey(new Date())
   const dialogRef = useDialog(onClose)
   const [start, setStart] = useState<string | null>(null)
@@ -28,6 +28,7 @@ export function CalendarSheet({ from, to, onClose, onPick }: { from: string; to:
   const moveMonth = (offset: number) => { setMonth(monthDateRange(month, offset).from); tap(4) }
   const pick = (key: string) => {
     tap(4)
+    if (single) { onPick(key, key); return }
     if (!start) { setStart(key); return }
     onPick(key < start ? key : start, key < start ? start : key)
   }
@@ -38,7 +39,7 @@ export function CalendarSheet({ from, to, onClose, onPick }: { from: string; to:
   return <div className="sheet-backdrop" onMouseDown={onClose}>
     <section ref={dialogRef} className="bottom-sheet calendar-sheet" role="dialog" aria-modal="true" aria-labelledby="calendar-title" onMouseDown={(event) => event.stopPropagation()}>
       <div className="sheet-handle"/>
-      <div className="sheet-title"><h2 id="calendar-title">{start ? 'По какой день' : 'С какого дня'}</h2><button type="button" className="icon-button" data-dialog-initial-focus onClick={onClose} aria-label="Закрыть">×</button></div>
+      <div className="sheet-title"><h2 id="calendar-title">{single ? 'Другая дата' : start ? 'По какой день' : 'С какого дня'}</h2><button type="button" className="icon-button" data-dialog-initial-focus onClick={onClose} aria-label="Закрыть">×</button></div>
       <div className="calendar-nav"><button type="button" onClick={() => moveMonth(-1)} aria-label="Предыдущий месяц">‹</button><b data-month={month}>{monthLabel}</b><button type="button" onClick={() => moveMonth(1)} aria-label="Следующий месяц">›</button></div>
       <div className="calendar-grid" role="grid" aria-label={monthLabel}>
         {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((day) => <small key={day} aria-hidden="true">{day}</small>)}
@@ -51,7 +52,7 @@ export function CalendarSheet({ from, to, onClose, onPick }: { from: string; to:
       </div>
       {/* Быстрые даты видны и после первого касания: исчезни они, шторка стала бы ниже, сетка съехала бы вниз и второе
           касание пришлось бы на соседний день. Нажатая посреди выбора, быстрая дата просто выбирается целиком. */}
-      <div className="date-presets"><button type="button" onClick={() => { tap(4); onPick(yesterday, yesterday) }}>Вчера</button><button type="button" onClick={() => { tap(4); onPick(lastMonth.from, lastMonth.to) }}>Прошлый месяц</button></div>
+      {!single && <div className="date-presets"><button type="button" onClick={() => { tap(4); onPick(yesterday, yesterday) }}>Вчера</button><button type="button" onClick={() => { tap(4); onPick(lastMonth.from, lastMonth.to) }}>Прошлый месяц</button></div>}
     </section>
   </div>
 }

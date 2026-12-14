@@ -793,6 +793,14 @@ textarea,
   transform: scale(0.94);
 }
 
+.entry-view .calendar-grid button {
+  min-height: 44px;
+}
+
+.editor .date-presets button:last-child {
+  grid-column: 1 / -1;
+}
+
 .calendar-sheet .date-presets {
   grid-template-columns: 1fr 1fr;
   margin-top: 12px;
@@ -3978,6 +3986,33 @@ button.settings-row:disabled .settings-row-value {
   opacity: 1;
 }
 
+.entry-view.income .usual-chip {
+  position: relative;
+  gap: 6px;
+}
+
+.entry-view.income .entry-usual {
+  padding-block: 6px;
+}
+
+.entry-view.income .usual-chip::after {
+  content: "";
+  position: absolute;
+  inset: -7px 0;
+}
+
+.entry-view.income .usual-chip small {
+  color: var(--ink);
+  font-size: inherit;
+}
+
+.entry-save .primary.income:enabled {
+  background: var(--income);
+  color: var(--on-ink);
+}
+
+.kind-switch button[data-kind="income"].selected,
+.entry-view.income .usual-chip b,
 .amount-value.income:not(.empty) {
   color: var(--income);
 }
@@ -3987,7 +4022,26 @@ button.settings-row:disabled .settings-row-value {
   font-weight: 400;
 }
 
-/* Доходы в истории: сумма строки с плюсом и зелёная, итог показанных доходов — тоже зелёный. */
+/* У чипов «Истории» остаётся высота 36 pt, цель касания — 44 pt. */
+.history-chips:has(.kind-chip) .history-chip-strip {
+  padding-block: 4px;
+  margin-block: -4px -2px;
+}
+
+.history-chips:has(.kind-chip) .filter-chip {
+  position: relative;
+}
+
+.history-chips:has(.kind-chip) .filter-chip::after {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
+}
+
+.history-chips:has(.kind-chip) .chip-icon::after {
+  inset-inline: -5px;
+}
+
 .history-row strong.income,
 .history-total-line .history-total.income {
   color: var(--income);

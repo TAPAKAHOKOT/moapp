@@ -6,11 +6,12 @@ import { getWorkspacePreference, setWorkspacePreference } from '../app-state'
 import { patchSettings } from '../settings'
 import type { SettingsPatch } from '../settings'
 import type { AccountSettings, BlockLayout, Category, Currency, Expense, Income, IncomeCategory, RateSnapshot, RecordKind, ScreenOrder, Tag, WorkspaceOutboxItem, WorkspaceSummary } from '../types'
-import { amountToMinor, appTimeZone, applyKeypad, cachedNumberFormat, formatAmountInput, isoToLocalInput, localDateKey, localInputToIso, swipeDirection, workspaceCurrency } from '../utils'
+import { amountToMinor, appTimeZone, applyKeypad, cachedNumberFormat, formatAmountInput, isoToLocalInput, localDateKey, localInputToIso, monthDateRange, swipeDirection, workspaceCurrency } from '../utils'
 import { CategoryMark, ChevronIcon, CurrencySheet, EditBlock, GridIcon, KeypadIcon, MoreSheet, RemoveBadge, SignIcon, Toast, TrashIcon, prefersReducedMotion, tap, trackEasing, useConfirm, useDialog, useDragOrder, useFlip, useHold, useToast } from '../ui'
 import type { Notify } from '../ui'
 import { amountSize, formatAnalyticsAmount, formatEntryDate, formatShortWeekday, inputFromExpense, money, pluralRu } from '../format'
 import { historyTotals } from '../history'
+import { CalendarSheet } from './History'
 import type { Bootstrap } from '../format'
 import { ExtrasRow, NoteSheet, TAG_COLORS, createTagOrReuse, tagStyle } from '../tags'
 import type { Layout } from '../screen-order'
@@ -124,6 +125,8 @@ export function styleEntryActions(node: HTMLElement | null, presence: number, du
 export function DateSheet({ value, onClose, onPick }: { value: string; onClose: () => void; onPick: (value: string) => void }) {
   const now = () => isoToLocalInput(new Date().toISOString())
   const [draft, setDraft] = useState(value || now())
+  const [calendar, setCalendar] = useState(false)
+  const calendarDate = (draft || now()).slice(0, 10)
   const [validation, setValidation] = useState('')
   const dialogRef = useDialog(onClose)
   const shift = (days: number) => {
@@ -133,17 +136,27 @@ export function DateSheet({ value, onClose, onPick }: { value: string; onClose: 
     setDraft(isoToLocalInput(date.toISOString()))
   }
   const valid = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(draft)
-  return <div className="sheet-backdrop" onMouseDown={onClose}>
+  return <><div className="sheet-backdrop" onMouseDown={onClose}>
     <form ref={dialogRef as React.Ref<HTMLFormElement>} className="bottom-sheet editor" role="dialog" aria-modal="true" aria-labelledby="date-title" noValidate onSubmit={(event) => { event.preventDefault(); if (!draft) { setValidation('Выберите дату и время.'); return } onPick(draft) }} onMouseDown={(event) => event.stopPropagation()}>
       <div className="sheet-handle"/>
       <div className="sheet-title"><h2 id="date-title">Когда</h2><button type="button" className="icon-button" data-dialog-initial-focus onClick={onClose} aria-label="Закрыть">×</button></div>
       <p className="date-preview" aria-live="polite">{valid ? formatEntryDate(draft) : 'Дата не выбрана'}</p>
-      <div className="date-presets"><button type="button" onClick={() => shift(0)}>Сейчас</button><button type="button" onClick={() => shift(1)}>Вчера</button><button type="button" onClick={() => shift(2)}>Позавчера</button></div>
+      <div className="date-presets"><button type="button" onClick={() => shift(0)}>Сейчас</button><button type="button" onClick={() => shift(1)}>Вчера</button><button type="button" onClick={() => shift(2)}>Позавчера</button>
+        <button type="button" onClick={() => setCalendar(true)}>Другая дата</button>
+      </div>
       <label className="date-field">Дата и время <b className="weekday-badge">{formatShortWeekday(draft)}</b><input type="datetime-local" aria-invalid={Boolean(validation)} value={draft} onChange={(event) => { setValidation(''); setDraft(event.target.value) }}/></label>
       {validation && <p className="form-error" role="alert">{validation}</p>}
       <button className="primary">Готово</button>
     </form>
   </div>
+  {calendar && <CalendarSheet single from={calendarDate} to={calendarDate} onClose={() => setCalendar(false)} onPick={(day) => onPick(day + (draft || now()).slice(10))}/>}</>
+}
+
+// Переносим местные дату и время, а не длительность месяца в миллисекундах.
+function previousMonthInput(value: string) {
+  const previous = monthDateRange(value.slice(0, 10), -1)
+  const day = Math.min(Number(value.slice(8, 10)), Number(previous.to.slice(8)))
+  return previous.from.slice(0, 8) + String(day).padStart(2, '0') + value.slice(10)
 }
 
 export const Keypad = memo(function Keypad({ onKey, inert = false }: { onKey: (key: string) => void; inert?: boolean }) {
@@ -276,33 +289,29 @@ export function usualExpenses(expenses: Expense[], categories: Category[], tags:
   return [...groups.values()].filter((group) => group.count >= 3).sort((left, right) => right.count - left.count || right.last.localeCompare(left.last)).slice(0, 4)
 }
 
-// «Как обычно» у доходов: зарплата приходит раз в месяц, поэтому хватает двух одинаковых поступлений за полгода —
-// та же категория, сумма и валюта. Скрытую категорию подставить нельзя: сервер такой доход не примет.
-export function usualIncomes(incomes: Income[], categories: IncomeCategory[], now = Date.now()): UsualExpense[] {
-  const since = now - 183 * 86_400_000
+// По одному чипу на открытую категорию, даже если поступление было одно или очень давно.
+export function usualIncomes(incomes: Income[], categories: IncomeCategory[]): UsualExpense[] {
   const live = new Set(categories.filter((category) => !category.archivedAt).map((category) => category.id))
-  const groups = new Map<string, UsualExpense>()
-  for (const income of incomes) {
-    if (income.deletedAt || !live.has(income.categoryId) || Date.parse(income.occurredAt) < since) continue
-    const key = [income.categoryId, income.amountMinor, income.currency].join('|')
-    const group = groups.get(key) ?? { key, categoryId: income.categoryId, amountMinor: income.amountMinor, currency: income.currency, tagIds: [], count: 0, last: '' }
-    group.count += 1
-    if (income.occurredAt > group.last) group.last = income.occurredAt
-    groups.set(key, group)
+  const latest = new Map<string, UsualExpense>()
+  for (const { categoryId, amountMinor, currency, occurredAt, deletedAt } of incomes) {
+    if (deletedAt || !live.has(categoryId)) continue
+    const item = latest.get(categoryId)
+    if (item && Date.parse(item.last) >= Date.parse(occurredAt)) item.count++
+    else latest.set(categoryId, { key: categoryId, categoryId, amountMinor, currency, tagIds: [], count: (item?.count ?? 0) + 1, last: occurredAt })
   }
-  return [...groups.values()].filter((group) => group.count >= 2).sort((left, right) => right.count - left.count || right.last.localeCompare(left.last)).slice(0, 4)
+  return [...latest.values()].sort((a, b) => Date.parse(b.last) - Date.parse(a.last))
 }
 
 // Касание подставляет сумму, валюту, категорию и теги — сохраняет, как всегда, кнопка внизу.
-export function UsualChips({ items, categories, tags, currencies, usualCurrency, inert = false, onPick = noop, empty = 'Здесь появятся траты, которые повторяются' }: { items: UsualExpense[]; categories: TileCategory[]; tags: Tag[]; currencies: Currency[]; usualCurrency: string; inert?: boolean; onPick?: (item: UsualExpense) => void; empty?: string }) {
+export function UsualChips({ items, categories, tags, currencies, usualCurrency, income = false, inert = false, onPick = noop }: { items: UsualExpense[]; categories: TileCategory[]; tags: Tag[]; currencies: Currency[]; usualCurrency: string; income?: boolean; inert?: boolean; onPick?: (item: UsualExpense) => void }) {
   return <div className="entry-usual" role="group" aria-label="Как обычно">{items.length ? items.map((item) => {
     const category = categories.find((entry) => entry.id === item.categoryId)
     const tag = tags.find((entry) => item.tagIds.includes(entry.id))
     const decimals = currencies.find((currency) => currency.code === item.currency)?.decimals ?? 2
-    const amount = `${cachedNumberFormat('ru-RU', { maximumFractionDigits: decimals }).format(item.amountMinor / 10 ** decimals)}${item.currency === usualCurrency ? '' : ` ${item.currency}`}`
+    const amount = `${income ? '+' : ''}${cachedNumberFormat('ru-RU', { maximumFractionDigits: decimals }).format(item.amountMinor / 10 ** decimals)}${item.currency === usualCurrency ? '' : ` ${item.currency}`}`
     const label = tag ? `#${tag.name}` : category?.name ?? ''
     return <button type="button" key={item.key} className="usual-chip" tabIndex={inert ? -1 : undefined} aria-label={`Как обычно: ${amount}, ${label}`} onClick={() => onPick(item)}>{category?.emoji && <span aria-hidden="true">{category.emoji}</span>}<b>{amount}</b><small>{label}</small></button>
-  }) : <span className="usual-empty">{empty}</span>}</div>
+  }) : <span className="usual-empty">Здесь появятся траты, которые повторяются</span>}</div>
 }
 
 export function EntryLowerPreview({ units, main, additional, tags, tagOrder, state, renderFixed = () => null, withTags = true }: { units: EntryUnit[]; main: TileCategory[]; additional: TileCategory[]; tags: Tag[]; tagOrder?: ScreenOrder; state: LowerPreviewState; renderFixed?: (key: string) => React.ReactNode; withTags?: boolean }) {
@@ -312,7 +321,7 @@ export function EntryLowerPreview({ units, main, additional, tags, tagOrder, sta
       : !unit.key.startsWith('extras') ? <div key={unit.key}>{renderFixed(unit.key)}</div>
       : !withTags && !unit.ids.includes('note') ? null
       : <ExtrasRow key={unit.key} tags={tags} order={tagOrder} showNote={unit.ids.includes('note')} showTags={withTags && unit.ids.includes('tags')} tagsFirst={unit.ids[0] === 'tags'} selected={state.tagIds} note={state.note} inert onChange={noop} onNote={noop}/>)}
-    <div className="entry-save"><button type="button" className="primary" tabIndex={-1} disabled={!state.canSave}>{state.saveLabel}</button>{state.editing && <button type="button" className="sheet-cancel ghost" tabIndex={-1} disabled aria-hidden>Отменить</button>}</div>
+    <div className="entry-save"><button type="button" className={state.record === 'income' ? 'primary income' : 'primary'} tabIndex={-1} disabled={!state.canSave}>{state.saveLabel}</button>{state.editing && <button type="button" className="sheet-cancel ghost" tabIndex={-1} disabled aria-hidden>Отменить</button>}</div>
   </>
 }
 
@@ -325,7 +334,7 @@ const subscribeOnline = (notify: () => void) => {
 }
 const readOnline = () => navigator.onLine
 
-export const EntryView = memo(function EntryView({ userId, workspaceId, workspace, bootstrap, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), setBootstrap, currentId, setCurrentId, refreshPending, onDraftDirtyChange, onEditSaved = () => null, onEditKept = () => {}, onNotice, active, newExpenseRequest = 0, expenseRequest = 0, blocks, editing = false, onEditScreen = () => {}, onScreensChange = () => {} }: {
+export const EntryView = memo(function EntryView({ userId, workspaceId, workspace, bootstrap, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), setBootstrap, currentId, setCurrentId, refreshPending, onDraftDirtyChange, onEditSaved = () => null, onEditKept = () => {}, onNotice, active, newExpenseRequest = 0, expenseRequest = 0, incomeRequest = 0, blocks, editing = false, onEditScreen = () => {}, onScreensChange = () => {} }: {
   userId: string
   workspaceId: string
   workspace: WorkspaceSummary
@@ -341,6 +350,9 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   newExpenseRequest?: number
   /** Счётчик просьб записать именно расход («Добавить первый расход» в «Истории»): пустая карточка встаёт на расход. */
   expenseRequest?: number
+  /** Открыть новую запись в режиме «Доход» из другого экрана. */
+  incomeRequest?: number
+  onNewIncome?: () => void
   /** Пояс и сегодняшний день по календарю телефона для «Сегодня». Их ведёт приложение, вместе: мемоизированный экран
    *  сам после полуночи не перерисуется, и «Сегодня» показывало бы вчерашние траты, а день и пояс из разных мест
    *  после смены пояса до минуты расходились бы. */
@@ -372,6 +384,10 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   const current = currentIndex >= 0 ? activeRecords[currentIndex] : null
   const incomeCategories = bootstrap.incomeCategories ?? NO_INCOME_CATEGORIES
   const [form, setForm] = useState(EMPTY_FORM)
+  // Подставленная дата следующей зарплаты сама по себе не делает пустую карточку черновиком.
+  const [backfillDate, setBackfillDate] = useState('')
+  const entryDate = form.occurredAt || (income && !current ? backfillDate : '')
+  const pastIncome = income && !current && Boolean(entryDate) && entryDate.slice(0, 10) < today
   const [categorySheet, setCategorySheet] = useState(false)
   const [currencySheet, setCurrencySheet] = useState(false)
   const [dateSheet, setDateSheet] = useState(false)
@@ -642,7 +658,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   // Ответ сервера только уточняет запись, а отказ возвращает всё как было: новый расход — на пустую карточку, если её
   // ещё не начали заполнять, правку — на экран несохранённой, чтобы не набирать заново.
   const submitExpense = () => {
-    const submittedForm = { ...form }
+    const submittedForm = { ...form, occurredAt: entryDate }
     const submittedCurrent = current
     const submittedKind = kind
     if (!submittedForm.amount || Number(submittedForm.amount) <= 0) { notify('Сначала введите сумму'); return }
@@ -667,13 +683,16 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       if (!returned) notify('Изменения сохранены')
       insert()
     } else {
-      // После дохода карточка снова записывает расход: их вносят гораздо чаще, и трата не уйдёт в доходы по ошибке.
-      const next = { ...EMPTY_FORM, currency: submittedKind === 'income' ? defaultCurrencyFor('expense') : submittedForm.currency }
+      // Только прошлые доходы вносятся серией. После сегодняшнего дохода снова записываем расход.
+      const nextKind = pastIncome ? 'income' : 'expense'
+      const next = { ...EMPTY_FORM, currency: submittedKind === 'income' && !pastIncome ? defaultCurrencyFor('expense') : submittedForm.currency }
+      setBackfillDate(pastIncome ? previousMonthInput(entryDate) : '')
       draft.current = next
+      draftKind.current = nextKind
       currencyChosen.current = false
       synced.current = { id: '', form: next }
       setForm(next)
-      setBlankKind('expense')
+      setBlankKind(nextKind)
       // Открытая запись исчезла (её удалили в «Истории» или с другого телефона), и карточка сохранила новую запись её
       // вида. Дальше карточка — обычная пустая: вид больше не держится за исчезнувшую запись, а её id отпускается, когда
       // карточка доехала, — смена записи посреди полёта оборвала бы его.
@@ -741,6 +760,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       if (!submittedCurrent) {
         if (!currentIdRef.current && !formHasContent(formRef.current)) {
           // Отказанный новый доход возвращается в форму доходом.
+          setBackfillDate('')
           draft.current = submittedForm
           draftKind.current = submittedKind
           synced.current = { id: '', form: submittedForm }
@@ -773,13 +793,16 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     setCategorySheet(false)
   }
 
-  // Переключатель на пустой карточке: сумма, валюта, дата и заметка остаются, категорию выбирают заново — у доходов
-  // свои, тегов нет.
+  // У нового вида записи свои категории. Выход из серии прошлых доходов возвращает дату «Сейчас».
   const switchKind = (next: RecordKind) => {
     if (current || next === kind) return
     if (currentId) setKindChosenFor(currentId)
     setBlankKind(next)
-    setForm((value) => fitForm(value, kind, next))
+    if (next === 'expense') setBackfillDate('')
+    setForm((value) => {
+      const fitted = fitForm(value, kind, next)
+      return next === 'expense' && (pastIncome || backfillDate) ? { ...fitted, occurredAt: '' } : fitted
+    })
     setCategorySheet(false)
   }
 
@@ -936,6 +959,43 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     handledExpenseRequest.current = expenseRequest
     switchKindRef.current('expense')
   }, [expenseRequest])
+  const handledIncomeRequest = useRef(incomeRequest)
+  useEffect(() => {
+    if (incomeRequest === handledIncomeRequest.current) return
+    handledIncomeRequest.current = incomeRequest
+    switchKindRef.current('income')
+  }, [incomeRequest])
+
+  useEffect(() => {
+    if (!pastIncome && !backfillDate) return
+    const finish = () => {
+      setBackfillDate('')
+      if (currentId) return
+      switchKindRef.current('expense')
+      setDateSheet(false)
+      setCurrencySheet(false)
+      setNoteSheet(false)
+    }
+    if (!active || currentId) { finish(); return }
+    const timeout = 10 * 60_000
+    let deadline: number
+    let timer: ReturnType<typeof setTimeout>
+    const reset = () => {
+      deadline = Date.now() + timeout
+      clearTimeout(timer)
+      timer = setTimeout(finish, timeout)
+    }
+    reset()
+    // В фоне iOS приостанавливает таймеры.
+    const unsubscribe = subscribeReturn(() => { if (Date.now() >= deadline) finish() })
+    const events = ['pointerdown', 'keydown', 'click', 'input']
+    for (const event of events) window.addEventListener(event, reset, true)
+    return () => {
+      unsubscribe()
+      clearTimeout(timer)
+      for (const event of events) window.removeEventListener(event, reset, true)
+    }
+  }, [pastIncome, backfillDate, active, currentId])
 
   const swipeStartAt = (clientX: number, clientY: number, touchId: number | null = null) => {
     // Пока лента доезжает до соседа, новый жест перехватывать нельзя: подмена карточки дёрнет её из-под пальца.
@@ -1062,7 +1122,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     }
   }, [])
 
-  const occurredLabel = formatEntryDate(form.occurredAt) || <NowLabel/>
+  const occurredLabel = formatEntryDate(entryDate) || <NowLabel/>
   const savedTitle = income ? 'Сохранённый доход' : 'Сохранённый расход'
   const faceOf = (record: EntryRecord): CardFace => {
     const data = inputFromExpense(record, bootstrap.currencies)
@@ -1092,7 +1152,6 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   // Ждущий блок встаёт сам, когда ему есть что показать в этом пространстве (screen-blocks.ts).
   const entryReady = useMemo(() => readyBlocks('entry', bootstrap, today), [bootstrap, today])
   const entryBlocks = screenBlocks('entry', blocks, entryReady)
-  const { head, tail } = entryUnits(entryBlocks.shown.map((block) => block.id))
   // Плитки и теги раскладываются прямо на экране, в настройке; раскладка у каждого своя и живёт в аккаунте.
   const saveOrder = (patch: { categoryOrder: ScreenOrder } | { incomeCategoryOrder: ScreenOrder } | { tagOrder: ScreenOrder }) => {
     setBootstrap((data) => ({ ...data, settings: patchSettings(data.settings, patch) }))
@@ -1135,16 +1194,20 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     return()=>window.removeEventListener('keydown',handle)
   },[active,editing,physicalKey])
   const publishTag = (tag: Tag) => setBootstrap((data) => ({ ...data, tags: [tag, ...(data.tags ?? []).filter((item) => item.id !== tag.id)] }))
-  const saveRow = <div className="entry-save" inert={editing} data-flip-id="save"><button type="button" className="primary" disabled={!save.canSave} onClick={submitExpense}>{save.label}</button>{current && <button type="button" className={`sheet-cancel${dirty ? '' : ' ghost'}`} disabled={!dirty} aria-hidden={!dirty} tabIndex={dirty ? undefined : -1} onClick={cancelEdit}>Отменить</button>}</div>
+  const saveRow = <div className="entry-save" inert={editing} data-flip-id="save"><button type="button" className={income ? 'primary income' : 'primary'} disabled={!save.canSave} onClick={submitExpense}>{save.label}</button>{current && <button type="button" className={`sheet-cancel${dirty ? '' : ' ghost'}`} disabled={!dirty} aria-hidden={!dirty} tabIndex={dirty ? undefined : -1} onClick={cancelEdit}>Отменить</button>}</div>
   // «Сегодня» и «Как обычно» считаются при изменении данных, а не на каждую цифру и шаг свайпа, и только пока блок
   // стоит на экране. «Сегодня» следует за ключом дня и поясом: новый день приходит от приложения и перерисовывает экран.
   const totalsCurrency = bootstrap.settings?.analyticsCurrency || usual
-  const showsToday = isShown(entryBlocks, 'today')
+  const showsToday = !income && isShown(entryBlocks, 'today')
   const todaySpent = useMemo(() => showsToday ? todayTotal(bootstrap.expenses, today, timeZone, bootstrap.currencies, bootstrap.rates, totalsCurrency) : null,
     [showsToday, bootstrap.expenses, today, timeZone, bootstrap.currencies, bootstrap.rates, totalsCurrency])
-  const showsUsual = isShown(entryBlocks, 'usual')
+  const showsUsual = !income && isShown(entryBlocks, 'usual')
   const usualSpending = useMemo(() => showsUsual ? usualExpenses(bootstrap.expenses, bootstrap.categories, bootstrap.tags ?? []) : NO_USUAL, [showsUsual, bootstrap.expenses, bootstrap.categories, bootstrap.tags])
-  const usualEarning = useMemo(() => showsUsual && income ? usualIncomes(incomes, incomeCategories) : NO_USUAL, [showsUsual, income, incomes, incomeCategories])
+  const usualEarning = useMemo(() => income ? usualIncomes(incomes, incomeCategories) : NO_USUAL, [income, incomes, incomeCategories])
+  const ids = entryBlocks.shown.map((block) => block.id)
+  const { head, tail } = entryUnits(income
+    ? [...(usualEarning.length ? ['usual'] : []), ...ids.filter((id) => id !== 'today' && id !== 'usual' && id !== 'tags')]
+    : ids)
   const usualItems = income ? usualEarning : usualSpending
   const online = useSyncExternalStore(subscribeOnline, readOnline)
   const pickUsual = (item: UsualExpense) => {
@@ -1154,13 +1217,11 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   }
   // «Сегодня» и «Как обычно» одинаковы у любой записи: при свайпе они не меняются, а в превью — неживые копии.
   const fixedBlock = (id: string, live = true) => id === 'today' ? todaySpent && <TodayLine total={todaySpent}/>
-    : id === 'usual' ? <UsualChips items={usualItems} categories={income ? incomeCategories : bootstrap.categories} tags={income ? NO_TAGS : tags} currencies={bootstrap.currencies} usualCurrency={defaultCurrency()} inert={!live} onPick={live ? pickUsual : undefined} empty={income ? 'Здесь появятся доходы, которые повторяются' : undefined}/>
+    : id === 'usual' ? <UsualChips items={usualItems} categories={income ? incomeCategories : bootstrap.categories} tags={income ? NO_TAGS : tags} currencies={bootstrap.currencies} usualCurrency={defaultCurrency()} inert={!live} onPick={live ? pickUsual : undefined} income={income}/>
     : null
   const liveUnit = (unit: EntryUnit) => unit.key === 'keypad' ? <Keypad key="keypad" onKey={key}/>
     : unit.key === 'today' || unit.key === 'usual' ? <div key={unit.key}>{fixedBlock(unit.key)}</div>
     : unit.key === 'tiles' ? <CategoryTiles key="tiles" main={main} additional={additional} selectedId={selectedCategoryId} onPick={chooseCategory} onMore={() => setCategorySheet(true)}/>
-    // У дохода тегов нет: от ряда остаётся заметка, а если человек оставил на экране только теги — ничего.
-    : income && !unit.ids.includes('note') ? null
     : <ExtrasRow key={unit.key} tags={tags} order={tagOrder} showNote={unit.ids.includes('note')} showTags={!income && unit.ids.includes('tags')} tagsFirst={unit.ids[0] === 'tags'} selected={form.tagIds} note={form.note} online={online} onChange={(tagIds) => setForm((value) => ({ ...value, tagIds }))} onNote={() => setNoteSheet(true)} onCreate={(name) => createTagOrReuse(workspaceId, name, TAG_COLORS[tags.length % TAG_COLORS.length] ?? null, publishTag)}/>
   // Превью нижней части рисует свою запись: улетающий доход — плитками доходов, хотя карточка уже снова записывает расход.
   const previewKind = swipePreview?.record ?? kind
@@ -1190,7 +1251,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
           {swipePreview && <div ref={lowerPreviewRef} className="entry-lower-preview" aria-hidden="true" inert><EntryLowerPreview units={tail} main={previewTiles.shown} additional={previewTiles.more} tags={tags} tagOrder={tagOrder} state={swipePreview} renderFixed={(id) => fixedBlock(id, false)} withTags={previewKind !== 'income'}/></div>}
         </div>
       </>}
-    {dateSheet && <DateSheet value={form.occurredAt} onClose={() => setDateSheet(false)} onPick={(value) => { setForm({ ...form, occurredAt: value }); setDateSheet(false) }}/>}
+    {dateSheet && <DateSheet value={entryDate} onClose={() => setDateSheet(false)} onPick={(value) => { setForm({ ...form, occurredAt: value }); setDateSheet(false) }}/>}
     {categorySheet && <CategorySheet categories={additional} selectedId={selectedCategoryId ?? undefined} onClose={() => setCategorySheet(false)} onPick={chooseCategory}/>}
     {noteSheet && <NoteSheet value={form.note} onClose={() => setNoteSheet(false)} onSave={(note) => { setForm({ ...form, note }); setNoteSheet(false) }}/>}
     {currencySheet && <CurrencySheet

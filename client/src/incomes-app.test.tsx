@@ -209,7 +209,7 @@ async function writeIncome(digits: string, category: RegExp) {
   const kinds = await screen.findByRole('radiogroup', { name: 'Что записываем' }, WAIT)
   fireEvent.click(within(kinds).getByRole('radio', { name: 'Доход' }))
   for (const digit of digits) fireEvent.click(screen.getByRole('button', { name: digit }))
-  fireEvent.click(screen.getByRole('button', { name: category }))
+  fireEvent.click(within(shownSlot().querySelector('.entry-lower-live .categories')!).getByRole('button', { name: category }))
   fireEvent.click(screen.getByRole('button', { name: /^Сохранить / }))
 }
 
@@ -568,7 +568,7 @@ describe('the currency picked by hand on the blank card', () => {
     fireEvent.click(within(kinds()).getByRole('radio', { name: 'Доход' }))
     expect(currency()).toBe('EUR')
     fireEvent.click(screen.getByRole('button', { name: '9' }))
-    fireEvent.click(screen.getByRole('button', { name: /Зарплата/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Зарплата' }))
     save('Сохранить 9 EUR')
     await waitFor(async () => expect((await home.zhenya.call('GET', '/incomes') as { incomes: Income[] }).incomes.map((item) => [item.amountMinor, item.currency])).toContainEqual([9_00, 'EUR']), WAIT)
     phone.unmount()

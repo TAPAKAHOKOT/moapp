@@ -9,7 +9,7 @@ import * as february from './test/fixtures/february-2027'
 import { usualIncomes } from './screens/Entry'
 import * as workspaceApi from './workspace-api'
 import type { AuthenticatedSession, BlockLayout, Expense, Income, IncomeCategory, WorkspaceBootstrap } from './types'
-import { localDateKey, shiftDateKey } from './utils'
+import { isoToLocalInput, localDateKey, shiftDateKey } from './utils'
 
 vi.mock('./AnalyticsCharts', () => ({ default: () => null }))
 
@@ -20,6 +20,7 @@ afterEach(() => {
   cleanup()
   localStorage.clear()
   vi.useRealTimers()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
@@ -132,46 +133,120 @@ describe('incomes in the operation queue', () => {
 })
 
 describe('usual incomes', () => {
-  const now = Date.parse('2026-11-20T12:00:00.000Z')
-  const daysAgo = (days: number) => new Date(now - days * 86_400_000).toISOString()
-
-  it('counts an income as usual after two equal ones in half a year, the most frequent first', () => {
-    const incomes = [
-      earned('nov', 210_000_00, daysAgo(15)), earned('oct', 210_000_00, daysAgo(46)), earned('sep', 210_000_00, daysAgo(76)),
-      earned('side-1', 35_000_00, daysAgo(20), { categoryId: 'freelance' }), earned('side-2', 35_000_00, daysAgo(150), { categoryId: 'freelance' }),
-      // Одна подработка на другую сумму — ещё не «как обычно».
-      earned('once', 12_000_00, daysAgo(3), { categoryId: 'freelance' }),
-    ]
-    const usual = usualIncomes(incomes, [salary, freelance], now)
-    expect(usual.map((item) => [item.categoryId, item.amountMinor, item.count])).toEqual([['salary', 210_000_00, 3], ['freelance', 35_000_00, 2]])
-    // У дохода тегов нет; последний раз — самый свежий из одинаковых.
-    expect(usual[0]).toMatchObject({ tagIds: [], currency: 'RSD', last: daysAgo(15) })
-  })
-
-  it('leaves out deleted incomes, hidden categories, other currencies and what is older than half a year', () => {
-    const incomes = [
-      earned('a', 100_00, daysAgo(1)), earned('b', 100_00, daysAgo(2), { deletedAt: daysAgo(1) }),
-      earned('c', 100_00, daysAgo(3), { currency: 'EUR' }), earned('d', 100_00, daysAgo(200)),
-      earned('e', 50_00, daysAgo(1), { categoryId: 'gifts' }), earned('f', 50_00, daysAgo(2), { categoryId: 'gifts' }),
-    ]
-    expect(usualIncomes(incomes, [salary, gifts], now)).toEqual([])
-    // Равные по числу — свежие первыми, и не больше четырёх.
-    const many = ['p', 'q', 'r', 's', 't'].flatMap((key, index) => [earned(`${key}1`, (index + 1) * 100_00, daysAgo(10 + index)), earned(`${key}2`, (index + 1) * 100_00, daysAgo(40 + index))])
-    expect(usualIncomes(many, [salary], now).map((item) => item.amountMinor)).toEqual([100_00, 200_00, 300_00, 400_00])
+  it('берёт самую свежую сумму каждой открытой категории без ограничения по давности', () => {
+    const items = usualIncomes([
+      earned('new', 300_00, '2026-12-03T10:00:00Z', { currency: 'EUR' }),
+      earned('old', 200_00, '2026-12-01T10:00:00Z'),
+      earned('gone', 400_00, '2026-12-04T10:00:00Z', { deletedAt: at }),
+      earned('side', 100_00, '2024-01-01T10:00:00Z', { categoryId: 'freelance' }),
+      earned('hidden', 600_00, '2026-12-01T10:00:00Z', { categoryId: 'gifts' }),
+    ], [salary, freelance, gifts])
+    expect(items.map((item) => [item.categoryId, item.amountMinor, item.currency])).toEqual([['salary', 300_00, 'EUR'], ['freelance', 100_00, 'RSD']])
   })
 })
 
 // «Расход» с настоящим состоянием: сохранённый доход попадает в свой список, а не к тратам.
-function EntryHarness({ initial, onChange, openId = null, blocks }: { initial: WorkspaceBootstrap; onChange?: (next: WorkspaceBootstrap) => void; openId?: string | null; blocks?: BlockLayout }) {
+function EntryHarness({ initial, onChange, openId = null, blocks, active = true, incomeRequest }: { active?: boolean; incomeRequest?: number; initial: WorkspaceBootstrap; onChange?: (next: WorkspaceBootstrap) => void; openId?: string | null; blocks?: BlockLayout }) {
   const [bootstrap, setBootstrap] = useState(initial)
   const [currentId, setCurrentId] = useState<string | null>(openId)
   outside = { setBootstrap, currentId, setCurrentId }
   useEffect(() => { onChange?.(bootstrap) }, [bootstrap, onChange])
-  return <EntryView userId="user-a" workspaceId="workspace-a" workspace={bootstrap.workspace} bootstrap={bootstrap} setBootstrap={setBootstrap} currentId={currentId} setCurrentId={setCurrentId} refreshPending={vi.fn()} onDraftDirtyChange={vi.fn()} active blocks={blocks}/>
+  return <EntryView userId="user-a" workspaceId="workspace-a" workspace={bootstrap.workspace} bootstrap={bootstrap} setBootstrap={setBootstrap} currentId={currentId} setCurrentId={setCurrentId} refreshPending={vi.fn()} onDraftDirtyChange={vi.fn()} active={active} incomeRequest={incomeRequest} blocks={blocks}/>
 }
 let outside: { setBootstrap: React.Dispatch<React.SetStateAction<WorkspaceBootstrap>>; currentId: string | null; setCurrentId: (id: string | null) => void }
 
 const checkedKind = () => within(screen.getByRole('radiogroup', { name: 'Что записываем' })).getAllByRole('radio').find((node) => node.getAttribute('aria-checked') === 'true')?.textContent
+
+describe('ввод прошлых доходов', () => {
+  const start = (withSalary = true) => {
+    vi.useFakeTimers({ now: new Date('2027-04-15T09:40:00+02:00') })
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }))
+    const submit = vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(null)
+    const initial = bootstrapWith({ incomes: withSalary ? [february.record('2027-04-05', 'salary', 210_000)] : [] })
+    const props = { initial, blocks: { shown: ['today', 'keypad', 'tiles'], hidden: ['usual'] } }
+    const { rerender } = render(<EntryHarness {...props}/>)
+    expect(screen.getByText('Сегодня трат ещё нет')).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: 'Доход' }))
+    expect(screen.queryByText('Сегодня трат ещё нет')).toBeNull()
+    return { submit, props, rerender }
+  }
+  const setMarch = (day: number) => {
+    fireEvent.click(screen.getByRole('button', { name: /15 апреля 2027/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Другая дата' }))
+    const calendar = within(screen.getByRole('dialog', { name: 'Другая дата' }))
+    fireEvent.click(calendar.getByRole('button', { name: 'Предыдущий месяц' }))
+    fireEvent.click(calendar.getByRole('button', { name: new RegExp('· ' + day + ' марта 2027') }))
+  }
+  const repeat = () => {
+    fireEvent.click(screen.getByRole('button', { name: /^Как обычно: \+210\s000, Зарплата/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Сохранить 210\s000 RSD$/ }))
+  }
+
+  it('после первого сохранения достаточно чипа и кнопки, даже с выключенным «Как обычно»', async () => {
+    const { submit } = start(false)
+    expect(screen.queryByRole('group', { name: 'Как обычно' })).toBeNull()
+    setMarch(5)
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Зарплата' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 5 RSD' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Как обычно: +5, Зарплата' }))
+    expect(submit).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить 5 RSD' }))
+    expect(submit.mock.calls.map((call) => [call[2], call[3].categoryId, call[3].amountMinor])).toEqual([['createIncome', 'salary', 500], ['createIncome', 'salary', 500]])
+    await act(async () => {})
+  })
+
+  it('записывает 12 зарплат подряд с одного выбора даты, сохраняет время при смене пояса на летний', async () => {
+    const { submit } = start()
+    setMarch(5)
+    for (let i = 0; i < 12; i++) repeat()
+    expect(submit.mock.calls.map((call) => isoToLocalInput(call[3].occurredAt))).toEqual([
+      '2027-03-05T09:40', '2027-02-05T09:40', '2027-01-05T09:40', '2026-12-05T09:40',
+      '2026-11-05T09:40', '2026-10-05T09:40', '2026-09-05T09:40', '2026-08-05T09:40',
+      '2026-07-05T09:40', '2026-06-05T09:40', '2026-05-05T09:40', '2026-04-05T09:40',
+    ])
+    expect(checkedKind()).toBe('Доход')
+    expect(screen.getByRole('button', { name: /5 марта 2026/ })).toBeTruthy()
+    await act(async () => {})
+  })
+
+  it.each(['вкладка', 'переключатель', 'бездействие'])('после 31 марта предлагает 28 февраля, возвращает «Расход» и «Сейчас» — %s', async (reason) => {
+    const { props, rerender } = start()
+    setMarch(31)
+    repeat()
+    expect(screen.getByRole('button', { name: /28 февраля 2027/ })).toBeTruthy()
+    if (reason === 'вкладка') {
+      rerender(<EntryHarness {...props} active={false}/>)
+      rerender(<EntryHarness {...props}/>)
+    } else if (reason === 'переключатель') {
+      fireEvent.click(screen.getByRole('radio', { name: 'Расход' }))
+    } else {
+      act(() => vi.advanceTimersByTime(9 * 60_000))
+      fireEvent.click(screen.getByRole('button', { name: '5' }))
+      act(() => vi.advanceTimersByTime(9 * 60_000))
+      expect(checkedKind()).toBe('Доход')
+      act(() => vi.advanceTimersByTime(60_000))
+    }
+    expect(checkedKind()).toBe('Расход')
+    expect(screen.getByRole('button', { name: /15 апреля 2027/ })).toBeTruthy()
+    await act(async () => {})
+  })
+
+  it('сбрасывает выбранную прошлую дату при переключении до первого сохранения', () => {
+    start()
+    setMarch(5)
+    fireEvent.click(screen.getByRole('radio', { name: 'Расход' }))
+    expect(screen.getByRole('button', { name: /15 апреля 2027/ })).toBeTruthy()
+  })
+
+  it('открывает пустую карточку дохода по запросу приложения', () => {
+    const initial = bootstrapWith()
+    const { rerender } = render(<EntryHarness initial={initial}/>)
+    rerender(<EntryHarness initial={initial} incomeRequest={1}/>)
+    expect(checkedKind()).toBe('Доход')
+    expect(screen.getByRole('button', { name: 'Зарплата' })).toBeTruthy()
+  })
+})
 
 describe('writing down an income', () => {
   it('switches the card to «Доход», shows only income categories and saves into the list of incomes, like an expense', async () => {
@@ -291,7 +366,7 @@ describe('the kind of the entry card', () => {
     // Расходу повторять пока нечего.
     expect(container.querySelector('.usual-empty')?.textContent).toBe('Здесь появятся траты, которые повторяются')
     fireEvent.click(screen.getByRole('radio', { name: 'Доход' }))
-    fireEvent.click(screen.getByRole('button', { name: /^Как обычно: 210/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Как обычно: \+210/ }))
     expect(plain(container.querySelector('.entry-card:not(.aside) .amount-value')?.textContent)).toBe('+210 000')
     expect(screen.getByRole('button', { name: /^Сохранить 210/ })).not.toBeNull()
   })

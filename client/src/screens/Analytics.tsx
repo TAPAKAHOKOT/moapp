@@ -32,6 +32,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   /** Сегодняшний день по календарю телефона. Его ведёт приложение: мемоизированный экран сам после полуночи не
    *  перерисуется, и без этого «Текущая неделя» осталась бы вчерашней. */
   today?: string
+  onNewIncome?: () => void
   /** Какие карточки человек оставил и в каком порядке, неделя, месяц или свои даты — всё это помнит аккаунт.
    *  Карточки он убирает, возвращает и переставляет сам, в режиме «Настройка экрана» (`editing`). */
   blocks?: BlockLayout; period?: AnalyticsPeriod; range?: AnalyticsRange; editing?: boolean; onEditScreen?: (screen: BlockScreen, how?: 'hold' | 'tap') => void; onScreensChange?: (patch: SettingsPatch<AccountSettings>) => void
