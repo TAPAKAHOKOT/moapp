@@ -276,12 +276,12 @@ describe('analytics recalculation', () => {
     expect(balance).not.toHaveBeenCalled()
     await act(async () => release())
     expect(balance).toHaveBeenCalledTimes(1)
-    expect(get).toHaveBeenCalledTimes(2)
+    expect(get).toHaveBeenCalledTimes(1)
     expect(drawn.updates).toEqual([TREND, DOUGHNUT])
     rerender(page(false))
     rerender(page(true))
     await act(async () => {})
-    expect(get).toHaveBeenCalledTimes(2)
+    expect(get).toHaveBeenCalledTimes(1)
     expect(read).toHaveBeenCalledTimes(2)
   })
 
@@ -323,10 +323,71 @@ describe('analytics recalculation', () => {
     expect(getAnalytics).toHaveBeenCalledTimes(2)
     rerender(<AnalyticsView {...props} online bootstrap={{ ...bootstrap, expenses: [{ ...bootstrap.expenses[0]!, amountMinor: 150_000, version: 2 }] }}/>)
     await act(async () => {})
-    expect(getAnalytics).toHaveBeenCalledTimes(4)
+    expect(getAnalytics).toHaveBeenCalledTimes(3)
     // Вернулись к прежнему списку — снова из кэша.
     rerender(<AnalyticsView {...props} online bootstrap={bootstrap}/>)
     await act(async () => {})
-    expect(getAnalytics).toHaveBeenCalledTimes(4)
+    expect(getAnalytics).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('expense report periods', () => {
+  const today = '2027-02-15'
+  const row = spent('feb', 500, 'products', [], '2027-02-10T12:00:00Z')
+  const jan = spent('jan', 300, 'products', [], '2027-01-10T12:00:00Z')
+  const page = (data: WorkspaceBootstrap, timeZone = 'Europe/Belgrade') =>
+    <AnalyticsView {...props} online bootstrap={data} today={today} period="month" timeZone={timeZone}/>
+
+  it('invalidates only affected dates including moves, tag shares, deletions and fresh snapshots', async () => {
+    const base = workspace([jan])
+    const get = vi.spyOn(workspaceApi, 'getAnalytics').mockImplementation(async (_, from, to, currency) => fallbackAnalytics(base, currency, from, to, null))
+    const { rerender } = render(page(base))
+    const february = ['2027-02-01', '2027-02-15']
+    const january = ['2027-01-01', '2027-01-15']
+    const asked = async (...periods: string[][]) => {
+      await act(async () => {})
+      expect(get.mock.calls.map((call) => call.slice(1, 3))).toEqual(periods)
+      get.mockClear()
+    }
+    await asked(february, january)
+    rerender(page({ ...base, expenses: [row, jan] }))
+    await asked(february)
+    rerender(page({ ...base, expenses: [{ ...row, note: 'кофе', version: 2 }, jan] }))
+    await asked()
+    const tagged = { ...row, tagIds: ['tag-coffee'] }
+    rerender(page({ ...base, expenses: [tagged, jan] }))
+    await asked(february)
+    const moved = { ...tagged, occurredAt: '2027-01-11T12:00:00Z' }
+    // До переноса у февраля есть ещё одна трата, поэтому оба результата новые для кэша.
+    const extra = { ...row, id: 'another' }
+    rerender(page({ ...base, expenses: [extra, tagged, jan] }))
+    await asked(february)
+    rerender(page({ ...base, expenses: [extra, moved, jan] }))
+    await asked(february, january)
+    const deleted = { ...base, expenses: [extra, moved, { ...jan, deletedAt: now }] }
+    rerender(page(deleted))
+    await asked(january)
+    rerender(page(deleted, 'Pacific/Kiritimati'))
+    await asked(february, january)
+    rerender(page({ ...deleted, serverTime: now }, 'Pacific/Kiritimati'))
+    await asked(february, january)
+    rerender(page({ ...deleted, serverTime: now, rates: { ...base.rates } }, 'Pacific/Kiritimati'))
+    await asked(february, january)
+  })
+
+  it('uses the current answer before a missing previous period arrives and leaves its line blank', async () => {
+    const base = workspace([], { olderExpenses: 1, expensesSince: '2027-02-01' })
+    let release!: () => void
+    vi.spyOn(workspaceApi, 'getAnalytics').mockImplementation(async (_, from, to, currency) => {
+      if (from === '2027-01-01') await new Promise<void>((resolve) => { release = resolve })
+      return fallbackAnalytics(workspace([row, jan]), currency, from, to, null)
+    })
+    const { container } = render(page(base))
+    await act(async () => {})
+    const lines = container.querySelectorAll('.analytics-comparison')
+    expect(lines[0]?.textContent).toContain('1 операция')
+    expect(lines[1]?.textContent?.trim()).toBe('')
+    await act(async () => release())
+    expect(lines[1]?.textContent).toContain('+67%')
   })
 })

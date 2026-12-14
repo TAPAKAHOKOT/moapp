@@ -107,10 +107,6 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   // Доля внутри раскрытой категории: тап по ней оставляет в списке только её записи, второй тап — все.
   const [groupKey,setGroupKey]=useState<string|null>(null)
   const [rateInfo,setRateInfo]=useState(false)
-  const [remote,setRemote]=useState<{key:string;data:AnalyticsData;previousTotalMinor:number|null}|null>(null)
-  const [analyticsOffline,setAnalyticsOffline]=useState(!online)
-  const [analyticsLoading,setAnalyticsLoading]=useState(online)
-  const [analyticsError,setAnalyticsError]=useState<string|null>(null)
   const [retryEpoch,setRetryEpoch]=useState(0)
   const selectedWeek=weekDateRange(today,weekOffset)
   const selectedMonth=monthDateRange(today,monthOffset)
@@ -136,36 +132,35 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   // Расчёт опирается только на расходы, курсы и справочники пространства. Рядом в тех же данных лежат личные
   // настройки — фильтры «Истории», последняя валюта, — и их смена не должна заново проходить по всем расходам.
   const source=useMemo<AnalyticsSource>(()=>({expenses:bootstrap.expenses,categories:bootstrap.categories,tags:bootstrap.tags,currencies:bootstrap.currencies,rates:bootstrap.rates}),[bootstrap.expenses,bootstrap.categories,bootstrap.tags,bootstrap.currencies,bootstrap.rates])
-  const expenseRevision=useMemo(()=>expensesRevision(bootstrap.expenses),[bootstrap.expenses])
-  const requestKey=`${expenseRevision}:${from}:${analyticsTo}:${target}:${period}:${categoryId??'all'}:${tagId??'all'}:${timeZone}`
+  // Новая загрузка пространства могла изменить курсы или старые записи, которых нет на телефоне.
+  // Отметка обязательной категории, в отличие от переименования, отчёты о расходах не меняет.
+  const labels = useMemo(() => JSON.stringify([bootstrap.categories, bootstrap.tags ?? []].map((list) =>
+    list.map(({ id, name, color }) => [id, name, color]))), [bootstrap.categories, bootstrap.tags])
+  const cache = useMemo(() => new Map<string, AnalyticsData>(), [userId, workspaceId, bootstrap.serverTime, bootstrap.rates, labels])
+  const revisions = useMemo(() => {
+    if (!online) return null
+    const current: Expense[] = [], previous: Expense[] = []
+    for (const expense of source.expenses) {
+      if (expense.deletedAt || expense.voidedAt || (categoryId && categoryId !== expense.categoryId)) continue
+      const date = localDateKey(expense.occurredAt, timeZone)
+      const list = date >= from && date <= analyticsTo ? current : date >= previousFrom && date <= previousTo ? previous : null
+      if (list && hasTag(expense, tagId, source.tags ?? [])) list.push(expense)
+    }
+    return { current: expensesRevision(current, true), previous: expensesRevision(previous, true) }
+  }, [online, source.expenses, source.tags, timeZone, categoryId, tagId, from, analyticsTo, previousFrom, previousTo])
+  const report = { cache, workspaceId, target, timeZone, categoryId, tagId, online, visible, retryEpoch }
+  const current = useExpenseReport(report, from, analyticsTo, revisions?.current)
+  const previous = useExpenseReport(report, previousFrom, previousTo, revisions?.previous)
+  const analyticsError = current.error ?? previous.error
+  const analyticsOffline = !online || Boolean(analyticsError)
+  const analyticsLoading = current.loading || previous.loading
   const fallback=useMemo(()=>fallbackAnalytics(source,target,from,analyticsTo,categoryId,tagId),[source,target,from,analyticsTo,categoryId,tagId])
   const previousFallback=useMemo(()=>fallbackAnalytics(source,target,previousFrom,previousTo,categoryId,tagId),[source,target,previousFrom,previousTo,categoryId,tagId])
-  // Ответы сервера запоминаются по ключу периода: возврат к уже виденной неделе не ждёт сети. Пока ответа нет,
-  // показан локальный расчёт по тем же курсам дня, так что число не меняется дважды.
-  const cache=useRef(new Map<string,{data:AnalyticsData;previousTotalMinor:number|null}>())
-  useEffect(()=>{
-    if(!visible)return
-    let active=true;const controller=new AbortController()
-    setAnalyticsError(null)
-    if(!online){setAnalyticsOffline(true);setAnalyticsLoading(false);setRemote(null);return()=>controller.abort()}
-    const cached=cache.current.get(requestKey)
-    if(cached){setRemote({key:requestKey,...cached});setAnalyticsOffline(false);setAnalyticsLoading(false);return()=>controller.abort()}
-    setAnalyticsLoading(true)
-    const filter={categoryId:categoryId??undefined,tagId:tagId??undefined}
-    Promise.all([getAnalytics(workspaceId,from,analyticsTo,target,filter,controller.signal),getAnalytics(workspaceId,previousFrom,previousTo,target,filter,controller.signal)]).then(([result,previous])=>{
-      if(!active)return
-      const entry={data:result,previousTotalMinor:previous.totalMinor}
-      cache.current.set(requestKey,entry)
-      if(cache.current.size>40)cache.current.delete(cache.current.keys().next().value!)
-      setRemote({key:requestKey,...entry});setAnalyticsOffline(false);setAnalyticsLoading(false)
-    }).catch((reason)=>{if(active&&!controller.signal.aborted){setRemote(null);setAnalyticsOffline(true);setAnalyticsError(reason instanceof ApiError?reason.message:'Сервер аналитики недоступен');setAnalyticsLoading(false)}})
-    return()=>{active=false;controller.abort()}
-  },[visible,workspaceId,from,analyticsTo,target,categoryId,tagId,previousFrom,previousTo,requestKey,online,retryEpoch])
   // Индикатор загрузки появляется только если сервер думает дольше 300 мс, и не трогает раскладку.
   const [slowLoading,setSlowLoading]=useState(false)
   useEffect(()=>{if(!visible||!analyticsLoading){setSlowLoading(false);return}const timer=setTimeout(()=>setSlowLoading(true),300);return()=>clearTimeout(timer)},[visible,analyticsLoading])
-  const data=remote?.key===requestKey?remote.data:fallback
-  const previousTotalMinor=remote?.key===requestKey?remote.previousTotalMinor:previousFallback.totalMinor
+  const data=current.data??fallback
+  const previousTotalMinor=previous.data?.totalMinor??previousFallback.totalMinor
   const decimals=bootstrap.currencies.find((currency)=>currency.code===target)?.decimals??2
   const divisor=10**decimals
   const days=useMemo(()=>Array.from({length:periodDays},(_,index)=>shiftDateKey(from,index)),[from,periodDays])
@@ -226,6 +221,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const needsBalance=balanceShown||incomesShown
   const balanceRange=useMemo(()=>balancePeriod(analyticsTo,today),[analyticsTo,today])
   const balanceSource=useMemo(()=>({expenses:bootstrap.expenses,incomes,incomeCategories:bootstrap.incomeCategories??NO_INCOME_CATEGORIES,currencies:bootstrap.currencies,rates:bootstrap.rates}),[bootstrap.expenses,incomes,bootstrap.incomeCategories,bootstrap.currencies,bootstrap.rates])
+  const expenseRevision=useMemo(()=>needsBalance?expensesRevision(bootstrap.expenses):'',[needsBalance,bootstrap.expenses])
   const incomeRevision=useMemo(()=>needsBalance?expensesRevision(incomes):'',[needsBalance,incomes])
   const balance=useBalance({userId,workspaceId,online,visible,shown:needsBalance,withSources:incomesShown,source:balanceSource,target,period:balanceRange,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone})
   const [goalOpen,setGoalOpen]=useState(false)
@@ -260,7 +256,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const previousOnPhone=!onPhoneFrom||previousRange.from>=onPhoneFrom
   // Прошлые дни, которых нет на телефоне, досчитывает сервер. Пока его ответа нет, сравнение молчит, а не пишет «— 0»;
   // строка остаётся, чтобы шапка не прыгала.
-  const comparisonKnown=remote?.key===requestKey||!onPhoneFrom||previousFrom>=onPhoneFrom
+  const comparisonKnown=Boolean(previous.data)||!onPhoneFrom||previousFrom>=onPhoneFrom
   const notOnPhone='Записи этого периода ещё не загружены на телефон — их можно подгрузить в конце «Истории»'
   // Без обязательных, под фильтром и вне текущего месяца у «Темпа» остаётся прогноз по всем тратам периода.
   const forecast=partial?total/Math.max(1,periodDays)*periodLength:total
@@ -615,12 +611,47 @@ export function hasTag(expense:Pick<Expense,'tagIds'>,tagId:string|null,tags:Tag
 // Для расчёта нужны только расходы, курсы и справочники — не весь bootstrap с личными настройками.
 export type AnalyticsSource=Pick<Bootstrap,'expenses'|'categories'|'tags'|'currencies'|'rates'>
 
+type ReportOptions = {
+  cache: Map<string, AnalyticsData>; workspaceId: string; target: string; timeZone: string
+  categoryId: string | null; tagId: string | null; online: boolean; visible: boolean; retryEpoch: number
+}
+
+// У каждого периода своя загрузка. Готовый ответ доступен сразу, даже если сравнение ещё в пути.
+// Стрелка может сделать прошлый период текущим, поэтому оба читают один ограниченный кэш.
+function useExpenseReport({ cache, workspaceId, target, timeZone, categoryId, tagId, online, visible, retryEpoch }: ReportOptions,
+  from: string, to: string, revision?: string) {
+  const key = JSON.stringify([from, to, target, timeZone, categoryId, tagId, revision])
+  const [answer, setAnswer] = useState<{ cache: typeof cache; key: string; data?: AnalyticsData; error?: string }>()
+  useEffect(() => {
+    if (!visible || !online || cache.has(key)) return
+    const controller = new AbortController()
+    const filter = { categoryId: categoryId ?? undefined, tagId: tagId ?? undefined }
+    setAnswer(undefined)
+    getAnalytics(workspaceId, from, to, target, filter, controller.signal).then((data) => {
+      if (controller.signal.aborted) return
+      cache.set(key, data)
+      if (cache.size > 40) cache.delete(cache.keys().next().value!)
+      setAnswer({ cache, key, data })
+    }).catch((reason) => {
+      if (!controller.signal.aborted) setAnswer({ cache, key, error: reason instanceof ApiError ? reason.message : 'Сервер аналитики недоступен' })
+    })
+    return () => controller.abort()
+  }, [cache, key, workspaceId, from, to, target, categoryId, tagId, online, visible, retryEpoch])
+  const active = answer?.cache === cache && answer.key === key ? answer : undefined
+  const data = online ? cache.get(key) ?? active?.data : undefined
+  const error = online && !data ? active?.error : undefined
+  return { data, error, loading: online && !data && !error }
+}
+
 // Отпечаток списка расходов для ключа кэша ответов: те же поля, что раньше склеивались в строку на сотни килобайт,
 // сведены в 64-битный хэш по схеме cyrb53. Одинаковые списки, в том числе в новом массиве, дают один ключ.
-function expensesRevision(expenses:Expense[]) {
+function expensesRevision(expenses:Expense[], report=false) {
   let first=0xdeadbeef^expenses.length,second=0x41c6ce57^expenses.length
   for(const expense of expenses){
-    const text=`${expense.id}:${expense.version}:${expense.updatedAt}:${expense.deletedAt||''}:${expense.voidedAt||''}:${expense.amountMinor}:${expense.currency}:${expense.categoryId}:${expense.occurredAt}|`
+    // В расходах важны доли по тегам. Заметка, подтверждение и версия сами по себе сумм не меняют.
+    const text=report
+      ? JSON.stringify([expense.id,expense.amountMinor,expense.currency,expense.categoryId,expense.occurredAt,expense.tagIds??[]])
+      : `${expense.id}:${expense.version}:${expense.updatedAt}:${expense.deletedAt||''}:${expense.voidedAt||''}:${expense.amountMinor}:${expense.currency}:${expense.categoryId}:${expense.occurredAt}|`
     for(let index=0;index<text.length;index++){const code=text.charCodeAt(index);first=Math.imul(first^code,2654435761);second=Math.imul(second^code,1597334677)}
   }
   first=Math.imul(first^(first>>>16),2246822507)^Math.imul(second^(second>>>13),3266489909)
