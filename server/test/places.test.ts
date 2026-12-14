@@ -61,7 +61,7 @@ const bootstrap = async (person: Person = owner, workspace = workspaceId) => {
   const response = await call(person, "GET", `/bootstrap?tz=${encodeURIComponent(timeZone)}`, undefined, workspace);
   assert.equal(response.statusCode, 200, response.body);
   return response.json() as {
-    places: Array<{ id: string; name: string; currency: string; version: number; sortOrder: number }>
+    places: Array<{ id: string; name: string; currency: string; kind: "sum" | "shares"; version: number; sortOrder: number }>
     positions: Array<{ id: string; placeId: string; name: string; archivedDay: string | null }>
     positionDays: Array<{ positionId: string; day: string; sharesE6: number; priceE4: number }>
     placeAmounts: Array<{ placeId: string; day: string; amountMinor: number; scale: number }>
@@ -376,25 +376,38 @@ test("fiat places still accept safe integers above the coin limit", async () => 
   assert.deepEqual(updated.json(), { placeId: id, day: today, amountMinor: amountMinor + 1, scale: 2 });
 });
 
-test("switching keeps all cash, shares are shared, and switching back requires removing them", async () => {
+test("a wallet type is chosen only on creation, even with no positions", async () => {
+  const request = { id: randomUUID(), name: "Карта", currency: "RUB", amountMinor: 0 };
+  const created = await api("POST", "/places", request);
+  assert.equal(created.json().place.kind, "sum");
+  assert.equal((await api("POST", "/places", { ...request, kind: "sum" })).statusCode, 200);
+  assert.equal((await api("POST", "/places", { ...request, kind: "shares" })).statusCode, 409);
+  assert.equal((await api("POST", "/places", { ...request, id: randomUUID(), kind: "crypto" })).statusCode, 400);
+  const path = `/places/${request.id}`;
+  assert.equal((await call(partner, "PATCH", path, { version: 1, kind: "shares", name: "Брокер" })).statusCode, 400);
+  assert.equal((await api("POST", `${path}/positions`, { id: randomUUID(), name: "Фонд", shares: 1, price: 10, day: today })).statusCode, 400);
+  const unchanged = (await bootstrap()).places.find((item) => item.id === request.id);
+  assert.deepEqual(unchanged, created.json().place);
+});
+
+test("both members can edit positions, removing the last one keeps the shares wallet and cash", async () => {
   await at("2026-02-14T23:40:00Z", async () => {
     const placeId = randomUUID();
     const id = randomUUID();
     const path = `/places/${placeId}`;
     const position = `/positions/${id}`;
     const create = { id, name: " Акция A ", shares: 100, price: 1802, day: "2026-02-12" };
-    assert.equal((await api("POST", "/places", { id: placeId, name: "Брокер", currency: "RUB", amountMinor: 25_000, day: "2026-02-01" })).statusCode, 201);
-    assert.equal((await api("POST", `${path}/positions`, create)).statusCode, 400);
-    const switched = await call(partner, "PATCH", path, { version: 1, kind: "shares" });
-    assert.equal(switched.json().kind, "shares");
-    assert.equal((await api("PATCH", path, { version: 1, kind: "sum" })).statusCode, 409);
+    const wallet = await api("POST", "/places", { id: placeId, name: "Брокер", currency: "RUB", kind: "shares", amountMinor: 25_000, day: "2026-02-01" });
+    assert.equal(wallet.statusCode, 201);
+    assert.equal(wallet.json().place.kind, "shares");
+    assert.equal((await api("PATCH", path, { version: 1, kind: "sum" })).statusCode, 400);
     assert.deepEqual(amountsOf(placeId), [{ day: "2026-02-01", amount_minor: 25_000 }]);
     const added = await api("POST", `${path}/positions`, create);
     assert.equal(added.statusCode, 201, added.body);
     assert.equal(added.json().position.name, "Акция A");
     assert.equal(added.json().position.createdDay, "2026-02-12");
     assert.deepEqual(added.json().day, { positionId: id, day: "2026-02-12", sharesE6: 100_000_000, priceE4: 18_020_000 });
-    assert.equal((await api("PATCH", path, { version: 2, kind: "sum" })).statusCode, 409);
+    assert.equal((await api("PATCH", path, { version: 1, kind: "sum" })).statusCode, 400);
     const renamed = await call(partner, "PATCH", position, { version: 1, name: "Фонд", sortOrder: 3 });
     assert.equal(renamed.json().version, 2);
     assert.equal(renamed.json().sortOrder, 3);
@@ -416,8 +429,9 @@ test("switching keeps all cash, shares are shared, and switching back requires r
     assert.deepEqual((await api("DELETE", position, {})).json(), removed.json());
     assert.equal((await api("PUT", put, { shares: 0, price: 10 })).statusCode, 404);
     assert.equal((await api("PATCH", position, { version: 3, name: "C" })).statusCode, 404);
-    assert.equal((await api("PATCH", path, { version: 2, kind: "sum" })).json().kind, "sum");
+    assert.equal((await api("PATCH", path, { version: 1, kind: "sum" })).statusCode, 400);
     const data = await bootstrap(partner);
+    assert.equal(data.places.find((item) => item.id === placeId)?.kind, "shares");
     assert.deepEqual(data.positions.find((item) => item.id === id), removed.json());
     assert.deepEqual(data.positionDays.filter((day) => day.positionId === id), days);
     assert.deepEqual(amountsOf(placeId), [{ day: "2026-02-01", amount_minor: 25_000 }]);
@@ -431,7 +445,8 @@ test("switching keeps all cash, shares are shared, and switching back requires r
 test("only fiat places take shares, quantities and prices keep up to six and four decimals", async () => {
   const name = "Фонд";
   const id = randomUUID();
-  const coin = await api("POST", "/places", { name, currency: "BTC", amountMinor: 1 });
+  const coin = await api("POST", "/places", { name, currency: "BTC", amountMinor: 1, kind: "sum" });
+  assert.equal(coin.json().place.kind, "sum");
   assert.equal((await api("PATCH", `/places/${coin.json().place.id}`, { version: 1, kind: "shares" })).statusCode, 400);
   assert.equal((await api("POST", "/places", { name, currency: "BTC", amountMinor: 1, kind: "shares" })).statusCode, 400);
   const broker = await api("POST", "/places", { id, name, currency: "EUR", amountMinor: 0, kind: "shares" });

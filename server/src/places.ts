@@ -146,7 +146,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
   /*
    * Место создаётся сразу с первой суммой одной транзакцией: места без суммы не бывает.
    *
-   * Повтор узнаётся по отпечатку запроса создания (create_request): те же имя, валюта, сумма и тот же day — или,
+   * Повтор узнаётся по отпечатку запроса создания (create_request): те же имя, тип, валюта, сумма и тот же day — или,
    * если day не прислан, тот же tz. Поэтому повтор после полуночи или после чьих-то новых сумм всё равно получает 200,
    * а другой запрос с тем же id — 409, даже если случайно совпал с суммой, записанной позже. И то и другое отвечает
    * местом как оно есть сейчас и его последней суммой. Удалённое место повтором не вернуть — 409.
@@ -207,7 +207,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(201).send({ place: placeJson(outcome.place), amount: placeAmountJson(outcome.amount) });
   });
 
-  // Имя и порядок — по version, как у категорий. Валюту место не меняет: его суммы записаны в ней.
+  // Имя и порядок — по version, как у категорий. Тип и валюта задаются только при создании.
   app.patch(`${prefix}/:placeId`, { preHandler: [app.requireWorkspaceMember, requireMutation], onSend: noStore }, async (request, reply) => {
     if (rejectsWorkspaceId(request.body)) return reply.code(400).send(jsonError("VALIDATION", "workspaceId is defined by the route"));
     const { workspaceId, userId } = workspaceContext(request);
@@ -216,9 +216,8 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     if (typeof body.version !== "number" || !Number.isInteger(body.version)) {
       return reply.code(400).send(jsonError("VALIDATION", "version is required"));
     }
-    const kind = body.kind;
-    if (body.currency !== undefined || (kind !== undefined && kind !== "sum" && kind !== "shares")) {
-      return reply.code(400).send(jsonError("VALIDATION", "Invalid kind or change of currency"));
+    if (body.currency !== undefined || body.kind !== undefined) {
+      return reply.code(400).send(jsonError("VALIDATION", "Currency and kind cannot be changed"));
     }
     const name = body.name === undefined ? undefined : normalizePlaceName(body.name);
     if (body.name !== undefined && !name) return reply.code(400).send(jsonError("VALIDATION", "name must contain 1-80 characters"));
@@ -231,23 +230,13 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
       const current = byId(workspaceId, placeId);
       if (!current || current.archived_at) return { member: true as const, missing: true as const };
       if (current.version !== body.version) return { member: true as const, conflict: current };
-      if (kind === "shares" && latestAmountOf(workspaceId, placeId)!.scale === COIN_SCALE) {
-        return { member: true as const, coin: true };
-      }
-      if (kind === "sum" && app.db.prepare(`SELECT 1 FROM place_positions
-        WHERE workspace_id=? AND place_id=? AND archived_at IS NULL`).get(workspaceId, placeId)) {
-        return { member: true as const, holdings: true };
-      }
-      // Суммы не копируем и не переписываем: теперь это свободные деньги на те же дни.
-      app.db.prepare(`UPDATE places SET name=?,sort_order=?,kind=?,version=version+1
+      app.db.prepare(`UPDATE places SET name=?,sort_order=?,version=version+1
         WHERE workspace_id=? AND id=? AND version=?`)
-        .run(name ?? current.name, sortOrder ?? current.sort_order, kind ?? current.kind, workspaceId, placeId, body.version);
+        .run(name ?? current.name, sortOrder ?? current.sort_order, workspaceId, placeId, body.version);
       return { member: true as const, row: byId(workspaceId, placeId)! };
     })();
     if (!outcome.member) return sendWorkspaceNotFound(reply);
     if ("missing" in outcome) return notFound(reply);
-    if ("coin" in outcome) return reply.code(400).send(jsonError("VALIDATION", "Only fiat places can hold shares"));
-    if ("holdings" in outcome) return reply.code(409).send(jsonError("POSITIONS_REMAIN", "Remove all positions first"));
     if ("conflict" in outcome) return reply.code(409).send(jsonError("VERSION_CONFLICT", "Place was changed", { current: placeJson(outcome.conflict) }));
     return placeJson(outcome.row);
   });
