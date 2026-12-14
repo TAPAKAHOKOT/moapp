@@ -4101,6 +4101,40 @@ button.settings-row:disabled .settings-row-value {
   opacity: 1;
 }
 
+/* Свободную высоту поровну делят карточка и клавиатура. Прибавка к базе клавиатуры
+   на высоту дополнительных строк оставляет её прежнего размера, пока хватает места.
+   Когда места мало, клавиатура сжимается как обычно. У компактной раскладки своя база. */
+@media (min-height: 701px) {
+  .entry-view:has(.entry-today) {
+    --today-space: 24px;
+  }
+
+  .entry-today {
+    min-height: var(--today-space);
+  }
+
+  .entry-view:has(.entry-usual) {
+    --usual-space: 40px;
+  }
+
+  .entry-view.income:has(.entry-usual) {
+    --usual-space: 44px;
+  }
+
+  .entry-usual {
+    min-height: var(--usual-space);
+  }
+
+  .entry-view:has(.extras-row .tag-strip:only-child) {
+    --tags-space: 40px;
+  }
+
+  .entry-view .keypad {
+    flex-basis: auto;
+    height: calc(236px + var(--usual-space, 0px) + var(--today-space, 0px) + var(--tags-space, 0px));
+  }
+}
+
 .entry-view.income .usual-chip {
   position: relative;
   gap: 6px;

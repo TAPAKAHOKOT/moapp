@@ -276,7 +276,7 @@ export function usualIncomes(incomes: Income[], categories: IncomeCategory[]): U
     if (item && Date.parse(item.last) >= Date.parse(occurredAt)) item.count++
     else latest.set(categoryId, { key: categoryId, categoryId, amountMinor, currency, tagIds: [], count: (item?.count ?? 0) + 1, last: occurredAt })
   }
-  return [...latest.values()].sort((a, b) => Date.parse(b.last) - Date.parse(a.last))
+  return [...latest.values()].sort((a, b) => Date.parse(b.last) - Date.parse(a.last)).slice(0, 2)
 }
 
 // Касание подставляет сумму, валюту, категорию и теги — сохраняет, как всегда, кнопка внизу.

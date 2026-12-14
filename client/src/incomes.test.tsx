@@ -399,6 +399,31 @@ describe('the kind of the entry card', () => {
     expect(container.querySelector('.entry-card:not(.aside) .eyebrow')?.textContent).toBe('Новый расход')
   })
 
+  it('показывает две самые свежие категории и их последние суммы между карточкой и той же клавиатурой', () => {
+    const initial = bootstrapWith({
+      incomeCategories: [salary, freelance, { ...gifts, archivedAt: null }],
+      incomes: [
+        february.record('2027-02-12', 'gifts', 125),
+        february.record('2027-02-11', 'gifts', 25),
+        february.record('2027-02-05', 'salary', 210_000),
+        february.record('2027-02-09', 'freelance', 500),
+      ],
+    })
+    render(<EntryHarness initial={initial}/>)
+    const keypad = screen.getByLabelText('Клавиатура суммы')
+    fireEvent.click(screen.getByRole('radio', { name: 'Доход' }))
+    const chips = screen.getByRole('group', { name: 'Как обычно' })
+    expect(within(chips).getAllByRole('button').map((chip) => plain(chip.getAttribute('aria-label'))))
+      .toEqual(['Как обычно: +125, Подарки', 'Как обычно: +500, Подработка'])
+    expect(chips.compareDocumentPosition(keypad) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByLabelText('Клавиатура суммы')).toBe(keypad)
+    fireEvent.click(within(keypad).getByRole('button', { name: '5' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Расход' }))
+    expect(screen.queryByRole('group', { name: 'Как обычно' })).toBeNull()
+    expect(screen.getByLabelText('Клавиатура суммы')).toBe(keypad)
+    expect(screen.getByLabelText('Сумма').textContent).toBe('5')
+  })
+
   it('offers the usual incomes in «Как обычно» while the card writes an income', () => {
     const now = Date.now()
     const incomes = [earned('nov', 210_000_00, new Date(now - 15 * 86_400_000).toISOString()), earned('oct', 210_000_00, new Date(now - 46 * 86_400_000).toISOString())]
