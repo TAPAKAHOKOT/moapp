@@ -1,0 +1,184 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as api from './workspace-api'
+import { EntryView } from './screens/Entry'
+import { categories, currency, expenses, goal, incomeCategories, incomes, now, record, timeZone } from './test/fixtures/february-2027'
+import type { BlockLayout, WorkspaceBootstrap } from './types'
+
+const today = '2027-02-15'
+const workspace = { id: 'home', name: 'Дом', role: 'owner' as const, version: 1, joinedAt: now.toISOString(), currency }
+const data: WorkspaceBootstrap = {
+  workspaceId: workspace.id, workspace, defaultAnalyticsCurrency: currency, serverTime: now.toISOString(),
+  categories, expenses, goal, incomeCategories, incomes, currencies: [{ code: currency, decimals: 2, name: 'Динар', symbol: currency }],
+  rates: { base: 'RSD', date: today, ratesToRsd: { RSD: 1 } },
+}
+const early = { ...data, incomes: incomes.filter((item) => !item.occurredAt.startsWith('2027-02')) }
+const less = { ...data, expenses: [...expenses, record('2027-02-16', 'products', 6_800)] }
+const all = { shown: ['today', 'usual', 'keypad', 'tiles', 'note', 'tags'], hidden: [] }
+const plain = (node: Element) => node.textContent!.replace(/\s/g, ' ')
+const button = (name: string) => screen.getByRole('button', { name })
+const week = () => button('Неделя до цели')
+function open() {
+  fireEvent.click(week())
+  return screen.getByRole('dialog', { name: 'Неделя до цели' })
+}
+
+function Entry({ bootstrap = data, day = today, editing = false, layout }: {
+  bootstrap?: WorkspaceBootstrap; day?: string; editing?: boolean; layout?: BlockLayout
+}) {
+  const [blocks, setBlocks] = useState(layout)
+  return <EntryView userId="member" workspaceId={workspace.id} workspace={workspace} bootstrap={bootstrap}
+    active today={day} timeZone={timeZone} editing={editing} blocks={blocks} onScreensChange={(patch) => setBlocks(patch.entryBlocks ?? undefined)}
+    setBootstrap={vi.fn()} currentId={null} setCurrentId={vi.fn()} refreshPending={vi.fn()} onDraftDirtyChange={vi.fn()}/>
+}
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('Строка недели на «Расходе»', () => {
+  it('над «Сегодня» и «Как обычно» показывает те же суммы, по касанию — слагаемые и недели', () => {
+    vi.setSystemTime(now)
+    render(<Entry layout={all}/>)
+    expect(plain(week())).toContain('Дальше по 20 650 в неделю тратили по 30 000')
+    const todayLine = screen.getByText('Сегодня трат ещё нет')
+    expect(week().compareDocumentPosition(todayLine) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'Как обычно' })).toBeTruthy()
+    const sheet = open()
+    const text = plain(sheet)
+    for (const part of ['по 20 650 в неделю', 'до 28 февраля, чтобы отложить 40 000. Тратили по 30 000.',
+      'Доход февраля · пришёл 5-го+210 000', 'Обязательные · 3 категории−68 700', 'Цель февраля−40 000',
+      'Остальные траты · с 1 февраля−60 000', 'На 14 дней41 300 RSD÷ 14 × 7 = 20 650 в неделю',
+      'Остальные траты по неделям', '30 4001–7', '29 6008–14', 'можно 20 65015–21 · эта', 'можно 20 65022–28']) {
+      expect(text).toContain(part)
+    }
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Закрыть' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: 'Доход' }))
+    expect(screen.queryByText('Дальше')).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: 'Расход' }))
+    expect(week()).toBeTruthy()
+  })
+
+  it('18-го в идущей неделе есть факт и «можно ещё», после холодильника — только факт', () => {
+    const day = '2027-02-18'
+    const view = render(<Entry bootstrap={less} day={day}/>)
+    expect(plain(week())).toContain('по 21 950 в неделю тратили по 27 500')
+    expect(plain(open())).toContain('6 800можно ещё 12 55015–21 · эта')
+    fireEvent.click(button('Закрыть'))
+    const fridge = { ...less, expenses: [...less.expenses, record(day, 'products', 45_000)] }
+    view.rerender(<Entry bootstrap={fridge} day={day}/>)
+    expect(plain(week())).toBe('Цель февраля не выйдет чтобы не уйти в минус — по 18 750 в неделю')
+    const sheet = plain(open())
+    expect(sheet).toContain('До цели не хватает10 500 RSD')
+    expect(sheet).not.toContain('можно')
+  })
+
+  it('учитывает 5-е включительно, просроченную зарплату, несколько источников и записанный доход', () => {
+    const view = render(<Entry day="2027-02-02" bootstrap={early}/>)
+    expect(plain(week())).toContain('по 25 500 в неделю если зарплата придёт 5-го · тратили по 35 000')
+    expect(plain(open())).toContain('Доход февраля · ждём 5-го+210 000')
+    fireEvent.click(button('Закрыть'))
+    view.rerender(<Entry day="2027-02-05" bootstrap={early}/>)
+    expect(plain(week())).toContain('если зарплата придёт 5-го')
+    view.rerender(<Entry day="2027-02-06" bootstrap={early}/>)
+    expect(plain(week())).toContain('если придёт зарплата · тратили')
+    view.rerender(<Entry bootstrap={{ ...early, incomes: [...early.incomes, record('2026-12-10', 'freelance', 500)] }}/>)
+    expect(plain(week())).toContain('если придут доходы · тратили')
+    view.rerender(<Entry/>)
+    expect(plain(week())).not.toContain('если')
+  })
+
+  it.each([
+    [32_450, 'До конца февраля можно 8 850', '3 дня, включая сегодня'],
+    [50_000, 'Цель февраля не выйдет', 'чтобы не уйти в минус — до конца 31 300'],
+    [81_300, 'Цель февраля не выйдет', 'на остальное до конца февраля — 0'],
+    [89_300, 'Цель февраля не выйдет', 'месяц уже в минус на 8 000'],
+  ] as const)('26-го после траты %i показывает сумму до конца месяца', (spent, title, hint) => {
+    const day = '2027-02-26'
+    render(<Entry day={day} bootstrap={{ ...data, expenses: [...expenses, record(day, 'products', spent)] }}/>)
+    expect(plain(week())).toBe(title + ' ' + hint)
+    expect(plain(open())).toContain(hint)
+  })
+
+  it('закрывает расчёт при удалении цели, без курса не показывает ложную доступную сумму', () => {
+    const view = render(<Entry/>)
+    open()
+    view.rerender(<Entry bootstrap={{ ...data, goal: undefined }}/>)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    view.rerender(<Entry bootstrap={{ ...data, expenses: [...expenses, { ...record(today, 'products', 30), currency: 'EUR' }] }}/>)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(plain(week())).toContain('не хватает курса')
+    expect(plain(open())).toContain('Не хватает курса для пересчёта сумм.')
+  })
+
+  it('ждёт цель, открывает «Доход» без поступлений и не занимает места после отмены цели даже после «＋»', () => {
+    const first = { ...data, incomes: [] }
+    const view = render(<Entry day="2027-02-01" bootstrap={first}/>)
+    const add = button('Запишите доход февраля')
+    expect(plain(add)).toContain('— тогда посчитаю неделю')
+    fireEvent.click(add)
+    expect(screen.getByLabelText('Сумма дохода')).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: 'Расход' }))
+    view.rerender(<Entry editing/>)
+    fireEvent.click(button('Убрать «Неделя до цели»'))
+    expect(plain(button('Вернуть «Неделя до цели»'))).toContain('по сколько тратить до конца месяца')
+    view.rerender(<Entry/>)
+    expect(screen.queryByText('Дальше')).toBeNull()
+    view.rerender(<Entry editing/>)
+    fireEvent.click(button('Вернуть «Неделя до цели»'))
+    expect(button('Переставить «Неделя до цели»')).toBeTruthy()
+    view.rerender(<Entry/>)
+    expect(week()).toBeTruthy()
+    view.rerender(<Entry bootstrap={{ ...data, goal: undefined }}/>)
+    expect(screen.queryByText('Дальше')).toBeNull()
+    expect(screen.queryByText('Неделя до цели')).toBeNull()
+  })
+
+  it('пересчитывает после траты и дохода в очереди, учитывает ответ сервера и откатывает отказ', async () => {
+    vi.setSystemTime(now)
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduced-motion') }))
+    const submit = vi.spyOn(api, 'submitExpenseOperation').mockResolvedValue(null)
+    function Phone() {
+      const [bootstrap, setBootstrap] = useState(data)
+      return <EntryView userId="member" workspaceId={workspace.id} workspace={workspace} bootstrap={bootstrap}
+        active today={today} timeZone={timeZone} currentId={null} setBootstrap={setBootstrap}
+        setCurrentId={vi.fn()} refreshPending={vi.fn()} onDraftDirtyChange={vi.fn()}/>
+    }
+    render(<Phone/>)
+    const save = async (category: string) => {
+      for (const key of '5000') fireEvent.click(button(key))
+      fireEvent.click(button(category))
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Сохранить 5\s000/ })) })
+    }
+    await save('Продукты')
+    expect(plain(week())).toContain('по 18 150 в неделю')
+    fireEvent.click(screen.getByRole('radio', { name: 'Доход' }))
+    await save('Подработка')
+    fireEvent.click(screen.getByRole('radio', { name: 'Расход' }))
+    expect(plain(week())).toContain('по 20 650 в неделю')
+    submit.mockResolvedValueOnce({ status: 'applied', operationId: 'saved', expense: record(today, 'products', 6_000) })
+    await save('Продукты')
+    expect(plain(week())).toContain('по 17 650 в неделю')
+    submit.mockRejectedValueOnce(new api.WorkspaceApiError(422, 'CATEGORY_INVALID', 'Категория недоступна'))
+    await save('Продукты')
+    expect(screen.getByText('Категория недоступна')).toBeTruthy()
+    expect(plain(week())).toContain('по 17 650 в неделю')
+  })
+
+  it('после перестановки ниже плиток при свайпе вторая строка — только неживое превью', () => {
+    const layout = { shown: ['keypad', 'tiles', 'week', 'note', 'tags'], hidden: [] }
+    render(<Entry layout={layout}/>)
+    const section = screen.getByRole('region', { name: 'Ввод суммы' })
+    fireEvent.pointerDown(section, { pointerType: 'mouse', button: 0, clientX: 100, clientY: 20 })
+    fireEvent.pointerMove(section, { pointerType: 'mouse', clientX: 180, clientY: 20 })
+    expect(screen.getAllByText('по 20 650 в неделю')).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: 'Неделя до цели', hidden: true })).toHaveLength(1)
+    fireEvent.pointerCancel(section)
+  })
+})

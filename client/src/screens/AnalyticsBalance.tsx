@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getBalance } from '../workspace-api'
 import { readOutbox, subscribeOutbox } from '../workspace-offline'
 import type { BalanceData, Currency, IncomeCategory, RateSnapshot, WorkspaceOutboxItem } from '../types'
-import { BALANCE_MONTHS, balanceCaption, fallbackBalance, monthName, shortMonth } from '../balance'
+import { BALANCE_MONTHS, balanceCaption, fallbackBalance, monthOf, monthName, shortMonth } from '../balance'
 import type { BalancePeriod, BalanceSource } from '../balance'
 import { ChartPoints } from '../ChartPoints'
 import { goalReached, goalScore, goalShortfall, leftFor } from '../money-math'
@@ -13,8 +13,6 @@ import { cachedNumberFormat } from '../utils'
 
 // Ответа на итог ждут не дольше этого: зависший запрос иначе оставил бы «Считаем…» навсегда.
 export const BALANCE_WAIT_MS = 15000
-
-const monthOf = (month: string) => ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'][Number(month.slice(5)) - 1]
 
 // У каждого объекта курсов — свой номер: свежий снимок пространства всегда приносит новый объект.
 const ratesNumbers = new WeakMap<RateSnapshot, number>()
@@ -157,9 +155,9 @@ export function useBalance({ userId, workspaceId, online, shown, withSources, so
  * Месяц в минус — без красного: «Осталось −8 000 RSD» и подпись «в минус» цветом предупреждения. Без доходов за период
  * карточка, которую человек поставил сам, показывает, что ушло, а в строке «Пришло» — «пока ничего».
  */
-export function BalanceCard({ data, goals = [], onGoal, local, failed = false, waits = false, queued = false, onRetry = () => {}, onPhoneFrom, online, small, today, currencies, categories }: {
+export function BalanceCard({ data, goals = [], weekHint, onGoal, local, failed = false, waits = false, queued = false, onRetry = () => {}, onPhoneFrom, online, small, today, currencies, categories }: {
   data: BalanceData; local: boolean; failed?: boolean; waits?: boolean; queued?: boolean; onRetry?: () => void; onPhoneFrom: string | null; online: boolean; small: boolean; today: string
-  currencies: Currency[]; categories: IncomeCategory[]; goals?: GoalMonth[]; onGoal?: () => void
+  currencies: Currency[]; categories: IncomeCategory[]; goals?: GoalMonth[]; weekHint?: string | null; onGoal?: () => void
 }) {
   const divisor = 10 ** (currencies.find((currency) => currency.code === data.currency)?.decimals ?? 2)
   const target = data.currency
@@ -176,7 +174,7 @@ export function BalanceCard({ data, goals = [], onGoal, local, failed = false, w
   const selected = goals.find((item) => item.month === current)
   const goal = selected?.goal
   const goalAmount = goal && money(goal.amountMinor, goal.currency, currencies)
-  const smallGoal = goal && `цель ${goal.currency === target ? money(goal.amountMinor, target, currencies, false) : goalAmount}`
+  const smallGoal = goal && (weekHint ?? `цель ${goal.currency === target ? money(goal.amountMinor, target, currencies, false) : goalAmount}`)
   const shortfall = selected && goalShortfall(selected)
   const caption = balanceCaption(data, today, !small)
   const lower = caption.toLowerCase()
@@ -210,7 +208,7 @@ export function BalanceCard({ data, goals = [], onGoal, local, failed = false, w
   const top = Math.max(0, ...months.flatMap((month) => [month.incomeMinor, month.expenseMinor]))
   const filled = months.filter((month) => month.incomeMinor || month.expenseMinor).length
   const score = goalScore(goals, current)
-  const goalHint = ongoing ? 'месяц ещё идёт' : score.total ? `вышла в ${score.reached} из ${score.total} ${score.total === 1 ? 'месяца' : 'месяцев'}` : ''
+  const goalHint = ongoing ? weekHint ?? 'месяц ещё идёт' : score.total ? `вышла в ${score.reached} из ${score.total} ${score.total === 1 ? 'месяца' : 'месяцев'}` : ''
   const marks = goals.filter((item) => item.goal && months.some(({ month }) => item.month === month))
   const reached = new Set(marks.filter(goalReached).map((item) => item.month))
   const goalRow = onGoal && <button type="button" className="balance-row balance-goal" aria-haspopup="dialog" onClick={onGoal}>

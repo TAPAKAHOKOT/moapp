@@ -10,7 +10,7 @@ describe('screens made of blocks', () => {
     const blocks = screenBlocks('analytics')
     // Новые блоки ждут среди убранных, пока человек их не поставит. «Итог» ждёт там же первого дохода.
     expect([ids(blocks.shown), ids(blocks.hidden), blocks.small]).toEqual([['trend', 'categories', 'tags', 'weekdays'], ['balance', 'money', 'pace', 'top', 'calendar', 'incomes'], []])
-    expect([ids(screenBlocks('entry').shown), ids(screenBlocks('entry').hidden)]).toEqual([['keypad', 'tiles', 'note', 'tags'], ['today', 'usual']])
+    expect([ids(screenBlocks('entry').shown), ids(screenBlocks('entry').hidden)]).toEqual([['keypad', 'tiles', 'note', 'tags'], ['week', 'today', 'usual']])
     // Поставленный новый блок встаёт на своё место: «Темп» — сразу за «Динамикой».
     expect(ids(showBlock(blocks, 'pace').shown)).toEqual(['trend', 'pace', 'categories', 'tags', 'weekdays'])
     // «Деньги» — про сегодня, а не про период: встают первыми.
@@ -28,7 +28,7 @@ describe('screens made of blocks', () => {
 
   it('keeps a block that cannot be removed on the screen even if a layout says otherwise', () => {
     const blocks = screenBlocks('entry', { shown: ['tags', 'tiles'], hidden: ['keypad', 'note'] })
-    expect([ids(blocks.shown), ids(blocks.hidden)]).toEqual([['keypad', 'tags', 'tiles'], ['note', 'today', 'usual']])
+    expect([ids(blocks.shown), ids(blocks.hidden)]).toEqual([['keypad', 'tags', 'tiles'], ['note', 'week', 'today', 'usual']])
     expect(hideBlock(blocks, 'keypad')).toBe(blocks)
   })
 
@@ -198,6 +198,23 @@ describe('blocks that wait until they have something to show', () => {
 })
 
 describe('the block catalog', () => {
+  it('ставит неделю перед «Сегодня» при появлении цели и помнит личное решение', () => {
+    const goal = { plans: [{ fromMonth: '2027-02', amountMinor: 40_000_00, currency: 'RSD' }] }
+    const data = workspace('home', { goal })
+    const before = toBlockLayout(showBlock(screenBlocks('entry'), 'today'))
+    expect(before.hidden).not.toContain('week')
+    expect(readyBlocks('entry', data, '2027-01-31')).toEqual([])
+    const ready = readyBlocks('entry', data, today)
+    const entry = screenBlocks('entry', before, ready)
+    expect(ids(entry.shown).slice(0, 2)).toEqual(['week', 'today'])
+    const moved = toBlockLayout(reorderBlocks(entry, ['tiles', 'week']))
+    expect(isShown(screenBlocks('entry', moved, readyBlocks('entry', trip, today)), 'week')).toBe(false)
+    expect(ids(screenBlocks('entry', moved, ready).shown).slice(0, 2)).toEqual(['tiles', 'week'])
+    const removed = screenBlocks('entry', toBlockLayout(hideBlock(entry, 'week')), ready)
+    expect(isShown(removed, 'week')).toBe(false)
+    expect(ids(showBlock(removed, 'week').shown)[0]).toBe('week')
+  })
+
   // «Деньги» (08-places.md): ждут, пока в пространстве не появится живое место, и встают первыми — с «Итогом» этапа 01
   // окажутся сразу за ним. Кэш, записанный до «Денег», полей мест не знает: показывать нечего.
   it('stands «Деньги» up first once the workspace has a live place; a deleted place does not count', () => {

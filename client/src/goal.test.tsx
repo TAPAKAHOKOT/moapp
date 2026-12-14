@@ -61,19 +61,24 @@ describe('Цель в «Итоге»', () => {
     expect(screen.queryByText('Убрать цель')).toBeNull()
   })
 
-  it('в январе показывает недостачу и четыре отметки, в феврале только прошлые отметки, в маленьком виде сумму цели', () => {
-    const source = { ...data, goal }
+  it('в январе показывает недостачу и четыре отметки, в феврале — неделю в обоих размерах и только прошлые отметки', () => {
+    const source = { ...data, goal, categories }
     const view = render(analytics(source))
     expect(screen.getByText('до цели не хватило 19 000')).toBeTruthy()
     expect(plain(button(/Цель января/))).toContain('вышла в 4 из 6 месяцев40 000 RSD')
     expect(marks()).toEqual(['авг', 'сен', 'окт', 'дек'])
     view.rerender(analytics(source, '2027-02'))
-    expect(plain(button(/Цель февраля/))).toContain('месяц ещё идёт40 000 RSD')
+    expect(plain(button(/Цель февраля/))).toContain('дальше по 20 650 в неделю40 000 RSD')
     expect(marks()).toEqual(['сен', 'окт', 'дек'])
     expect(screen.queryByText(/до цели не хватило/)).toBeNull()
     view.rerender(analytics(source, '2027-02', true))
     expect(screen.getByText('81 300')).toBeTruthy()
-    expect(screen.getByText('цель 40 000')).toBeTruthy()
+    expect(screen.getByText('дальше по 20 650 в неделю')).toBeTruthy()
+    const high = { ...source, goal: { ...goal, months: [{ month: '2027-02', amountMinor: 90_000_00, currency }] } }
+    view.rerender(analytics(high, '2027-02'))
+    expect(plain(button(/Цель февраля/))).toContain('в феврале не выйдет90 000 RSD')
+    view.rerender(analytics(high, '2027-02', true))
+    expect(screen.getByText('в феврале не выйдет')).toBeTruthy()
     view.rerender(analytics(data, '2027-02', true))
     expect(screen.getByText('осталось за февраль')).toBeTruthy()
   })
@@ -122,13 +127,13 @@ describe('Цель в «Итоге»', () => {
     expect(screen.queryByRole('button', { name: /Цель/ })).toBeNull()
   })
 
-  it('оставляет «в минус» рядом с недостачей и показывает цель в маленьком виде ещё до зарплаты', () => {
+  it('оставляет «в минус» рядом с недостачей и считает неделю с ожидаемой зарплатой, оставляя «Итог» по записям', () => {
     const view = render(analytics({ ...data, goal }, '2026-11'))
     expect(screen.getByText('в минус')).toBeTruthy()
     expect(screen.getByText('до цели не хватило 48 000')).toBeTruthy()
     view.rerender(analytics({ ...data, goal, incomes: incomes.slice(0, -1) }, '2027-02', true))
     expect(screen.getByText('Доходов за февраль нет')).toBeTruthy()
-    expect(screen.getByText('цель 40 000')).toBeTruthy()
+    expect(screen.getByText('дальше по 20 650 в неделю')).toBeTruthy()
     expect(screen.queryByText(/не хватило/)).toBeNull()
   })
 
@@ -374,7 +379,7 @@ describe('Сетка месяцев', () => {
     expect(plain(button(/Цель января/))).toContain('21 000 RSD')
     expect(marks()).toContain('янв')
     view.rerender(analytics(source, '2027-02', true))
-    expect(screen.getByText('цель 50 000')).toBeTruthy()
+    expect(screen.getByText('дальше по 15 650 в неделю')).toBeTruthy()
     view.rerender(analytics(source, '2027-02'))
     expect(plain(button(/Цель февраля/))).toContain('50 000 RSD')
     fireEvent.click(button(/Цель февраля/))

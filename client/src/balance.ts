@@ -137,3 +137,7 @@ export const shortMonth = (month: string) => SHORT_MONTHS[Number(month.slice(5, 
 
 /** «2026-11» → «ноябрь». */
 export const monthName = (month: string) => MONTHS[Number(month.slice(5, 7)) - 1]!
+
+export const monthOf = (month: string) => ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'][Number(month.slice(5)) - 1]
+
+export const inMonth = (month: string) => ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'][Number(month.slice(5)) - 1]

@@ -1,0 +1,128 @@
+import { useId } from 'react'
+import { inMonth, monthOf } from '../balance'
+import { money, pluralRu } from '../format'
+import type { WeekLine } from '../money-math'
+import type { Currency } from '../types'
+import { ChevronIcon, ListSheet } from '../ui'
+
+type Calculation = Exclude<WeekLine, { kind: 'income' | 'rates' }>
+type Amount = (minor: number) => string
+
+const dayCount = (days: number) => `${days} ${pluralRu(days, ['день', 'дня', 'дней'])}`
+const amountFor = (line: Calculation, currencies: Currency[]): Amount =>
+  (minor) => money(Math.round(minor), line.currency, currencies, false)
+
+function incomeNote({ day, expectedDays, receivedDay }: Calculation, short: boolean) {
+  if (expectedDays.length > 1) return short ? 'если придут доходы' : 'ждём доходы'
+  const due = expectedDays[0]
+  if (due) {
+    if (due < day) return short ? 'если придёт зарплата' : 'ждём зарплату'
+    return short ? `если зарплата придёт ${due}-го` : `ждём ${due}-го`
+  }
+  return !short && receivedDay ? `пришёл ${receivedDay}-го` : ''
+}
+
+function missHint(line: Calculation, amount: Amount) {
+  const limit = amount(line.limitMinor)
+  if (line.beforeGoalMinor < 0) return `месяц уже в минус на ${limit}`
+  if (line.beforeGoalMinor === 0) return `на остальное до конца ${monthOf(line.month)} — 0`
+  return `чтобы не уйти в минус — ${line.days < 7 ? `до конца ${limit}` : `по ${limit} в неделю`}`
+}
+
+export function weekCaption(line: WeekLine | null, currencies: Currency[]) {
+  if (!line || line.kind === 'income' || line.kind === 'rates') return null
+  if (line.kind === 'miss') return `в ${inMonth(line.month)} не выйдет`
+  const limit = amountFor(line, currencies)(line.limitMinor)
+  return line.kind === 'end' ? `до конца ${monthOf(line.month)} можно ${limit}` : `дальше по ${limit} в неделю`
+}
+
+function wording(line: WeekLine, currencies: Currency[]) {
+  const month = monthOf(line.month)
+  if (line.kind === 'income') return { title: `Запишите доход ${month}`, hint: '— тогда посчитаю неделю' }
+  if (line.kind === 'rates') return { title: 'Неделя до цели', hint: 'не хватает курса' }
+  const amount = amountFor(line, currencies)
+  if (line.kind === 'miss') return { title: `Цель ${month} не выйдет`, hint: missHint(line, amount) }
+  if (line.kind === 'end') return {
+    title: `До конца ${month} можно ${amount(line.limitMinor)}`, hint: `${dayCount(line.days)}, включая сегодня`,
+  }
+  const spent = `тратили по ${amount(line.previousWeeklyMinor)}`
+  return { title: `по ${amount(line.limitMinor)} в неделю`, hint: [incomeNote(line, true), spent].filter(Boolean).join(' · ') }
+}
+
+export function WeekButton({ line, currencies, onOpen }: {
+  line: WeekLine; currencies: Currency[]; onOpen?: () => void
+}) {
+  const id = useId()
+  const { title, hint } = wording(line, currencies)
+  const text = <span className="week-text" id={id}>
+    {line.kind === 'week' && <span>Дальше </span>}
+    <b className={line.kind === 'miss' ? 'week-warning' : undefined}>{title}</b>{' '}
+    <small className={line.kind === 'miss' && line.beforeGoalMinor < 0 ? 'week-warning' : undefined}>{hint}</small>
+  </span>
+  const income = line.kind === 'income'
+  return onOpen ? <button type="button" className="entry-week" onClick={onOpen}
+    aria-label={income ? title : 'Неделя до цели'} aria-describedby={id} aria-haspopup={income ? undefined : 'dialog'}>
+    {text}<ChevronIcon/>
+  </button> : <div className="entry-week">{text}<ChevronIcon/></div>
+}
+
+function WeekBars({ line, amount }: { line: Calculation; amount: Amount }) {
+  const peak = Math.max(1, ...line.weeks.map((week) => week.spentMinor + (week.availableMinor ?? 0)))
+  const height = (value: number) => value ? Math.max(1, 61 * value / peak) : 0
+  return <div className="place-history week-history">
+    <h3>Остальные траты по неделям</h3>
+    <div className="week-bars">
+      {line.weeks.map(({ from, to, current, spentMinor, availableMinor }) => {
+        const started = from < line.day
+        return <div key={from}>
+          <span className="week-label">
+            {started && <b>{amount(spentMinor)}</b>}
+            {availableMinor !== null && <span>{started ? 'можно ещё' : 'можно'} {amount(availableMinor)}</span>}
+          </span>
+          <span className="week-bar" aria-hidden="true">
+            {availableMinor !== null && <i className="week-available" style={{ height: height(availableMinor) }}/>}
+            {spentMinor > 0 && <i style={{ height: height(spentMinor) }}/>}
+          </span>
+          <span className={current ? 'current' : undefined}>{from === to ? from : `${from}–${to}`}{current && ' · эта'}</span>
+        </div>
+      })}
+    </div>
+  </div>
+}
+
+export function WeekSheet({ line, currencies, onClose }: {
+  line: Exclude<WeekLine, { kind: 'income' }>; currencies: Currency[]; onClose: () => void
+}) {
+  if (line.kind === 'rates') return <ListSheet title="Неделя до цели" onClose={onClose}>
+    <p className="sheet-copy">Не хватает курса для пересчёта сумм.</p>
+  </ListSheet>
+  const { month, days, lastDay, obligatoryCount, remainingMinor } = line
+  const name = monthOf(month)
+  const amount = amountFor(line, currencies)
+  const { title, hint } = wording(line, currencies)
+  const note = incomeNote(line, false)
+  return <ListSheet title="Неделя до цели" onClose={onClose}>
+    <div className="week-sheet">
+      {line.kind === 'week' ? <>
+        <p className="week-value">по {amount(line.limitMinor)} <small>в неделю</small></p>
+        <p className="place-hint">до {lastDay} {name}, чтобы отложить {amount(line.goalMinor)}. Тратили по {amount(line.previousWeeklyMinor)}.</p>
+      </> : <>
+        <p className={line.kind === 'miss' ? 'week-value week-warning' : 'week-value'}>{title}</p>
+        <p className={line.beforeGoalMinor < 0 ? 'place-hint week-warning' : 'place-hint'}>{hint}</p>
+      </>}
+      <div className="balance-rows">
+        <div className="balance-row"><i className="in"/><span>Доход {name}{note && <small> · {note}</small>}</span><b className="income">+{amount(line.incomeMinor)}</b></div>
+        <div className="balance-row"><i className="out"/><span>Обязательные <small>· {obligatoryCount} {pluralRu(obligatoryCount, ['категория', 'категории', 'категорий'])}</small></span><b>−{amount(line.obligatoryMinor)}</b></div>
+        <div className="balance-row"><i className="ring"/><span>Цель {name}</span><b>−{amount(line.goalMinor)}</b></div>
+        <div className="balance-row"><i className="out"/><span>Остальные траты <small>· с 1 {name}</small></span><b>−{amount(line.spentMinor)}</b></div>
+        <div className="balance-row net">
+          <span>{line.kind === 'miss' ? 'До цели не хватает' : `На ${dayCount(days)}`}</span>
+          <b>{money(Math.round(Math.abs(remainingMinor)), line.currency, currencies)}
+            {line.kind === 'week' && <small>÷ {days} × 7 = {amount(line.limitMinor)} в неделю</small>}
+          </b>
+        </div>
+      </div>
+      <WeekBars line={line} amount={amount}/>
+    </div>
+  </ListSheet>
+}

@@ -1,3 +1,5 @@
+import { goalFor } from './money-math'
+import { workspaceCurrency } from './utils'
 import type { AccountSettings, BlockLayout, WorkspaceBootstrap } from './types'
 
 /*
@@ -59,6 +61,8 @@ export const SCREENS: Readonly<Record<BlockScreen, ScreenInfo>> = {
   entry: {
     title: 'Расход', setting: 'entryBlocks',
     blocks: [
+      { id: 'week', name: 'Неделя до цели', hint: 'по сколько тратить до конца месяца', optional: true,
+        waitsFor: (data, today) => Boolean(goalFor(today.slice(0, 7), data, workspaceCurrency(data), today)) },
       { id: 'today', name: 'Сегодня', hint: 'сколько потрачено за день', optional: true },
       { id: 'usual', name: 'Как обычно', hint: 'частые траты в одно касание', optional: true },
       { id: 'keypad', name: 'Клавиатура', hint: 'цифры для суммы', fixed: true },

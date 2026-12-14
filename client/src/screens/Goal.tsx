@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { monthName, shortMonth } from '../balance'
+import { inMonth, monthName, shortMonth } from '../balance'
 import { money } from '../format'
 import type { Bootstrap } from '../format'
 import {
@@ -16,7 +16,6 @@ import type { GoalChanges } from '../workspace-api'
 
 type Months = ReturnType<typeof monthsList>
 type Amount = Months[number]['goal']
-const inMonth = (month: string) => ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'][Number(month.slice(5)) - 1]
 const title = (month: string) => monthName(month)[0].toUpperCase() + monthName(month).slice(1)
 const year = (month: string) => month.slice(0, 4)
 

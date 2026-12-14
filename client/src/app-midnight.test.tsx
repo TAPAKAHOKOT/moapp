@@ -101,6 +101,24 @@ describe('the day turning over midnight', () => {
     expect(week()).toBe('Текущая неделя17–23 августа')
   })
 
+  it('пересчитывает неделю после полуночи, а без дохода открывает «Доход»', async () => {
+    vi.setSystemTime(SUNDAY_NIGHT)
+    const goal = { plans: [{ fromMonth: '0000-01', amountMinor: 40_000_00, currency: 'RSD' }] }
+    const incomeCategories = [{ ...bootstrap.categories[0]!, name: 'Зарплата', id: 'salary' }]
+    const salary = { ...bootstrap.expenses[0]!, id: 'pay', amountMinor: 200_010_00, categoryId: 'salary' }
+    await renderApp({ ...bootstrap, goal, incomeCategories, incomes: [salary] })
+    const line = () => screen.getByRole('button', { name: 'Неделя до цели' }).textContent
+    expect(line()).toMatch(/по 70\s000 в неделю/)
+    vi.setSystemTime(MONDAY_MORNING)
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(line()).toMatch(/по 74\s650 в неделю/)
+    vi.setSystemTime(new Date('2026-09-01T08:00:00Z'))
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    fireEvent.click(screen.getByRole('button', { name: 'Запишите доход сентября' }))
+    expect(screen.getByRole('radio', { name: 'Доход', checked: true })).toBeTruthy()
+    expect(screen.queryByText('Запишите доход сентября')).toBeNull()
+  })
+
   it('moves the «Сегодня» filter of «История» to the new day as well', async () => {
     vi.setSystemTime(SUNDAY_NIGHT)
     // Фильтр «Сегодня» сохранён в настройках человека в пространстве.

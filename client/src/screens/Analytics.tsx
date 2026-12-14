@@ -18,7 +18,8 @@ import { CalendarSheet } from './History'
 import { ChartNumbers, useChartSelection } from '../ChartPoints'
 import { BalanceCard, useBalance } from './AnalyticsBalance'
 import { balancePeriod } from '../balance'
-import { goalMonths } from '../money-math'
+import { goalMonths, weekLine } from '../money-math'
+import { weekCaption } from './Week'
 import { GoalSheet } from './Goal'
 import { IncomesCard } from './AnalyticsIncomes'
 import { MoneyCard, MoneySheets, MoneySmallCard } from './Money'
@@ -228,8 +229,10 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const hasIncomes=incomes.some((item)=>!item.deletedAt)
   const goals=useMemo(()=>balanceShown&&hasIncomes&&bootstrap.goal?.plans.length
     ?goalMonths({...balanceSource,goal:bootstrap.goal},target,today,timeZone):[],[balanceShown,hasIncomes,balanceSource,bootstrap.goal,target,today,timeZone])
+  const weekHint=useMemo(()=>balanceShown&&hasIncomes&&balanceRange.from.slice(0,7)===today.slice(0,7)
+    ?weekCaption(weekLine(bootstrap,target,today,timeZone),bootstrap.currencies):null,[balanceShown,hasIncomes,balanceRange,bootstrap,target,today,timeZone])
   const canOpenGoal=hasIncomes&&balanceRange.from>=monthDateRange(today,-12).from
-  const balanceCard=(small:boolean)=>balance&&<BalanceCard key="balance" goals={goals} onGoal={canOpenGoal?()=>setGoalOpen(true):undefined} data={balance.data} local={balance.local} failed={balance.failed} waits={balance.waits} queued={balance.queued} onRetry={balance.retry} onPhoneFrom={bootstrap.olderExpenses&&bootstrap.expensesSince?bootstrap.expensesSince:null} online={online} small={small} today={today} currencies={bootstrap.currencies} categories={bootstrap.incomeCategories??NO_INCOME_CATEGORIES}/>
+  const balanceCard=(small:boolean)=>balance&&<BalanceCard key="balance" goals={goals} weekHint={weekHint} onGoal={canOpenGoal?()=>setGoalOpen(true):undefined} data={balance.data} local={balance.local} failed={balance.failed} waits={balance.waits} queued={balance.queued} onRetry={balance.retry} onPhoneFrom={bootstrap.olderExpenses&&bootstrap.expensesSince?bootstrap.expensesSince:null} online={online} small={small} today={today} currencies={bootstrap.currencies} categories={bootstrap.incomeCategories??NO_INCOME_CATEGORIES}/>
   // Удержание любой карточки открывает настройку экрана — и в пустом пространстве: «Деньгам» записи не нужны.
   const holdRef=useHold(!editing?()=>onEditScreen('analytics','hold'):undefined,(target)=>Boolean(target.closest('.chart-card')))
   const sectionRef=useCallback((node:HTMLElement|null)=>{pageRef.current=node;holdRef(node)},[holdRef])
