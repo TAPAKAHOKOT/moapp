@@ -222,6 +222,7 @@ places keep their eight decimals, can still be updated and use cached rates when
 ```ts
 type WorkspaceBootstrap = {
   // …
+  goal: Goal
   places: Place[]
   placeAmounts: PlaceAmount[]
   rates: { base: 'RSD'; date: string | null; ratesToRsd: Record<string, number>; daily: Record<string, Record<string, number>> }
@@ -373,6 +374,25 @@ type Tag = {
 - `DELETE /api/workspaces/:workspaceId/tags/:id` requires JSON `{version}` and returns `204`. Deletion is hard: the tag is detached from every expense, the expenses themselves stay.
 
 A stale tag version returns `409 VERSION_CONFLICT` with `error.details.current`.
+
+## Monthly goal
+
+```ts
+type Goal = { plans: { fromMonth: string, amountMinor: number | null, currency: string }[] }
+```
+
+Any member may change the shared goal. Both routes return the full `Goal` in ascending month order, as does
+`bootstrap.goal`. The last save wins. No version is required.
+
+- `PUT /api/workspaces/:workspaceId/goal` accepts `{amountMinor, tz}`. The amount is a positive safe integer
+  in minor units representing whole units of the workspace currency. The first plan starts at `0000-01`.
+  Changes replace the plan for the current month (`YYYY-MM` in the device time zone), leaving past months intact.
+- `DELETE /api/workspaces/:workspaceId/goal?tz=…` ends the current goal with a null amount from this month.
+  Removing an absent goal is harmless. Previous marks remain available.
+
+Bootstrap includes daily rates for past goal currencies, today and the last days of the preceding twelve
+months. Those dates are also included before the first goal if the member has income and uses a different
+analytics currency. The usual rate lookup applies even on days without records.
 
 ## Places
 

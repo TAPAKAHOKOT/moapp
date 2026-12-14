@@ -979,7 +979,14 @@ test("each day of bootstrap rates carries dinars, euros, dollars, the workspace,
     for (const [who, own] of [[sasha, "GBP"], [zhenya, "CHF"]] as const) {
       const data = (await call(who, "GET", "/bootstrap?tz=Europe/Belgrade")).json();
       assert.equal(data.olderExpenses, 1);
-      assert.deepEqual(Object.keys(data.rates.daily).sort(), [ago(5), ago(3)]);
+      // Для первой цели в другой валюте нужны ещё сегодня и 12 концов месяцев.
+      const current = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Belgrade" });
+      const ends = Array.from({ length: 12 }, (_, index) => {
+        const end = new Date(current);
+        end.setUTCMonth(end.getUTCMonth() - index, 0);
+        return end.toISOString().slice(0, 10);
+      });
+      assert.deepEqual(Object.keys(data.rates.daily).sort(), [...new Set([ago(5), ago(3), current, ...ends])].sort());
       for (const table of Object.values(data.rates.daily) as Array<Record<string, number>>) {
         assert.deepEqual(Object.keys(table).sort(), ["AUD", "CAD", "EUR", "JPY", "RSD", "USD", own].sort(), `${own}: its own analytics currency, not the other one`);
       }

@@ -11,6 +11,7 @@ import { jsonError } from "./validation.js";
 import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
 import { getWorkspaceSummary } from "./workspaces.js";
 import { bootstrapPlaces, coinStarts, fallbackCoins, registerPlaceRoutes } from "./places.js";
+import { readGoal, registerGoalRoutes } from "./goals.js";
 import { readMemberSettings } from "./settings.js";
 
 function availableCurrencies() {
@@ -42,11 +43,11 @@ function currencyList() {
  * Places add today and the 1st of the month. Coins also need every day since the first holding in the window.
  */
 function dailyRates(app: FastifyInstance, records: Array<{ occurred_at: string; currency: string }>, timeZone: string, targets: string[],
-  placeCurrencies: string[], placeDays: string[], coins: Map<string, string>) {
+  placeCurrencies: string[], extraDays: string[], coins: Map<string, string>) {
   const codes = new Set(["RSD", "EUR", "USD", ...targets, ...records.map((row) => row.currency), ...placeCurrencies]);
   const lookup = buildRateLookup(app, codes);
   const daily: Record<string, Record<string, number>> = {};
-  for (const date of new Set([...records.map((row) => localDateKey(row.occurred_at, timeZone)), ...placeDays])) {
+  for (const date of new Set([...records.map((row) => localDateKey(row.occurred_at, timeZone)), ...extraDays])) {
     const rsd = lookup("RSD", date);
     if (!rsd) continue;
     const table: Record<string, number> = { RSD: 1 };
@@ -110,8 +111,18 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     const analyticsCurrency = typeof settings.analyticsCurrency === "string" && settings.analyticsCurrency ? settings.analyticsCurrency : workspace.currency;
     const { places, placeAmounts } = bootstrapPlaces(app, workspaceId, today, workspace.currency);
     const placeCurrencies = [...new Set(places.map((place) => place.currency))];
-    const placeDays = places.length ? [today, `${today.slice(0, 8)}01`] : [];
-    if (first) placeDays.push(...daysFrom(first, today));
+    const extraDays = places.length ? [today, `${today.slice(0, 8)}01`] : [];
+    if (first) extraDays.push(...daysFrom(first, today));
+    const goal = readGoal(app, workspaceId);
+    // Нужны и дни без записей. При другой валюте аналитики готовим курсы уже к первому сохранению.
+    if (goal.plans.length || (incomes.length && analyticsCurrency !== workspace.currency)) {
+      extraDays.push(today);
+      const end = new Date(`${today.slice(0, 7)}-01T00:00:00Z`);
+      for (let i = 0; i < 12; i++) {
+        end.setUTCDate(0);
+        extraDays.push(end.toISOString().slice(0, 10));
+      }
+    }
     return {
       workspaceId,
       workspace,
@@ -122,11 +133,12 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
       olderExpenses: allExpenses.length - expenses.length,
       incomeCategories: incomeCategories.map(incomeCategoryJson),
       incomes: incomes.map(incomeJson),
+      goal,
       places,
       placeAmounts,
       currencies: currencyList(),
       placeCoins: catalogue?.current ?? fallbackCoins(coins.keys()),
-      rates: { ...bootstrapRates(app.db), daily: dailyRates(app, [...expenses, ...incomes], timeZone, [analyticsCurrency, workspace.currency], placeCurrencies, placeDays, coins) },
+      rates: { ...bootstrapRates(app.db), daily: dailyRates(app, [...expenses, ...incomes], timeZone, [analyticsCurrency, workspace.currency, ...goal.plans.map((plan) => plan.currency)], placeCurrencies, extraDays, coins) },
       timeZone,
       // Итоги по умолчанию показываются в валюте пространства; поле оставлено под именем, которое знают старые кэши.
       defaultAnalyticsCurrency: workspace.currency,
@@ -162,6 +174,7 @@ export async function registerTenantDomainRoutes(app: FastifyInstance): Promise<
   await registerCategoryRoutes(app);
   await registerTagRoutes(app);
   await registerPlaceRoutes(app);
+  await registerGoalRoutes(app);
   await registerExpenseRoutes(app);
   await registerIncomeRoutes(app);
   await registerAnalyticsRoutes(app);
