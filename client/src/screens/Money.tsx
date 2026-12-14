@@ -831,10 +831,9 @@ function StockFields({ portfolio, unit, today, previousDay, locked, online }: {
             ? <div className="stock-removed"><span>{row.name.trim() || 'Акция'} убрана · </span>
               <button type="button" className="text-button" disabled={locked || !online} onClick={() => edit(row.id, { removed: false })}>Вернуть</button>
             </div>
-            : expanded
-              ? <StockEditor row={row} disabled={locked || !online} onClose={() => setOpen(null)} onCurrency={portfolio.pick}
-                  onChange={(patch) => edit(row.id, patch)} onRemove={() => { edit(row.id, { removed: true }); setOpen(null) }}/>
-              : <PositionRow row={row} disabled={locked} onOpen={() => setOpen(row.id)}/>}
+            : <PositionRow row={row} expanded={expanded} locked={locked} online={online} onToggle={() => setOpen(expanded ? null : row.id)}
+                onCurrency={portfolio.pick} onChange={(patch) => edit(row.id, patch)}
+                onRemove={() => { edit(row.id, { removed: true }); setOpen(null) }}/>}
         </GlideSlot>
       })}
     </div>}
@@ -845,30 +844,33 @@ function StockFields({ portfolio, unit, today, previousDay, locked, online }: {
   </div>
 }
 
-function PositionRow({ row, disabled, onOpen }: { row: InlineStock; disabled: boolean; onOpen: () => void }) {
-  const { name, unit, shares, current, original } = row
-  const previous = original?.previous?.priceE4
-  return <button type="button" className="place-history-row position" aria-expanded={false} disabled={disabled} onClick={onOpen}>
-    <span><b>{name.trim() || 'Акция или фонд'}</b><small>{current && name.trim()
-      ? `${formatAmountInput(shares)} шт. × ${formatPrice(current.priceE4, unit.code)}` : 'Заполните строку'}</small></span>
-    <b>{current && formatPlaceMoney(positionMinor(current.sharesE6, current.priceE4, unit.decimals), unit.decimals, unit.code)}</b>
-    <em className={tone(current && previous !== undefined ? current.priceE4 - previous : 0)}>
-      {current && formatPriceChange(current.priceE4, previous)}<ChevronIcon/>
-    </em>
-  </button>
-}
-
-function StockEditor({ row, disabled, onChange, onClose, onCurrency, onRemove }: {
-  row: InlineStock; disabled: boolean; onChange: (patch: StockEdit) => void
-  onClose: () => void; onCurrency: () => void; onRemove: () => void
+function PositionRow({ row, expanded, locked, online, onToggle, onChange, onCurrency, onRemove }: {
+  row: InlineStock; expanded: boolean; locked: boolean; online: boolean; onToggle: () => void
+  onChange: (patch: StockEdit) => void; onCurrency: () => void; onRemove: () => void
 }) {
   const { original, name, shares, price, unit, quantityUnit, priceUnit, current } = row
+  const disabled = locked || !online
   const previous = original?.previous?.priceE4
   const change = current && formatPriceChange(current.priceE4, previous)
+  const total = current && formatPlaceMoney(positionMinor(current.sharesE6, current.priceE4, unit.decimals), unit.decimals, unit.code)
+  const header = <>
+    <span>{expanded
+      ? <input className="stock-name" aria-label="Название" placeholder="Название" maxLength={80} value={name}
+          autoFocus={!original} disabled={disabled} onChange={(event) => onChange({ name: event.target.value, version: row.version })}/>
+      : <><b className="stock-name">{name.trim() || 'Акция или фонд'}</b>
+        <small>{current && name.trim() ? `${formatAmountInput(shares)} шт. × ${formatPrice(current.priceE4, unit.code)}` : 'Заполните строку'}</small></>}
+    </span>
+    <b>{total ?? '—'}</b>
+    <em className={tone(current && previous !== undefined ? current.priceE4 - previous : 0)}>
+      {expanded
+        ? <button type="button" className="stock-fold" aria-label="Свернуть акцию" aria-expanded="true" onClick={onToggle}><ChevronIcon/></button>
+        : <>{change}<ChevronIcon/></>}
+    </em>
+  </>
+  if (!expanded) return <button type="button" className="place-history-row position" aria-expanded="false"
+    disabled={locked} onClick={onToggle}>{header}</button>
   return <div className="stock-editor" role="group" aria-label="Акция или фонд">
-    <label>Название<input maxLength={80} value={name} autoFocus={!original} disabled={disabled}
-      onChange={(event) => onChange({ name: event.target.value, version: row.version })}/></label>
-    <button type="button" className="icon-button stock-fold" aria-label="Свернуть акцию" aria-expanded="true" onClick={onClose}><ChevronIcon/></button>
+    <div className="place-history-row position">{header}</div>
     <div className="stock-price">
       <AmountField inline label="Сколько штук" value={shares} currency={quantityUnit} disabled={disabled} onChange={(shares) => onChange({ shares })}/>
       <span aria-hidden="true">×</span>
@@ -877,7 +879,7 @@ function StockEditor({ row, disabled, onChange, onClose, onCurrency, onRemove }:
     </div>
     <p className="place-hint stock-value" role="status" aria-label="Стоимость акции">
       {row.invalid && 'Проверьте количество и цену.'}
-      {current && <>= <b>{formatPlaceMoney(positionMinor(current.sharesE6, current.priceE4, unit.decimals), unit.decimals, unit.code)}</b>
+      {current && <>= <b>{total}</b>
         {change && previous !== undefined && <> · <span className={tone(current.priceE4 - previous)}>{change}</span></>}</>}
     </p>
     <button type="button" className="danger-link" disabled={disabled} onClick={onRemove}>Убрать акцию</button>
