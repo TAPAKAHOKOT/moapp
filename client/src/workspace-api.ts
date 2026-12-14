@@ -392,14 +392,36 @@ export type GoalChanges = {
   obligatoryCategoryIds?: string[]
 }
 
+// Прямые записи не повторяем сами: сервер мог уже принять изменение. Время включает
+// чтение JSON. Сигнал шторки остаётся отдельным, чтобы после таймаута можно было повторить.
+export const DIRECT_SAVE_MS = 8_000
+export const saveTimeout = () => new WorkspaceApiError(0, 'SAVE_TIMEOUT', 'Нет ответа от сервера. Попробуйте ещё раз.')
+
+async function directRequest<T>(url: string, options: RequestOptions, waitMs = DIRECT_SAVE_MS): Promise<T> {
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  if (options.signal?.aborted) throw new DOMException('The operation was aborted', 'AbortError')
+  options.signal?.addEventListener('abort', cancel)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { reject(saveTimeout()); controller.abort() }, waitMs)
+  })
+  try {
+    return await Promise.race([request<T>(url, { ...options, signal: controller.signal }), limit])
+  } finally {
+    clearTimeout(timer)
+    options.signal?.removeEventListener('abort', cancel)
+  }
+}
+
 export function putGoal(workspaceId: string, changes: GoalChanges, tz = appTimeZone()) {
   assertMutationsAllowed()
-  return request<Goal & { categories?: Category[] }>(workspacePath(workspaceId, '/goal'), { method: 'PUT', body: JSON.stringify({ ...changes, tz }) })
+  return directRequest<Goal & { categories?: Category[] }>(workspacePath(workspaceId, '/goal'), { method: 'PUT', body: JSON.stringify({ ...changes, tz }) })
 }
 
 export function deleteGoal(workspaceId: string, tz = appTimeZone()) {
   assertMutationsAllowed()
-  return request<Goal>(workspacePath(workspaceId, `/goal?tz=${encodeURIComponent(tz)}`), { method: 'DELETE' })
+  return directRequest<Goal>(workspacePath(workspaceId, `/goal?tz=${encodeURIComponent(tz)}`), { method: 'DELETE' })
 }
 
 export function listCategories(workspaceId: string, signal?: AbortSignal) { return request<{ categories: Category[] }>(workspacePath(workspaceId, '/categories'), { signal }) }
@@ -441,7 +463,7 @@ export function createPlace(workspaceId: string, input: NewPlace, signal?: Abort
   const { id, name, currency, amountMinor, day, kind, positions } = input
   return directChange(workspaceId, signal, async () => {
     try {
-      return { ...await request<SavedPlace>(placePath(workspaceId), { method: 'POST', body: JSON.stringify({ id, name, currency, amountMinor, day, kind, positions }), signal }), conflict: false }
+      return { ...await directRequest<SavedPlace>(placePath(workspaceId), { method: 'POST', body: JSON.stringify({ id, name, currency, amountMinor, day, kind, positions }), signal }), conflict: false }
     } catch (error) {
       const current = error instanceof WorkspaceApiError && error.code === 'IDEMPOTENCY_CONFLICT' ? (error.details as { current?: SavedPlace } | undefined)?.current : undefined
       if (current) return { ...current, conflict: true }
@@ -452,15 +474,15 @@ export function createPlace(workspaceId: string, input: NewPlace, signal?: Abort
 // Название сверяет версия, удалённое место сервер не возвращает: этим ответам `fresh` не нужен.
 export function updatePlace(workspaceId: string, placeId: string, update: { name?: string; sortOrder?: number; version: number }, signal?: AbortSignal): Promise<Place> {
   assertMutationsAllowed()
-  return directChange(workspaceId, signal, () => request<Place>(placePath(workspaceId, placeId), { method: 'PATCH', body: JSON.stringify(update), signal })).then((answer) => answer.value)
+  return directChange(workspaceId, signal, () => directRequest<Place>(placePath(workspaceId, placeId), { method: 'PATCH', body: JSON.stringify(update), signal })).then((answer) => answer.value)
 }
 export function deletePlace(workspaceId: string, placeId: string, signal?: AbortSignal): Promise<Place> {
   assertMutationsAllowed()
-  return directChange(workspaceId, signal, () => request<Place>(placePath(workspaceId, placeId), { method: 'DELETE', body: JSON.stringify({}), signal })).then((answer) => answer.value)
+  return directChange(workspaceId, signal, () => directRequest<Place>(placePath(workspaceId, placeId), { method: 'DELETE', body: JSON.stringify({}), signal })).then((answer) => answer.value)
 }
-export function putPlaceAmount(workspaceId: string, placeId: string, day: string, amountMinor: number, signal?: AbortSignal): Promise<PlaceAnswer<PlaceAmount>> {
+export function putPlaceAmount(workspaceId: string, placeId: string, day: string, amountMinor: number, signal?: AbortSignal, waitMs?: number): Promise<PlaceAnswer<PlaceAmount>> {
   assertMutationsAllowed()
-  return directChange(workspaceId, signal, () => request<PlaceAmount>(placePath(workspaceId, placeId, `/amounts/${encodeURIComponent(day)}`), { method: 'PUT', body: JSON.stringify({ amountMinor }), signal }))
+  return directChange(workspaceId, signal, () => directRequest<PlaceAmount>(placePath(workspaceId, placeId, `/amounts/${encodeURIComponent(day)}`), { method: 'PUT', body: JSON.stringify({ amountMinor }), signal }, waitMs))
 }
 // Цена и количество уезжают парой только для изменённых строк. Новую отличает валюта.
 export type PositionChange = NewPosition | { id: string; removed: true }
@@ -470,7 +492,7 @@ export type SavedStocks = { place: Place; positions: PlacePosition[]; positionDa
 export function saveStocks(workspaceId: string, placeId: string,
   input: { day: string; name?: string; version?: number; positions: PositionChange[] }, signal?: AbortSignal) {
   assertMutationsAllowed()
-  return directChange(workspaceId, signal, () => request<SavedStocks>(placePath(workspaceId, placeId), {
+  return directChange(workspaceId, signal, () => directRequest<SavedStocks>(placePath(workspaceId, placeId), {
     method: 'PUT', body: JSON.stringify(input), signal,
   }))
 }

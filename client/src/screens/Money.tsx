@@ -3,7 +3,7 @@ import { assetAmountInput, type Bootstrap } from '../format'
 import { positionMinor, stockTotals, stocksOnDay, type StockRow } from '../money-math'
 import type { Currency, Place, PlaceAmount, PlacePosition } from '../types'
 import { WorkspaceApiError as ApiError, type CreatedPlace, createPlace, deletePlace, forgetPlace, getSessionContext, isObjectNotFound, isPlaceGone, isSameSession, putPlaceAmount, updatePlace } from '../workspace-api'
-import { saveStocks, type NewPosition, type PositionChange, type SavedStocks } from '../workspace-api'
+import { DIRECT_SAVE_MS, saveTimeout, saveStocks, type NewPosition, type PositionChange, type SavedStocks } from '../workspace-api'
 import { PINNED_CURRENCIES, amountToMinor, cachedNumberFormat, formatAmountInput, localDateKey, workspaceCurrency } from '../utils'
 import { ChevronIcon, CurrencySheet, GlideSlot, keepLeaving, tap, useConfirm, useDialog } from '../ui'
 import { sanitizeAmount } from './Split'
@@ -280,14 +280,12 @@ function CoinChart({ place, bootstrap, currency, today }: { place: Place; bootst
   </div>
 }
 
-/** Без сети места не поменять — это предупреждение, цветом ожидания, а не обычное пояснение. */
-function OfflineNote({ online }: { online: boolean }) {
-  return online ? null : <p className="sheet-copy place-offline">Кошельки можно менять только при подключении к сети.</p>
-}
-
-/** Ошибка, конфликт или «нет сети» в шторке места — цветом ожидания (красное только у самого удаления). */
-function ProblemLine({ problem }: { problem: string | null }) {
-  return problem ? <p className="place-error" role="alert">{problem}</p> : null
+// Общее место для ошибки и сообщения о сети сохраняет положение полей и кнопок.
+function ProblemLine({ problem, online }: { problem: string | null; online: boolean }) {
+  return <div className="place-messages">
+    {problem && <p className="place-error" role="alert">{problem}</p>}
+    {!online && <p className="sheet-copy place-offline">Кошельки можно менять только при подключении к сети.</p>}
+  </div>
 }
 
 const amountText = (amount: PlaceAmount | undefined) => (amount ? assetAmountInput(amount.amountMinor, amount.scale) : '')
@@ -410,6 +408,7 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
     const mine = own()
     setProblem(null)
     setBusy(true)
+    const deadline = performance.now() + DIRECT_SAVE_MS
     // Место, чьё название человек не видел, когда сохранял (409); null — конфликта названия нет.
     let renamed: Place | null = null
     // Конфликт названия сверяется с местом на экране — телефон мог узнать версию новее. Совпало с введённым — название
@@ -446,8 +445,11 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
         }
       }
       if (putting) {
+        // Если перед суммой ушло название, у обоих запросов один предел от нажатия.
+        const remaining = deadline - performance.now()
+        if (remaining <= 0) throw saveTimeout()
         sent.current = { minor, day }
-        const saved = await putPlaceAmount(workspaceId, place.id, day, minor, mine.signal)
+        const saved = await putPlaceAmount(workspaceId, place.id, day, minor, mine.signal, remaining)
         if (!mine.live()) return
         if (saved.fresh) onAmount(saved.value)
         sent.current = null
@@ -541,8 +543,7 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
       </div>}
       {nameField}
     </>}
-    <OfflineNote online={online}/>
-    <ProblemLine problem={removed ? 'Кошелёк уже удалён.' : problem}/>
+    <ProblemLine online={online} problem={removed ? 'Кошелёк уже удалён.' : problem}/>
     <button className="primary" disabled={locked || !online || !valid}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
     <button type="button" className="danger-link" disabled={locked || !online} onClick={() => void remove()}>Удалить кошелёк</button>
   </PlaceEditor>{portfolio.picker}{confirmation}</>
@@ -690,8 +691,7 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
             <DraftHint place={{ id: id.current, currency: code }} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>
           </p>
         </>}
-      <OfflineNote online={online}/>
-      <ProblemLine problem={problem}/>
+      <ProblemLine online={online} problem={problem}/>
       <button className="primary" disabled={busy || !online || !valid}>{busy ? 'Добавляем…' : 'Добавить'}</button>
     </PlaceEditor>
     {shares && portfolio.picker}

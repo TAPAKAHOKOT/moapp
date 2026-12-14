@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AnalyticsView } from './screens/Analytics'
@@ -158,6 +158,35 @@ function openSettings(initial: WorkspaceBootstrap) {
 }
 
 describe('Общая шторка цели', () => {
+  it('снимает занятость при зависшем теле ответа, сохраняет ввод и игнорирует поздний успех', async () => {
+    vi.useFakeTimers()
+    try {
+      let finish!: () => void
+      const body = new Promise((resolve) => { finish = () => resolve(goal) })
+      const send = vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => body })
+      vi.stubGlobal('fetch', send)
+      const close = vi.fn(), apply = vi.fn()
+      render(<GoalSheet bootstrap={data} setBootstrap={apply} today={today} timeZone={timeZone} online onClose={close}/>)
+      type('42000')
+      const line = document.querySelector('.goal-actions .place-error')
+      fireEvent.click(save())
+      await act(async () => vi.advanceTimersByTimeAsync(7999))
+      expect(input().disabled).toBe(true)
+      await act(async () => vi.advanceTimersByTimeAsync(1))
+      expect(save().disabled).toBe(false)
+      expect(input().value.replace(/\s/g, '')).toBe('42000')
+      expect(screen.getByRole('alert')).toBe(line)
+      expect(line?.textContent).toContain('Нет ответа')
+      await act(async () => finish())
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(apply).not.toHaveBeenCalled()
+      expect(close).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
+  })
+
   it('Б4 — первая цель без сетки и вкладок, проверяет на каждом вводе и показывает ответ сервера', async () => {
     const put = vi.spyOn(api, 'putGoal').mockResolvedValue(goal)
     openSettings(data)

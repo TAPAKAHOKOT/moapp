@@ -3309,7 +3309,6 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .goal-sheet .goal-actions .place-error {
-  min-height: 18px;
   margin: 0;
   text-align: center;
 }
@@ -3325,7 +3324,8 @@ button.settings-row:disabled .settings-row-value {
   padding-bottom: max(26px, env(safe-area-inset-bottom) - 8px);
 }
 
-.goal-planner .goal-actions .place-error {
+.goal-sheet .goal-actions .place-error,
+.place-sheet .place-messages {
   height: calc(34px * var(--text-scale));
   align-content: center;
   overflow-y: auto;
@@ -4135,6 +4135,12 @@ button.incomes-card {
 /* «Кошельки можно менять только при подключении к сети» — тоже предупреждение; обычные пояснения шторок остаются серыми. */
 .place-sheet .place-offline {
   color: var(--pending);
+}
+
+.place-sheet .place-messages > p {
+  margin: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 /* Те же 13 px, что между полями .editor. Высоту каждой строки ведёт GlideSlot. */

@@ -254,7 +254,9 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
       setBootstrap((data) => ({ ...data, goal, categories: categories ?? data.categories }))
       onClose()
     } catch (error) {
-      if (error instanceof WorkspaceApiError && error.code === 'GOAL_MONTH_CLOSED') {
+      if (error instanceof WorkspaceApiError && error.code === 'SAVE_TIMEOUT') {
+        setProblem(error.message)
+      } else if (error instanceof WorkspaceApiError && error.code === 'GOAL_MONTH_CLOSED') {
         const closed = (error.details as { month: string } | undefined)?.month ?? current.month
         const remaining = { ...draft }
         delete remaining[closed]
