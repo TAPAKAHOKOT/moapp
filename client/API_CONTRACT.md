@@ -216,7 +216,7 @@ on every member's phone once anyone records the first income. Put there by «+»
 |---|---|---|
 | «Расход» | `today`* and `usual`*, `keypad` and `tiles` (cannot be removed), `note`, `tags` | the amount and «Сохранить» |
 | «История» | `filters`, `total`, `day-totals` (stays by the dates) | the list, reminders, card review |
-| «Аналитика» (cards can be small) | `balance`*, `money`*, `trend`, `pace`*, `categories`, `top`*, `tags`, `weekdays` (month only), `calendar`*, `incomes`*, `money-months`* | the total and the period switch |
+| «Аналитика» (cards can be small) | `balance`*, `money`*, `trend`, `pace`*, `categories`, `top`*, `tags`, `weekdays` (month only), `calendar`*, `incomes`*, `money-months`*, `year`* | the total and the period switch |
 
 \* Optional blocks, off until the person adds them. `today` shows what was spent today in the totals currency; `usual`
 offers up to four expenses repeated at least three times in the last 90 days (same category, amount, currency and tags),
@@ -442,6 +442,13 @@ and `sources` with `categoryId`, `amountMinor` in the analytics currency, `lastD
 Offline, while sending changes, or without a complete series, `incomeSourcesByMonth` in `money-math.ts` uses
 all incomes on the phone and the same rate conversion as «Итог». Only recorded incomes through `to` count.
 The average covers months with income and rounds to the nearest hundred. Tapping an empty card opens income entry.
+
+«Осталось за год» (`year`) is optional. It requests `GET /analytics/balance` only when shown.
+Both `from` and `seriesFrom` start twelve months before the current month on the phone, on day one.
+`to` is the last day of the previous month. This window stays fixed when the analytics period changes.
+The card uses the same phone calculation and queue rules as «Итог». It sums income minus spending
+only for months with recorded income. The average rounds to the nearest hundred. Each month uses
+its own goal or the shared plan in effect then. The score covers only displayed months with a goal.
 
 ## Income categories
 

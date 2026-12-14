@@ -18,12 +18,13 @@ import type { BlockScreen, Blocks } from '../screen-blocks'
 import { CalendarSheet } from './History'
 import { ChartNumbers, useChartSelection } from '../ChartPoints'
 import { BalanceCard, useBalance } from './AnalyticsBalance'
-import { balancePeriod, inMonth, monthOf, shortMonth } from '../balance'
+import { balancePeriod, inMonth, monthOf, shortMonth, yearPeriod } from '../balance'
 import { changeTone, formatChange, formatCompactChange, formatDayMonth, moneyMonths } from '../places'
 import { currentMonth, goalMonths, sharedMonth, tempo, weekFromMonth } from '../money-math'
 import { weekCaption } from './Week'
 import { GoalSheet } from './Goal'
 import { IncomesCard } from './AnalyticsIncomes'
+import { YearCard } from './AnalyticsYear'
 import { MoneyCard, MoneySheets, MoneySmallCard } from './Money'
 import type { MoneySheet } from './Money'
 
@@ -221,9 +222,14 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const needsBalance=balanceShown||incomesShown
   const balanceRange=useMemo(()=>balancePeriod(analyticsTo,today),[analyticsTo,today])
   const balanceSource=useMemo(()=>({expenses:bootstrap.expenses,incomes,incomeCategories:bootstrap.incomeCategories??NO_INCOME_CATEGORIES,currencies:bootstrap.currencies,rates:bootstrap.rates}),[bootstrap.expenses,incomes,bootstrap.incomeCategories,bootstrap.currencies,bootstrap.rates])
-  const expenseRevision=useMemo(()=>needsBalance?expensesRevision(bootstrap.expenses):'',[needsBalance,bootstrap.expenses])
-  const incomeRevision=useMemo(()=>needsBalance?expensesRevision(incomes):'',[needsBalance,incomes])
-  const balance=useBalance({userId,workspaceId,online,shown:needsBalance,withSources:incomesShown,source:balanceSource,target,period:balanceRange,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone})
+  const yearShown=isShown(analyticsBlocks,'year')
+  const needsRevision=needsBalance||yearShown
+  const expenseRevision=useMemo(()=>needsRevision?expensesRevision(bootstrap.expenses):'',[needsRevision,bootstrap.expenses])
+  const incomeRevision=useMemo(()=>needsRevision?expensesRevision(incomes):'',[needsRevision,incomes])
+  const balanceOptions={userId,workspaceId,online,source:balanceSource,target,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone}
+  const balance=useBalance({...balanceOptions,shown:needsBalance,withSources:incomesShown,period:balanceRange})
+  const yearRange=useMemo(()=>yearPeriod(today),[today])
+  const year=useBalance({...balanceOptions,shown:yearShown,period:yearRange})
   const [goalOpen,setGoalOpen]=useState(false)
   const hasIncomes=incomes.some((item)=>!item.deletedAt)
   const goals=useMemo(()=>balanceShown&&hasIncomes&&bootstrap.goal?.plans.length
@@ -319,6 +325,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     {period==='range'&&<div className="week-navigator"><button type="button" onClick={()=>shiftRange(-1)} aria-label={capitalize(daysAround('предыдущ',periodLength))}>‹</button><button type="button" className="range-dates" aria-haspopup="dialog" aria-label={`Даты: ${rangeLabel}. Выбрать другие`} onClick={()=>{tap(4);setRangeSheet(true)}}><b>{periodLength} {pluralRu(periodLength,['день','дня','дней'])}</b><span>{rangeLabel}<ChevronIcon/></span></button><button type="button" onClick={()=>shiftRange(1)} disabled={selectedRange.to>=today} aria-label={capitalize(daysAround('следующ',periodLength))}>›</button></div>}
     {statusLine&&<div className={`rate-caption${analyticsOffline?' cached':''}`} role="status">{statusLine}</div>}</div>
     {editing?<AnalyticsBlocksEditor blocks={analyticsBlocks} onChange={(next)=>onScreensChange({analyticsBlocks:toBlockLayout(next)})}/>:<div className="analytics-cards">{analyticsBlocks.shown.map((block)=>block.id==='balance'?balanceCard(isSmall(analyticsBlocks,'balance'))
+      :block.id==='year'?year&&<YearCard key="year" data={year.data} bootstrap={bootstrap} today={today} small={isSmall(analyticsBlocks,'year')}/>
       :block.id==='incomes'?balance&&<IncomesCard key="incomes" data={balance.data} source={balanceSource} timeZone={timeZone} today={today} small={isSmall(analyticsBlocks,'incomes')} onNewIncome={onNewIncome}/>
       :block.id==='money-months'?<MoneyMonthsCard key="money-months" bootstrap={bootstrap} today={today} small={isSmall(analyticsBlocks,block.id)} theme={theme} accent={accent}/>
       :block.id==='pace'&&pace?<MonthPace key="pace" pace={pace} small={isSmall(analyticsBlocks,'pace')} target={target} divisor={divisor} currencies={bootstrap.currencies}/>
@@ -474,6 +481,7 @@ const NO_INCOME_CATEGORIES:IncomeCategory[]=[]
 // Значки свёрнутых карточек: по ним карточку узнают, пока графики спрятаны на время настройки.
 const BLOCK_ICONS:Record<string,React.ReactNode>={
   balance:<path d="M6.5 16V4.5M3.5 7.5l3-3 3 3M13.5 4v11.5M10.5 12.5l3 3 3-3"/>,
+  year:<path d="M3 15l4-4 2.5 2.5L16 6M12 6h4v4"/>,
   incomes:<path d="M10 3.5v9M6.25 8.75 10 12.5l3.75-3.75M4 16.25h12"/>,
   money:<><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5H15v2"/><rect x="3.5" y="7.5" width="13" height="9" rx="2.2"/><circle cx="13.2" cy="12" r="1" fill="currentColor" stroke="none"/></>,
   trend:<path d="M3 14l4.2-4.2 3.3 3 6.5-6.8"/>,
@@ -507,7 +515,7 @@ export function AnalyticsBlocksEditor({blocks,onChange}:{blocks:Blocks;onChange:
   return <div className="edit-cards" role="group" aria-label="Карточки аналитики">
     <DragList className="edit-card-list" flip items={blocks.shown} onReorder={(ids)=>onChange(reorderBlocks(blocks,ids))} render={(block)=><>
       <span className="block-icon" aria-hidden="true"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{BLOCK_ICONS[block.id]}</svg></span>
-      <span className="block-name"><b>{block.name}</b><small>{block.hint}</small></span>
+      <span className="block-name"><b>{block.name}</b><small>{block.shownHint??block.hint}</small></span>
       {block.resizable&&<button type="button" className={`size-toggle${isSmall(blocks,block.id)?' small':''}`} aria-label={`Размер «${block.name}»: ${isSmall(blocks,block.id)?'маленькая, сделать большой':'большая, сделать маленькой'}`} onPointerDown={(event)=>event.stopPropagation()} onClick={()=>{tap(4);onChange(toggleSize(blocks,block.id))}}>{isSmall(blocks,block.id)?'Маленькая':'Большая'}</button>}
       <RemoveBadge name={block.name} onRemove={()=>onChange(hideBlock(blocks,block.id))}/>
     </>}/>
