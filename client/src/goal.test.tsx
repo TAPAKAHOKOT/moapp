@@ -7,7 +7,7 @@ import { AccessSettings } from './screens/Settings'
 import { GoalSheet } from './screens/Goal'
 import * as api from './workspace-api'
 import type { AuthenticatedSession, WorkspaceBootstrap } from './types'
-import { currency, expenses, goal, incomeCategories, incomes, now, timeZone } from './test/fixtures/february-2027'
+import { categories, currency, expenses, goal, incomeCategories, incomes, now, timeZone } from './test/fixtures/february-2027'
 
 vi.mock('./AnalyticsCharts', () => ({ default: () => null }))
 
@@ -451,5 +451,169 @@ describe('Сетка месяцев', () => {
     fireEvent.click(save())
     await screen.findByRole('button', { name: /Цель месяца/ })
     expect(put).toHaveBeenLastCalledWith(workspace.id, { amountMinor: 45_000_00, months: [{ month: '2027-03', amountMinor: 55_000_00 }] }, timeZone)
+  })
+})
+
+describe('Обязательные траты', () => {
+  const row = () => button(/^Обязательные траты/)
+  const sheet = () => screen.getByRole('dialog', { name: 'Обязательные траты' })
+  const option = (name: RegExp) => within(sheet()).getByRole('checkbox', { name }) as HTMLButtonElement
+  const unmarked = categories.map(({ obligatory: _, ...category }) => category)
+  const summary = () => plain(within(sheet()).getByText(/в месяц\./))
+  const open = (source: WorkspaceBootstrap) => {
+    openSettings(source)
+    fireEvent.click(button(/Цель месяца/))
+    fireEvent.click(row())
+  }
+
+  it('из «Итога» открывает только активные категории трат, показывает средние и итог по выбранным', () => {
+    const extra = [
+      { ...categories[0], id: 'empty', name: 'Новая', obligatory: false },
+      { ...categories[1], id: 'hidden', name: 'Скрытая', archivedAt: now.toISOString() },
+    ]
+    render(analytics({ ...data, goal, categories: [...categories, ...extra] }, '2027-02'))
+    fireEvent.click(button(/Цель февраля/))
+    expect(plain(row())).toContain('≈ 68 700')
+    expect(plain(row())).not.toContain('Скрытая')
+    fireEvent.click(row())
+    expect(within(sheet()).getAllByRole('checkbox')).toHaveLength(5)
+    expect(plain(sheet())).not.toMatch(/Скрытая|Зарплата|Подработка|строке недели|То, на что/)
+    for (const [name, amount] of [[/Аренда/, '≈ 50 000'], [/Коммуналка/, '≈ 12 000'], [/Связь/, '≈ 6 700']] as const) {
+      expect(plain(option(name))).toContain(amount)
+      expect(option(name).getAttribute('aria-checked')).toBe('true')
+    }
+    expect(plain(option(/Новая/))).toContain('—')
+    expect(option(/Продукты/).getAttribute('aria-checked')).toBe('false')
+    expect(summary()).toBe('≈ 68 700 в месяц. На остальное остаётся ≈ 101 300.')
+    expect(screen.queryByText('Готово')).toBeNull()
+    expect(save().disabled).toBe(true)
+    expect(option(/Аренда/).disabled).toBe(true)
+    expect(within(sheet()).getByText('Без сети категории не меняются')).toBeTruthy()
+  })
+
+  it('Б4 — возвращается к первой сумме и сохраняет её вместе с отметками', async () => {
+    const put = vi.spyOn(api, 'putGoal').mockResolvedValue({ ...goal, categories })
+    openSettings({ ...data, categories: unmarked })
+    fireEvent.click(button(/Цель месяца/))
+    expect(plain(row())).toContain('не отмечены')
+    type('40000')
+    fireEvent.click(row())
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(within(sheet()).getAllByRole('checkbox', { checked: false })).toHaveLength(4)
+    fireEvent.click(within(sheet()).getByText('Аренда'))
+    expect(summary()).toBe('≈ 50 000 в месяц. На остальное остаётся ≈ 120 000.')
+    fireEvent.click(option(/Коммуналка/))
+    fireEvent.click(within(option(/Связь/)).getByText(/≈/))
+    expect(summary()).toBe('≈ 68 700 в месяц. На остальное остаётся ≈ 101 300.')
+    fireEvent.click(button('К цели'))
+    expect(plain(row())).toContain('≈ 68 700')
+    expect(input().value.replace(/\s/g, '')).toBe('40000')
+    expect(put).not.toHaveBeenCalled()
+    fireEvent.click(save())
+    await screen.findByRole('button', { name: /Цель месяца/ })
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(put).toHaveBeenCalledWith(workspace.id, { amountMinor: 40_000_00, obligatoryCategoryIds: ['rent', 'utilities', 'phone'] }, timeZone)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('без цели сохраняет только отметки из списка, после ошибки даёт повторить и показывает ответ сервера', async () => {
+    const saved = [{ ...categories[0], name: 'Жильё' }, ...unmarked.slice(1)]
+    const put = vi.spyOn(api, 'putGoal').mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ plans: [], months: [], categories: saved })
+    open({ ...data, categories: unmarked })
+    fireEvent.click(option(/Аренда/))
+    expect(summary()).toBe('≈ 50 000 в месяц.')
+    fireEvent.click(save())
+    expect(plain(await screen.findByRole('alert'))).toContain('Не удалось сохранить')
+    expect(within(sheet()).getAllByRole('checkbox', { checked: true })).toEqual([option(/Аренда/)])
+    expect(save().disabled).toBe(false)
+    fireEvent.click(save())
+    fireEvent.click(await screen.findByRole('button', { name: /Цель месяца.*нет/ }))
+    expect(put).toHaveBeenCalledTimes(2)
+    expect(put).toHaveBeenLastCalledWith(workspace.id, { obligatoryCategoryIds: ['rent'] }, timeZone)
+    expect(input().value).toBe('')
+    expect(plain(row())).toContain('≈ 50 000')
+    fireEvent.click(row())
+    expect(option(/Жильё/).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('Б1 — считает с целью текущего месяца из черновика, сохраняет суммы, сброс и весь набор сразу', async () => {
+    const put = vi.spyOn(api, 'putGoal').mockResolvedValue({ ...goal, categories })
+    openSettings({ ...data, categories, goal })
+    fireEvent.click(button(/Цель месяца/))
+    fireEvent.click(button(/Каждый месяц/))
+    type('45000')
+    fireEvent.click(button(/Февраль 2027/))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '50000' } })
+    fireEvent.click(button(/Июнь 2027/))
+    fireEvent.click(button(/Как в остальные месяцы/))
+    fireEvent.click(row())
+    expect(screen.queryByRole('group', { name: 'По месяцам' })).toBeNull()
+    expect(summary()).toBe('≈ 68 700 в месяц. На остальное остаётся ≈ 91 300.')
+    fireEvent.click(option(/Связь/))
+    fireEvent.click(button('К цели'))
+    expect(plain(row())).toContain('≈ 62 000')
+    expect(plain(button(/Февраль 2027/))).toContain('50 000')
+    expect(plain(button(/Июнь 2027/))).toBe('Июнь')
+    fireEvent.click(row())
+    expect(option(/Связь/).getAttribute('aria-checked')).toBe('false')
+    expect(put).not.toHaveBeenCalled()
+    fireEvent.click(save())
+    await screen.findByRole('button', { name: /Цель месяца/ })
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(put).toHaveBeenCalledWith(workspace.id, {
+      amountMinor: 45_000_00, months: [{ month: '2027-02', amountMinor: 50_000_00 }, { month: '2027-06', amountMinor: null }],
+      obligatoryCategoryIds: ['rent', 'utilities'],
+    }, timeZone)
+  })
+
+  it('после сброса своей суммы считает по новой общей, позволяет снять все отметки', async () => {
+    const put = vi.spyOn(api, 'putGoal').mockResolvedValue({ ...goal, categories: unmarked })
+    open({ ...data, categories, goal: { ...goal, months: [{ month: '2027-02', amountMinor: 50_000_00, currency }] } })
+    expect(summary()).toBe('≈ 68 700 в месяц. На остальное остаётся ≈ 91 300.')
+    fireEvent.click(button('К цели'))
+    fireEvent.click(button(/Каждый месяц/))
+    type('45000')
+    fireEvent.click(button(/Февраль 2027/))
+    fireEvent.click(button(/Как в остальные месяцы/))
+    fireEvent.click(row())
+    expect(summary()).toBe('≈ 68 700 в месяц. На остальное остаётся ≈ 96 300.')
+    for (const item of within(sheet()).getAllByRole('checkbox', { checked: true })) fireEvent.click(item)
+    fireEvent.click(button('К цели'))
+    expect(plain(row())).toContain('не отмечены')
+    fireEvent.click(save())
+    await screen.findByRole('button', { name: /Цель месяца/ })
+    expect(put).toHaveBeenCalledWith(workspace.id, {
+      amountMinor: 45_000_00, months: [{ month: '2027-02', amountMinor: null }], obligatoryCategoryIds: [],
+    }, timeZone)
+  })
+
+  it('спрашивает о выходе при изменении одних отметок, отмена сохраняет выбор, выход его сбрасывает', () => {
+    const put = vi.spyOn(api, 'putGoal')
+    open({ ...data, categories, goal })
+    expect(save().disabled).toBe(true)
+    fireEvent.click(option(/Связь/))
+    fireEvent.click(button('Закрыть'))
+    expect(screen.getByRole('alertdialog', { name: 'Выйти без сохранения?' })).toBeTruthy()
+    fireEvent.click(button('Отмена'))
+    expect(option(/Связь/).getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(option(/Связь/))
+    expect(save().disabled).toBe(true)
+    fireEvent.click(option(/Связь/))
+    fireEvent.click(button('К цели'))
+    fireEvent.click(button('Закрыть'))
+    fireEvent.click(button('Выйти'))
+    fireEvent.click(button(/Цель месяца/))
+    expect(plain(row())).toContain('≈ 68 700')
+    expect(put).not.toHaveBeenCalled()
+  })
+
+  it('без цели или дохода оставляет только сумму обязательных', () => {
+    open({ ...data, categories })
+    expect(summary()).toBe('≈ 68 700 в месяц.')
+    cleanup()
+    open({ ...data, categories, goal, incomes: [] })
+    expect(summary()).toBe('≈ 68 700 в месяц.')
   })
 })

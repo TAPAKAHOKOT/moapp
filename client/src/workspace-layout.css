@@ -3193,8 +3193,58 @@ button.settings-row:disabled .settings-row-value {
   margin: 0;
 }
 
-.goal-sheet .sheet-title button {
+.goal-sheet .sheet-title .icon-button {
   margin-right: -10px;
+}
+
+.goal-sheet .sheet-title .sheet-cancel {
+  width: auto;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 8px 0 0;
+  color: var(--sage);
+  white-space: nowrap;
+}
+
+.goal-sheet .obligatory-list {
+  flex: 1;
+  min-height: 0;
+  margin: 6px 0 10px;
+}
+
+.obligatory-list .drag-row {
+  grid-template-columns: 14px minmax(0, 1fr) auto 26px;
+  width: 100%;
+  padding: 0;
+  border-width: 0 0 1px;
+}
+
+.obligatory-list .category-name {
+  display: flex;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.obligatory-list small {
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.obligatory-check {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--control-line);
+}
+
+[aria-checked="true"] > .obligatory-check {
+  box-shadow: none;
+  background: var(--sage);
+  color: var(--on-ink);
 }
 
 .goal-sheet input:focus {

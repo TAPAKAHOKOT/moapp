@@ -471,6 +471,7 @@ type Category = {
   color: string | null
   emoji: string | null
   placement: 'main' | 'additional'
+  obligatory: boolean
   sortOrder: number
   archivedAt: string | null
   version: number
@@ -492,6 +493,9 @@ joined ones such as 🧑‍🍳 and tag flags included; invisible and control ch
 - `DELETE /api/workspaces/:workspaceId/categories/:categoryId` with `{version}` → `204` and archives it.
 - `PUT /api/workspaces/:workspaceId/categories/order` with `{ids}` → `{categories}`.
 
+The client reads a missing `obligatory` in an old cache as false. Category POST and PATCH omit it.
+Archived categories keep their flags on restoration, including restoration by name.
+
 Category mutations are online requests. A stale category or expense version returns `409 VERSION_CONFLICT`; `error.details.current` contains the canonical current object. Incompatible create retries return `409 IDEMPOTENCY_CONFLICT`.
 
 ## Monthly goal
@@ -508,14 +512,19 @@ amount if present, otherwise the last plan starting on or before it. A null plan
 Any member can make changes online. All calls return the full `Goal` ordered by month. Replace the cached goal on success. Changes
 do not go through the outbox. The other member sees them on the next bootstrap.
 
-- `PUT /api/workspaces/:workspaceId/goal` accepts `{amountMinor?, months?: [{month, amountMinor: number | null}], tz}`.
+- `PUT /api/workspaces/:workspaceId/goal` accepts `{amountMinor?, months?: [{month, amountMinor: number | null}], obligatoryCategoryIds?: string[], tz}`.
   The server saves the entire draft in one transaction. Omitted fields and unlisted months stay unchanged.
   - The top-level `amountMinor` sets the shared plan. The first plan starts at `0000-01`. Later changes
     start in the current month in the device time zone (`tz`) and leave earlier months intact.
   - Each `months` entry targets a distinct `YYYY-MM`. A number sets an override even when it equals the
     shared amount. A null `amountMinor` clears the override and restores the shared amount.
+  - `obligatoryCategoryIds` replaces the entire active selection, even without a goal. An empty array clears it.
+    Duplicate ids or ids outside this workspace's active spending categories reject the whole draft with
+    `400 VALIDATION`. Only changed categories advance their version. When this field is supplied, the response
+    includes `categories` alongside `plans` and `months`, including archived rows as in bootstrap.
+    Deleting the goal leaves the saved selection intact.
   - All amounts must be positive safe integers in minor units representing whole units of the workspace
-    currency. An empty draft (no shared amount and no month entries), invalid amounts, malformed or duplicate
+    currency. An empty draft (no shared amount, month entries or category selection), invalid amounts, malformed or duplicate
     months, or month changes without an existing or supplied plan return `400 VALIDATION`.
   - Setting or clearing an override for a past month returns `409 GOAL_MONTH_CLOSED` with the affected
     `YYYY-MM` in `error.details.month`. No part of the draft is saved.

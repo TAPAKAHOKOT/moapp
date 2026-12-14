@@ -1,4 +1,4 @@
-import type { Expense, Income, IncomeCategory } from '../../types'
+import type { Category, Expense, Income, IncomeCategory } from '../../types'
 import { monthDateRange } from '../../utils'
 
 // Сквозной пример из docs/goals-wallets/00-architecture.md. Суммы на входе в динарах, записи — в парах.
@@ -6,6 +6,15 @@ export const timeZone = 'Europe/Belgrade'
 export const now = new Date('2027-02-15T09:40:00+01:00')
 export const currency = 'RSD'
 const start = '2026-02-01T09:00:00.000Z'
+export const categories: Category[] = [
+  { id: 'rent', name: 'Аренда', obligatory: true },
+  { id: 'utilities', name: 'Коммуналка', obligatory: true },
+  { id: 'phone', name: 'Связь', obligatory: true },
+  { id: 'products', name: 'Продукты', obligatory: false },
+].map((item, sortOrder) => ({
+  ...item, placement: 'main', color: null, sortOrder, createdAt: start, updatedAt: start, archivedAt: null, version: 1,
+}))
+
 export const incomeCategories: IncomeCategory[] = ['Зарплата', 'Подработка'].map((name, sortOrder) => ({
   id: sortOrder ? 'freelance' : 'salary', name, color: null, sortOrder, createdAt: start, updatedAt: start, archivedAt: null, version: 1,
 }))

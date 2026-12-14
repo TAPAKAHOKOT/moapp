@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { checkGoal, expectedIncomes, goalEstimate, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, monthsList, recurringIncomes, sharedGoalFor } from './money-math'
-import { currency, expenses, goal, incomeCategories, incomes, now, record, timeZone } from './test/fixtures/february-2027'
+import { averageSpending, forOtherSpending, obligatoryPlan, roundHundreds, spendingByCategory, checkGoal, expectedIncomes, goalEstimate, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, monthsList, recurringIncomes, sharedGoalFor } from './money-math'
+import { categories, currency, expenses, goal, incomeCategories, incomes, now, record, timeZone } from './test/fixtures/february-2027'
 import { fallbackBalance } from './balance'
 import { localDateKey } from './utils'
 
@@ -260,5 +260,67 @@ describe('Цель по месяцам', () => {
     expect(goalFor('2027-01', euro, 'EUR', today)).toEqual({ currency: 'EUR', amountMinor: 300_00 })
     expect(goalFor('2027-03', euro, 'EUR', today)).toEqual({ currency: 'EUR', amountMinor: 400_00 })
     expect(goalFor('2027-03', source, 'EUR', today)).toEqual({ currency, amountMinor: 60_000_00 })
+  })
+})
+
+describe('Обязательные траты', () => {
+  const today = '2027-02-15'
+  const rates = { base: 'RSD' as const, date: today, ratesToRsd: { RSD: 1 } }
+  const source = { expenses, incomes, incomeCategories, currencies: [], rates, goal }
+  const history = (items: typeof expenses) => spendingByCategory({ ...source, expenses: items }, currency, today, timeZone)
+
+  it.each(['2027-02-02', today])('%s — на остальные траты остаётся 101 300 и до, и после зарплаты', (day) => {
+    const data = { ...source, incomes: day === today ? incomes : recorded }
+    const spending = spendingByCategory(data, currency, day, timeZone)
+    const amounts = ['rent', 'utilities', 'phone'].map((id) => roundHundreds(averageSpending(month, spending.get(id))!, 100))
+    expect(amounts).toEqual([50_000_00, 12_000_00, 6_700_00])
+    const plan = obligatoryPlan(month, spending, categories)
+    expect(plan).toBe(68_700_00)
+    const current = goalMonths(data, currency, day, timeZone).at(-1)!
+    expect(current.incomeMinor).toBe(210_000_00)
+    expect(forOtherSpending(current, plan)).toBe(101_300_00)
+    expect(forOtherSpending({ ...current, goal: null }, plan)).toBeNull()
+    expect(forOtherSpending({ ...current, incomeMinor: 0 }, plan)).toBeNull()
+  })
+
+  it('сначала складывает по месяцам, затем берёт последние шесть с тратами, округляет лишь подпись', () => {
+    const spending = history([
+      record('2027-01-10', 'rent', 400), record('2027-01-15', 'rent', 653),
+      record('2026-02-02', 'rent', 50_000), // седьмой
+      ...['03', '05', '06', '08', '11'].map((m) => record(`2026-${m}-10`, 'rent', 1_050)),
+      record('2027-02-01', 'rent', 900), record('2027-02-16', 'rent', 500),
+      { ...record('2026-12-01', 'rent', 500), deletedAt: now.toISOString() },
+      { ...record('2027-02-02', 'rent', 500), voidedAt: now.toISOString() },
+      record('2027-02-15', 'phone', 275), // только в этом месяце
+      record('2026-01-31', 'utilities', 900), // за пределами окна телефона
+      record('2027-01-01', 'products', 4_500), // не отмечены
+    ])
+    const average = averageSpending(month, spending.get('rent'))!
+    expect(average).toBe(105_050)
+    expect(roundHundreds(average, 100)).toBe(1_100_00)
+    expect(roundHundreds(104_949, 100)).toBe(1_000_00)
+    expect(roundHundreds(150, 1)).toBe(200)
+    expect(averageSpending(month, spending.get('phone'))).toBeUndefined()
+    expect(averageSpending(month, spending.get('utilities'))).toBeUndefined()
+    expect(obligatoryPlan(month, spending, categories)).toBe(105_050 + 275_00)
+  })
+
+  it('берёт максимум отдельно по каждой категории, учитывает день по местному времени и курс каждой записи', () => {
+    const daily = { '2027-01-02': { EUR: 100 }, '2027-01-10': { EUR: 120 } }
+    const items = [
+      { ...record('2027-01-02', 'rent', 10), currency: 'EUR' },
+      { ...record('2027-01-10', 'rent', 10), currency: 'EUR' },
+      record('2027-01-02', 'phone', 100),
+      { ...record('2027-01-31', 'phone', 400), occurredAt: '2027-01-31T23:15:00Z' },
+      record('2027-02-01', 'rent', 1_500),
+    ]
+    const spending = spendingByCategory({ ...source, expenses: items, rates: { ...rates, daily } }, currency, today, timeZone)
+    expect(averageSpending(month, spending.get('rent'))).toBe(2_200_00)
+    expect(averageSpending(month, spending.get('phone'))).toBe(100_00)
+    expect(obligatoryPlan(month, spending, categories)).toBe(2_600_00)
+    expect(obligatoryPlan(month, spending, [])).toBe(0)
+    expect(obligatoryPlan(month, history(items), categories)).toBeNull()
+    const hidden = categories.map((item) => item.id === 'rent' ? { ...item, archivedAt: now.toISOString() } : item)
+    expect(obligatoryPlan(month, history(items), hidden)).toBe(400_00)
   })
 })

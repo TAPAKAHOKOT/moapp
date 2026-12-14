@@ -13,6 +13,8 @@ export type Category = {
   color: string | null
   /** Значок-эмодзи, общий для пространства. В кэше до его появления поля нет. */
   emoji?: string | null
+  /** Общая отметка. В старом кэше отсутствие поля означает «не отмечена». */
+  obligatory?: boolean
   /** Стартовая раскладка «Расхода» для тех, кто не собирал свою (`MemberSettings.categoryOrder`). */
   placement: 'main' | 'additional'
   sortOrder: number

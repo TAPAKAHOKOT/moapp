@@ -43,14 +43,14 @@ describe('workspace api identity context', () => {
     expect(queueMutation).not.toHaveBeenCalled()
   })
 
-  it('sends the shared amount, individual amounts and resets together without queuing', async () => {
+  it('sends the shared amount, individual amounts, resets and obligatory categories together without queuing', async () => {
     setSessionContext(session)
     const tz = 'Europe/Belgrade'
-    const changes = { amountMinor: 45_000_00, months: [
+    const changes = { amountMinor: 45_000_00, obligatoryCategoryIds: ['rent'], months: [
       { month: '2027-03', amountMinor: 45_000_00 }, { month: '2027-06', amountMinor: null },
     ] }
     const saved = { plans: [{ fromMonth: '2027-02', amountMinor: changes.amountMinor, currency: 'RSD' }],
-      months: [{ ...changes.months[0], currency: 'RSD' }] }
+      months: [{ ...changes.months[0], currency: 'RSD' }], categories: [{ id: 'rent', obligatory: true }] }
     const send = vi.fn().mockResolvedValueOnce(response(saved))
     vi.stubGlobal('fetch', send)
     expect(await putGoal('home', changes, tz)).toEqual(saved)

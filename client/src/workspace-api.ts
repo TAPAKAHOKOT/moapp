@@ -388,11 +388,12 @@ export function splitExpense(workspaceId: string, expenseId: string, version: nu
 export type GoalChanges = {
   amountMinor?: number
   months?: { month: string; amountMinor: number | null }[]
+  obligatoryCategoryIds?: string[]
 }
 
 export function putGoal(workspaceId: string, changes: GoalChanges, tz = appTimeZone()) {
   assertMutationsAllowed()
-  return request<Goal>(workspacePath(workspaceId, '/goal'), { method: 'PUT', body: JSON.stringify({ ...changes, tz }) })
+  return request<Goal & { categories?: Category[] }>(workspacePath(workspaceId, '/goal'), { method: 'PUT', body: JSON.stringify({ ...changes, tz }) })
 }
 
 export function deleteGoal(workspaceId: string, tz = appTimeZone()) {
@@ -401,12 +402,12 @@ export function deleteGoal(workspaceId: string, tz = appTimeZone()) {
 }
 
 export function listCategories(workspaceId: string, signal?: AbortSignal) { return request<{ categories: Category[] }>(workspacePath(workspaceId, '/categories'), { signal }) }
-export function createCategory(workspaceId: string, category: Omit<Category, 'version' | 'createdAt' | 'updatedAt' | 'archivedAt'>, signal?: AbortSignal) {
+export function createCategory(workspaceId: string, category: Omit<Category, 'obligatory' | 'version' | 'createdAt' | 'updatedAt' | 'archivedAt'>, signal?: AbortSignal) {
   assertMutationsAllowed()
   const { id, name, placement, sortOrder, color, emoji } = category
   return request<Category>(workspacePath(workspaceId, '/categories'), { method: 'POST', body: JSON.stringify({ id, name, placement, sortOrder, color, emoji: emoji ?? null }), signal })
 }
-export function updateCategory(workspaceId: string, categoryId: string, update: Partial<Category> & Pick<Category, 'version'>, signal?: AbortSignal) {
+export function updateCategory(workspaceId: string, categoryId: string, update: Partial<Omit<Category, 'obligatory'>> & Pick<Category, 'version'>, signal?: AbortSignal) {
   assertMutationsAllowed()
   const { name, placement, sortOrder, color, emoji, archivedAt, version } = update
   return request<Category>(workspacePath(workspaceId, `/categories/${encodeURIComponent(categoryId)}`), { method: 'PATCH', body: JSON.stringify({ name, placement, sortOrder, color, emoji, archivedAt, version }), signal })
