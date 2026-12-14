@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { averageSpending, forOtherSpending, obligatoryPlan, roundHundreds, spendingByCategory, checkGoal, expectedIncomes, goalEstimate, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, monthsList, recurringIncomes, sharedGoalFor } from './money-math'
+import { weekLine, monthWeeks, averageSpending, forOtherSpending, obligatoryPlan, roundHundreds, spendingByCategory, checkGoal, expectedIncomes, goalEstimate, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, monthsList, recurringIncomes, sharedGoalFor } from './money-math'
 import { categories, currency, expenses, goal, incomeCategories, incomes, now, record, timeZone } from './test/fixtures/february-2027'
 import { fallbackBalance } from './balance'
 import { localDateKey } from './utils'
@@ -322,5 +322,93 @@ describe('Обязательные траты', () => {
     expect(obligatoryPlan(month, history(items), categories)).toBeNull()
     const hidden = categories.map((item) => item.id === 'rent' ? { ...item, archivedAt: now.toISOString() } : item)
     expect(obligatoryPlan(month, history(items), hidden)).toBe(400_00)
+  })
+})
+
+describe('Неделя до цели', () => {
+  const today = localDateKey(now, timeZone)
+  const rates = { base: 'RSD' as const, date: today, ratesToRsd: { RSD: 1 } }
+  const source = { expenses, categories, incomes, incomeCategories, currencies: [], rates, goal }
+  const onDay = (day: string, items = expenses) => weekLine({ ...source, expenses: items }, currency, day, timeZone)
+  const less = [...expenses, record('2027-02-16', 'products', 6_800)]
+
+  it('15 февраля и с тремя блоками — 41 300 на 14 дней, две прошлые недели и две впереди', () => {
+    expect(onDay(today)).toMatchObject({
+      kind: 'week', days: 14, lastDay: 28, receivedDay: 5, expectedDays: [],
+      incomeMinor: 210_000_00, obligatoryCount: 3, obligatoryMinor: 68_700_00, goalMinor: 40_000_00,
+      spentMinor: 60_000_00, remainingMinor: 41_300_00, limitMinor: 20_650_00, previousWeeklyMinor: 30_000_00,
+      weeks: [
+        { from: 1, to: 7, current: false, spentMinor: 30_400_00, availableMinor: null },
+        { from: 8, to: 14, current: false, spentMinor: 29_600_00, availableMinor: null },
+        { from: 15, to: 21, current: true, spentMinor: 0, availableMinor: 20_650_00 },
+        { from: 22, to: 28, current: false, spentMinor: 0, availableMinor: 20_650_00 },
+      ],
+    })
+  })
+
+  it('18 февраля — факт по вчера и ещё четыре дня этой недели, округление до 50 только при показе', () => {
+    expect(onDay('2027-02-18', less)).toMatchObject({
+      kind: 'week', days: 11, remainingMinor: 34_500_00, limitMinor: 21_950_00, previousWeeklyMinor: 27_500_00,
+      weeks: [{}, {}, { current: true, spentMinor: 6_800_00, availableMinor: 12_550_00 }, { availableMinor: 21_950_00 }],
+    })
+    const fridge = [...less, record('2027-02-18', 'products', 45_000)]
+    expect(onDay('2027-02-18', fridge)).toMatchObject({
+      kind: 'miss', remainingMinor: -10_500_00, beforeGoalMinor: 29_500_00, limitMinor: 18_750_00, previousWeeklyMinor: 27_500_00,
+      weeks: [{}, {}, { spentMinor: 6_800_00, availableMinor: null }, { spentMinor: 0, availableMinor: null }],
+    })
+  })
+
+  it('1-го и 2-го — за 28 дней по вчера, зарплата ожидается, связь уже учтена, будущих трат нет', () => {
+    const early = { ...source, incomes: recorded }
+    expect(weekLine(early, currency, '2027-02-01', timeZone)).toMatchObject({
+      kind: 'week', days: 28, spentMinor: 3_000_00, previousWeeklyMinor: 38_850_00,
+    })
+    expect(weekLine(early, currency, localDateKey(beforePay, timeZone), timeZone)).toMatchObject({
+      kind: 'week', days: 27, expectedDays: [5], incomeMinor: 210_000_00, obligatoryMinor: 68_700_00,
+      remainingMinor: 98_300_00, limitMinor: 25_500_00, previousWeeklyMinor: 35_000_00,
+    })
+    expect(weekLine({ ...early, incomes: [] }, currency, '2027-02-01', timeZone)).toMatchObject({ kind: 'income' })
+    expect(weekLine({ ...early, incomes: [], goal: undefined }, currency, '2027-02-01', timeZone)).toBeNull()
+  })
+
+  it('сегодняшний доход заменяет ожидание, будущая запись отменяет ожидание, скрытая категория его не даёт', () => {
+    const early = { ...source, incomes: recorded }
+    expect(weekLine(source, currency, '2027-02-02', timeZone)).toMatchObject({ kind: 'income' })
+    const partial = [...recorded, record('2027-02-02', 'salary', 100_000)]
+    expect(weekLine({ ...source, incomes: partial }, currency, '2027-02-02', timeZone)).toMatchObject({ incomeMinor: 100_000_00, expectedDays: [] })
+    const archived = incomeCategories.map((item) => ({ ...item, archivedAt: now.toISOString() }))
+    expect(weekLine({ ...early, incomeCategories: archived }, currency, today, timeZone)).toMatchObject({ kind: 'income' })
+  })
+
+  it('на семь дней ещё даёт неделю, на три дня — сумму до конца, при недостаче бережёт от минуса', () => {
+    expect(onDay('2027-02-22')).toMatchObject({ kind: 'week', days: 7, limitMinor: 41_300_00 })
+    const end = (extra: number) => onDay('2027-02-26', [...expenses, record('2027-02-25', 'products', extra)])
+    expect(end(32_450)).toMatchObject({ kind: 'end', days: 3, spentMinor: 92_450_00, limitMinor: 8_850_00 })
+    expect(end(41_300)).toMatchObject({ kind: 'end', remainingMinor: 0, limitMinor: 0 })
+    expect(end(41_301)).toMatchObject({ kind: 'miss', remainingMinor: -100, limitMinor: 40_000_00 })
+    expect(end(50_000)).toMatchObject({ kind: 'miss', remainingMinor: -8_700_00, beforeGoalMinor: 31_300_00, limitMinor: 31_300_00 })
+    expect(end(81_300)).toMatchObject({ kind: 'miss', beforeGoalMinor: 0, limitMinor: 0 })
+    expect(end(89_300)).toMatchObject({ kind: 'miss', beforeGoalMinor: -8_000_00, limitMinor: 8_000_00 })
+  })
+
+  it('считает по курсам дней и местной дате, со своей целью, без отменённых и удалённых записей', () => {
+    const euro = { ...record('2027-02-14', 'products', 10), currency: 'EUR' }
+    const atMidnight = { ...euro, occurredAt: '2027-02-14T23:10:00Z' }
+    const data = { ...source, expenses: [...expenses, euro, atMidnight, { ...euro, voidedAt: now.toISOString() }, { ...euro, deletedAt: now.toISOString() }],
+      goal: { ...goal, months: [{ month, currency, amountMinor: 60_000_00 }] } }
+    expect(weekLine(data, currency, today, timeZone)).toMatchObject({ kind: 'rates' })
+    const daily = { '2027-02-14': { EUR: 100 }, [today]: { EUR: 120 } }
+    expect(weekLine({ ...data, rates: { ...rates, daily } }, currency, today, timeZone)).toMatchObject({
+      kind: 'week', spentMinor: 62_200_00, remainingMinor: 19_100_00, limitMinor: 9_550_00, previousWeeklyMinor: 30_500_00,
+    })
+  })
+
+  it.each([29, 30, 31])('в месяце из %i дней делит последнюю неделю по числу оставшихся дней', (length) => {
+    const daily = Array(length).fill(100)
+    const weeks = monthWeeks(daily, 25, (length - 25) * 1_000_00, 100)
+    expect(weeks.slice(3)).toEqual([
+      { from: 22, to: 28, current: true, spentMinor: 400, availableMinor: 3_000_00 },
+      { from: 29, to: length, current: false, spentMinor: 0, availableMinor: (length - 28) * 1_000_00 },
+    ])
   })
 })

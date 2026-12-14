@@ -1,7 +1,7 @@
 import { BALANCE_MONTHS, balanceConverter, balanceMonths, phoneBalance } from './balance'
 import type { BalanceSource } from './balance'
 import type { Category, Income, IncomeCategory, IncomeMonth, IncomeSource, WorkspaceBootstrap } from './types'
-import { localDateKey, monthDateRange } from './utils'
+import { localDateKey, monthDateRange, shiftDateKey } from './utils'
 
 type RecurringIncome = Pick<Income, 'categoryId' | 'amountMinor' | 'currency'> & { day: number }
 
@@ -33,10 +33,11 @@ export function expectedIncomes(month: string, now: Date, incomes: readonly Inco
   return expectedThisMonth(month, incomes, timeZone)
 }
 
-function expectedThisMonth(month: string, incomes: readonly Income[], timeZone: string) {
+function expectedThisMonth(month: string, incomes: readonly Income[], timeZone: string, categories: IncomeCategory[] = []) {
   const recorded = new Set(incomes.filter((income) => !income.deletedAt && localDateKey(income.occurredAt, timeZone).slice(0, 7) === month)
     .map((income) => income.categoryId))
-  return recurringIncomes(month, incomes, timeZone).filter(({ categoryId }) => !recorded.has(categoryId))
+  return recurringIncomes(month, incomes, timeZone).filter(({ categoryId }) => !recorded.has(categoryId)
+    && !categories.some((item) => item.id === categoryId && item.archivedAt))
 }
 
 type GoalSource = Pick<WorkspaceBootstrap, 'goal' | 'rates' | 'currencies'>
@@ -95,8 +96,7 @@ export function goalMonths(source: GoalHistory, currency: string, today: string,
   // Ожидаемое учитываем только для цели идущего месяца. В записанный «Итог» оно не попадает.
   const convert = balanceConverter(source, currency)
   let expected = 0
-  for (const income of expectedThisMonth(current, incomes, timeZone)) {
-    if (incomeCategories.some((item) => item.id === income.categoryId && item.archivedAt)) continue
+  for (const income of expectedThisMonth(current, incomes, timeZone, incomeCategories)) {
     const amount = convert(income, today)
     if (amount === undefined) incomplete.add(current)
     else expected += amount
@@ -264,3 +264,101 @@ export function forOtherSpending({ incomeMinor, goal, currency }: GoalMonth, obl
   if (!incomeMinor || !goal || goal.currency !== currency || obligatoryMinor === null) return null
   return incomeMinor - obligatoryMinor - goal.amountMinor
 }
+
+/** От 1-го числа, независимо от дня недели. В факте нет сегодняшних трат:
+ * они уже вычтены из остатка, который делим с сегодняшнего дня включительно. */
+export function monthWeeks(daily: number[], elapsed: number, remainingMinor: number, scale: number) {
+  const weeks = []
+  const days = daily.length - elapsed
+  for (let start = 0; start < daily.length; start += 7) {
+    const end = Math.min(start + 7, daily.length)
+    const ahead = end - Math.max(start, elapsed)
+    const spentMinor = daily.slice(start, Math.min(end, elapsed)).reduce((sum, amount) => sum + amount, 0)
+    weeks.push({
+      from: start + 1, to: end, current: start <= elapsed && elapsed < end,
+      spentMinor, availableMinor: ahead > 0 && remainingMinor >= 0 ? roundWeek(remainingMinor * ahead / days, scale) : null,
+    })
+  }
+  return weeks
+}
+
+function roundWeek(minor: number, scale: number) {
+  const step = 50 * scale
+  return Math.round(minor / step) * step
+}
+
+/** Дата телефона, как у «Сегодня». Все суммы — в минимальных единицах одной валюты.
+ * Условия проверяем по точным остаткам. Округляем только числа для показа. */
+export function weekLine(source: GoalHistory & Pick<WorkspaceBootstrap, 'categories'>, currency: string, today: string, timeZone: string) {
+  const month = today.slice(0, 7)
+  const goal = goalFor(month, source, currency, today)
+  if (!goal) return null
+  const missing = { kind: 'rates', month } as const
+  const convert = balanceConverter(source, currency)
+  const incomes = source.incomes ?? []
+  const expected = expectedThisMonth(month, incomes, timeZone, source.incomeCategories)
+  const received = new Set<number>()
+  let incomeMinor = 0
+  for (const item of incomes) {
+    if (item.deletedAt) continue
+    const date = localDateKey(item.occurredAt, timeZone)
+    if (!date.startsWith(month) || date > today) continue
+    const amount = convert(item, date)
+    if (amount === undefined) return missing
+    incomeMinor += amount
+    received.add(Number(date.slice(8)))
+  }
+  for (const item of expected) {
+    const amount = convert(item, today)
+    if (amount === undefined) return missing
+    incomeMinor += amount
+  }
+  if (!incomeMinor) return { kind: 'income', month } as const
+  if (goal.currency !== currency) return missing
+
+  const obligatory = new Set(source.categories.filter((item) => item.obligatory && !item.archivedAt).map((item) => item.id))
+  const expenses = source.expenses.filter((item) => obligatory.has(item.categoryId))
+  const spending = spendingByCategory({ ...source, expenses }, currency, today, timeZone)
+  const obligatoryMinor = obligatoryPlan(month, spending, source.categories)
+  if (obligatoryMinor === null) return missing
+
+  const { from, to } = monthDateRange(today)
+  const day = Number(today.slice(8))
+  const elapsed = day - 1
+  const lastDay = Number(to.slice(8))
+  const days = lastDay - elapsed
+  const lookback = elapsed < 7 ? 28 : elapsed
+  const first = elapsed < 7 ? shiftDateKey(today, -28) : from
+  const daily = Array<number>(lastDay).fill(0)
+  let spentMinor = 0
+  let previous = 0
+  for (const item of source.expenses) {
+    if (item.deletedAt || item.voidedAt || obligatory.has(item.categoryId)) continue
+    const date = localDateKey(item.occurredAt, timeZone)
+    if (date < first || date > today) continue
+    const amount = convert(item, date)
+    if (amount === undefined) return missing
+    if (date < today) previous += amount
+    if (date >= from) {
+      spentMinor += amount
+      daily[Number(date.slice(8)) - 1] += amount
+    }
+  }
+
+  const scale = 10 ** (source.currencies.find((item) => item.code === currency)?.decimals ?? 2)
+  const beforeGoalMinor = incomeMinor - obligatoryMinor - spentMinor
+  const remainingMinor = beforeGoalMinor - goal.amountMinor
+  const kind = remainingMinor < 0 ? 'miss' : days < 7 ? 'end' : 'week'
+  const available = kind === 'miss' ? beforeGoalMinor : remainingMinor
+  const limitMinor = roundWeek(available > 0 && days >= 7 ? available * 7 / days : Math.abs(available), scale)
+  return {
+    kind, month, day, days, lastDay, currency, incomeMinor, obligatoryMinor, obligatoryCount: obligatory.size,
+    goalMinor: goal.amountMinor, spentMinor, remainingMinor, beforeGoalMinor, limitMinor,
+    previousWeeklyMinor: roundWeek(previous * 7 / lookback, scale),
+    receivedDay: received.size === 1 ? [...received][0] : undefined,
+    expectedDays: expected.map((item) => item.day),
+    weeks: monthWeeks(daily, elapsed, remainingMinor, scale),
+  } as const
+}
+
+export type WeekLine = NonNullable<ReturnType<typeof weekLine>>
