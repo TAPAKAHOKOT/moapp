@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { weekLine, monthWeeks, averageSpending, forOtherSpending, obligatoryPlan, roundHundreds, spendingByCategory, checkGoal, expectedIncomes, goalEstimate, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, monthsList, recurringIncomes, sharedGoalFor } from './money-math'
+import { currentMonth, tempo, weekLine, monthWeeks, averageSpending, forOtherSpending, obligatoryPlan, roundHundreds, spendingByCategory, checkGoal, expectedIncomes, goalEstimate, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, monthsList, recurringIncomes, sharedGoalFor } from './money-math'
 import { categories, currency, expenses, goal, incomeCategories, incomes, now, record, timeZone } from './test/fixtures/february-2027'
 import { fallbackBalance } from './balance'
 import { localDateKey } from './utils'
@@ -410,5 +410,65 @@ describe('Неделя до цели', () => {
       { from: 22, to: 28, current: true, spentMinor: 400, availableMinor: 3_000_00 },
       { from: 29, to: length, current: false, spentMinor: 0, availableMinor: (length - 28) * 1_000_00 },
     ])
+  })
+})
+
+describe('Темп идущего месяца', () => {
+  const today = localDateKey(now, timeZone)
+  const rates = { base: 'RSD' as const, date: today, ratesToRsd: { RSD: 1 } }
+  const source = { expenses, categories, incomes, incomeCategories, currencies: [], rates, goal }
+
+  it('15 февраля — 68 700 обязательных и две недели по 30 000', () => {
+    expect(tempo(currentMonth(source, currency, today, timeZone))).toMatchObject({
+      forecastMinor: 188_700_00, savedMinor: 21_300_00, obligatoryMinor: 68_700_00, previousWeeklyMinor: 30_000_00,
+    })
+  })
+
+  it('2 февраля в 8:50 — аренда и 3 000 остальных, учитываем ещё не оплаченное и ожидаемую зарплату', () => {
+    const at = new Date('2027-02-02T08:50:00+01:00')
+    const early = { ...source, incomes: recorded, expenses: expenses.filter((item) => Date.parse(item.occurredAt) <= at.getTime()) }
+    expect(tempo(currentMonth(early, currency, localDateKey(at, timeZone), timeZone))).toMatchObject({
+      forecastMinor: 208_700_00, savedMinor: 1_300_00, obligatoryMinor: 68_700_00, previousWeeklyMinor: 35_000_00,
+    })
+  })
+
+  it('переключается с 28 дней на дни месяца 8-го, без цели и без доходов тоже даёт прогноз', () => {
+    const data = { ...source, goal: undefined, incomes: [] }
+    expect(tempo(currentMonth(data, currency, '2027-02-07', timeZone))).toMatchObject({
+      forecastMinor: 71_700_00, savedMinor: null, goal: null,
+    })
+    expect(tempo(currentMonth(data, currency, '2027-02-08', timeZone))).toMatchObject({
+      forecastMinor: 190_300_00, savedMinor: null, goal: null,
+    })
+  })
+
+  it('18-го не умножает округлённую подпись и не прибавляет сегодняшнюю покупку', () => {
+    const data = { ...source, expenses: [...expenses, record('2027-02-16', 'products', 6_800), record('2027-02-18', 'products', 45_000)] }
+    expect(tempo(currentMonth(data, currency, '2027-02-18', timeZone))).toMatchObject({
+      previousWeeklyMinor: 27_500_00, forecastMinor: 68_700_00 + 66_800_00 * 28 / 17,
+    })
+  })
+
+  it('в последний день марта считает за 31 день, с фактической арендой выше средней и своей целью', () => {
+    const data = { ...source, expenses: [...expenses, record('2027-03-01', 'products', 150_000), record('2027-03-31', 'rent', 55_000)] }
+    expect(tempo(currentMonth(data, currency, '2027-03-31', timeZone))).toMatchObject({
+      forecastMinor: 228_700_00, savedMinor: -18_700_00, goal: { amountMinor: 60_000_00, currency },
+    })
+  })
+
+  it('без отметок или только с архивными оставляет прежний расчёт', () => {
+    for (const changes of [{ obligatory: false }, { archivedAt: now.toISOString() }]) {
+      const data = { ...source, categories: categories.map((item) => ({ ...item, ...changes })) }
+      expect(tempo(currentMonth(data, currency, today, timeZone))).toBeNull()
+    }
+  })
+
+  it('берёт курс дня каждой записи, для цели — сегодняшний, не выдаёт неполный прогноз без курса', () => {
+    const data = { ...source, expenses: [record('2027-02-01', 'rent', 50_000), record('2027-02-14', 'products', 6_000)] }
+    expect(tempo(currentMonth(data, 'EUR', today, timeZone))).toEqual({ kind: 'rates' })
+    const daily = { '2027-02-01': { EUR: 100 }, '2027-02-05': { EUR: 105 }, '2027-02-14': { EUR: 120 }, [today]: { EUR: 125 } }
+    expect(tempo(currentMonth({ ...data, rates: { ...rates, daily } }, 'EUR', today, timeZone))).toMatchObject({
+      forecastMinor: 600_00, savedMinor: 1_400_00, goal: { amountMinor: 320_00, currency: 'EUR' },
+    })
   })
 })
