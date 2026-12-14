@@ -80,7 +80,7 @@ const incomeSeeds = [
   ["other", "Другое", 4, "#A8A8A8"]
 ] as const;
 
-const LATEST_SCHEMA_VERSION = 21;
+const LATEST_SCHEMA_VERSION = 22;
 
 type TableCount = {
   categories: number;
@@ -825,6 +825,17 @@ export function openDatabase(path: string): Database.Database {
             updated_at TEXT NOT NULL,
             updated_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
             PRIMARY KEY(workspace_id, from_month)
+          );
+        `);
+        else if (version === 22) db.exec(`
+          CREATE TABLE goal_months (
+            workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+            month TEXT NOT NULL,
+            amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
+            currency TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            updated_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+            PRIMARY KEY(workspace_id, month)
           );
         `);
         // В этой ветке пока нет миграции 20 (акции). Не отмечаем пропущенную миграцию выполненной.

@@ -33,13 +33,16 @@ function home(currency = "RSD") {
   const put = (amountMinor: number, who = owner, zone = tz) => app.inject({
     method: "PUT", url: base + "/goal", headers: who.headers, payload: { amountMinor, tz: zone }
   });
+  const putMonth = (month: string, amountMinor: number | null, who = owner, zone = tz) => app.inject({
+    method: "PUT", url: base + "/goal/months/" + month, headers: who.headers, payload: { amountMinor, tz: zone }
+  });
   const remove = () => app.inject({ method: "DELETE", url: base + "/goal?tz=Europe%2FBelgrade", headers: partner.headers });
   const bootstrap = async (who = owner) => {
     const answer = await app.inject({ method: "GET", url: base + "/bootstrap?tz=Europe%2FBelgrade", headers: who.headers });
     assert.equal(answer.statusCode, 200, answer.body);
     return answer.json();
   };
-  return { id, base, put, remove, bootstrap };
+  return { id, base, put, putMonth, remove, bootstrap };
 }
 
 test("members share one goal, changes use the phone month and the last save wins", async (t) => {
@@ -47,19 +50,19 @@ test("members share one goal, changes use the phone month and the last save wins
   const separate = home();
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2025-01-31T23:15:00Z") });
   const first = { fromMonth: "0000-01", amountMinor: 40000_00, currency: "RSD" };
-  assert.deepEqual((await remove()).json(), { plans: [] });
-  assert.deepEqual((await put(40000_00)).json(), { plans: [first] });
-  assert.deepEqual((await put(40000_00)).json(), { plans: [first] });
-  assert.deepEqual((await bootstrap(partner)).goal, { plans: [first] });
-  assert.deepEqual((await separate.bootstrap()).goal, { plans: [] });
+  assert.deepEqual((await remove()).json(), { months: [], plans: [] });
+  assert.deepEqual((await put(40000_00)).json(), { months: [], plans: [first] });
+  assert.deepEqual((await put(40000_00)).json(), { months: [], plans: [first] });
+  assert.deepEqual((await bootstrap(partner)).goal, { months: [], plans: [first] });
+  assert.deepEqual((await separate.bootstrap()).goal, { months: [], plans: [] });
   const january = { ...first, fromMonth: "2025-01", amountMinor: 35000_00 };
-  assert.deepEqual((await put(35000_00, partner, "UTC")).json(), { plans: [first, january] });
+  assert.deepEqual((await put(35000_00, partner, "UTC")).json(), { months: [], plans: [first, january] });
   const february = { ...first, fromMonth: "2025-02", amountMinor: 30000_00 };
-  assert.deepEqual((await put(30000_00)).json(), { plans: [first, january, february] });
-  const updated = { plans: [first, january, { ...february, amountMinor: 32000_00 }] };
+  assert.deepEqual((await put(30000_00)).json(), { months: [], plans: [first, january, february] });
+  const updated = { months: [], plans: [first, january, { ...february, amountMinor: 32000_00 }] };
   assert.deepEqual((await put(32000_00, partner)).json(), updated);
   assert.deepEqual((await bootstrap()).goal, updated);
-  const removed = { plans: [first, january, { ...february, amountMinor: null }] };
+  const removed = { months: [], plans: [first, january, { ...february, amountMinor: null }] };
   assert.deepEqual((await remove()).json(), removed);
   assert.deepEqual((await remove()).json(), removed);
   assert.deepEqual((await bootstrap()).goal, removed);
@@ -101,28 +104,106 @@ test("bad amounts, wrong workspace and cross-origin changes are refused", async 
     assert.equal((await call("https://invalid.example", { amountMinor: 200, tz })).statusCode, 403);
     assert.equal((await call(config.appOrigin, { amountMinor: 200, tz, workspaceId: randomUUID() })).statusCode, 400);
   }
-  assert.deepEqual((await bootstrap()).goal, { plans: [] });
+  assert.deepEqual((await bootstrap()).goal, { months: [], plans: [] });
+});
+
+test("both members can set and reset individual months without changing the shared plan", async (t) => {
+  const { put, putMonth, bootstrap } = home();
+  const separate = home();
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2025-02-15T09:00:00Z") });
+  assert.equal((await putMonth("2025-03", 60000_00)).statusCode, 400);
+  const { plans } = (await put(40000_00)).json();
+  const march = { month: "2025-03", amountMinor: 60000_00, currency: "RSD" };
+  const june = { month: "2025-06", amountMinor: 20000_00, currency: "RSD" };
+  await putMonth(june.month, june.amountMinor);
+  const saved = { plans, months: [march, june] };
+  assert.deepEqual((await putMonth(march.month, march.amountMinor, partner)).json(), saved);
+  assert.deepEqual((await putMonth(march.month, march.amountMinor, partner)).json(), saved);
+  assert.deepEqual((await bootstrap()).goal, saved);
+  assert.deepEqual((await separate.bootstrap()).goal.months, []);
+  const changed = (await put(45000_00)).json();
+  assert.deepEqual(changed.months, [march, june]);
+  assert.deepEqual((await bootstrap(partner)).goal, changed);
+  assert.deepEqual((await putMonth(march.month, 45000_00)).json().months, [{ ...march, amountMinor: 45000_00 }, june]);
+  for (let retry = 0; retry < 2; retry++) {
+    assert.deepEqual((await putMonth(march.month, null, partner)).json(), { plans: changed.plans, months: [june] });
+  }
+  assert.equal((await putMonth("2028-12", 100_00)).statusCode, 200);
+});
+
+test("the device calendar closes a month for both saving and resetting", async (t) => {
+  const { put, putMonth, bootstrap } = home();
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2025-01-31T23:15:00Z") });
+  await put(40000_00);
+  const saved = await putMonth("2025-01", 35000_00, partner, "UTC");
+  assert.equal(saved.statusCode, 200);
+  for (const amount of [100_00, null]) {
+    const closed = await putMonth("2025-01", amount);
+    assert.equal(closed.statusCode, 409);
+    assert.equal(closed.json().error.code, "GOAL_MONTH_CLOSED");
+  }
+  assert.deepEqual((await bootstrap()).goal, saved.json());
+  assert.equal((await putMonth("2025-02", 12000_00)).statusCode, 200);
+});
+
+test("month amounts use workspace currency and bootstrap includes its rates after a currency change", async (t) => {
+  const { id, put, putMonth, bootstrap } = home();
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2025-02-15T09:00:00Z") });
+  await put(40000_00);
+  const changeCurrency = app.db.prepare("UPDATE workspaces SET currency=? WHERE id=?");
+  changeCurrency.run("JPY", id);
+  const march = { month: "2025-03", amountMinor: 101, currency: "JPY" };
+  assert.deepEqual((await putMonth(march.month, march.amountMinor, partner)).json().months, [march]);
+  changeCurrency.run("EUR", id);
+  assert.equal((await putMonth(march.month, 101)).statusCode, 400);
+  const add = app.db.prepare("INSERT OR REPLACE INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at) VALUES (?,'EUR',?,?,?)");
+  const today = "2025-02-15";
+  add.run(today, "RSD", 120, today);
+  add.run(today, "JPY", 160, today);
+  const result = await bootstrap();
+  assert.deepEqual(result.goal.months, [march]);
+  assert.equal(result.rates.daily[today].JPY, 120 / 160);
+});
+
+test("individual months reject invalid input, non-members and cross-origin changes", async (t) => {
+  const { base, put, putMonth, bootstrap } = home();
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2025-02-15T09:00:00Z") });
+  const saved = (await put(40000_00)).json();
+  for (const month of ["2025-00", "2025-13", "2025-2", "2025-02-01", "wrong"]) {
+    assert.equal((await putMonth(month, 100_00)).statusCode, 400);
+  }
+  const call = (payload: object, origin = config.appOrigin) => app.inject({
+    method: "PUT", url: base + "/goal/months/2025-03", headers: { ...owner.headers, origin }, payload
+  });
+  for (const amountMinor of [0, -100, 1.5, 101, undefined, "40000", 1e18]) {
+    assert.equal((await call({ amountMinor, tz })).statusCode, 400);
+  }
+  assert.equal((await call({ amountMinor: 100, workspaceId: randomUUID(), tz })).statusCode, 400);
+  assert.equal((await call({ amountMinor: 100, tz }, "https://invalid.example")).statusCode, 403);
+  assert.equal((await putMonth("2025-03", 100, other)).statusCode, 404);
+  assert.deepEqual((await bootstrap()).goal, saved);
 });
 
 test("removal clears only this workspace's open months and rolls back both changes on failure", async (t) => {
-  const { id, put, remove, bootstrap } = home();
-  const otherId = home().id;
-  t.mock.timers.enable({ apis: ["Date"], now: new Date("2025-01-31T23:15:00Z") });
-  const saved = (await put(40000_00)).json();
-  app.db.exec("CREATE TABLE goal_months(workspace_id TEXT, month TEXT)");
-  const months = (workspace: string) => app.db.prepare("SELECT month FROM goal_months WHERE workspace_id=? ORDER BY month").pluck().all(workspace);
-  const all = ["2025-01", "2025-02", "2025-03"];
-  for (const workspace of [id, otherId]) for (const month of all) {
-    app.db.prepare("INSERT INTO goal_months(workspace_id,month) VALUES (?,?)").run(workspace, month);
+  const space = home(), separate = home();
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2025-01-15T09:00:00Z") });
+  for (const { put, putMonth } of [space, separate]) {
+    await put(40000_00);
+    for (const month of ["2025-01", "2025-02", "2025-03"]) {
+      assert.equal((await putMonth(month, 60000_00)).statusCode, 200);
+    }
   }
+  t.mock.timers.setTime(Date.parse("2025-01-31T23:15:00Z"));
+  const saved = (await space.bootstrap()).goal;
   app.db.exec(`CREATE TEMP TRIGGER refuse BEFORE DELETE ON goal_months
     WHEN OLD.month='2025-03' BEGIN SELECT RAISE(ABORT, 'failed'); END`);
-  assert.equal((await remove()).statusCode, 500);
-  assert.deepEqual((await bootstrap()).goal, saved);
-  assert.deepEqual(months(id), all);
+  assert.equal((await space.remove()).statusCode, 500);
+  assert.deepEqual((await space.bootstrap()).goal, saved);
   app.db.exec("DROP TRIGGER refuse");
-  assert.equal((await remove()).statusCode, 200);
-  assert.deepEqual(months(id), ["2025-01"]);
-  assert.deepEqual(months(otherId), all);
-  app.db.exec("DROP TABLE goal_months");
+  const removed = (await space.remove()).json();
+  assert.deepEqual(removed.months, [{ month: "2025-01", amountMinor: 60000_00, currency: "RSD" }]);
+  assert.equal(removed.plans.at(-1).amountMinor, null);
+  assert.equal((await space.putMonth("2025-03", 100_00)).statusCode, 400);
+  assert.deepEqual((await space.bootstrap()).goal, removed);
+  assert.deepEqual((await separate.bootstrap()).goal, saved);
 });

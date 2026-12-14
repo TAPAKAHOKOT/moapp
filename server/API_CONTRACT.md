@@ -378,17 +378,24 @@ A stale tag version returns `409 VERSION_CONFLICT` with `error.details.current`.
 ## Monthly goal
 
 ```ts
-type Goal = { plans: { fromMonth: string, amountMinor: number | null, currency: string }[] }
+type Goal = {
+  plans: { fromMonth: string, amountMinor: number | null, currency: string }[]
+  months: { month: string, amountMinor: number, currency: string }[]
+}
 ```
 
-Any member may change the shared goal. Both routes return the full `Goal` in ascending month order, as does
+Any member may change the shared goal. All routes return the full `Goal` in ascending month order, as does
 `bootstrap.goal`. The last save wins. No version is required.
 
 - `PUT /api/workspaces/:workspaceId/goal` accepts `{amountMinor, tz}`. The amount is a positive safe integer
   in minor units representing whole units of the workspace currency. The first plan starts at `0000-01`.
   Changes replace the plan for the current month (`YYYY-MM` in the device time zone), leaving past months intact.
-- `DELETE /api/workspaces/:workspaceId/goal?tz=…` ends the current goal with a null amount from this month.
-  Removing an absent goal is harmless. Previous marks remain available.
+- `PUT /api/workspaces/:workspaceId/goal/months/:month` accepts `{amountMinor, tz}` for a single `YYYY-MM`.
+  A positive whole amount in the same units overrides the plan, even if equal to it. A null amount clears
+  the override. A past month in the device time zone returns `409 GOAL_MONTH_CLOSED` for either action.
+  An invalid month, invalid amount or setting an override without an active plan returns `400 VALIDATION`.
+- `DELETE /api/workspaces/:workspaceId/goal?tz=…` ends the current goal with a null amount from this month
+  and deletes current and future overrides atomically. Repeating it is harmless. Previous marks remain available.
 
 Bootstrap includes daily rates for past goal currencies, today and the last days of the preceding twelve
 months. Those dates are also included before the first goal if the member has income and uses a different

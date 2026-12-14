@@ -114,6 +114,7 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     const extraDays = places.length ? [today, `${today.slice(0, 8)}01`] : [];
     if (first) extraDays.push(...daysFrom(first, today));
     const goal = readGoal(app, workspaceId);
+    const goalCurrencies = [...goal.plans, ...goal.months].map((item) => item.currency);
     // Нужны и дни без записей. При другой валюте аналитики готовим курсы уже к первому сохранению.
     if (goal.plans.length || (incomes.length && analyticsCurrency !== workspace.currency)) {
       extraDays.push(today);
@@ -138,7 +139,7 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
       placeAmounts,
       currencies: currencyList(),
       placeCoins: catalogue?.current ?? fallbackCoins(coins.keys()),
-      rates: { ...bootstrapRates(app.db), daily: dailyRates(app, [...expenses, ...incomes], timeZone, [analyticsCurrency, workspace.currency, ...goal.plans.map((plan) => plan.currency)], placeCurrencies, extraDays, coins) },
+      rates: { ...bootstrapRates(app.db), daily: dailyRates(app, [...expenses, ...incomes], timeZone, [analyticsCurrency, workspace.currency, ...goalCurrencies], placeCurrencies, extraDays, coins) },
       timeZone,
       // Итоги по умолчанию показываются в валюте пространства; поле оставлено под именем, которое знают старые кэши.
       defaultAnalyticsCurrency: workspace.currency,
