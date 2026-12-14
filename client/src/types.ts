@@ -365,6 +365,10 @@ export type PlaceAmount = {
   coinBase?: { day: string; rate: number | null; added: boolean }
 }
 
+export type Goal = {
+  plans: { fromMonth: string; amountMinor: number | null; currency: string }[]
+}
+
 export type WorkspaceBootstrap = {
   workspaceId: string
   workspace: WorkspaceSummary
@@ -381,6 +385,8 @@ export type WorkspaceBootstrap = {
   /** Все доходы пространства: их немного, окна, как у расходов, нет. Кэш до появления доходов поля не знает. */
   incomes?: Income[]
   incomeCategories?: IncomeCategory[]
+  /** Нет в кэше до появления цели. */
+  goal?: Goal
   /** Живые места «Денег». В кэше до их появления поля нет — значит, мест нет. */
   places?: Place[]
   /** Суммы мест за 13 месяцев и последняя сумма каждого места до них. */

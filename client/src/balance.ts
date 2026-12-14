@@ -39,6 +39,19 @@ function eurRate(rates: RateSnapshot, code: string, date: string): number | unde
   return code === 'RSD' ? rsdPerEur : Number((rsdPerEur / rsdPerUnit).toPrecision(15))
 }
 
+/** Одинаковое округление для записи и цели. Отсутствующий курс дня не заменяем сегодняшним. */
+export function balanceConverter(source: Pick<BalanceSource, 'rates' | 'currencies'>, target: string) {
+  const digits = (code: string) => source.currencies.find((currency) => currency.code === code)?.decimals ?? 2
+  const decimals = digits(target)
+  return (record: Pick<Income, 'currency' | 'amountMinor'>, date: string) => {
+    if (record.currency === target) return record.amountMinor
+    const sourceRate = eurRate(source.rates, record.currency, date)
+    const targetRate = eurRate(source.rates, target, date)
+    if (!sourceRate || !targetRate) return undefined
+    return Math.round(record.amountMinor / 10 ** digits(record.currency) / sourceRate * targetRate * 10 ** decimals)
+  }
+}
+
 /**
  * Тот же итог, что считает сервер, — по записям на телефоне и курсам дня: его видно сразу и без сети. Перевод — тем же
  * действием, что на сервере (/analytics/balance): сумма делится на курс своей валюты к евро, умножается на курс валюты
@@ -46,19 +59,24 @@ function eurRate(rates: RateSnapshot, code: string, date: string): number | unde
  * где другой порядок действий сдвигает округление.
  */
 export function fallbackBalance(source: BalanceSource, target: string, period: BalancePeriod, timeZone?: string): BalanceData {
-  const digits = (code: string) => source.currencies.find((currency) => currency.code === code)?.decimals ?? 2
-  const decimals = digits(target)
+  return phoneBalance(source, target, period, timeZone).data
+}
+
+export function phoneBalance(source: BalanceSource, target: string, period: BalancePeriod, timeZone?: string) {
+  const toMinor = balanceConverter(source, target)
+  const incomplete = new Set<string>()
   const months = balanceMonths(period.seriesFrom, period.to)
   const series = new Map(months.map((month) => [month, { month, incomeMinor: 0, expenseMinor: 0 }]))
   const missing = new Set<string>()
   const byCategory = new Map<string, { amountMinor: number; count: number }>()
   let incomeMinor = 0, incomeCount = 0, expenseMinor = 0, expenseCount = 0
   const convert = (record: Expense | Income, date: string) => {
-    if (record.currency === target) return record.amountMinor
-    const sourceRate = eurRate(source.rates, record.currency, date)
-    const targetRate = eurRate(source.rates, target, date)
-    if (!sourceRate || !targetRate) { missing.add(record.currency); return undefined }
-    return Math.round(record.amountMinor / 10 ** digits(record.currency) / sourceRate * targetRate * 10 ** decimals)
+    const amount = toMinor(record, date)
+    if (amount === undefined) {
+      missing.add(record.currency)
+      incomplete.add(date.slice(0, 7))
+    }
+    return amount
   }
   // Счётчики — все записи периода, как у сервера; в суммы идут только те, что удалось перевести.
   for (const expense of source.expenses) {
@@ -85,7 +103,7 @@ export function fallbackBalance(source: BalanceSource, target: string, period: B
     byCategory.set(income.categoryId, point)
   }
   const categories = new Map(source.incomeCategories.map((category) => [category.id, category]))
-  return {
+  const data: BalanceData = {
     currency: target,
     timeZone: timeZone ?? '',
     from: period.from,
@@ -102,6 +120,7 @@ export function fallbackBalance(source: BalanceSource, target: string, period: B
       return { categoryId, name: category?.name ?? '', color: category?.color ?? null, emoji: category?.emoji ?? null, ...point }
     }).sort((left, right) => right.amountMinor - left.amountMinor),
   }
+  return { data, incomplete }
 }
 
 const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']

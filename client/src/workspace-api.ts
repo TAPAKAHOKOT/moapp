@@ -5,7 +5,7 @@ import type { SettingsPatch } from './settings'
 import type {
   AccountSettings, AnalyticsData, AuthenticatedSession, BalanceData, BybitCardStatus, BybitRegion, CardTransaction, Category, DeviceLinkMetadata, DeviceLinkPreview, DeviceSession, Expense, InvitationMetadata,
   InvitationPreview, MemberSettings, Participant, Place, PlaceAmount, RecoveryPrepareResponse, RecoveryPreview, SessionState, SyncResult, UserProfile, WorkspaceBootstrap,
-  Tag, ExpenseSplitPart, Income, IncomeCategory, RecordKind, TbankStatementResult, WorkspaceMod, WorkspaceOutboxItem, WorkspaceSummary,
+  Tag, ExpenseSplitPart, Goal, Income, IncomeCategory, RecordKind, TbankStatementResult, WorkspaceMod, WorkspaceOutboxItem, WorkspaceSummary,
 } from './types'
 
 type ErrorEnvelope = { error?: { code?: string; message?: string; details?: unknown }; message?: string }
@@ -384,6 +384,16 @@ export function splitExpense(workspaceId: string, expenseId: string, version: nu
   const parts: ExpenseSplitPart[] = amounts.map((amountMinor) => ({ amountMinor }))
   return request<{ expenses: Expense[] }>(workspacePath(workspaceId, `/expenses/${encodeURIComponent(expenseId)}/split`), { method: 'POST', body: JSON.stringify({ version, parts }), signal })
 }
+export function putGoal(workspaceId: string, amountMinor: number, tz = appTimeZone()) {
+  assertMutationsAllowed()
+  return request<Goal>(workspacePath(workspaceId, '/goal'), { method: 'PUT', body: JSON.stringify({ amountMinor, tz }) })
+}
+
+export function deleteGoal(workspaceId: string, tz = appTimeZone()) {
+  assertMutationsAllowed()
+  return request<Goal>(workspacePath(workspaceId, `/goal?tz=${encodeURIComponent(tz)}`), { method: 'DELETE' })
+}
+
 export function listCategories(workspaceId: string, signal?: AbortSignal) { return request<{ categories: Category[] }>(workspacePath(workspaceId, '/categories'), { signal }) }
 export function createCategory(workspaceId: string, category: Omit<Category, 'version' | 'createdAt' | 'updatedAt' | 'archivedAt'>, signal?: AbortSignal) {
   assertMutationsAllowed()

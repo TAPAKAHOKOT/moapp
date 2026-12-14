@@ -32,3 +32,5 @@ for (let index = 0; index <= saved.length; index++) {
     expenses.push(record(`${month}-10`, 'products', 210_000 - 68_700 - saved[index]! * 1000))
   }
 }
+
+export const goal = { plans: [{ fromMonth: '0000-01', amountMinor: 40_000_00, currency }] }

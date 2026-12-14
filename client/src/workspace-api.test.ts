@@ -5,7 +5,7 @@ vi.mock('./workspace-offline', () => ({
 }))
 
 import { cacheBootstrap, queueMutation, queueMutations, readCachedBootstrap, readOutbox, removeMutation } from './workspace-offline'
-import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, discardOutboxIssues, flushSettings, getAnalytics, getBootstrap, getSession, getSessionContext, forgetPlace, prepareRecovery, previewInvitation, putPlaceAmount, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, SEND_WAIT_MS, sendTimeout, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, undoExpenseDeletion, undoExpenseDeletions, updateCategory, updateExpense, withLoadedPlaces, withPhonePlaces, createPlace, isServerReachable, probeServer, updatePlace } from './workspace-api'
+import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, deleteGoal, putGoal, discardOutboxIssues, flushSettings, getAnalytics, getBootstrap, getSession, getSessionContext, forgetPlace, prepareRecovery, previewInvitation, putPlaceAmount, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, SEND_WAIT_MS, sendTimeout, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, undoExpenseDeletion, undoExpenseDeletions, updateCategory, updateExpense, withLoadedPlaces, withPhonePlaces, createPlace, isServerReachable, probeServer, updatePlace } from './workspace-api'
 import { queueMemberSettings, queuedAccountSettings, queuedMemberSettings } from './settings'
 import type { AuthenticatedSession, Expense, SyncResult, WorkspaceBootstrap, WorkspaceOutboxItem } from './types'
 
@@ -25,6 +25,23 @@ const errorResponse = (status: number, code: string) => new Response(JSON.string
 
 describe('workspace api identity context', () => {
   beforeEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); setSessionContext(null); allowWorkspaceMutations() })
+
+  it('sends shared goal changes directly in the device timezone and returns the full plan history', async () => {
+    setSessionContext(session)
+    const goal = { plans: [{ fromMonth: '0000-01', amountMinor: 40_000_00, currency: 'RSD' }] }
+    const removed = { plans: [...goal.plans, { fromMonth: '2027-02', amountMinor: null, currency: 'RSD' }] }
+    const send = vi.fn().mockResolvedValueOnce(response(goal)).mockResolvedValueOnce(response(removed))
+    vi.stubGlobal('fetch', send)
+    const tz = 'Europe/Belgrade'
+    expect(await putGoal('home', 40_000_00, tz)).toEqual(goal)
+    expect(await deleteGoal('home', tz)).toEqual(removed)
+    expect(send.mock.calls[0][0]).toBe('/api/workspaces/home/goal')
+    expect(send.mock.calls[0][1].method).toBe('PUT')
+    expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ amountMinor: 40_000_00, tz })
+    expect(send.mock.calls[1][0]).toBe('/api/workspaces/home/goal?tz=Europe%2FBelgrade')
+    expect(send.mock.calls[1][1].method).toBe('DELETE')
+    expect(queueMutation).not.toHaveBeenCalled()
+  })
 
   it.each([
     [401, 'UNAUTHORIZED', 'Your session has expired', 'Сессия завершилась. Восстановите доступ и повторите действие.'],

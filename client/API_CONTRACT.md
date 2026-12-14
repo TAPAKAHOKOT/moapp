@@ -111,6 +111,7 @@ type WorkspaceBootstrap = {
   tags?: Tag[]
   incomes?: Income[]                 // absent in caches written before incomes
   incomeCategories?: IncomeCategory[] // absent in caches written before incomes
+  goal?: Goal // absent from caches before «Цель месяца»
   places?: Place[] // absent in caches written before «Деньги»
   placeAmounts?: PlaceAmount[]
   placeCoins?: { code: string; name: string }[] // absent from caches before coin search
@@ -483,6 +484,26 @@ joined ones such as 🧑‍🍳 and tag flags included; invisible and control ch
 - `PUT /api/workspaces/:workspaceId/categories/order` with `{ids}` → `{categories}`.
 
 Category mutations are online requests. A stale category or expense version returns `409 VERSION_CONFLICT`; `error.details.current` contains the canonical current object. Incompatible create retries return `409 IDEMPOTENCY_CONFLICT`.
+
+## Monthly goal
+
+```ts
+type Goal = { plans: { fromMonth: string, amountMinor: number | null, currency: string }[] }
+```
+
+The goal is shared. A missing goal in an older cache means no plans. The last plan starting on or before
+a month applies to it. A null amount means the goal is off. Any member can save or remove a goal online.
+Both calls return the full `Goal` ordered by `fromMonth`. Replace the cached goal on success. Changes
+do not go through the outbox. The other member sees them on the next bootstrap.
+
+- `PUT /api/workspaces/:workspaceId/goal` with `{amountMinor, tz}` sets a positive whole amount in the
+  workspace currency, sent in minor units. The first plan begins at `0000-01`, changes take effect in
+  the current month in the device time zone.
+- `DELETE /api/workspaces/:workspaceId/goal?tz=…` removes the goal from this month onwards.
+
+Compare in the currency of «Итог» using `rates.daily` for the month end or today for open months.
+Bootstrap includes the goal currencies and these dates for the twelve closed months on the phone.
+If conversion is unavailable, display the original amount and leave the month unmarked.
 
 ## Places
 
