@@ -366,7 +366,7 @@ describe('expense report periods', () => {
   const page = (data: WorkspaceBootstrap, timeZone = 'Europe/Belgrade') =>
     <AnalyticsView {...props} online bootstrap={data} today={today} period="month" timeZone={timeZone}/>
 
-  it('invalidates only affected dates including moves, tag shares, deletions and fresh snapshots', async () => {
+  it('invalidates only affected dates including moves, tag shares and deletions', async () => {
     const base = workspace([jan])
     const get = vi.spyOn(workspaceApi, 'getAnalytics').mockImplementation(async (_, from, to, currency) => fallbackAnalytics(base, currency, from, to, null))
     const { rerender } = render(page(base))
@@ -398,9 +398,45 @@ describe('expense report periods', () => {
     rerender(page(deleted, 'Pacific/Kiritimati'))
     await asked(february, january)
     rerender(page({ ...deleted, serverTime: now }, 'Pacific/Kiritimati'))
-    await asked(february, january)
+    await asked()
     rerender(page({ ...deleted, serverTime: now, rates: { ...base.rates } }, 'Pacific/Kiritimati'))
-    await asked(february, january)
+    await asked()
+  })
+
+  it('сравнивает курсы по значениям и учитывает изменения дневного курса только в его периоде', async () => {
+    const base = workspace([{ ...row, currency: 'EUR' }, { ...jan, currency: 'EUR' }])
+    base.rates.daily = { '2027-01-10': { EUR: 115, RSD: 1 }, '2027-02-10': { EUR: 117, RSD: 1 } }
+    const get = vi.spyOn(workspaceApi, 'getAnalytics').mockImplementation(async (_, from, to, currency) => fallbackAnalytics(base, currency, from, to, null))
+    const { rerender } = render(page(base))
+    await act(async () => {})
+    expect(get).toHaveBeenCalledTimes(2)
+    get.mockClear()
+    const copy = structuredClone(base)
+    copy.serverTime = now
+    copy.rates.ratesToRsd = { EUR: 117, RSD: 1 }
+    copy.rates.daily = { '2027-02-10': { RSD: 1, EUR: 117 }, '2027-01-10': { RSD: 1, EUR: 115 } }
+    rerender(page(copy))
+    await act(async () => {})
+    expect(get).not.toHaveBeenCalled()
+    const rates = { ...copy.rates, daily: { ...copy.rates.daily, '2027-01-10': { EUR: 116, RSD: 1 } } }
+    rerender(page({ ...copy, rates }))
+    await act(async () => {})
+    expect(get.mock.calls.map((call) => call[1])).toEqual(['2027-01-01'])
+    get.mockClear()
+    rerender(page({ ...copy, rates: { ...rates, ratesToRsd: { EUR: 119, RSD: 1 } } }))
+    await act(async () => {})
+    expect(get.mock.calls.map((call) => call[1])).toEqual(['2027-02-01', '2027-01-01'])
+  })
+
+  it('сверяет по новому снимку только период, которого нет на телефоне', async () => {
+    const base = workspace([row], { olderExpenses: 1, expensesSince: '2027-02-01' })
+    const get = vi.spyOn(workspaceApi, 'getAnalytics').mockImplementation(async (_, from, to, currency) => fallbackAnalytics(base, currency, from, to, null))
+    const { rerender } = render(page(base))
+    await act(async () => {})
+    get.mockClear()
+    rerender(page({ ...structuredClone(base), serverTime: now }))
+    await act(async () => {})
+    expect(get.mock.calls.map((call) => call[1])).toEqual(['2027-01-01'])
   })
 
   it('uses the current answer before a missing previous period arrives and leaves its line blank', async () => {

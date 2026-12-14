@@ -635,6 +635,24 @@ describe('a lost save repeated after midnight', () => {
   })
 })
 
+it('три возврата на открытую «Аналитику» с теми же расходами и курсами не повторяют запросы отчётов', async () => {
+  server.expenses = [otherExpense]
+  await startOnAnalytics()
+  const reports = () => requests.filter((line) => line === 'GET /analytics').length
+  expect(reports()).toBe(2)
+  for (let i = 1; i <= 3; i++) {
+    vi.setSystemTime(new Date(MORNING.getTime() + i * 60_000))
+    await foreground()
+    await waitFor(() => expect(bootstrapRequests()).toBe(i + 1))
+    await waitFor(async () => expect((await phone())?.serverTime).toBe(new Date().toISOString()))
+    await pause()
+    expect(reports()).toBe(2)
+  }
+  server.expenses = [{ ...otherExpense, amountMinor: 77_700 }]
+  await foreground()
+  await waitFor(() => expect(reports()).toBe(3))
+})
+
 // Ревью круга 4, блокер 7: загрузка ждала, пока уйдёт трата, а за это время Саша сохранил 222, а Женя — 310. Номер
 // загрузка берёт, когда уходит сама — после траты, поэтому ложится с 310.
 describe('a load that waited for an expense on its way', () => {

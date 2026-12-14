@@ -132,11 +132,14 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   // Расчёт опирается только на расходы, курсы и справочники пространства. Рядом в тех же данных лежат личные
   // настройки — фильтры «Истории», последняя валюта, — и их смена не должна заново проходить по всем расходам.
   const source=useMemo<AnalyticsSource>(()=>({expenses:bootstrap.expenses,categories:bootstrap.categories,tags:bootstrap.tags,currencies:bootstrap.currencies,rates:bootstrap.rates}),[bootstrap.expenses,bootstrap.categories,bootstrap.tags,bootstrap.currencies,bootstrap.rates])
-  // Новая загрузка пространства могла изменить курсы или старые записи, которых нет на телефоне.
+  // После возврата IndexedDB и сервер отдают новые объекты. Для отчётов важны сами курсы.
+  const { rates } = bootstrap
+  const latestRates = useMemo(() => JSON.stringify([rates.base, rates.date, sortedRates(rates.ratesToRsd)]), [rates])
+  const onPhoneFrom = bootstrap.olderExpenses && bootstrap.expensesSince ? bootstrap.expensesSince : null
   // Отметка обязательной категории, в отличие от переименования, отчёты о расходах не меняет.
   const labels = useMemo(() => JSON.stringify([bootstrap.categories, bootstrap.tags ?? []].map((list) =>
     list.map(({ id, name, color }) => [id, name, color]))), [bootstrap.categories, bootstrap.tags])
-  const cache = useMemo(() => new Map<string, AnalyticsData>(), [userId, workspaceId, bootstrap.serverTime, bootstrap.rates, labels])
+  const cache = useMemo(() => new Map<string, AnalyticsData>(), [userId, workspaceId, latestRates, labels])
   const revisions = useMemo(() => {
     if (!online) return null
     const current: Expense[] = [], previous: Expense[] = []
@@ -148,7 +151,8 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     }
     return { current: expensesRevision(current, true), previous: expensesRevision(previous, true) }
   }, [online, source.expenses, source.tags, timeZone, categoryId, tagId, from, analyticsTo, previousFrom, previousTo])
-  const report = { cache, workspaceId, target, timeZone, categoryId, tagId, online, visible, retryEpoch }
+  const report = { cache, workspaceId, target, timeZone, categoryId, tagId, online, visible, retryEpoch,
+    daily: rates.daily, onPhoneFrom, serverTime: bootstrap.serverTime }
   const current = useExpenseReport(report, from, analyticsTo, revisions?.current)
   const previous = useExpenseReport(report, previousFrom, previousTo, revisions?.previous)
   const analyticsError = current.error ?? previous.error
@@ -251,7 +255,6 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const topExpenses=useMemo(()=>!topShown?[]:focusedDetails.filter(({expense,date})=>hasRate(bootstrap.rates,expense.currency,target,date)).map((item)=>({...item,value:convertExpense(item.expense,target,bootstrap.currencies,bootstrap.rates,item.date)})).sort((left,right)=>right.value-left.value).slice(0,5),[topShown,focusedDetails,bootstrap.rates,bootstrap.currencies,target])
   const categoryOf=(id:string)=>bootstrap.categories.find((category)=>category.id===id)
   // Телефон хранит записи за последний год; более ранние лежат только на сервере, пока их не подгрузили в «Истории».
-  const onPhoneFrom=bootstrap.olderExpenses&&bootstrap.expensesSince?bootstrap.expensesSince:null
   const periodOnPhone=!onPhoneFrom||from>=onPhoneFrom
   const previousOnPhone=!onPhoneFrom||previousRange.from>=onPhoneFrom
   // Прошлые дни, которых нет на телефоне, досчитывает сервер. Пока его ответа нет, сравнение молчит, а не пишет «— 0»;
@@ -611,16 +614,30 @@ export function hasTag(expense:Pick<Expense,'tagIds'>,tagId:string|null,tags:Tag
 // Для расчёта нужны только расходы, курсы и справочники — не весь bootstrap с личными настройками.
 export type AnalyticsSource=Pick<Bootstrap,'expenses'|'categories'|'tags'|'currencies'|'rates'>
 
+// Порядок кодов в объекте зависит от порядка записей при сборке снимка.
+function sortedRates(table: Record<string, number>) {
+  return Object.keys(table).sort().map((code) => [code, table[code]])
+}
+
 type ReportOptions = {
+  daily: Bootstrap['rates']['daily']; onPhoneFrom: string | null; serverTime: string
   cache: Map<string, AnalyticsData>; workspaceId: string; target: string; timeZone: string
   categoryId: string | null; tagId: string | null; online: boolean; visible: boolean; retryEpoch: number
 }
 
 // У каждого периода своя загрузка. Готовый ответ доступен сразу, даже если сравнение ещё в пути.
 // Стрелка может сделать прошлый период текущим, поэтому оба читают один ограниченный кэш.
-function useExpenseReport({ cache, workspaceId, target, timeZone, categoryId, tagId, online, visible, retryEpoch }: ReportOptions,
+function useExpenseReport({ cache, workspaceId, target, timeZone, categoryId, tagId, online, visible, retryEpoch,
+  daily, onPhoneFrom, serverTime }: ReportOptions,
   from: string, to: string, revision?: string) {
-  const key = JSON.stringify([from, to, target, timeZone, categoryId, tagId, revision])
+  // Только за пределами окна телефона нельзя заметить правку другого участника по самим расходам.
+  const snapshot = onPhoneFrom && from < onPhoneFrom ? serverTime : null
+  const periodRates = useMemo(() => {
+    if (!daily) return '[]'
+    const days = Object.keys(daily).filter((day) => day >= from && day <= to).sort()
+    return JSON.stringify(days.map((day) => [day, sortedRates(daily[day]!)]))
+  }, [daily, from, to])
+  const key = JSON.stringify([from, to, target, timeZone, categoryId, tagId, revision, snapshot]) + periodRates
   const [answer, setAnswer] = useState<{ cache: typeof cache; key: string; data?: AnalyticsData; error?: string }>()
   useEffect(() => {
     if (!visible || !online || cache.has(key)) return
