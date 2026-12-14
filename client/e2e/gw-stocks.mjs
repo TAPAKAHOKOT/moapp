@@ -1,0 +1,247 @@
+// После stand.mjs demo. Два телефона WebKit 430×932, у Саши светлая тема, у Жени тёмная.
+// node client/e2e/gw-stocks.mjs --port=4610 --shots=/tmp/10-shots
+import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { guard, pinLocalState, sleep } from './common.mjs'
+import { GW_VIEWPORT, gwStand, openGwStand } from './gw-stand.mjs'
+import { api, parseArgs } from './perf/common.mjs'
+
+guard(240_000, 'gw-stocks')
+const { flags } = parseArgs(process.argv.slice(2))
+const port = Number(flags.port ?? 4610)
+const shots = typeof flags.shots === 'string' ? flags.shots : null
+if (shots) mkdirSync(shots, { recursive: true })
+const stand = await gwStand(port)
+const home = `/api/workspaces/${stand.workspaceId}`
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+const bootstrap = () => api(port, 'GET', `${home}/bootstrap?tz=${encodeURIComponent(zone)}`)
+const data = await bootstrap()
+const broker = data.places.find((item) => item.name === 'Брокер' && item.kind === 'shares')
+assert.ok(broker, 'Нужен демо-«Брокер» по штукам. Запустите stand.mjs demo')
+const positions = data.positions.filter((item) => item.placeId === broker.id && !item.archivedAt)
+assert.deepEqual(positions.map((item) => item.name), ['Акция A', 'Акция B', 'Фонд C'])
+const now = new Date()
+const today = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
+const previous = new Date(`${today}T12:00:00Z`)
+previous.setUTCDate(previous.getUTCDate() - 3)
+const then = previous.toISOString().slice(0, 10)
+const date = previous.toLocaleDateString('ru-RU', {
+  day: 'numeric', month: 'long', timeZone: 'UTC', ...(today.slice(0, 4) === then.slice(0, 4) ? {} : { year: 'numeric' }),
+}).replace(' г.', '')
+const prices = positions.map(({ id }) => data.positionDays.find((item) => item.positionId === id && item.day === then))
+assert.deepEqual(prices.map((item) => item && [item.sharesE6, item.priceE4]), [
+  [100_000_000, 18_020_000], [40_000_000, 24_300_000], [1_900_000_000, 270_000],
+], 'В демо должны быть цены три дня назад')
+const errors = []
+const plain = (value) => (value ?? '').replace(/\s+/g, ' ').trim()
+const text = async (node) => plain(await node.textContent())
+const dialog = (page, name) => page.getByRole('dialog', { name, exact: true })
+const button = (scope, name) => scope.getByRole('button', { name, exact: true })
+const tile = (page, name) => page.locator('.money-place', { has: page.getByText(name, { exact: true }) })
+const stock = (sheet, name) => sheet.getByRole('button').filter({ hasText: name })
+const hint = (sheet) => sheet.getByRole('status')
+const link = 'Вести по акциям в штуках'
+const close = async (sheet) => {
+  await button(sheet, 'Закрыть').click()
+  await sheet.waitFor({ state: 'hidden' })
+}
+const cash = 'Свободные рубли на счёте'
+const price = 'Цена за штуку'
+const count = 'Сколько штук'
+
+async function open(as, theme) {
+  const device = await openGwStand({
+    stand, as, theme, engine: 'webkit',
+    setup: async (context) => {
+      await pinLocalState(context)
+      context.on('page', (page) => page.on('pageerror', (error) => errors.push(`${as} · ${error.message}`)))
+    },
+  })
+  assert.deepEqual(device.page.viewportSize(), GW_VIEWPORT)
+  return { ...device, theme }
+}
+
+async function foreground(page) {
+  const fresh = page.waitForResponse((response) => response.ok() && new URL(response.url()).pathname === `${home}/bootstrap`)
+  await page.evaluate(() => {
+    for (const state of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
+      Object.defineProperty(document, 'hidden', { configurable: true, value: state === 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+    }
+    delete document.visibilityState
+    delete document.hidden
+  })
+  await fresh
+}
+
+async function shot({ page, theme }, figure) {
+  if (!shots) return
+  await sleep(500)
+  const path = join(shots, `${theme}-${figure}.png`)
+  await page.screenshot({ path, scale: 'css' })
+  console.log(path)
+}
+
+async function choose(sheet, page, code) {
+  await button(sheet, 'Валюта').click()
+  const picker = dialog(page, 'Валюта')
+  await picker.getByRole('button', { name: new RegExp(code) }).click()
+  await picker.waitFor({ state: 'hidden' })
+}
+
+async function openPlaces(device) {
+  const { page } = device
+  await page.locator('.bottom-nav button:has-text("Аналитика")').click()
+  const card = page.locator('.analytics-cards > .money-card:not(.small)')
+  await button(card, 'Добавить место').waitFor()
+  await sleep(600)
+  await card.evaluate((node) => {
+    const slot = node.closest('.page-slot')
+    slot.scrollTop += node.getBoundingClientRect().top - slot.getBoundingClientRect().top - 10
+  })
+  await tile(page, 'Т-Банк').click()
+  const sum = dialog(page, 'Т-Банк')
+  await sum.getByLabel('Сколько сейчас').fill('52300')
+  await button(sum, link).waitFor()
+  assert.match(await text(hint(sum)), /▲ 7 340 ₽/)
+  await shot(device, '4.2')
+  await close(sum)
+
+  await button(card, 'Добавить место').click()
+  const sheet = dialog(page, 'Новое место')
+  await sheet.getByLabel('Название').fill('Наличные')
+  await choose(sheet, page, 'EUR')
+  await sheet.getByLabel('Сколько сейчас').fill('800')
+  await button(sheet, link).waitFor()
+  await sheet.getByLabel('Название').focus()
+  await shot(device, '4.3')
+  await close(sheet)
+
+  // 1. Демо до обновления цен. Участники открывают одно и то же место.
+  const hasToday = data.positionDays.some((day) => day.day === today && positions.some((item) => item.id === day.positionId))
+  if (!hasToday) assert.equal(await text(tile(page, 'Брокер').locator('small')), '328 700 ₽ · 3 дня назад')
+  await tile(page, 'Брокер').click()
+  const list = dialog(page, 'Брокер')
+  assert.equal(await list.getByLabel(cash).inputValue(), '0')
+  assert.match(await text(hint(list)), /^Всего 328 700 ₽ ≈ [\d ]+ RSD$/)
+  assert.match(await text(stock(list, 'Акция A')), /100 шт\. × 1 802 ₽/)
+}
+
+async function edit(page, name, label, value) {
+  const list = dialog(page, 'Брокер')
+  await stock(list, name).click()
+  const sheet = dialog(page, name)
+  await sheet.getByLabel(label).fill(value)
+  await button(sheet, 'Сохранить').click()
+  await list.waitFor()
+}
+
+async function brokerShots(device) {
+  const { page } = device
+  const list = dialog(page, 'Брокер')
+  await hint(list).filter({ hasText: 'Всего 331 890 ₽' }).waitFor()
+  assert.ok((await text(hint(list))).endsWith(`▲ 3 190 ₽ с ${date}`))
+  for (const [name, suffix] of [['Акция A', '▲ 2,1%'], ['Акция B', '▼ 0,8%'], ['Фонд C', '▲ 0,4%']]) {
+    const line = stock(list, name)
+    assert.ok((await text(line)).endsWith(suffix))
+    assert.ok((await line.boundingBox()).height >= 44)
+  }
+  await shot(device, '5.4')
+  await stock(list, 'Акция A').click()
+  const sheet = dialog(page, 'Акция A')
+  await sheet.locator('input:focus').waitFor()
+  assert.equal(await sheet.getByLabel(price).evaluate((input) => document.activeElement === input), true)
+  assert.equal(await text(hint(sheet)), `= 184 000 ₽ · ${date} было 1 802 ₽ · ▲ 2,1%`)
+  await shot(device, '5.5')
+  await close(sheet)
+  await close(list)
+}
+
+const sasha = await open('Саша', 'light')
+let zhenya, createdId
+const name = `Счёт ${Date.now().toString(36)}`
+const changed = new Set()
+try {
+  zhenya = await open('Женя', 'dark')
+  const first = sasha.page
+  const second = zhenya.page
+  for (const device of [sasha, zhenya]) await openPlaces(device)
+  const list = dialog(first, 'Брокер')
+  const other = dialog(second, 'Брокер')
+
+  // 2. Изменилась только цена A. Проверяем на обоих телефонах без перезагрузки.
+  changed.add(0)
+  await edit(first, 'Акция A', price, '1840')
+  assert.match(await text(stock(list, 'Акция A')), /▲ 2,1%$/)
+  const growth = `▲ 3 800 ₽ с ${date}`
+  assert.ok((await text(hint(list))).endsWith(growth))
+  assert.match(await text(hint(list)), /^Всего 332 500 ₽/)
+  await foreground(second)
+  await hint(other).filter({ hasText: growth }).waitFor()
+
+  // 3. Докупку записывает Женя, а Саша видит те же 3 800 ₽.
+  await edit(second, 'Акция A', count, '110')
+  assert.match(await text(hint(other)), /^Всего 350 900 ₽/)
+  assert.ok((await text(hint(other))).endsWith(growth))
+  await foreground(first)
+  await hint(list).filter({ hasText: '350 900 ₽' }).waitFor()
+  assert.ok((await text(hint(list))).endsWith(growth))
+  const saved = (await bootstrap()).positionDays.filter((item) => item.positionId === positions[0].id)
+  assert.deepEqual(saved.filter((item) => item.day === today).map((item) => item.sharesE6), [110_000_000])
+  assert.deepEqual(saved.find((item) => item.day === then), prices[0])
+
+  // Для 5.4 и 5.5 нужны все три новые цены и исходные 100 штук A.
+  await edit(first, 'Акция A', count, '100')
+  changed.add(1)
+  await edit(first, 'Акция B', price, '2410')
+  changed.add(2)
+  await edit(first, 'Фонд C', price, '27,10')
+  await foreground(second)
+  for (const device of [sasha, zhenya]) await brokerShots(device)
+
+  // 4. Создаём отдельное рублёвое место. Вчерашние суммы демо-мест не трогаем.
+  await button(first.locator('.money-card'), 'Добавить место').click()
+  const add = dialog(first, 'Новое место')
+  await add.getByLabel('Название').fill(name)
+  await choose(add, first, 'RUB')
+  await add.getByLabel('Сколько сейчас').fill('800')
+  const created = first.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname === `${home}/places`)
+  await button(add, 'Добавить').click()
+  createdId = (await (await created).json()).place.id
+  await tile(first, name).click()
+  const account = dialog(first, name)
+  await button(account, link).click()
+  assert.equal(await account.getByLabel(cash).inputValue(), '800')
+  await button(account, '＋ Акция или фонд').click()
+  const fund = dialog(first, 'Акция или фонд')
+  await fund.getByLabel('Название').fill('Новый фонд')
+  await fund.getByLabel(count).fill('10')
+  await fund.getByLabel(price).fill('500')
+  assert.equal(await text(hint(fund)), '= 5 000 ₽')
+  await button(fund, 'Сохранить').click()
+  assert.match(await text(hint(account)), /^Всего 5 800 ₽ ≈ [\d ]+ RSD$/)
+  await foreground(second)
+  await tile(second, name).filter({ hasText: '5 800 ₽' }).waitFor()
+  await stock(account, 'Новый фонд').click()
+  await button(dialog(first, 'Новый фонд'), 'Убрать акцию').click()
+  await button(first.getByRole('alertdialog', { name: 'Убрать «Новый фонд»?' }), 'Убрать').click()
+  await button(account, 'Вести одной суммой').click()
+  assert.equal(await account.getByLabel('Сколько сейчас').inputValue(), '800')
+  await button(account, 'Удалить место').click()
+  await button(first.getByRole('alertdialog', { name: `Удалить «${name}»?` }), 'Удалить').click()
+  await tile(first, name).waitFor({ state: 'detached' })
+  createdId = null
+  assert.deepEqual(errors, [])
+  console.log('Саша и Женя · 4.2, 4.3, 5.4, 5.5 · цены, докупка, смена способа и удаление проверены')
+} finally {
+  await sasha.close()
+  await zhenya?.close()
+  if (createdId) await api(port, 'DELETE', `${home}/places/${createdId}`, {})
+  // Возвращаем цены и штуки для повторного прогона. Записи за сегодня останутся в истории.
+  for (const index of changed) {
+    const { positionId, sharesE6, priceE4 } = prices[index]
+    await api(port, 'PUT', `${home}/positions/${positionId}/days/${today}`, { shares: sharesE6 / 1e6, price: priceE4 / 1e4 })
+  }
+}
