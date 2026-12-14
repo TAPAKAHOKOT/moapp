@@ -6,7 +6,6 @@ import { goTab, guard, pinLocalState, sleep } from './common.mjs'
 import { gwStand, openGwStand } from './gw-stand.mjs'
 import { api, parseArgs } from './perf/common.mjs'
 import { dateKey, GW_WORKSPACE, gwMonths, OBLIGATORY, SALARY, TZ } from './perf/gw-plan.mjs'
-import { tempoLayout } from './perf/demo/07-tempo.mjs'
 
 guard(180_000, 'gw-tempo')
 const { flags } = parseArgs(process.argv.slice(2))
@@ -139,6 +138,14 @@ async function checkSecondPhone(page) {
   await pace.getByText(/^Прошлый месяц целиком/).waitFor()
   assert.equal(plain(await pace.locator('.pace-value').textContent()), `${prefix}${amount(old)} RSD`)
   assert.doesNotMatch(await pace.innerText(), /обязательные|Отложится/)
+}
+
+function tempoLayout(small) {
+  const first = small ? ['money', 'pace', 'balance', 'trend'] : ['pace', 'trend', 'balance', 'money']
+  return {
+    shown: [...first, 'categories', 'tags', 'weekdays'], hidden: [], waiting: ['balance', 'money'],
+    ...(small ? { small: ['money', 'pace'] } : {}),
+  }
 }
 
 const original = new Map()
