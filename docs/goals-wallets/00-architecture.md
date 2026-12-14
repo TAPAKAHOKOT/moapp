@@ -210,7 +210,7 @@ REST в стиле существующих маршрутов: `app.requireWork
 |---|---|---|
 | 03 | `PUT /goal` `{amountMinor, tz}` | общая сумма с текущего месяца (или первая — с `0000-01`); ответ — весь `goal` |
 | 03 | `DELETE /goal?tz=` | «Убрать цель», одной транзакцией |
-| 04 | `PUT /goal/months/:month` `{amountMinor \| null, tz}` | своя сумма или сброс; прошлый месяц → 409 `GOAL_MONTH_CLOSED` |
+| 04 | `PUT /goal` `{amountMinor?, months?: [{month, amountMinor \| null}], tz}` | весь черновик шторки цели одной транзакцией: общая сумма (если есть), свои суммы месяцев и сбросы (`null`); закончившийся месяц → 409 `GOAL_MONTH_CLOSED` с `details.month`, ничего не записано (решение владельца 14.12, вопрос 33) |
 | 05 | `PUT /obligatory-categories` `{categoryIds}` | весь набор одной транзакцией; ответ — категории с флагами |
 | 08 | `POST /places` `{id, name, currency, amountMinor}`, `PATCH /places/:placeId` `{version, …}`, `DELETE /places/:placeId`, `PUT /places/:placeId/amounts/:day` | место создаётся сразу с суммой, одной транзакцией; повтор `POST` с тем же `id` — как у категорий |
 | 10 | `POST /places/:placeId/positions` `{id, name, shares, price}`, `PATCH /positions/:positionId` `{version, …}`, `DELETE /positions/:positionId`, `PUT /positions/:positionId/days/:day` `{shares, price}` | акции |

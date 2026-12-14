@@ -84,8 +84,9 @@
 
 ## Данные и API
 
-Таблица `goal_months`, `PUT /goal/months/:month` (прошлый месяц → 409
-`GOAL_MONTH_CLOSED`). Bootstrap: `goal.months`. `money-math.ts`: `goalFor`
+Таблица `goal_months`, `PUT /goal` с `months` — весь черновик одной транзакцией
+(закончившийся месяц → 409 `GOAL_MONTH_CLOSED` с `details.month`, ничего не
+записано). Bootstrap: `goal.months`. `money-math.ts`: `goalFor`
 учитывает свою сумму; `monthsList(now)` для коробки.
 
 ## Демо-данные
