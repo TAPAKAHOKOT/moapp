@@ -84,8 +84,9 @@ export function inputFromExpense(expense: Expense | Income, currencies: Currency
   }
 }
 
-export function formatAnalyticsAmount(value:number,currency:string) {
-  return `${cachedNumberFormat('ru-RU',{maximumFractionDigits:0}).format(value)} ${currency}`
+export function formatAnalyticsAmount(value: number, currency?: string) {
+  const amount = cachedNumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(value)
+  return currency ? `${amount} ${currency}` : amount
 }
 
 export function formatCompactNumber(value:number) {

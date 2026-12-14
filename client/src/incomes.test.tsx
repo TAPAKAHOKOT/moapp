@@ -657,6 +657,25 @@ describe('incomes in the history', () => {
     expect(edit.mock.calls).toEqual([[pay.id], [groceries.id]])
   })
 
+  it('во «Всех» пересчёт за день и за весь период округляется так же, как в списках своего вида', () => {
+    const date = '2027-02-05'
+    const bootstrap = bootstrapWith({
+      rates: { base: 'RSD', date, ratesToRsd: { RSD: 1, EUR: 117.1 } },
+      expenses: [february.record(date, 'products', 500), { ...february.record(date, 'phone', 12.50), currency: 'EUR' }],
+      incomes: [february.record(date, 'salary', 210_000), { ...february.record(date, 'freelance', 2.00), currency: 'EUR' }],
+    })
+    const { container } = render(<HistoryView {...historyProps} bootstrap={bootstrap} today="2027-02-15" timeZone={february.timeZone} setBootstrap={vi.fn()}/>)
+    const total = () => plain(container.querySelector('.history-total')?.textContent)
+    expect(total()).toBe('≈ 1 964 RSD')
+    fireEvent.click(screen.getByRole('radio', { name: 'Доходы' }))
+    expect(total()).toBe('≈ +210 234 RSD')
+    fireEvent.click(screen.getByRole('radio', { name: 'Все' }))
+    expect(total()).toBe('≈ +210 234 · −1 964 RSD')
+    expect(plain(container.querySelector('.history-date b')?.textContent)).toBe(total())
+    fireEvent.click(screen.getByLabelText(/Сумма показанных записей/))
+    expect(plain(container.querySelector('.history-total-parts')?.textContent)).toContain('−12,50 €')
+  })
+
   it('во «Всех» различает категории разных видов с одним id, а выбор помнит только в этом списке', () => {
     const save = vi.spyOn(workspaceApi, 'saveMemberSettings').mockImplementation(() => {})
     const bootstrap = bootstrapWith({

@@ -1,4 +1,4 @@
-import { money } from './format'
+import { formatAnalyticsAmount, money } from './format'
 import type { Category, Currency, Expense, RateSnapshot, Tag } from './types'
 import { appTimeZone, convertExpense, hasRate, localDateKey, monthDateRange, weekDateRange } from './utils'
 
@@ -157,12 +157,13 @@ export function combinedHistoryTotals(items: Expense[], incomes: ReadonlySet<Exp
   const parts = multiple ? [incoming, outgoing].flatMap((totals, index) => totals.byCurrency.map((part) =>
     (index ? '−' : '+') + money(part.amountMinor, part.currency, currencies))).join(' · ') : ''
   if (multiple && missing.length) return { label: parts, parts: '', missing }
-  const divisor = 10 ** (currencies.find((item) => item.code === currency)?.decimals ?? 2)
-  const minor = (totals: HistoryTotals) => multiple ? Math.round(totals.converted! * divisor) : totals.byCurrency[0]?.amountMinor ?? 0
-  const earned = minor(incoming), spent = minor(outgoing)
-  const label = [
-    earned ? '+' + money(earned, currency, currencies, !spent) : '',
-    spent ? '−' + money(spent, currency, currencies) : '',
-  ].filter(Boolean).join(' · ')
+  const amount = (totals: HistoryTotals, withCurrency = true) => {
+    if (multiple) return totals.converted ? formatAnalyticsAmount(totals.converted, withCurrency ? target : undefined) : ''
+    const minor = totals.byCurrency[0]?.amountMinor
+    return minor ? money(minor, currency, currencies, withCurrency) : ''
+  }
+  const spent = amount(outgoing)
+  const earned = amount(incoming, !spent)
+  const label = [earned && '+' + earned, spent && '−' + spent].filter(Boolean).join(' · ')
   return { label: label ? (multiple ? '≈ ' : '') + label : null, parts, missing }
 }
