@@ -210,7 +210,7 @@ test("deleting archives the place for everyone, and deleting it again is harmles
   assert.equal((await api("DELETE", `/places/${randomUUID()}`, {})).statusCode, 404);
 });
 
-test("bootstrap follows the calendar of each device: its window, the last amount before it, rates for its today and its 1st", async () => {
+test("bootstrap follows the device calendar for the window, carry-in amounts, month ends and comparison day", async () => {
   // Один и тот же момент: на Киритимати (UTC+14) уже 1 марта, на Паго-Паго (UTC−11) ещё 28 февраля.
   const [ahead, behind] = ["Pacific/Kiritimati", "Pacific/Pago_Pago"];
   const [account, stash] = [randomUUID(), randomUUID()];
@@ -242,7 +242,11 @@ test("bootstrap follows the calendar of each device: its window, the last amount
     assert.deepEqual(amountsIn(early, account), [["2025-02-01", 30_000], ["2025-03-01", 40_000], ["2026-02-27", 50_000]],
       "the window starts on the 1st, twelve months back, and only the last amount before it comes along");
     assert.deepEqual(amountsIn(early, stash), [["2024-12-15", 70_000]], "a place with only an old amount still has it");
-    assert.deepEqual(Object.keys(early.rates.daily ?? {}), ["2026-03-01"]);
+    const ends = ["2025-02-28", "2025-03-31", "2025-04-30", "2025-05-31", "2025-06-30", "2025-07-31",
+      "2025-08-31", "2025-09-30", "2025-10-31", "2025-11-30", "2025-12-31", "2026-01-31"];
+    assert.deepEqual(Object.keys(early.rates.daily ?? {}).sort(), [...ends, "2025-03-01", "2026-02-28", "2026-03-01"].sort());
+    assert.equal(early.rates.daily?.["2025-03-01"]?.CHF, 117 / 0.93, "same day a year ago, before the first quote");
+    assert.equal(early.rates.daily?.["2026-02-28"]?.CHF, 117.2 / 0.94, "month end with no quote takes the previous one");
     assert.equal(early.rates.daily?.["2026-03-01"]?.CHF, 117.4 / 0.95);
     assert.equal(early.rates.daily?.["2026-03-01"]?.SEK, 117.4 / 11.4);
 
@@ -250,7 +254,8 @@ test("bootstrap follows the calendar of each device: its window, the last amount
     const late = await load(behind);
     assert.deepEqual(amountsIn(late, account), [["2025-01-20", 20_000], ["2025-02-01", 30_000], ["2025-03-01", 40_000], ["2026-02-27", 50_000]]);
     assert.deepEqual(amountsIn(late, stash), [["2024-12-15", 70_000]]);
-    assert.deepEqual(Object.keys(late.rates.daily ?? {}).sort(), ["2026-02-01", "2026-02-28"]);
+    assert.deepEqual(Object.keys(late.rates.daily ?? {}).sort(), ["2025-01-31", ...ends, "2026-02-01", "2026-02-28"]);
+    for (const day of ends) assert.equal(late.rates.daily?.[day]?.SEK, 117 / 11.2);
     assert.equal(late.rates.daily?.["2026-02-28"]?.CHF, 117.2 / 0.94, "today: the last rate on or before it");
     assert.equal(late.rates.daily?.["2026-02-01"]?.CHF, 117 / 0.93, "the 1st: the last rate on or before it");
     assert.equal(late.rates.daily?.["2026-02-01"]?.SEK, 117 / 11.2);

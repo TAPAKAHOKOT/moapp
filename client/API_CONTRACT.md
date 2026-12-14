@@ -128,7 +128,8 @@ type WorkspaceBootstrap = {
 Bootstrap contains active expenses, both active and archived categories, and every tag. It also holds every active income (incomes are few, so they have no twelve-month window) and both active and archived income categories. The client treats a missing `tags`, `incomes` or `incomeCategories` array (older cached bootstraps) as empty; without an open income category it offers no way to write an income (see «Incomes»). `ratesToRsd` is RSD per major unit of each source currency and always contains `RSD: 1`.
 The live places of the workspace and their day amounts come along too (see [Places](#places)); a missing `places`
 array means there are none. `rates.daily` holds rates to RSD by calendar day: the days that have expenses or incomes and, when
-there are places, today and the 1st of the month for place and position currencies. Coins and foreign stocks
+there are places, today, the 1st of the month, the last 13 month ends and the day used to compare
+«Деньги по месяцам» for place, position and workspace currencies. Coins and foreign stocks
 add each day from the first holding within the 13-month window. Missing quotes use the last known rate or
 the nearest later one before the first quote.
 The latest `ratesToRsd` also provides prices for coins without a place yet.

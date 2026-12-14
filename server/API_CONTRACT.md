@@ -203,8 +203,10 @@ The bootstrap also carries the places of «Деньги» (see [Places](#places)
 (archived ones are left out) in `sortOrder`, and `placeAmounts` holds their day amounts from the first day of the month
 12 months back (the same 13-month window as expenses, in the `?tz=` calendar) plus, for every place, its last amount
 before that window, so a place nobody updated for years still has a sum on every day on screen. When the workspace has
-places, `rates.daily` also contains today and the 1st of the current month (both in the `?tz=` calendar) with the place
-currencies, position currencies and the workspace currency. Foreign positions add every day from the first
+places, `rates.daily` also covers today, the 1st of the current month, the last 13 month ends and the comparison
+day for «Деньги по месяцам» in the `?tz=` calendar. The comparison uses the same day a year ago (February 28
+for February 29) or the first amount of any live place if later. The rates include place currencies,
+position currencies and the workspace currency. Foreign positions add every day from the first
 holding in the 13-month window, using stored rates. For each coin in use, daily rates start with its first amount, limited to the same
 13 calendar months. Bootstrap checks for missing quotes even inside ranges already covered for fiat, using the same
 Frankfurter request queue, retry interval and nearest-rate fallback as analytics. The latest rates include all stored

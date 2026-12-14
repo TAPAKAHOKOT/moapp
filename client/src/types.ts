@@ -171,7 +171,7 @@ export type RateSnapshot = {
   base: 'RSD'
   date: string | null
   ratesToRsd: Record<string, number>
-  /** Rates to RSD on record days, today and the 1st for places, and every day of coin and foreign stock history in the bootstrap window. */
+  /** Rates to RSD on record days, today, the 1st, month ends and the comparison day for places, plus daily coin and foreign stock history. */
   daily?: Record<string, Record<string, number>>
 }
 

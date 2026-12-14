@@ -41,7 +41,7 @@ function currencyList() {
  * one picked offline has no day rates until the next bootstrap. A currency without any stored rate is left out too.
  * Days are the client's calendar days (?tz=…), the same ones the analytics endpoint groups by.
  *
- * Places add today and the 1st of the month. Coins and foreign shares also need every day since the first holding in the window.
+ * Places add today, the 1st, month ends and the comparison day. Coins and foreign shares also need every day since the first holding in the window.
  */
 function dailyRates(app: FastifyInstance, records: Array<{ occurred_at: string; currency: string }>, timeZone: string, targets: string[],
   placeCurrencies: string[], extraDays: string[], coins: Map<string, string>) {
@@ -112,7 +112,13 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     const { places, placeAmounts } = bootstrapPlaces(app, workspaceId, today, workspace.currency);
     const holdings = bootstrapPositions(app, workspaceId, today);
     const placeCurrencies = [...new Set([...places, ...holdings.positions].map((item) => item.currency))];
-    const extraDays = places.length ? [today, `${today.slice(0, 8)}01`] : [];
+    const extraDays: string[] = [];
+    if (places.length) {
+      // Для «за год» нужен курс самого дня, а у молодого кошелька — дня первой суммы.
+      const yearAgo = expensesSince.slice(0, 7) + (today.endsWith("-02-29") ? "-28" : today.slice(7));
+      const start = placeAmounts.reduce((day, amount) => amount.day < day ? amount.day : day, today);
+      extraDays.push(`${today.slice(0, 8)}01`, start > yearAgo ? start : yearAgo);
+    }
     let historyStart = first;
     for (const position of holdings.positions) {
       if (position.currency === workspace.currency || (position.archivedDay && position.archivedDay <= expensesSince)) continue;
@@ -123,10 +129,11 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     const goal = readGoal(app, workspaceId);
     const goalCurrencies = [...goal.plans, ...goal.months].map((item) => item.currency);
     // Нужны и дни без записей. При другой валюте аналитики готовим курсы уже к первому сохранению.
-    if (goal.plans.length || (incomes.length && analyticsCurrency !== workspace.currency)) {
+    if (places.length || goal.plans.length || (incomes.length && analyticsCurrency !== workspace.currency)) {
       extraDays.push(today);
       const end = new Date(`${today.slice(0, 7)}-01T00:00:00Z`);
-      for (let i = 0; i < 12; i++) {
+      const months = places.length ? 13 : 12;
+      for (let i = 0; i < months; i++) {
         end.setUTCDate(0);
         extraDays.push(end.toISOString().slice(0, 10));
       }

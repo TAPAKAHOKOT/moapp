@@ -995,6 +995,26 @@ test("each day of bootstrap rates carries dinars, euros, dollars, the workspace,
   } finally { await close(); }
 });
 
+test("wallet comparison uses the first amount, or February 28 a year before a leap day", async (t) => {
+  const { known, call, sasha, close } = await stand();
+  try {
+    t.mock.timers.enable({ apis: ["Date"], now: new Date("2024-02-29T08:40:00Z") });
+    known(["2023-02-28"], { RSD: 110 });
+    known(["2023-03-01"], { RSD: 112 });
+    known(["2023-10-17"], { RSD: 115 });
+    known(["2023-10-31"], { RSD: 117 });
+    const id = randomUUID();
+    const result = await call(sasha, "POST", "/places", { id, name: "EUR", currency: "EUR", day: "2023-10-17", amountMinor: 100 });
+    assert.equal(result.statusCode, 201, result.body);
+    const load = async () => (await call(sasha, "GET", "/bootstrap")).json().rates.daily;
+    const recent = await load();
+    assert.equal(recent["2023-10-17"].EUR, 115);
+    assert.equal(recent["2023-10-31"].EUR, 117);
+    assert.equal((await call(sasha, "PUT", `/places/${id}/amounts/2022-01-01`, { amountMinor: 50 })).statusCode, 200);
+    assert.equal((await load())["2023-02-28"].EUR, 110);
+  } finally { await close(); }
+});
+
 test("the same missing days are asked again only after exactly thirty minutes", async () => {
   const { app, close } = await stand();
   try {
@@ -1091,7 +1111,8 @@ test("old coin histories are limited to the bootstrap window and a failed downlo
     // Повтор той же суммы до начала окна не меняет начальную цену.
     await call(sasha, "PUT", `/places/${result.json().place.id}/amounts/2025-01-03`, { amountMinor: 100_000_000 });
     const { rates: { daily }, placeAmounts } = (await call(sasha, "GET", "/bootstrap")).json();
-    assert.deepEqual(Object.keys(daily).sort(), days("2025-02-01", "2026-02-15"));
+    assert.deepEqual(Object.keys(daily).sort(), ["2025-01-31", ...days("2025-02-01", "2026-02-15")]);
+    assert.equal(daily["2025-01-31"].USDC, undefined, "month ends outside the coin window only carry fiat");
     assert.equal(daily["2025-02-01"].USDC, 120);
     assert.equal(daily["2026-02-15"].USDC, 120);
     assert.equal(placeAmounts.length, 1);
