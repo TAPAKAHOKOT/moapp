@@ -1431,7 +1431,8 @@ textarea,
 }
 
 .place-currencies b {
-  flex: 0 0 46px;
+  flex: none;
+  width: 46px;
 }
 
 .place-currencies b,
@@ -3474,8 +3475,12 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .place-history.coin .place-history-row {
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 76px);
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
   overflow-wrap: anywhere;
+}
+
+.place-history.coin .place-history-row:has(> em) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 76px);
 }
 
 .place-history-row > span {

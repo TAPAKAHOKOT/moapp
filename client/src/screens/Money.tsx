@@ -490,7 +490,7 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
         {shownHistory.map(({ day, amount, delta }) => <div key={day} className="place-history-row">
           <span>{formatDayMonth(day, today)}{isCoin(place.currency) && delta === null && (amount.coinBase?.added ?? true) && ' · место добавлено'}</span>
           <b>{formatPlaceMoney(amount.amountMinor, amount.scale, place.currency)}</b>
-          <em className={delta ? tone(delta) : undefined}>{delta ? formatPlaceDelta(delta, amount.scale) : ''}</em>
+          {delta ? <em className={tone(delta)}>{formatPlaceDelta(delta, amount.scale)}</em> : null}
         </div>)}
       </div>}
       <label>Название<input maxLength={80} aria-invalid={!trimmed} value={name} disabled={locked}
