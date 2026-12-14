@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { PNG } from 'pngjs'
 import { goTab, patchSettings, pinLocalState, SHOTS, touchDrag } from './common.mjs'
 import { gwStand, openGwStand } from './gw-stand.mjs'
 import { api, parseArgs } from './perf/common.mjs'
@@ -67,6 +68,61 @@ async function aim(page, card, id, tag) {
   return { x: point.x + Math.sin(angle) * radius, y: point.y - Math.cos(angle) * radius }
 }
 
+// По радиусу проверяем и середину дуги, и оба края, где раньше появлялся второй контур.
+function checkRing(before, after, rows, index) {
+  const decode = (url) => PNG.sync.read(Buffer.from(url.split(',')[1], 'base64'))
+  const { data, width, height } = decode(before)
+  const next = decode(after).data
+  const amounts = rows.map(([, amount]) => value(amount))
+  const total = amounts.reduce((sum, amount) => sum + amount, 0)
+  let start = 0
+  const seen = new Set()
+  for (const [i, amount] of amounts.entries()) {
+    const angle = 2 * Math.PI * (start + amount / 2) / total
+    start += amount
+    for (let r = Math.floor(width / 3); r < width / 2; r++) {
+      const x = Math.floor(width / 2 + r * Math.sin(angle))
+      const y = Math.floor(height / 2 - r * Math.cos(angle))
+      const p = (y * width + x) * 4
+      const alpha = data[p + 3]
+      assert.ok(Math.abs(next[p + 3] - alpha * (i === index ? 1 : .35)) <= 3,
+        `Дуга ${i}: изменилась граница или неверная прозрачность`)
+      if (alpha < 250) continue
+      seen.add(i)
+      for (let c = 0; c < 3; c++) {
+        assert.ok(Math.abs(next[p + c] - data[p + c]) <= 4, `Дуга ${i}: цвет изменился или появилась обводка`)
+      }
+    }
+  }
+  assert.ok(seen.has(index) && seen.size > 1, 'проверены выбранная и приглушённые дуги')
+}
+
+async function checkBar(card, index, point) {
+  const frame = await card.locator('.chart-selection').boundingBox()
+  const canvas = card.locator('canvas')
+  if (await card.locator('.mini-chart').count()) {
+    // В маленькой карточке нет шкалы слева, семь дней занимают весь холст.
+    const box = await canvas.boundingBox()
+    const step = box.width / weekdays.length
+    const left = box.x + index * step
+    assert.ok(frame.x >= left - .5 && frame.x + frame.width <= left + step + .5,
+      'рамка выбранного дня не заходит на соседние столбики')
+    return
+  }
+  const gaps = await canvas.evaluate((node, { frame, point }) => {
+    const box = node.getBoundingClientRect()
+    const scale = node.width / box.width
+    const y = Math.floor((point.y - box.y) * scale)
+    const row = node.getContext('2d').getImageData(0, y, node.width, 1).data
+    let left = Math.floor((frame.x + frame.width / 2 - box.x) * scale)
+    let right = left
+    while (row[4 * (left - 1) + 3] > 180) left--
+    while (row[4 * right + 3] > 180) right++
+    return [box.x + left / scale - frame.x, frame.x + frame.width - box.x - right / scale]
+  }, { frame, point })
+  assert.ok(gaps.every((gap) => gap >= 7 && gap <= 9), `у большого столбика по бокам около 8 px: ${gaps}`)
+}
+
 async function checkChart(page, id, tag, prefix) {
   const card = cardFor(page, id)
   const point = await aim(page, card, id, tag)
@@ -87,11 +143,12 @@ async function checkChart(page, id, tag, prefix) {
     `${id}: плашка за краем, под шапкой или под вкладками: ${JSON.stringify(box)}`)
   assert.equal((await card.boundingBox()).height, height, 'высота при выборе')
   const rows = await table(id === 'calendar' ? cardFor(page, 'trend') : card)
+  if (circle || id === 'trend') assert.equal(await card.locator('.chart-selection').count(), 0, 'нет рамки выбора')
   if (circle) {
-    assert.ok(await pixels() !== before, 'выбранная дуга подсвечена')
     if (id === 'tags') assert.equal(title, '#' + tag)
     const index = rows.findIndex(([name]) => name === title)
     assert.ok(index >= 0)
+    checkRing(before, await pixels(), rows, index)
     assert.equal(value(amount), value(rows[index][1]))
     assert.equal(await popup.locator('div b').last().textContent(), await card.locator('.legend-row small').nth(index).textContent())
     assert.equal(await card.locator('.legend-row[aria-expanded="true"]').count(), 0)
@@ -100,15 +157,17 @@ async function checkChart(page, id, tag, prefix) {
     assert.ok(rows[index], `нет такого дня: ${title}`)
     assert.equal(value(amount), value(rows[index][1]))
     if (id === 'calendar') assert.equal(plain(await card.locator('[aria-pressed=true]').getAttribute('aria-label')), title)
-    else await card.locator('.chart-selection').waitFor()
-    if (id === 'weekdays' && await card.locator('.mini-chart').count()) {
-      // В маленькой карточке нет шкалы слева, семь дней занимают весь холст.
-      const canvas = await card.locator('canvas').boundingBox()
-      const frame = await card.locator('.chart-selection').boundingBox()
-      const step = canvas.width / weekdays.length
-      const left = canvas.x + index * step
-      assert.ok(frame.x >= left - .5 && frame.x + frame.width <= left + step + .5,
-        'рамка выбранного дня не заходит на соседние столбики')
+    else if (id === 'weekdays') await checkBar(card, index, point)
+    else {
+      const marked = await card.locator('.chart-day').evaluate((node) => {
+        const line = getComputedStyle(node)
+        const dot = getComputedStyle(node, '::before')
+        const card = getComputedStyle(node.closest('.chart-card'))
+        return line.width === '1px' && line.boxShadow === 'none' && line.borderLeftWidth === '0px'
+          && line.outlineStyle === 'none' && parseFloat(dot.width) > 8 && dot.backgroundColor === line.color
+          && dot.boxShadow.includes(card.backgroundColor)
+      })
+      assert.ok(marked, 'крупная точка с кольцом цвета карточки и тонкая линия без обводки')
     }
   }
   assert.ok(amount.includes(new Intl.NumberFormat('ru-RU', { style: 'currency', currency }).formatToParts(1).find((part) => part.type === 'currency').value))
@@ -116,7 +175,7 @@ async function checkChart(page, id, tag, prefix) {
   await tap()
   await popup.waitFor({ state: 'detached' })
   if (circle) assert.ok(await pixels() === before, 'повторное касание сняло подсветку')
-  else assert.equal(await card.locator('.chart-selection, [aria-pressed=true]').count(), 0)
+  else assert.equal(await card.locator('.chart-day, .chart-selection, [aria-pressed=true]').count(), 0)
   await tap()
   await popup.waitFor()
   await card.locator('h2').tap()
@@ -211,7 +270,7 @@ async function holdCard(page, id) {
   await watch.dispose()
   await page.locator('.screen-edit-done').click()
   await page.locator('.analytics-cards').waitFor()
-  assert.equal(await page.locator('.analytics .chart-numbers, .analytics .chart-selection').count(), 0)
+  assert.equal(await page.locator('.analytics .chart-numbers, .analytics .chart-day, .analytics .chart-selection').count(), 0)
 }
 
 async function gestures(page, small) {
