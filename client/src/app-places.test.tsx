@@ -41,7 +41,7 @@ const card: Place = { id: 'card', name: 'Карта', currency: 'RSD', kind: 'su
 const amount = (day: string, major: number): PlaceAmount => ({ placeId: 'card', day, amountMinor: major * 100, scale: 2 })
 const otherExpense: Expense = { id: 'other', amountMinor: 50_000, currency: 'RSD', categoryId: 'products', note: 'хлеб', tagIds: [], occurredAt: '2026-12-13T08:00:00.000Z', createdAt: '2026-12-13T08:00:00.000Z', updatedAt: '2026-12-13T08:00:00.000Z', version: 1, deletedAt: null }
 
-type Server = { rates?: WorkspaceBootstrap['rates']; places: Place[]; amounts: PlaceAmount[]; expenses: Expense[]; settings: MemberSettings; snapshotFails?: boolean; syncFails?: boolean; created: Map<string, string>
+type Server = { goal?: WorkspaceBootstrap['goal']; rates?: WorkspaceBootstrap['rates']; places: Place[]; amounts: PlaceAmount[]; expenses: Expense[]; settings: MemberSettings; snapshotFails?: boolean; syncFails?: boolean; created: Map<string, string>
   accounts: Map<string, AccountSettings>; accountSaves: Array<{ userId: string; settings: SettingsPatch<AccountSettings> }> }
 let server: Server
 let requests: string[]
@@ -57,6 +57,7 @@ function snapshot(): WorkspaceBootstrap {
     tags: [],
     currencies: [{ code: 'RSD', name: 'сербский динар', symbol: 'RSD', decimals: 2 }, { code: 'EUR', name: 'евро', symbol: '€', decimals: 2 }],
     placeCoins: [{ code: 'ADA', name: 'Cardano' }, { code: 'USDT', name: 'Tether' }],
+    goal: server.goal,
     rates: server.rates ?? { base: 'RSD', date: TODAY, ratesToRsd: { RSD: 1, EUR: 117 } },
     // Удалённые места снимок, как настоящий сервер, не отдаёт.
     expenses: server.expenses, places: server.places.filter((place) => !place.archivedAt),
@@ -314,6 +315,47 @@ async function addLost(name: string, major: number) {
 }
 
 const ADDED = 'Этот кошелёк уже был добавлен. Нажмите «Сохранить», чтобы записать правки.'
+
+it.each([false, true])('при возврате в настройки видит снятую вторым участником цель (pending = %s)', async (pending) => {
+  const currency = 'RSD'
+  const past = { fromMonth: '0000-01', amountMinor: 10_000, currency }
+  server.goal = { plans: [past, { fromMonth: '2026-12', amountMinor: 20_000, currency }], months: [] }
+  const rates = snapshot().rates
+  if (pending) {
+    server.places.push({ ...card, id: 'coin', name: 'Биржа', currency: 'USDT', sortOrder: 1 })
+    server.amounts.push({ placeId: 'coin', day: YESTERDAY, amountMinor: 100_000_000, scale: 8 })
+    rates.ratesToRsd.USDT = 100
+    server.rates = { ...rates, pending: true, quoteDates: { USDT: YESTERDAY } }
+  }
+  let finish!: (rates: WorkspaceBootstrap['rates']) => void
+  const price = new Promise<WorkspaceBootstrap['rates']>((resolve) => { finish = resolve })
+  const update = vi.spyOn(workspaceApi, 'getUpdatedRates').mockReturnValue(price)
+  await startOnAnalytics()
+  await goTo('Настройки')
+  const row = () => plain(screen.getByRole('button', { name: /^Цель месяца/ }).textContent)
+  expect(row()).toContain('200 RSD')
+  expect(update).toHaveBeenCalledTimes(pending ? 1 : 0)
+
+  const visible = vi.spyOn(document, 'visibilityState', 'get')
+  const visibility = async (state: 'hidden' | 'visible') => {
+    visible.mockReturnValue(state)
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange', { bubbles: true })) })
+  }
+  await visibility('hidden')
+  server.goal = { plans: [past, { fromMonth: '2026-12', amountMinor: null, currency }], months: [] }
+  server.rates = rates
+  await visibility('visible')
+  await waitFor(() => expect(row()).toContain('нет'))
+  expect(bootstrapRequests()).toBe(2)
+  if (pending) {
+    expect(update.mock.calls[0]![1].aborted).toBe(true)
+    await act(async () => { finish({ ...rates, date: YESTERDAY }) })
+    expect(row()).toContain('нет')
+  }
+  const stored = await phone()
+  expect(stored?.goal).toEqual(server.goal)
+  expect(stored?.rates.date).toBe(TODAY)
+})
 
 describe('a workspace snapshot and a place saved while it was on its way', () => {
   it('shows the last price immediately, then updates only rates and keeps a concurrent edit', async () => {

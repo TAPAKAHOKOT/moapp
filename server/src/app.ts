@@ -49,6 +49,9 @@ export async function buildApp(config: AppConfig, options: { logger?: boolean; s
     global: true,
     max: 300,
     timeWindow: "1 minute",
+    // Подгрузка частей интерфейса не должна расходовать запросы к API при возврате в приложение.
+    // Все файлы сборки делят один лимит на IP. Берём зарегистрированный маршрут без параметров URL.
+    keyGenerator: (request) => request.routeOptions.url?.startsWith("/assets/") ? `assets:${request.ip}` : request.ip,
     errorResponseBuilder: () => ({ statusCode: 429, message: "Too many requests; try again later" })
   });
   app.addHook("onSend", async (request, reply, payload) => {
