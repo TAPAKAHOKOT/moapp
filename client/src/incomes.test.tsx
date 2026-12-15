@@ -830,11 +830,11 @@ describe('income categories in the settings', () => {
     expect(within(sheet).queryByRole('button', { name: 'Перетащить, чтобы изменить порядок' })).toBeNull()
     expect(within(sheet).getAllByRole('button', { name: /^Новая категория/ })).toHaveLength(1)
     fireEvent.click(within(sheet).getByRole('button', { name: 'Новая категория' }))
-    const editor = screen.getByRole('dialog', { name: 'Новая категория' })
+    const editor = screen.getByRole('group', { name: 'Новая категория' })
     expect(within(editor).queryByRole('radio')).toBeNull()
     fireEvent.change(within(editor).getByLabelText('Название'), { target: { value: 'Кешбэк' } })
     expect(within(editor).getByRole('button', { name: 'Значок 💼' })).not.toBeNull()
-    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить' }))
+    fireEvent.click(within(editor.closest('form')!).getByRole('button', { name: 'Сохранить' }))
     await waitFor(() => expect(create).toHaveBeenCalledWith('workspace-a', expect.objectContaining({ name: 'Кешбэк', sortOrder: 2 })))
     await waitFor(() => expect(names(sheet)).toContain('Кешбэк'))
   })
@@ -847,14 +847,14 @@ describe('income categories in the settings', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Категории/ }))
     const open = () => {
       fireEvent.click(screen.getByRole('button', { name: 'Новая категория' }))
-      const editor = within(screen.getByRole('dialog', { name: 'Новая категория' }))
+      const editor = within(screen.getByRole('group', { name: 'Новая категория' }))
       fireEvent.change(editor.getByLabelText('Название'), { target: { value: 'Кешбэк' } })
-      return editor
+      expect(editor.queryByRole('radio')).toBeNull()
+      return within(screen.getByRole('dialog', { name: 'Категории' }))
     }
     for (const name of ['Расходы', 'Доходы']) {
       fireEvent.click(screen.getByRole('radio', { name }))
       const editor = open()
-      expect(editor.queryByRole('radio')).toBeNull()
       for (let i = 0; i < 2; i++) await act(async () => { fireEvent.click(editor.getByRole('button', { name: 'Сохранить' })) })
       fireEvent.click(editor.getByRole('button', { name: 'Закрыть' }))
     }

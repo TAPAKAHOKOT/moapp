@@ -656,10 +656,10 @@ describe('editing an income category in the app', () => {
   const serverSalary = async (home: Awaited<ReturnType<typeof household>>) => (await home.zhenya.call('GET', '/income-categories') as { categories: IncomeCategory[] }).categories.find((item) => item.id === 'salary')
   function edit(sheet: HTMLElement, name: string) {
     fireEvent.click(within(sheet).getByRole('button', { name }))
-    const editor = screen.getByRole('dialog', { name: 'Категория дохода' })
+    const editor = screen.getByRole('group', { name: 'Категория дохода' })
     return {
       rename: (value: string) => fireEvent.change(within(editor).getByRole('textbox', { name: 'Название' }), { target: { value } }),
-      save: () => fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить' })),
+      save: () => fireEvent.click(within(editor.closest('form')!).getByRole('button', { name: 'Сохранить' })),
     }
   }
 

@@ -2109,16 +2109,6 @@ button.tag-chip:disabled {
   border-color: var(--ink);
 }
 
-.tag-editor .colors {
-  flex-wrap: wrap;
-}
-
-.tag-editor .colors button {
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-icon);
-}
-
 .sheet-backdrop.closing {
   pointer-events: none;
   animation: fadeOut .18s ease forwards;

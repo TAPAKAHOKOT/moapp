@@ -1,7 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
 import { WorkspaceApiError as ApiError, createTag } from './workspace-api'
 import type { ScreenOrder, Tag } from './types'
-import { CheckIcon, tap, useConfirm, useDialog } from './ui'
+import { CheckIcon, tap, useDialog } from './ui'
 import { pluralRu } from './format'
 import { inOrder, tagLayout } from './screen-order'
 
@@ -133,27 +133,6 @@ export function TagSheet({ tags, order, selected, online, onClose, onChange, onC
       <button type="button" className="primary sheet-done" onClick={onClose}>Готово</button>
     </section>
   </div>
-}
-
-export function TagEditor({ tag, onClose, onSave, onDelete }: { tag: Tag | null; onClose: () => void; onSave: (name: string, color: string | null) => Promise<void>; onDelete?: () => Promise<void> }) {
-  const [name, setName] = useState(tag?.name ?? '')
-  const [color, setColor] = useState<string | null>(tag ? tag.color : TAG_COLORS[0]!)
-  const [busy, setBusy] = useState(false)
-  const [validation, setValidation] = useState('')
-  const { confirm, confirmation } = useConfirm()
-  const dialogRef = useDialog(onClose, !busy)
-  const submit = async () => {
-    const trimmed = name.trim()
-    if (!trimmed) { setValidation('Введите название тега.'); return }
-    setValidation(''); setBusy(true)
-    try { await onSave(trimmed, color) } finally { setBusy(false) }
-  }
-  const remove = async () => {
-    if (!onDelete || !await confirm({ title: 'Удалить тег?', message: 'Он исчезнет со всех расходов, сами расходы останутся.', confirmLabel: 'Удалить', danger: true })) return
-    setBusy(true)
-    try { await onDelete() } finally { setBusy(false) }
-  }
-  return <><div className="sheet-backdrop" onMouseDown={() => { if (!busy) onClose() }}><form ref={dialogRef as React.Ref<HTMLFormElement>} className="bottom-sheet editor tag-editor" role="dialog" aria-modal="true" aria-labelledby="tag-editor-title" noValidate onSubmit={(event) => { event.preventDefault(); void submit() }} onMouseDown={(event) => event.stopPropagation()}><div className="sheet-handle"/><div className="sheet-title"><h2 id="tag-editor-title">{tag ? 'Изменить тег' : 'Новый тег'}</h2><button type="button" className="icon-button" data-dialog-initial-focus disabled={busy} aria-label="Закрыть" onClick={onClose}>×</button></div><label>Название<input maxLength={30} aria-invalid={Boolean(validation)} value={name} onChange={(event) => { setValidation(''); setName(event.target.value) }}/></label>{validation && <p className="form-error" role="alert">{validation}</p>}<fieldset><legend>Цвет</legend><div className="colors">{TAG_COLORS.map((option, index) => <button type="button" key={option} aria-label={`Цвет: ${TAG_COLOR_NAMES[index] ?? option}`} aria-pressed={color === option} className={color === option ? 'selected' : ''} style={{ background: option }} onClick={() => setColor(option)}/>)}<button type="button" aria-label="Без цвета" aria-pressed={color === null} className={`colors-none${color === null ? ' selected' : ''}`} onClick={() => setColor(null)}>—</button></div></fieldset><button className="primary" disabled={busy}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>{tag && onDelete && <button type="button" className="danger-link" disabled={busy} onClick={() => void remove()}>Удалить</button>}</form></div>{confirmation}</>
 }
 
 // Создание тега из любого экрана: дубликат имени не ошибка, а уже существующий тег.

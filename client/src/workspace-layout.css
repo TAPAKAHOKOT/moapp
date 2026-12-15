@@ -2139,6 +2139,44 @@ button.settings-row:disabled .settings-row-value {
   overscroll-behavior-y: contain;
 }
 
+.catalog-list {
+  min-height: 0;
+  overflow-anchor: none;
+}
+
+.bottom-sheet.tall.catalog-tags {
+  height: auto;
+}
+
+.catalog-tags .catalog-list {
+  flex: 0 1 auto;
+}
+
+.catalog-row {
+  display: flow-root;
+}
+
+.catalog-editor {
+  border-bottom: 1px solid var(--line);
+  padding: 4px 4px 10px;
+}
+
+.catalog-error {
+  flex: none;
+  height: 2.8em;
+  font-size: calc(12px * var(--text-scale));
+  line-height: 1.4;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  align-content: center;
+  text-align: center;
+  color: var(--pending);
+}
+
+.bottom-sheet.catalog-sheet > .primary {
+  margin-top: 0;
+}
+
 .category-list .drag-row {
   grid-template-columns: 14px minmax(0, 1fr);
   gap: 12px;
@@ -3177,6 +3215,7 @@ button.settings-row:disabled .settings-row-value {
   transform: none;
 }
 
+.catalog-confirm,
 .place-confirm,
 .goal-backdrop .confirm-sheet {
   display: flex;
@@ -3187,11 +3226,13 @@ button.settings-row:disabled .settings-row-value {
   padding-bottom: calc(18px + max(env(safe-area-inset-bottom), var(--goal-keyboard)));
 }
 
+.catalog-confirm h2,
 .place-confirm h2,
 .goal-backdrop .confirm-sheet h2 {
   margin-top: auto;
 }
 
+.catalog-confirm .sheet-cancel,
 .place-confirm .sheet-cancel,
 .goal-backdrop .confirm-sheet .sheet-cancel {
   margin-bottom: auto;

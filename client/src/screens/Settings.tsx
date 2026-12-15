@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { WorkspaceApiError as ApiError, changeWorkspaceCurrency, createCategory, createDeviceLink, createIncomeCategory, createInvitation, createTag, deleteTag, getSession, leaveWorkspace, listInvitations, listMembers, listSessions, prepareInitialOrManualRecovery, removeMember, renameWorkspace, revokeInvitation, revokeSession, saveMemberSettings, transferOwnership, updateCategory, updateIncomeCategory, updateProfile, updateTag } from '../workspace-api'
 import { clearWorkspaceOfflineData } from '../workspace-offline'
@@ -9,11 +9,11 @@ import { completeRotationSafely } from '../recovery-flow'
 import type { AuthenticatedSession, Category, Expense, IncomeCategory, RecordKind, RecoveryPrepareResponse, SessionState, Tag, ThemePreference, WorkspaceMod, WorkspaceSummary } from '../types'
 import { PINNED_CURRENCIES, appTimeZone, lastEmoji, localDateKey, workspaceCurrency } from '../utils'
 import { buildHistoryCsv } from '../history'
-import { CategoryMark, ChevronIcon, CurrencySheet, KindSwitch, ListSheet, SettingsRow, TextSheet, Toast, copyText, tap, useConfirm, useDialog, useToast } from '../ui'
+import { CategoryMark, ChevronIcon, ConfirmSheetContent, CurrencySheet, GlideSlot, KindSwitch, ListSheet, SettingsRow, TextSheet, Toast, copyText, tap, useConfirm, useDialog, useToast } from '../ui'
 import type { SelectOption } from '../ui'
 import { formatLinkLifetime, formatRelativeTime, money } from '../format'
 import type { Bootstrap } from '../format'
-import { TAG_COLORS, TAG_COLOR_NAMES, TagEditor } from '../tags'
+import { TAG_COLORS, TAG_COLOR_NAMES } from '../tags'
 import { categoryLayout, incomeLayout, inOrder, tagLayout } from '../screen-order'
 import { BLOCK_SCREENS, SCREENS, blocksOf, hiddenBlockCount } from '../screen-blocks'
 import type { BlockScreen } from '../screen-blocks'
@@ -322,9 +322,6 @@ export type SettingsSheet = 'categories' | 'tags' | 'appearance' | 'screens' | n
 export const SettingsView = memo(function SettingsView({ today, timeZone, user, workspace, workspaceId, bootstrap, setBootstrap, pendingCount, refreshPending, onLogout, appearance=DEFAULT_APPEARANCE, onAppearanceChange=()=>{}, onEditScreen=()=>{}, onSession, online, mods=null, onOpenMods=()=>{}, loadOlderExpenses }: { today?:string;timeZone?:string;user: AuthenticatedSession; workspace:WorkspaceSummary; workspaceId:string; bootstrap:Bootstrap; setBootstrap:React.Dispatch<React.SetStateAction<Bootstrap>>; pendingCount:number; refreshPending:()=>void;onLogout:()=>void;appearance?:Appearance;onAppearanceChange?:(patch:Partial<Appearance>)=>void;onEditScreen?:(screen:BlockScreen)=>void;onSession:(session:SessionState)=>Promise<void>;online:boolean;mods?:WorkspaceMod[]|null;onOpenMods?:()=>void;loadOlderExpenses?:()=>Promise<Expense[]> }) {
   const [sheet,setSheet]=useState<SettingsSheet>(null)
   const [categoryKind,setCategoryKind]=useState<RecordKind>('expense')
-  const [editing,setEditing]=useState<{category:Category|IncomeCategory;adding?:boolean}|null>(null)
-  const [editingTag,setEditingTag]=useState<Tag|null>(null)
-  const [addingTag,setAddingTag]=useState(false)
   const [accessBusy,setAccessBusy]=useState(false)
   const {toast:notice,notify:setNotice,dismiss:hideNotice}=useToast()
   const accessNotice=useCallback((message:string,urgent=false)=>setNotice(message,undefined,urgent),[setNotice])
@@ -342,7 +339,6 @@ export const SettingsView = memo(function SettingsView({ today, timeZone, user, 
         if(optimistic&&!matchesOptimistic(optimistic))return b
         return{...b,categories:[saved,...b.categories.filter((x)=>x.id!==category.id&&x.id!==saved.id)]}
       })
-      setEditing(null)
       setNotice(category.archivedAt?'Категория скрыта'
         :restored?`Категория «${saved.name}» вернулась вместе со старыми расходами`
         :previous?.archivedAt?`Категория «${saved.name}» вернулась`
@@ -354,10 +350,9 @@ export const SettingsView = memo(function SettingsView({ today, timeZone, user, 
         return{...b,categories:previous?b.categories.map((x)=>x.id===category.id?previous:x):b.categories.filter((x)=>x.id!==category.id)}
       })
       const occupied=error instanceof ApiError&&error.code==='DUPLICATE'?(error.details as {current?:Category}|undefined)?.current:undefined
-      setNotice(occupied?`Категория «${occupied.name}» уже есть`
-        :error instanceof ApiError?error.message:'Не удалось сохранить категорию',undefined,true)
-    }
-    refreshPending()
+      return occupied?`Категория «${occupied.name}» уже есть`
+        :error instanceof ApiError?error.message:'Не удалось сохранить категорию'
+    }finally{refreshPending()}
   }
   const incomeCategories=bootstrap.incomeCategories??NO_INCOME_CATEGORIES
   const activeIncome=inOrder(incomeLayout(incomeCategories,bootstrap.settings?.incomeCategoryOrder))
@@ -377,7 +372,6 @@ export const SettingsView = memo(function SettingsView({ today, timeZone, user, 
         if(optimistic&&!matchesOptimistic(optimistic))return b
         return{...b,incomeCategories:[saved,...list.filter((x)=>x.id!==category.id&&x.id!==saved.id)]}
       })
-      setEditing(null)
       setNotice(category.archivedAt?'Категория скрыта'
         :restored?`Категория «${saved.name}» вернулась вместе со старыми доходами`
         :previous?.archivedAt?`Категория «${saved.name}» вернулась`
@@ -390,8 +384,8 @@ export const SettingsView = memo(function SettingsView({ today, timeZone, user, 
         return{...b,incomeCategories:previous?list.map((x)=>x.id===category.id?previous:x):list.filter((x)=>x.id!==category.id)}
       })
       const occupied=error instanceof ApiError&&error.code==='DUPLICATE'?(error.details as {current?:IncomeCategory}|undefined)?.current:undefined
-      setNotice(occupied?`Категория «${occupied.name}» уже есть среди доходов`
-        :error instanceof ApiError?error.message:'Не удалось сохранить категорию',undefined,true)
+      return occupied?`Категория «${occupied.name}» уже есть среди доходов`
+        :error instanceof ApiError?error.message:'Не удалось сохранить категорию'
     }
   }
   const blankIncomeCategory=():IncomeCategory=>{const now=new Date().toISOString();return{id:crypto.randomUUID(),name:'',color:TAG_COLORS[0]!,emoji:null,sortOrder:activeIncome.reduce((max,item)=>Math.max(max,item.sortOrder+1),0),createdAt:now,updatedAt:now,archivedAt:null,version:1}}
@@ -406,22 +400,21 @@ export const SettingsView = memo(function SettingsView({ today, timeZone, user, 
   const hidden:(Category|IncomeCategory)[]=incomeTab?hiddenIncome:hiddenCategories
   const tags=bootstrap.tags??[]
   const orderedTags=inOrder(tagLayout(tags,bootstrap.settings?.tagOrder))
-  const saveTag=async(name:string,color:string|null)=>{
+  const saveTag=async(editingTag:Tag|null,name:string,color:string|null)=>{
     try{
       const saved=editingTag?await updateTag(workspaceId,editingTag.id,{name,color,version:editingTag.version}):await createTag(workspaceId,{name,color})
       setBootstrap((b)=>({...b,tags:[saved,...(b.tags??[]).filter((x)=>x.id!==saved.id)]}))
-      setEditingTag(null);setAddingTag(false);setNotice(editingTag?'Тег сохранён':'Тег создан')
+      setNotice(editingTag?'Тег сохранён':'Тег создан')
     }catch(error){
-      setNotice(error instanceof ApiError?error.code==='DUPLICATE'?'Тег с таким названием уже есть':error.message:'Не удалось сохранить тег',undefined,true)
-    }
-    refreshPending()
+      return error instanceof ApiError?error.code==='DUPLICATE'?'Тег с таким названием уже есть':error.message:'Не удалось сохранить тег'
+    }finally{refreshPending()}
   }
   const removeTag=async(tag:Tag)=>{
     try{
       await deleteTag(workspaceId,tag.id,tag.version)
       setBootstrap((b)=>({...b,tags:(b.tags??[]).filter((x)=>x.id!==tag.id),expenses:b.expenses.map((x)=>x.tagIds?.includes(tag.id)?{...x,tagIds:x.tagIds.filter((id)=>id!==tag.id)}:x)}))
-      setEditingTag(null);setNotice('Тег удалён')
-    }catch(error){setNotice(error instanceof ApiError?error.message:'Не удалось удалить тег',undefined,true)}
+      setNotice('Тег удалён')
+    }catch(error){return error instanceof ApiError?error.message:'Не удалось удалить тег'}
   }
   // Моды — одной строкой: сколько добавлено, а если ключ Bybit перестал работать — об этом, чтобы не искать внутри.
   const addedMods=mods?.filter((mod)=>mod.added)??[]
@@ -430,7 +423,6 @@ export const SettingsView = memo(function SettingsView({ today, timeZone, user, 
   const hiddenBlocks=hiddenBlockCount(user.settings)
   // Как значок настройки в шапке: историю и аналитику можно раскладывать и тогда, когда записаны только доходы.
   const hasRecords=bootstrap.expenses.some((expense)=>!expense.deletedAt)||(bootstrap.incomes??[]).some((income)=>!income.deletedAt)
-  const arrangeHint='Плитки и ряд тегов на «Расходе» каждый раскладывает сам, прямо на нём: удержите плитку.'
   return <section className="page settings-page">
     <AccessSettings today={today} timeZone={timeZone} user={user} workspace={workspace} bootstrap={bootstrap} setBootstrap={setBootstrap} pendingCount={pendingCount} online={online} onSession={onSession} onNotice={accessNotice} onBusyChange={setAccessBusy}
       profileRows={<>
@@ -452,33 +444,16 @@ export const SettingsView = memo(function SettingsView({ today, timeZone, user, 
     <div className="settings-list" role="group" aria-labelledby="settings-contact"><h2 id="settings-contact">Связь с разработчиком</h2><div className="settings-rows">
       <a className="settings-row" href="https://t.me/tapakahokot" target="_blank" rel="noopener noreferrer" onClick={()=>tap(4)}><span>Telegram</span><span className="settings-row-value"><span>@tapakahokot</span><ChevronIcon/></span></a>
     </div><p className="settings-caption">Если что-то не работает или есть идея — напишите, прочитаю.</p></div>
-    {sheet==='categories'&&<ListSheet tall title="Категории" onClose={()=>setSheet(null)}>
-      <KindSwitch categories value={categoryKind} onChange={setCategoryKind}/>
-      {!online&&<p className="sheet-copy">Без сети категории не меняются</p>}
-      <div className="category-scroll" key={categoryKind}>
-        {visible.length?<div className="drag-list category-list">{visible.map((category)=><div className="drag-row" key={category.id}>
-          <CategoryMark category={category}/>
-          <button type="button" className="category-name" disabled={!online} onClick={()=>setEditing({category})}>{category.name}</button>
-        </div>)}</div>:<p className="sheet-copy">Категорий пока нет.</p>}
-        {hidden.length>0&&<><h3>Скрытые</h3>
-          {hidden.map((category)=><div className="management-row hidden-category" key={category.id}>
-            <CategoryMark category={category}/>
-            <span>{category.name}<small>остаётся у старых {incomeTab?'доходов':'расходов'}</small></span>
-            <button type="button" disabled={!online} onClick={()=>void ('placement' in category
-              ?save({...category,archivedAt:null})
-              :saveIncomeCategory({...category,archivedAt:null},{archivedAt:null}))}>Вернуть</button>
-          </div>)}</>}
-      </div>
-      <button type="button" className="primary sheet-action" disabled={!online} onClick={()=>setEditing({category:incomeTab?blankIncomeCategory():blankSpendingCategory(),adding:true})}>Новая категория</button>
-    </ListSheet>}
-    {sheet==='tags'&&<ListSheet title="Теги" onClose={()=>setSheet(null)}>
-      {tags.length>0&&<div className="drag-list">{orderedTags.map((tag)=><div className="drag-row" key={tag.id}>
-        <i style={{background:tag.color??'#a9afa5'}}/>
-        <button type="button" className="category-name" disabled={!online} onClick={()=>setEditingTag(tag)}>{tag.name}</button>
-      </div>)}</div>}
-      <p className="sheet-copy">{tags.length?`Тег — короткая пометка поверх категории, например «отпуск». Название и цвет — общие. ${arrangeHint}`:'Тегов пока нет. Тег — короткая пометка поверх категории, например «отпуск» или «вдвоём».'}</p>
-      <button type="button" className="primary sheet-action" disabled={!online} onClick={()=>setAddingTag(true)}>Новый тег</button>
-    </ListSheet>}
+    {(sheet==='categories'||sheet==='tags')&&<CatalogSheet
+      kind={sheet==='tags'?'tag':categoryKind} items={sheet==='tags'?orderedTags:visible}
+      hidden={sheet==='tags'?[]:hidden} online={online} workspaceName={workspace.name}
+      onKind={setCategoryKind} onDeleteTag={removeTag} onClose={()=>setSheet(null)}
+      blank={()=>sheet==='tags'?null:incomeTab?blankIncomeCategory():blankSpendingCategory()}
+      onSave={(item,fields,adding)=>{
+        if(!item||!('archivedAt' in item))return saveTag(item,fields.name,fields.color)
+        return 'placement' in item?save({...item,...fields})
+          :saveIncomeCategory({...item,...fields},adding?undefined:changedIncomeFields(fields,item))
+      }}/>}
     {sheet==='appearance'&&<AppearanceSheet appearance={appearance} onChange={onAppearanceChange} onClose={()=>setSheet(null)}/>}
     {sheet==='screens'&&<ListSheet title="Мои экраны" onClose={()=>setSheet(null)}>
       <div className="settings-rows">{BLOCK_SCREENS.map((screen)=>{
@@ -490,12 +465,6 @@ export const SettingsView = memo(function SettingsView({ today, timeZone, user, 
       })}</div>
       <p className="sheet-copy">Экран откроется в режиме настройки: «−» убирает блок, пунктир возвращает. Видно только вам — на любом вашем устройстве.</p>
     </ListSheet>}
-    {editing&&<CategoryEditor category={editing.adding?null:editing.category} kind={categoryKind} workspaceName={workspace.name}
-      onClose={()=>setEditing(null)}
-      onSave={(fields)=>'placement' in editing.category
-        ?save({...editing.category,...fields})
-        :saveIncomeCategory({...editing.category,...fields},editing.adding?undefined:changedIncomeFields(fields,editing.category))}/>}
-    {(editingTag||addingTag)&&<TagEditor tag={editingTag} onClose={()=>{setEditingTag(null);setAddingTag(false)}} onSave={saveTag} onDelete={editingTag?()=>removeTag(editingTag):undefined}/>}
     {notice&&<Toast toast={notice} onDismiss={hideNotice}/>}
   </section>
 })
@@ -522,39 +491,171 @@ type EditableCategory = Pick<Category, 'name' | 'color' | 'emoji' | 'archivedAt'
 
 const blankSpendingCategory = (): Category => { const now = new Date().toISOString(); return { id: crypto.randomUUID(), name: '', color: TAG_COLORS[0]!, emoji: null, placement: 'additional', sortOrder: 999, createdAt: now, updatedAt: now, archivedAt: null, version: 1 } }
 
-function CategoryEditor({ category, workspaceName, onClose, onSave, kind }:{
-  category:EditableCategory|null;workspaceName:string;onClose:()=>void;onSave:(fields:EditableCategory)=>Promise<void>;kind:RecordKind
+type CatalogItem = Category | IncomeCategory | Tag
+type CatalogEdit = { item: CatalogItem | null; adding: boolean; fields: EditableCategory }
+type WriteResult = Promise<string | undefined>
+
+function CatalogSheet({ kind, items, hidden, online, workspaceName, blank, onKind, onClose, onSave, onDeleteTag }: {
+  kind: RecordKind | 'tag'; items: CatalogItem[]; hidden: (Category | IncomeCategory)[]
+  online: boolean; workspaceName: string; blank: () => Category | IncomeCategory | null
+  onKind: (kind: RecordKind) => void; onClose: () => void
+  onSave: (item: CatalogItem | null, fields: EditableCategory, adding: boolean) => WriteResult
+  onDeleteTag: (tag: Tag) => WriteResult
 }) {
-  const [draft,setDraft]=useState<EditableCategory>(()=>({
-    name:category?.name??'',color:category?category.color:TAG_COLORS[0]!,emoji:category?.emoji??null,archivedAt:category?.archivedAt??null,
-  }))
-  const income=kind==='income'
-  const choices=income?INCOME_EMOJI_CHOICES:EMOJI_CHOICES
-  const [busy,setBusy]=useState(false)
-  const [validation,setValidation]=useState('')
-  const {confirm,confirmation}=useConfirm()
-  const dialogRef=useDialog(onClose,!busy)
-  const submit=async(next:EditableCategory)=>{
-    const name=next.name.trim()
-    if(!name&&!next.archivedAt){setValidation('Введите название категории.');return}
-    setValidation('');setBusy(true)
-    try{await onSave({...next,name:name||next.name})}finally{setBusy(false)}
+  const tags = kind === 'tag'
+  const income = kind === 'income'
+  const [edit, setEdit] = useState<CatalogEdit | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [questionHeight, setQuestionHeight] = useState<number | null>(null)
+  const asking = questionHeight !== null
+  const titleId = useId(), errorId = useId()
+  const input = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const lock = busy || !online
+  const close = () => {
+    if (busy) return
+    if (asking) setQuestionHeight(null)
+    else if (edit) { setEdit(null); setError('') }
+    else onClose()
   }
-  const custom=draft.emoji&&!choices.includes(draft.emoji)?draft.emoji:''
-  // В поле всегда один значок: новый эмодзи заменяет прежний, буквы не проходят, пустое поле снимает значок.
-  const typeEmoji=(value:string)=>{const emoji=lastEmoji(value);if(emoji)setDraft({...draft,emoji});else if(!value)setDraft({...draft,emoji:null})}
-  return <><div className="sheet-backdrop" onMouseDown={()=>{if(!busy)onClose()}}><form ref={dialogRef as React.Ref<HTMLFormElement>} className="bottom-sheet editor" role="dialog" aria-modal="true" aria-labelledby="category-editor-title" noValidate onSubmit={(e)=>{e.preventDefault();void submit(draft)}} onMouseDown={(e)=>e.stopPropagation()}>
-    <div className="sheet-handle"/><div className="sheet-title"><h2 id="category-editor-title">{category?(income?'Категория дохода':'Категория'):'Новая категория'}</h2><button type="button" className="icon-button" data-dialog-initial-focus disabled={busy} aria-label="Закрыть" onClick={onClose}>×</button></div>
-    <label>Название<input maxLength={40} aria-invalid={Boolean(validation)} value={draft.name} onChange={(e)=>{setValidation('');setDraft({...draft,name:e.target.value})}}/></label>
-    {validation&&<p className="form-error" role="alert">{validation}</p>}
-    <fieldset><legend>Значок</legend><div className="emoji-choices">
-      {choices.map((emoji)=><button type="button" key={emoji} aria-label={`Значок ${emoji}`} aria-pressed={draft.emoji===emoji} className={draft.emoji===emoji?'selected':''} onClick={()=>setDraft({...draft,emoji})}>{emoji}</button>)}
-      <input className={`emoji-input${custom?' selected':''}`} aria-label="Свой значок: любой эмодзи" placeholder="🙂" value={custom} onChange={(e)=>typeEmoji(e.target.value)}/>
-      <button type="button" aria-label="Без значка" aria-pressed={!draft.emoji} className={`colors-none${draft.emoji?'':' selected'}`} onClick={()=>setDraft({...draft,emoji:null})}>—</button>
+  const dialog = useDialog(close, !busy, asking)
+  useEffect(() => { if (!online) setQuestionHeight(null) }, [online])
+
+  // Храним снимок на момент открытия, в том числе версию и id новой категории.
+  const open = (item: CatalogItem | null, adding = false) => {
+    setError('')
+    setEdit({ item, adding, fields: {
+      name: item?.name ?? '', color: item ? item.color : TAG_COLORS[0]!,
+      emoji: item && 'emoji' in item ? item.emoji ?? null : null, archivedAt: null,
+    } })
+  }
+  const active = edit?.adding ? 'new' : edit?.item?.id
+  useLayoutEffect(() => {
+    if (!active || asking || !input.current || !list.current) return
+    input.current.focus({ preventScroll: true })
+    const row = input.current.closest<HTMLElement>('.catalog-row')
+    if (row) list.current.scrollTop = row.offsetTop
+  }, [active, asking])
+
+  async function write(send: () => WriteResult) {
+    if (lock) return
+    setBusy(true)
+    setError('')
+    try {
+      const problem = await send()
+      if (problem) setError(problem)
+      else setEdit(null)
+    } finally { setBusy(false) }
+  }
+
+  const submit = (remove = false) => {
+    if (!edit || lock) return
+    const { item, fields, adding } = edit
+    if (remove && item && !('archivedAt' in item)) return void write(() => onDeleteTag(item))
+    const name = fields.name.trim()
+    if (!remove && !name) {
+      setError(tags ? 'Введите название тега.' : 'Введите название категории.')
+      input.current?.focus()
+      return
+    }
+    const next = remove && item ? { ...fields, name: name || item.name, archivedAt: new Date().toISOString() } : { ...fields, name }
+    void write(() => onSave(item, next, adding))
+  }
+  const confirm = tags
+    ? { title: 'Удалить тег?', message: 'Он исчезнет со всех расходов, сами расходы останутся.', confirmLabel: 'Удалить' }
+    : { title: 'Скрыть категорию?', message: `Она пропадёт из выбора, но останется у старых ${income ? 'доходов' : 'расходов'}. Вернуть её можно в списке категорий.`, confirmLabel: 'Скрыть' }
+  const addLabel = tags ? 'Новый тег' : 'Новая категория'
+  const editor = edit && <div className="editor catalog-editor" role="group"
+    aria-label={edit.adding ? addLabel : tags ? 'Изменить тег' : income ? 'Категория дохода' : 'Категория'}>
+    <label>Название<input ref={input} maxLength={tags ? 30 : 40} value={edit.fields.name} disabled={lock}
+      aria-invalid={!!error} aria-describedby={errorId} onChange={(event) => {
+        setError('')
+        setEdit({ ...edit, fields: { ...edit.fields, name: event.target.value } })
+      }}/></label>
+    <CatalogChoices kind={kind} fields={edit.fields} disabled={lock} onChange={(change) => {
+      setError('')
+      setEdit({ ...edit, fields: { ...edit.fields, ...change } })
+    }}/>
+    {!tags && <p className="sheet-copy">Название, значок и цвет общие для всех в «{workspaceName}». Плитки на «Расходе» каждый раскладывает себе сам.</p>}
+    {!edit.adding && <button type="button" className="danger-link" disabled={lock} onClick={() => setQuestionHeight(dialog.current!.offsetHeight)}>{confirm.confirmLabel}</button>}
+  </div>
+  const message = error || (!online ? tags ? 'Без сети теги не меняются' : 'Без сети категории не меняются' : '')
+  // При оптимистичном добавлении не рисуем рядом с редактором копию новой строки.
+  const visible = edit?.adding ? items.filter((row) => row.id !== edit.item?.id) : items
+  const missing = edit?.item && !edit.adding && !items.some((row) => row.id === edit.item?.id)
+  return <div className="sheet-backdrop" onMouseDown={close}>
+    <form ref={dialog as React.Ref<HTMLFormElement>} role={asking ? 'alertdialog' : 'dialog'} aria-modal="true"
+      className={asking ? 'bottom-sheet confirm-sheet catalog-confirm' : `bottom-sheet tall list-sheet catalog-sheet${tags ? ' catalog-tags' : ''}`}
+      style={questionHeight === null ? undefined : { height: questionHeight }}
+      aria-labelledby={asking ? 'confirm-title' : titleId} aria-describedby={asking ? 'confirm-message' : undefined}
+      onMouseDown={(event) => event.stopPropagation()} noValidate
+      onSubmit={(event) => { event.preventDefault(); if (!asking) submit() }}>
+      {asking ? <ConfirmSheetContent options={{ ...confirm, danger: true }} onResult={(answer) => {
+        setQuestionHeight(null)
+        if (answer === 'confirm') submit(true)
+      }}/> : <>
+        <div className="sheet-handle"/>
+        <div className="sheet-title"><h2 id={titleId}>{tags ? 'Теги' : 'Категории'}</h2>
+          <button type="button" className="icon-button" aria-label="Закрыть" disabled={busy} onClick={close}>×</button>
+        </div>
+        {!tags && <KindSwitch categories value={kind} onChange={busy ? undefined : (next) => {
+          setEdit(null); setError(''); onKind(next)
+        }}/>}
+        <div ref={list} key={kind} className="category-scroll catalog-list">
+          <div className="drag-list category-list">
+            {visible.map((item) => {
+              const expanded = !edit?.adding && item.id === active
+              return <GlideSlot key={item.id} className="catalog-row" view={expanded ? 'edit' : 'row'}>
+                <div className="drag-row">
+                  {'archivedAt' in item ? <CategoryMark category={item}/> : <i style={{ background: item.color ?? '#a9afa5' }}/>}
+                  <button type="button" className="category-name" aria-expanded={expanded} disabled={lock}
+                    onClick={() => expanded ? close() : open(item)}>{item.name}</button>
+                </div>
+                {expanded && editor}
+              </GlideSlot>
+            })}
+            {missing && <div className="catalog-row">{editor}</div>}
+            {edit?.adding && <GlideSlot className="catalog-row" view="new" appear>{editor}</GlideSlot>}
+          </div>
+          {!tags && !visible.length && !edit && <p className="sheet-copy">Категорий пока нет.</p>}
+          {tags && !edit && <p className="sheet-copy">{items.length ? 'Название и цвет общие для всех.' : 'Тегов пока нет. Тег — короткая пометка, например «отпуск».'}</p>}
+          {hidden.length > 0 && <><h3>Скрытые</h3>
+            {hidden.map((category) => <div className="management-row hidden-category" key={category.id}>
+              <CategoryMark category={category}/>
+              <span>{category.name}<small>остаётся у старых {income ? 'доходов' : 'расходов'}</small></span>
+              <button type="button" disabled={lock || !!edit} onClick={() => void write(() => onSave(category, { ...category, archivedAt: null }, false))}>Вернуть</button>
+            </div>)}</>}
+        </div>
+        <div id={errorId} className="catalog-error" role={message ? 'alert' : undefined}>{message}</div>
+        {edit ? <button key="save" className="primary" disabled={lock}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
+          : <button type="button" className="primary" disabled={lock} onClick={() => open(blank(), true)}>{addLabel}</button>}
+      </>}
+    </form>
+  </div>
+}
+
+function CatalogChoices({ kind, fields, disabled, onChange }: {
+  kind: RecordKind | 'tag'; fields: EditableCategory; disabled: boolean; onChange: (change: Partial<EditableCategory>) => void
+}) {
+  const choices = kind === 'income' ? INCOME_EMOJI_CHOICES : EMOJI_CHOICES
+  const custom = fields.emoji && !choices.includes(fields.emoji) ? fields.emoji : ''
+  return <>
+    {kind !== 'tag' && <fieldset disabled={disabled}><legend>Значок</legend><div className="emoji-choices">
+      {choices.map((emoji) => <button type="button" key={emoji} aria-label={`Значок ${emoji}`} aria-pressed={fields.emoji === emoji}
+        className={fields.emoji === emoji ? 'selected' : ''} onClick={() => onChange({ emoji })}>{emoji}</button>)}
+      <input className={`emoji-input${custom ? ' selected' : ''}`} aria-label="Свой значок: любой эмодзи" placeholder="🙂"
+        value={custom} onChange={(event) => {
+          const emoji = lastEmoji(event.target.value)
+          if (emoji || !event.target.value) onChange({ emoji: emoji || null })
+        }}/>
+      <button type="button" aria-label="Без значка" aria-pressed={!fields.emoji} className={`colors-none${fields.emoji ? '' : ' selected'}`} onClick={() => onChange({ emoji: null })}>—</button>
+    </div></fieldset>}
+    <fieldset disabled={disabled}><legend>Цвет</legend><div className="colors">
+      {TAG_COLORS.map((color, index) => <button aria-label={`Цвет: ${TAG_COLOR_NAMES[index] ?? color}`} aria-pressed={fields.color === color}
+        type="button" key={color} className={fields.color === color ? 'selected' : ''} style={{ background: color }} onClick={() => onChange({ color })}/>)}
+      {kind === 'tag' && <button type="button" aria-label="Без цвета" aria-pressed={fields.color === null}
+        className={`colors-none${fields.color === null ? ' selected' : ''}`} onClick={() => onChange({ color: null })}>—</button>}
     </div></fieldset>
-    <fieldset><legend>Цвет</legend><div className="colors">{TAG_COLORS.map((color,index)=><button aria-label={`Цвет: ${TAG_COLOR_NAMES[index] ?? color}`} aria-pressed={draft.color===color} type="button" key={color} className={draft.color===color?'selected':''} style={{background:color}} onClick={()=>setDraft({...draft,color})}/>)}</div></fieldset>
-    <p className="sheet-copy">{`Название, значок и цвет общие для всех в «${workspaceName}». Плитки на «Расходе» каждый раскладывает себе сам, прямо на нём.`}</p>
-    <button className="primary" disabled={busy}>{busy?'Сохраняем…':'Сохранить'}</button>
-    {category&&<button type="button" className="danger-link" disabled={busy} onClick={()=>void (async()=>{if(await confirm({title:'Скрыть категорию?',message:`Она пропадёт из выбора, но останется у старых ${income?'доходов':'расходов'}. Вернуть её можно в списке категорий.`,confirmLabel:'Скрыть',danger:true}))await submit({...draft,archivedAt:new Date().toISOString()})})()}>Скрыть</button>}
-  </form></div>{confirmation}</>
+  </>
 }

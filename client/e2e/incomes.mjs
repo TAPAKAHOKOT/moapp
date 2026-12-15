@@ -839,11 +839,12 @@ async function design(theme) {
     check('одна кнопка, нет ручек перестановки', await add.count() === 1 && !await sheet.locator('.drag-handle').count())
     await shot(page, `${theme}-1.4-incomes`)
     await add.click()
-    const editor = page.getByRole('dialog', { name: 'Новая категория' })
-    await checkSheet(editor)
+    const editor = sheet.getByRole('group', { name: 'Новая категория' })
+    await checkSheet(sheet)
+    check('редактор остаётся в списке', await page.getByRole('dialog').count() === 1)
     check('новая категория дохода без второго переключателя', !await editor.getByRole('radio').count()
       && await editor.getByRole('button', { name: 'Значок 💼' }).isVisible())
-    await editor.getByRole('button', { name: 'Закрыть' }).click()
+    await sheet.getByRole('button', { name: 'Закрыть' }).click()
     await sheet.getByRole('button', { name: 'Закрыть' }).click()
 
     // Отключаем сеть до сохранения. Записи остаются только в этом одноразовом контексте.

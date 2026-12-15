@@ -1524,9 +1524,9 @@ describe('settings identity transitions', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^Категории/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Новая категория' }))
-    const editor = screen.getByRole('dialog', { name: 'Новая категория' })
+    const editor = screen.getByRole('group', { name: 'Новая категория' })
     fireEvent.change(within(editor).getByLabelText('Название'), { target: { value: 'Для дома' } })
-    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить' }))
+    fireEvent.click(within(editor.closest('form')!).getByRole('button', { name: 'Сохранить' }))
     await waitFor(() => expect(create).toHaveBeenCalled())
 
     expect(await screen.findByText('Категория «Для дома» вернулась вместе со старыми расходами')).not.toBeNull()
@@ -1546,13 +1546,13 @@ describe('settings identity transitions', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^Категории/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Новая категория' }))
-    const editor = screen.getByRole('dialog', { name: 'Новая категория' })
+    const editor = screen.getByRole('group', { name: 'Новая категория' })
     fireEvent.change(within(editor).getByLabelText('Название'), { target: { value: 'продукты' } })
-    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить' }))
+    fireEvent.click(within(editor.closest('form')!).getByRole('button', { name: 'Сохранить' }))
 
     // Набранное имя остаётся в открытом редакторе: человеку есть что исправить.
     expect(await screen.findByText('Категория «Продукты» уже есть')).not.toBeNull()
-    expect((within(screen.getByRole('dialog', { name: 'Новая категория' })).getByLabelText('Название') as HTMLInputElement).value).toBe('продукты')
+    expect((within(screen.getByRole('group', { name: 'Новая категория' })).getByLabelText('Название') as HTMLInputElement).value).toBe('продукты')
   })
 
   it('lets the owner change the workspace currency and forgets the currency they picked by hand', async () => {
@@ -1779,6 +1779,58 @@ describe('personal «Расход»', () => {
     expect(within(sheet).getByRole('button', { name: 'Новая категория' })).toBeTruthy()
   })
 
+  it('скрывает категорию в том же окне, отмена оставляет введённое', async () => {
+    quietAccess()
+    const update = vi.spyOn(workspaceApi, 'updateCategory').mockImplementation(async (_, _id, patch) => ({ ...personalCategories[0]!, ...patch }))
+    render(<SettingsHarness bootstrap={expenseBootstrap({ categories: personalCategories })}/>)
+    fireEvent.click(screen.getByRole('button', { name: /^Категории/ }))
+    const form = screen.getByRole('dialog')
+    const press = (name: string) => fireEvent.click(within(form).getByRole('button', { name }))
+    press('Продукты')
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    const input = within(form).getByLabelText('Название')
+    expect(input.closest('.catalog-row')?.querySelector('.category-name')?.textContent).toBe('Продукты')
+    fireEvent.change(input, { target: { value: 'Покупки' } })
+    press('Скрыть')
+    expect(screen.getByRole('alertdialog', { name: 'Скрыть категорию?' })).toBe(form)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    press('Отмена')
+    expect(within(form).getByDisplayValue('Покупки')).toBeTruthy()
+    press('Скрыть')
+    press('Скрыть')
+    await within(form).findByRole('button', { name: 'Вернуть' })
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(update.mock.calls[0]![2].archivedAt).toBeTruthy()
+  })
+
+  it('показывает пустое и занятое имя тега в одной строке и удаляет без второй шторки', async () => {
+    quietAccess()
+    const update = vi.spyOn(workspaceApi, 'updateTag').mockRejectedValue(new workspaceApi.WorkspaceApiError(409, 'DUPLICATE', 'Занято'))
+    const remove = vi.spyOn(workspaceApi, 'deleteTag').mockResolvedValue(undefined)
+    render(<SettingsHarness bootstrap={expenseBootstrap({ tags: personalTags })}/>)
+    fireEvent.click(screen.getByRole('button', { name: /^Теги/ }))
+    const form = screen.getByRole('dialog')
+    const press = (name: string) => fireEvent.click(within(form).getByRole('button', { name }))
+    press('кофе')
+    const input = within(form).getByLabelText('Название')
+    const slot = form.querySelector('.catalog-error')
+    fireEvent.change(input, { target: { value: '  ' } })
+    press('Сохранить')
+    expect(screen.getByRole('alert')).toBe(slot)
+    expect(update).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: 'отпуск' } })
+    press('Цвет: голубой')
+    press('Сохранить')
+    expect(await screen.findByText('Тег с таким названием уже есть')).toBe(slot)
+    expect(update).toHaveBeenCalledWith('workspace-a', 'tag-2', { name: 'отпуск', color: '#7d9db4', version: 1 })
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    press('Удалить')
+    expect(screen.getByRole('alertdialog', { name: 'Удалить тег?' })).toBe(form)
+    await act(async () => { press('Удалить') })
+    expect(remove).toHaveBeenCalledWith('workspace-a', 'tag-2', 1)
+    expect(within(form).queryByRole('button', { name: 'кофе' })).toBeNull()
+  })
+
   it('gives a category a shared emoji in the editor, which no longer decides where it stands', async () => {
     quietAccess()
     const update = vi.spyOn(workspaceApi, 'updateCategory').mockImplementation(async (_workspaceId, _id, category) => ({ ...personalCategories[0]!, ...category, version: 2 }))
@@ -1786,7 +1838,7 @@ describe('personal «Расход»', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^Категории/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Продукты' }))
-    const editor = screen.getByRole('dialog', { name: 'Категория' })
+    const editor = screen.getByRole('group', { name: 'Категория' })
     expect(within(editor).queryByRole('switch')).toBeNull()
     expect(editor.textContent).toContain('Плитки на «Расходе» каждый раскладывает себе сам')
 
@@ -1799,7 +1851,7 @@ describe('personal «Расход»', () => {
     fireEvent.click(within(editor).getByRole('button', { name: 'Значок 🛒' }))
     expect(own.value).toBe('')
     expect(within(editor).getByRole('button', { name: 'Значок 🛒' }).getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(within(editor).getByRole('button', { name: 'Сохранить' }))
+    fireEvent.click(within(editor.closest('form')!).getByRole('button', { name: 'Сохранить' }))
 
     await waitFor(() => expect(update).toHaveBeenCalled())
     expect(update.mock.calls[0]![2]).toEqual(expect.objectContaining({ emoji: '🛒', placement: 'main' }))
