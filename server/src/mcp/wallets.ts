@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { bootstrapPlaces, coinStarts } from "../places.js";
 import { bootstrapPositions } from "../positions.js";
-import { convertMajor, ensureRates, requestRates } from "../rates.js";
+import { convertMajor, ensureRates, requestRates, waitForRates } from "../rates.js";
 import { leftFor, savingsForMonths } from "../shared/savings.js";
 import { COIN_SCALE, moneyMonths, moneySummary, stocksOnDay } from "../shared/wallets.js";
 import { dailyRates, walletRateDays } from "../tenant-domain.js";
@@ -20,9 +20,10 @@ function walletData({ app, workspace }: Context, day: string, zone: string, seri
   const amounts = day === today(zone) ? placeAmounts : placeAmounts.filter((row) => row.day <= day);
   const days = new Set([day, ...(series ? walletRateDays(day, amounts, places.length > 0) : [])]);
   const coins = coinStarts(app, workspace.id, day);
-  const pending = codes.size > 1 && requestRates(app, [...days].sort()[0]!, day, coins);
+  const from = [...days].sort()[0]!;
+  const pending = codes.size > 1 && requestRates(app, from, day, coins);
   const rates = dailyRates(app, codes.add("RSD"), days, coins, day);
-  return { places, placeAmounts: amounts, ...holdings, rates, ratesPending: pending };
+  return { places, placeAmounts: amounts, ...holdings, rates, ratesPending: pending, from };
 }
 
 function wallets(ctx: Context, day: string, zone: string) {
@@ -45,13 +46,17 @@ function wallets(ctx: Context, day: string, zone: string) {
   };
 }
 
-function moneyByMonth(ctx: Context, day: string, zone: string) {
-  const data = walletData(ctx, day, zone, true);
+async function moneyByMonth(ctx: Context, day: string, zone: string) {
+  let data = walletData(ctx, day, zone, true);
+  if (data.ratesPending) {
+    await waitForRates(ctx.app, data.from, day);
+    data = walletData(ctx, day, zone, true);
+  }
   const { currency } = ctx.workspace;
-  const { firstMonth, series, rateDay } = moneyMonths(data, currency, day);
+  const { firstMonth, series, rateDay, missingRates = [] } = moneyMonths(data, currency, day);
   return {
-    firstMonth, currency, rateDay, ratesPending: data.ratesPending,
-    series: series && {
+    firstMonth, currency, rateDay, ratesPending: data.ratesPending, missingRates,
+    series: data.ratesPending || missingRates.length ? null : series && {
       since: series.since, change: rounded(series.change, currency),
       points: series.points.map(({ day, total }) => ({ day, ...rounded(total, currency) }))
     }
@@ -89,7 +94,7 @@ export const walletTools = [
         savingsByMonth: saved.months.map(({ month, leftMinor }) => ({ month, savedMinor: leftMinor }))
       };
       return { spending: present(spending, args.tz), balance: present(flows, args.tz),
-        moneyByMonth: moneyByMonth(ctx, args.to, args.tz) };
+        moneyByMonth: await moneyByMonth(ctx, args.to, args.tz) };
     }),
   tool("convert_currency", "read", "Convert a decimal amount between fiat currencies at the app's rate for a date.",
     { amount: decimal, from: currency, to: currency, date: date.optional(), tz }, async ({ app }, args) => {

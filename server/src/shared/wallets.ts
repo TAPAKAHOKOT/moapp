@@ -376,23 +376,27 @@ export function moneyMonths(data: PlaceData & { rates: RateSnapshot }, currency:
   const valuation = { places, positions, positionDays, rates, currency }
   let rateDay: string | undefined
   let hasCoins: boolean | undefined
+  const missingRates = new Set<string>()
   const series = first === null ? null : moneySeries(first, today, (day) => {
     if (day === today) {
       const summary = moneySummary({ ...valuation, amounts, today })
+      for (const code of summary.missingRates) missingRates.add(code)
       rateDay = summary.rateDay
       hasCoins = summary.rows.some(({ amount }) => amount?.scale === COIN_SCALE)
       return summary.total
     }
     let total = 0
     for (const place of places) {
-      const amount = placeAmountOnDay(amounts, place.id, day, valuation)
+      const amount = withStocks(cashOnDay(amounts, place.id, day), day, valuation, place, missingRates)
       if (!amount) continue
       const unit = place.kind === 'shares' ? currency : place.currency
-      total += convertMajor(majorOf(amount), unit, currency, rates, day) ?? 0
+      const value = convertMajor(majorOf(amount), unit, currency, rates, day)
+      if (value === null) missingRates.add(unit)
+      else total += value
     }
     return total
   })
-  return { firstMonth: first?.slice(0, 7), series, rateDay, hasCoins }
+  return { firstMonth: first?.slice(0, 7), series, rateDay, hasCoins, ...(missingRates.size > 0 && { missingRates: [...missingRates] }) }
 }
 
 // Общая дата в старых снимках относится к динару. Из двух котировок берём более раннюю,

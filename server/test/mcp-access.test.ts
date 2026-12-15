@@ -359,3 +359,27 @@ test("MCP savings match the phone for the same year, including a payment rounded
   assert.equal(balance.months.at(-2).savedMinor, null);
   assert.equal(balance.months.at(-1).savedMinor, -120);
 });
+
+for (const available of [true, false]) {
+  test("monthly wallet history waits for quotes and " + (available ? "uses them on the first call" : "hides an incomplete series"), async (t) => {
+    const { success, app, today } = await setup(t);
+    const from = monthDateRange(today, -3).from;
+    await success("create_wallet", { name: "Кошелёк", currency: "USD", day: from, amount: "2" });
+    app.db.prepare("DELETE FROM exchange_rate_coverage").run();
+    const prices = t.mock.method(globalThis, "fetch", async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return Response.json(available ? [{ date: from, base: "EUR", quote: "USD", rate: 2 }] : []);
+    });
+    const { moneyByMonth } = await success("get_analytics", { from, to: today });
+    assert.equal(prices.mock.callCount(), 1);
+    assert.equal(moneyByMonth.ratesPending, false);
+    if (available) {
+      assert.deepEqual(moneyByMonth.missingRates, []);
+      assert.equal(moneyByMonth.series.points.length, 4);
+      for (const point of moneyByMonth.series.points) assert.equal(point.amount, "10.00");
+    } else {
+      assert.deepEqual(moneyByMonth.missingRates, ["USD"]);
+      assert.equal(moneyByMonth.series, null);
+    }
+  });
+}
