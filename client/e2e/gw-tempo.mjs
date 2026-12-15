@@ -20,7 +20,7 @@ const currency = (as, analyticsCurrency) => request(as, 'PATCH', home + '/me/set
 const bootstrap = (as) => request(as, 'GET', home + '/bootstrap?tz=' + encodeURIComponent(TZ))
 const plain = (value) => value.replace(/\s+/g, ' ').trim()
 const amount = (value) => plain(value.toLocaleString('ru-RU', { maximumFractionDigits: 0 }))
-const compact = (value, digits = 1) => plain(value.toLocaleString('ru-RU', { notation: 'compact', maximumFractionDigits: digits }))
+const compact = (value) => plain(value.toLocaleString('ru-RU', { notation: 'compact', maximumFractionDigits: 1 }))
 const card = (page) => page.locator('.analytics-cards .chart-card').filter({ has: page.getByRole('heading', { name: 'Темп', exact: true }) })
 const errors = []
 
@@ -167,7 +167,7 @@ async function checkSecondPhone(page) {
 
 async function checkMinus(page, theme, small) {
   const loss = Math.abs(saved < 0 ? saved : savedWithoutRent)
-  const value = card(page).getByText(small ? `≈ −${compact(loss, 0)}` : `≈ −${amount(loss)} RSD`, { exact: true })
+  const value = card(page).getByText(small ? `≈ −${compact(loss)}` : `≈ −${amount(loss)} RSD`, { exact: true })
   await value.waitFor()
   const { actual, danger } = await value.evaluate((node) => {
     const probe = document.createElement('span')
