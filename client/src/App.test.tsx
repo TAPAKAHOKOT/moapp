@@ -674,9 +674,9 @@ describe('analytics legend', () => {
     // Тап по строке легенды — фокус: всё выше считается по этой категории, а её записи раскрываются.
     fireEvent.click(screen.getByRole('button', { name: /Прочее/ }))
     expect(screen.getByText(/зонтик/)).not.toBeNull()
-    expect(screen.getByRole('button', { name: /Прочее/ }).getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('button', { name: /^Прочее/ }).getAttribute('aria-expanded')).toBe('true')
     expect(legendRows()).toHaveLength(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Все категории' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить фильтры, Прочее' }))
     expect(legendRows()).toHaveLength(6)
   })
 
@@ -759,7 +759,7 @@ describe('analytics folding and unfolding', () => {
     expect(rowSlots(container).map(rowName)).toEqual(['Продукты', 'Транспорт', 'Дом'])
     expect(rowSlots(container).map((slot) => slot.style.height)).toEqual(['', '', ''])
 
-    fireEvent.click(screen.getByRole('button', { name: /Транспорт/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Транспорт/ }))
     await glidesStart()
     const [products, transport, home] = rowSlots(container)
     const details = transport!.querySelector<HTMLElement>('.legend-details-slot')!
@@ -775,7 +775,7 @@ describe('analytics folding and unfolding', () => {
     expect(rowSlots(container).map(rowName)).toEqual(['Транспорт'])
     expect([details.style.height, details.style.overflow]).toEqual(['', ''])
 
-    fireEvent.click(screen.getByRole('button', { name: /Транспорт/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Транспорт/ }))
     await glidesStart()
     // Соседи возвращаются на прежние места с нуля, записи сворачиваются.
     expect(rowSlots(container).map(rowName)).toEqual(['Продукты', 'Транспорт', 'Дом'])
@@ -800,7 +800,7 @@ describe('analytics folding and unfolding', () => {
     vi.useFakeTimers()
     const { categories, expenses } = threeCategories()
     const { container } = render(<AnalyticsView userId="analytics-user" workspaceId="analytics-workspace" bootstrap={expenseBootstrap({ categories, expenses })} theme="light" online={false}/>)
-    fireEvent.click(screen.getByRole('button', { name: /Транспорт/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Транспорт/ }))
     await glidesStart()
     expect(rowSlots(container).map((slot) => slot.style.height)).toEqual(['38px', '', '38px'])
     expect(container.querySelector<HTMLElement>('.legend-details-slot')!.style.height).toBe('0px')
@@ -855,7 +855,7 @@ describe('analytics folding and unfolding', () => {
     const { categories, expenses } = threeCategories()
     const { container } = render(<AnalyticsView userId="analytics-user" workspaceId="analytics-workspace" bootstrap={expenseBootstrap({ categories, expenses })} theme="light" online={false}/>)
 
-    fireEvent.click(screen.getByRole('button', { name: /Транспорт/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Транспорт/ }))
     expect(rowSlots(container).map(rowName)).toEqual(['Транспорт'])
     expect(container.querySelector<HTMLElement>('.legend-details-slot')!.style.height).toBe('')
   })
@@ -875,16 +875,34 @@ describe('analytics tags', () => {
     const tagRows = () => [...document.querySelectorAll('.tag-legend .legend-row')].map((node) => node.textContent)
     expect(tagRows()).toEqual([expect.stringMatching(/#впн.*50%/), expect.stringMatching(/#дайс.*25%/), expect.stringMatching(/#кофе.*13%/), expect.stringMatching(/Без тега.*13%/)])
     fireEvent.click(document.querySelector<HTMLButtonElement>('.tag-legend .legend-row')!)
-    expect(document.querySelector('.analytics-title .eyebrow')?.textContent).toBe('#впн')
+    expect(document.querySelector('.analytics-title .eyebrow')?.textContent).toBe('#впн ×')
     expect(tagRows()).toEqual([expect.stringMatching(/#впн.*200/)])
     const details = [...document.querySelectorAll('.tag-legend .legend-detail')].map((node) => node.textContent)
     expect(details).toEqual([expect.stringMatching(/Подписки/), expect.stringMatching(/Подписки · #дайс/)])
-    fireEvent.click(screen.getByRole('button', { name: 'Все теги' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить фильтры, #впн' }))
     expect(tagRows()).toHaveLength(4)
   })
 })
 
 describe('analytics filters and fallback', () => {
+  it('снимает категорию и тег одним касанием в пустом месяце, не меняя месяц', () => {
+    const now = '2026-08-10T12:00:00Z'
+    const bootstrap = expenseBootstrap({
+      tags: [{ id: 'trip', name: 'поездка', color: null, sortOrder: 0, createdAt: now, updatedAt: now, version: 1 }],
+      expenses: [{ id: 'meal', categoryId: 'products', tagIds: ['trip'], amountMinor: 400, currency: 'RSD', note: null,
+        occurredAt: now, createdAt: now, updatedAt: now, version: 1, deletedAt: null }],
+    })
+    render(<AnalyticsView userId="u" workspaceId="w" today="2026-08-10" period="month" bootstrap={bootstrap} theme="light" online={false}/>)
+    const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+    click(/^Продукты/)
+    click(/^#поездка/)
+    click('Предыдущий месяц')
+    click('Сбросить фильтры, Продукты · #поездка')
+    expect(screen.getByText('Прошлый месяц')).toBeTruthy()
+    expect(screen.getByText('Все расходы')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Сбросить фильтры/ })).toBeNull()
+  })
+
   it('tells an empty workspace what analytics will show, and an empty period that records exist elsewhere', () => {
     const empty = render(<AnalyticsView userId="analytics-user" workspaceId="analytics-workspace" bootstrap={expenseBootstrap()} theme="light" online={false}/>)
     expect(screen.getAllByText('Появится после первых трат: сколько за месяц и на что')).toHaveLength(2)

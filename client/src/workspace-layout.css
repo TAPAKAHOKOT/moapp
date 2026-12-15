@@ -624,11 +624,10 @@ textarea,
   transform: rotate(180deg);
 }
 
-/* Строки легенды, записи раскрытой категории или тега и кнопка «Все категории» приходят и уходят по высоте
+/* Строки легенды и записи раскрытой категории или тега приходят и уходят по высоте
    (ui.tsx, GlideSlot; Analytics.tsx, LegendRows). */
 .legend-item-slot,
-.legend-details-slot,
-.legend-all-slot {
+.legend-details-slot {
   display: flow-root;
 }
 
@@ -1703,16 +1702,33 @@ textarea,
   text-align: center;
 }
 
-.legend-all {
-  justify-self: start;
-  min-height: 40px;
-  margin-top: 4px;
+.analytics-title > div {
+  min-width: 0;
+}
+
+.analytics-title button.eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  position: relative;
   padding: 0;
-  border: 0;
   background: transparent;
-  color: var(--sage);
-  font-size: calc(11px * var(--text-scale));
-  font-weight: 700;
+  border: 0;
+  overflow: visible;
+}
+
+.analytics-title button.eyebrow > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.analytics-title button.eyebrow::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: calc(50% - 22px);
+  height: 44px;
 }
 
 /* Настройки — плоский список: группа = подпись и карточка со строками «понятие · значение ›». */
