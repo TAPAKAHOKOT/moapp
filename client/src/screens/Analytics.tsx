@@ -173,7 +173,18 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   // Записи периода под обоими фокусами — из них раскрываются и категория, и тег, и из них же «Крупные траты».
   // Без фокуса и без этой карточки они не нужны, и лишнего прохода по всем расходам нет.
   const topShown=isShown(analyticsBlocks,'top')
-  const focusedDetails=useMemo(()=>!categoryId&&!tagId&&!topShown?[]:bootstrap.expenses.filter((expense)=>!expense.deletedAt&&!expense.voidedAt&&(!categoryId||expense.categoryId===categoryId)&&hasTag(expense,tagId,bootstrap.tags??[])).map((expense)=>({expense,date:localDateKey(expense.occurredAt,timeZone)})).filter((item)=>item.date>=from&&item.date<=analyticsTo).sort((left,right)=>right.expense.occurredAt.localeCompare(left.expense.occurredAt)),[bootstrap.expenses,bootstrap.tags,categoryId,tagId,from,analyticsTo,topShown,timeZone])
+  const focusedDetails=useMemo(()=>{
+    const rows: ExpenseDetail[]=[]
+    if (!categoryId && !tagId && !topShown) return rows
+    for (const expense of bootstrap.expenses) {
+      if (expense.deletedAt || expense.voidedAt || (categoryId && expense.categoryId!==categoryId)) continue
+      const parts=tagParts(expense,tagId,bootstrap.tags??[])
+      if (!parts) continue
+      const date=localDateKey(expense.occurredAt,timeZone)
+      if (date>=from && date<=analyticsTo) rows.push({expense,date,parts})
+    }
+    return rows.sort((left,right)=>right.expense.occurredAt.localeCompare(left.expense.occurredAt))
+  },[bootstrap.expenses,bootstrap.tags,categoryId,tagId,from,analyticsTo,topShown,timeZone])
   const categoryDetails=categoryId?focusedDetails:[]
   const tagDetails=tagId?focusedDetails:[]
   const byTag=(data.tags??[]).filter((item)=>item.amountMinor>0).map((item)=>({...item,id:item.tagId??UNTAGGED,label:item.tagId?`#${item.name}`:'Без тега',value:item.amountMinor/divisor})).sort((left,right)=>Number(!left.tagId)-Number(!right.tagId))
@@ -183,7 +194,8 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const tagColors=byTag.map((item)=>item.tagId?item.color||tagShades[byTag.filter((other)=>other.tagId).indexOf(item)]:'#a9afa5')
   const showTags=Boolean(tagId||byTag.some((item)=>item.tagId))
   const focusedColor=categoryId?bootstrap.categories.find((category)=>category.id===categoryId)?.color||'#a9afa5':'#a9afa5'
-  const breakdown=useMemo(()=>categoryBreakdown(categoryDetails.filter(({expense,date})=>hasRate(bootstrap.rates,expense.currency,target,date)).map(({expense,date})=>({expense,value:convertExpense(expense,target,bootstrap.currencies,bootstrap.rates,date)})),bootstrap.tags??[]),[categoryDetails,bootstrap.rates,bootstrap.currencies,bootstrap.tags,target])
+  // При выбранном теге доля уже определена. Повторно делить её по всем тегам покупки нельзя.
+  const breakdown=useMemo(()=>categoryBreakdown(tagId && tagId!==UNTAGGED ? [] : categoryDetails.filter(({expense,date})=>hasRate(bootstrap.rates,expense.currency,target,date)).map(({expense,date})=>({expense,value:convertExpense(expense,target,bootstrap.currencies,bootstrap.rates,date)})),bootstrap.tags??[]),[categoryDetails,bootstrap.rates,bootstrap.currencies,bootstrap.tags,target,tagId])
   // Одна доля из одной записи повторяет саму запись — такую разбивку не показываем. «#кофе · 2 — 100%» уже говорит, на что ушли деньги.
   const groups=breakdown.groups.length>1||breakdown.groups[0]?.count>1?breakdown.groups:[]
   const groupColors=breakdownColors(focusedColor,groups)
@@ -219,7 +231,18 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     setFocusedTagId(null)
     setRateInfo(false)
   }
-  const detailRow=({expense,date}:{expense:Expense;date:string},caption:string)=><div key={expense.id} className="legend-detail"><span><b>{detailDate(date)}</b>{caption}</span><span className="legend-value"><b>{money(expense.amountMinor,expense.currency,bootstrap.currencies)}</b>{expense.currency!==target&&<small>≈ {formatAnalyticsAmount(convertExpense(expense,target,bootstrap.currencies,bootstrap.rates,date),target)}</small>}</span></div>
+  const purchaseValue=({expense,date,parts,full:convertedFull}:ExpenseDetail & {full?:number})=>{
+    const {currencies,rates}=bootstrap
+    const full=money(expense.amountMinor,expense.currency,currencies)
+    const converted=expense.currency===target ? null : convertedFull ?? (hasRate(rates,expense.currency,target,date)
+      ? convertExpense(expense,target,currencies,rates,date) : null)
+    const part=expense.currency===target ? shareMinor(expense.amountMinor/divisor,parts,divisor) : Math.round(expense.amountMinor/parts)
+    return <span className={parts>1?'legend-value purchase-share':'legend-value'}>
+      <b>{parts>1 && <>{money(part,expense.currency,currencies,false)} из </>}{full}</b>
+      {converted!==null && <small>≈ {parts>1?money(shareMinor(converted,parts,divisor),target,currencies):formatAnalyticsAmount(converted,target)}</small>}
+    </span>
+  }
+  const detailRow=(item:ExpenseDetail,caption:string)=><div key={item.expense.id} className="legend-detail"><span><b>{detailDate(item.date)}</b>{caption}</span>{purchaseValue(item)}</div>
   // Пустое пространство и пустой период — разные случаи: в первом человек ещё не знает, что тут вообще будет.
   const anyExpenses=bootstrap.expenses.some((expense)=>!expense.deletedAt)
   // «Итог» встаёт сам с первым доходом. Поставленный раньше показывает, что ушло, и «пока ничего» в строке «Пришло».
@@ -277,7 +300,12 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const chartText=theme==='dark'?'#b3b3ae':'#73776f'
   const chartGrid=theme==='dark'?'rgba(255,255,255,.06)':'rgba(32,37,31,.06)'
   // «Крупные траты»: записи периода под тем же фокусом, что и сумма в шапке, от самой большой в валюте аналитики.
-  const topExpenses=useMemo(()=>!topShown?[]:focusedDetails.filter(({expense,date})=>hasRate(bootstrap.rates,expense.currency,target,date)).map((item)=>({...item,value:convertExpense(item.expense,target,bootstrap.currencies,bootstrap.rates,item.date)})).sort((left,right)=>right.value-left.value).slice(0,5),[topShown,focusedDetails,bootstrap.rates,bootstrap.currencies,target])
+  const topExpenses=useMemo(()=>!topShown?[]:focusedDetails
+    .filter(({expense,date})=>hasRate(bootstrap.rates,expense.currency,target,date))
+    .map((item)=>{
+      const full=convertExpense(item.expense,target,bootstrap.currencies,bootstrap.rates,item.date)
+      return {...item,full,value:tagId && tagId!==UNTAGGED ? shareMinor(full,item.parts,divisor)/divisor : full}
+    }).sort((left,right)=>right.value-left.value).slice(0,5),[topShown,focusedDetails,bootstrap.rates,bootstrap.currencies,target,divisor,tagId])
   const categoryOf=(id:string)=>bootstrap.categories.find((category)=>category.id===id)
   // Телефон хранит записи за последний год; более ранние лежат только на сервере, пока их не подгрузили в «Истории».
   const previousOnPhone=!onPhoneFrom||previousRange.from>=onPhoneFrom
@@ -334,7 +362,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     :id==='categories'?<div key="categories" className="chart-card small"><h2>Категории</h2>{byCategory.length?topShares(byCategory.map((item)=>({key:item.categoryId,label:item.name,color:item.color||'#a9afa5',value:item.value}))):<p className="mini-empty">{emptyShort}</p>}</div>
     :id==='tags'?(showTags&&<div key="tags" className="chart-card small"><h2>Теги</h2>{byTag.length?topShares(byTag.map((item,index)=>({key:item.id,label:item.label,color:tagColors[index]!,value:item.value}))):<p className="mini-empty">{emptyShort}</p>}</div>)
     :id==='pace'?<div key="pace" className="chart-card small"><h2>Темп</h2><p className="pace-value small">{totalKnown?(partial?'≈ ':'')+formatCompactNumber(forecast):'—'}</p><p className="mini-empty">{partial?`к концу ${periodEnd}`:'за весь период'}</p></div>
-    :id==='top'?<div key="top" className="chart-card small"><h2>Крупные траты</h2>{!periodOnPhone?<p className="mini-empty">Не загружено</p>:topExpenses.length?<div className="mini-list">{topExpenses.slice(0,3).map(({expense,value})=><div key={expense.id}><i style={{background:categoryOf(expense.categoryId)?.color??'#a9afa5'}}/><span>{categoryName(expense.categoryId)||'Скрытая категория'}</span><b>{formatCompactNumber(value)}</b></div>)}</div>:<p className="mini-empty">{emptyShort}</p>}</div>
+    :id==='top'?<div key="top" className="chart-card small"><h2>Крупные траты</h2>{!periodOnPhone?<p className="mini-empty">Не загружено</p>:topExpenses.length?<div className="mini-list">{topExpenses.slice(0,3).map(({expense,value,parts,full})=><div key={expense.id}><i style={{background:categoryOf(expense.categoryId)?.color??'#a9afa5'}}/><span>{categoryName(expense.categoryId)||'Скрытая категория'}</span><b className={parts>1?'mini-share':undefined}>{formatCompactNumber(value)}{parts>1 && ` из ${formatCompactNumber(full)}`}</b></div>)}</div>:<p className="mini-empty">{emptyShort}</p>}</div>
     :id==='calendar'?calendarCard(true)
     :id==='weekdays'?(weekdaysShown&&<div key="weekdays" className="chart-card small"><h2>По дням недели</h2>{data.convertedCount?<div className="mini-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="bar" compact labels={['П','В','С','Ч','П','С','В']} values={weekdays} color={chartColor} target={target} currencies={bootstrap.currencies} textColor={chartText} gridColor={chartGrid}/></Suspense></div>:<p className="mini-empty">{emptyShort}</p>}</div>)
     :null
@@ -371,7 +399,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
       :block.id==='tags'?(showTags&&<div key="tags" className={`chart-card${byTag.length?' split':''}`}><div><h2>Теги</h2><p>{tagId?'Только этот тег':categoryId?'В этой категории':periodCaption}</p></div>{byTag.length?<><div className="donut-wrap"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="doughnut" labels={byTag.map((x)=>x.label)} values={byTag.map((x)=>x.value)} colors={tagColors} target={target} total={total} currencies={bootstrap.currencies}/></Suspense><span>{formatCompactNumber(total)}</span></div><div className="legend tag-legend"><LegendRows items={byTag.map((x,index)=>{const focused=tagId===x.id;const shown=allTagDetails?tagDetails:tagDetails.slice(0,LEGEND_DETAIL_LIMIT);return {key:x.id,node:<div className={`legend-item${focused?' open':''}`}><button type="button" className="legend-row" aria-expanded={focused} onClick={()=>focusTag(x.id)}><i style={{background:tagColors[index]}}/><span>{x.label}</span><span className="legend-value"><b>{formatAnalyticsAmount(x.value,target)}</b><small className={focused?'ghost':undefined} aria-hidden={focused||undefined}>{Math.round(x.value/total*100)||0}%</small></span>{focused?<span className="legend-close" aria-hidden="true">×</span>:<ChevronIcon/>}</button><GlideSlot view={focused?String(allTagDetails):null} className="legend-details-slot">{focused&&<div className="legend-details">{tagDetails.length?<>{shown.map((item)=>detailRow(item,tagCaption(item.expense)))}{tagDetails.length>shown.length&&<button type="button" className="legend-more" onClick={()=>setAllTagDetails(true)}>Показать все · {tagDetails.length}</button>}</>:<p className="legend-empty">На этом устройстве нет записей с этим тегом за период.</p>}</div>}</GlideSlot></div>}})}/></div></>:<AnalyticsEmpty>{emptyPeriod}</AnalyticsEmpty>}</div>)
       :block.id==='weekdays'?<GlideSlot key="weekdays" view={weekdaysShown?'shown':null} className="analytics-slot">{weekdaysShown&&<div className="chart-card"><div><h2>По дням недели</h2><p>Средние траты за календарный день</p></div>{data.convertedCount?<div className="bar-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="bar" labels={['Пн','Вт','Ср','Чт','Пт','Сб','Вс']} values={weekdays} color={chartColor} target={target} currencies={bootstrap.currencies} textColor={chartText} gridColor={chartGrid}/></Suspense></div>:<AnalyticsEmpty>Недостаточно данных для сравнения</AnalyticsEmpty>}</div>}</GlideSlot>
       :block.id==='pace'?<div key="pace" className="chart-card"><div><h2>Темп</h2><p>{partial?`Если тратить как сейчас, к концу ${periodEnd}`:'За весь период'}</p></div>{totalKnown&&(data.expenseCount||previousFull)?<><p className="pace-value">{partial?'≈ ':''}{formatAnalyticsAmount(forecast,target)}</p>{previousOnPhone&&<p className="pace-compare">{previousFull?`${period==='week'?'Прошлая неделя':period==='month'?'Прошлый месяц':capitalize(daysAround('предыдущ',periodLength))} целиком — ${formatAnalyticsAmount(previousFull,target)}`:`${period==='week'?'На прошлой неделе':period==='month'?'В прошлом месяце':`За ${daysAround('предыдущ',periodLength)}`} трат не было`}</p>}</>:<AnalyticsEmpty>{emptyPeriod}</AnalyticsEmpty>}</div>
-      :block.id==='top'?<div key="top" className="chart-card"><div><h2>Крупные траты</h2><p>{focusedName?`Только ${focusedName}`:periodCaption}</p></div>{!periodOnPhone?<AnalyticsEmpty>{notOnPhone}</AnalyticsEmpty>:topExpenses.length?<div className="top-list">{topExpenses.map(({expense,date,value})=><div key={expense.id} className="top-row"><CategoryMark category={categoryOf(expense.categoryId)}/><span><b>{categoryName(expense.categoryId)||'Скрытая категория'}</b><small>{detailDate(date)}{detailCaption(expense)}</small></span><span className="legend-value"><b>{money(expense.amountMinor,expense.currency,bootstrap.currencies)}</b>{expense.currency!==target&&<small>≈ {formatAnalyticsAmount(value,target)}</small>}</span></div>)}</div>:<AnalyticsEmpty>{emptyPeriod}</AnalyticsEmpty>}</div>
+      :block.id==='top'?<div key="top" className="chart-card"><div><h2>Крупные траты</h2><p>{focusedName?`Только ${focusedName}`:periodCaption}</p></div>{!periodOnPhone?<AnalyticsEmpty>{notOnPhone}</AnalyticsEmpty>:topExpenses.length?<div className="top-list">{topExpenses.map((item)=>{const {expense,date}=item;return <div key={expense.id} className="top-row"><CategoryMark category={categoryOf(expense.categoryId)}/><span><b>{categoryName(expense.categoryId)||'Скрытая категория'}</b><small>{detailDate(date)}{detailCaption(expense)}</small></span>{purchaseValue(item)}</div>})}</div>:<AnalyticsEmpty>{emptyPeriod}</AnalyticsEmpty>}</div>
       :block.id==='calendar'?calendarCard(false)
       :null)}</div>}
     {goalOpen && <GoalSheet bootstrap={bootstrap} setBootstrap={setBootstrap} today={today} timeZone={timeZone} online={online} onClose={()=>setGoalOpen(false)}/>}
@@ -666,10 +694,23 @@ function liveTagIds(expense:Pick<Expense,'tagIds'>,tags:Tag[]) {
   return [...new Set(expense.tagIds??[])].filter((id)=>tags.some((tag)=>tag.id===id))
 }
 
-export function hasTag(expense:Pick<Expense,'tagIds'>,tagId:string|null,tags:Tag[]) {
-  if(!tagId)return true
+type ExpenseDetail = { expense: Expense; date: string; parts: number }
+
+// Ноль — вне выборки, единица — вся покупка. Один и тот же делитель для обеих расшифровок и сортировки.
+function tagParts(expense:Pick<Expense,'tagIds'>,tagId:string|null,tags:Tag[]) {
+  if (!tagId) return 1
   const ids=liveTagIds(expense,tags)
-  return tagId===UNTAGGED?ids.length===0:ids.includes(tagId)
+  if (tagId===UNTAGGED) return ids.length ? 0 : 1
+  return ids.includes(tagId) ? ids.length : 0
+}
+
+export function hasTag(expense:Pick<Expense,'tagIds'>,tagId:string|null,tags:Tag[]) {
+  return tagParts(expense,tagId,tags)>0
+}
+
+// Как на сервере, округляем один раз, после пересчёта по курсу дня и деления.
+function shareMinor(value:number,parts:number,scale:number) {
+  return Math.round(value * (1 / parts) * scale)
 }
 
 // Для расчёта нужны только расходы, курсы и справочники — не весь bootstrap с личными настройками.
@@ -771,8 +812,8 @@ function expenseTotal(source: AnalyticsSource, target: string, from: string, to:
       continue
     }
     // В фокусе округляем долю исходной суммы, в легенде делим уже округлённую сумму записи.
-    const share = tagId && tagId !== UNTAGGED ? 1 / ids.length : 1
-    const amount = Math.round(convertExpense(expense, target, source.currencies, source.rates, date) * share * scale)
+    const parts = tagId && tagId !== UNTAGGED ? ids.length : 1
+    const amount = shareMinor(convertExpense(expense, target, source.currencies, source.rates, date), parts, scale)
     total += amount
     if (!detail) continue
     detail.convertedCount++

@@ -662,6 +662,23 @@ textarea,
   font-weight: 600;
 }
 
+.legend-detail:has(.purchase-share) {
+  grid-template-columns: minmax(0, 1fr) fit-content(60%);
+}
+
+.top-row:has(.purchase-share) {
+  grid-template-columns: 16px minmax(0, 1fr) fit-content(60%);
+}
+
+.legend .purchase-share,
+.top-row .purchase-share {
+  display: grid;
+  gap: 2px;
+  text-align: right;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .legend-detail .legend-value b {
   color: var(--ink);
 }
@@ -2949,6 +2966,15 @@ button.settings-row:disabled .settings-row-value {
   color: var(--ink);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.mini-list > div:has(.mini-share) {
+  grid-template-columns: 8px minmax(0, 1fr) fit-content(55%);
+}
+
+.mini-list .mini-share {
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 .mini-list b {

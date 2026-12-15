@@ -862,6 +862,39 @@ describe('analytics folding and unfolding', () => {
 })
 
 describe('analytics tags', () => {
+  it('показывает долю в обеих расшифровках и сортирует оба размера крупных трат по доле', () => {
+    const at = '2026-08-10T12:00:00Z'
+    const tags = ['еда', 'дом'].map((name, index) => ({ id: name, name, color: null, sortOrder: index, createdAt: at, updatedAt: at, version: 1 }))
+    const expense = (id: string, amountMinor: number, tagIds: string[]) => ({
+      id, amountMinor, currency: 'RSD', categoryId: 'products', tagIds, note: null, occurredAt: at, createdAt: at, updatedAt: at, version: 1, deletedAt: null,
+    })
+    const bootstrap = expenseBootstrap({ tags, expenses: [expense('shared', 1200, ['еда', 'дом', 'дом', 'gone']), expense('single', 800, ['еда'])] })
+    const view = (small: string[]) => <AnalyticsView userId="u" workspaceId="w" bootstrap={bootstrap} today="2026-08-10" online={false} theme="light"
+      blocks={{ shown: ['categories', 'tags', 'top'], hidden: ['trend', 'weekdays'], small }}/>
+    const { container, rerender } = render(view([]))
+    const amounts = (selector: string) => [...container.querySelectorAll(selector)].map((node) => node.textContent?.replace(/\s/g,' '))
+    fireEvent.click(screen.getByRole('button', { name: /^#еда/ }))
+    expect(amounts('.top-row .legend-value')).toEqual(['8 RSD', '6 из 12 RSD'])
+    fireEvent.click(screen.getByRole('button', { name: /^Продукты/ }))
+    expect(amounts('.legend-detail .legend-value')).toEqual(['6 из 12 RSD', '8 RSD', '6 из 12 RSD', '8 RSD'])
+    expect(container.querySelector('.legend-groups')).toBeNull()
+    rerender(view(['top']))
+    expect(amounts('.mini-list b')).toEqual(['8', '6 из 12'])
+  })
+
+  it('переводит долю по курсу покупки до округления в исходной валюте', () => {
+    const at = '2026-08-10T12:00:00Z'
+    const tags = ['еда', 'сад'].map((name) => ({ id: name, name, color: null, sortOrder: 0, createdAt: at, updatedAt: at, version: 1 }))
+    const bootstrap = expenseBootstrap({ tags, currencies: [...expenseBootstrap().currencies, { code: 'EUR', name: 'Евро', symbol: '€', decimals: 2 }],
+      rates: { base: 'RSD', date: '2026-08-10', ratesToRsd: { RSD: 1, EUR: 100 } },
+      expenses: [{ id: 'item', amountMinor: 301, currency: 'EUR', categoryId: 'products', tagIds: ['еда','сад'], note: null,
+        occurredAt: at, createdAt: at, updatedAt: at, version: 1, deletedAt: null }] })
+    render(<AnalyticsView userId="u" workspaceId="w" bootstrap={bootstrap} today="2026-08-10" theme="light" online={false}/>)
+    fireEvent.click(screen.getByRole('button', { name: /^#еда/ }))
+    expect(screen.getByText('1,51 из 3,01 €')).toBeTruthy()
+    expect(screen.getByText('≈ 150,50 RSD')).toBeTruthy()
+  })
+
   it('lists tags with their share, and a tapped tag narrows the page to its records', () => {
     const now = new Date().toISOString()
     const tags = ['впн', 'дайс', 'кофе'].map((name, index) => ({ id: `tag-${name}`, name, color: null, sortOrder: index, createdAt: now, updatedAt: now, version: 1 }))
