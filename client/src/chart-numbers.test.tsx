@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ChartPoints } from './ChartPoints'
 import { AnalyticsView } from './screens/Analytics'
 import { broker, record, timeZone } from './test/fixtures/february-2027'
 import type { WorkspaceBootstrap } from './types'
@@ -28,6 +29,25 @@ afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it.each([
+  [80, 70],   // над графиком уже шапка
+  [300, -56], // под ним вкладки
+])('оставляет выбранный месяц открытым у края экрана, верх графика %i', (y, offset) => {
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
+    if (this.matches('.page-slot')) return new DOMRect(0, 64, 400, 400)
+    if (this.matches('.bottom-nav')) return new DOMRect(0, 400, 400, 64)
+    if (this.matches('.chart-numbers')) return new DOMRect(50, 0, 150, 50)
+    if (this.matches('button')) return new DOMRect(110, y, 30, 64)
+    return new DOMRect(50, y, 150, 64)
+  })
+  render(<><div className="page-slot"><ChartPoints label="За год" className="balance-months"
+    points={[{ id: '1', label: 'Январь', content: 'Янв', values: [['Ушло', '4 RSD']] }]}/></div><nav className="bottom-nav"/></>)
+  fireEvent.click(screen.getByRole('button'))
+  expect(screen.getByRole('status').style.top).toBe(`${offset}px`)
+  fireEvent.scroll(document.querySelector('.page-slot')!)
+  expect(screen.queryByRole('status')).toBeNull()
 })
 
 const at = '2027-02-15T09:40:00+01:00'

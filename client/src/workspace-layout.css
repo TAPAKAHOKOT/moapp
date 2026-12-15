@@ -3754,7 +3754,7 @@ button.settings-row:disabled .settings-row-value {
 
 .chart-numbers {
   position: absolute;
-  bottom: 16px;
+  overflow-wrap: anywhere;
   left: 0;
   z-index: 1;
   pointer-events: none;
@@ -3778,6 +3778,9 @@ button.settings-row:disabled .settings-row-value {
 
 .chart-numbers > b {
   display: block;
+}
+
+.chart-points .chart-numbers > b {
   text-transform: capitalize;
 }
 
@@ -3789,15 +3792,6 @@ button.settings-row:disabled .settings-row-value {
 
 .chart-numbers span {
   color: var(--muted);
-}
-
-.chart-numbers.anchored {
-  bottom: auto;
-  overflow-wrap: anywhere;
-}
-
-.chart-numbers.anchored > b {
-  text-transform: none;
 }
 
 /* Слева от кольца есть место под заголовком карточки. */

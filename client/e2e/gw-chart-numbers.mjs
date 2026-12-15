@@ -141,6 +141,12 @@ async function checkChart(page, id, tag, prefix) {
   const header = await page.locator('.workspace-header').boundingBox()
   assert.ok(box.x >= 0 && box.x + box.width <= 430 && box.y >= header.y + header.height && box.y + box.height <= nav.y,
     `${id}: плашка за краем, под шапкой или под вкладками: ${JSON.stringify(box)}`)
+  if (prefix.endsWith('-small')) {
+    const graph = await card.locator('.mini-chart, .calendar-heat, .calendar-year').first().boundingBox()
+    if (graph.y >= header.y + header.height + box.height + 14 || graph.y + graph.height + box.height + 20 <= nav.y) {
+      assert.ok(box.y + box.height <= graph.y || box.y >= graph.y + graph.height, 'плашка оставляет график открытым')
+    }
+  }
   assert.equal((await card.boundingBox()).height, height, 'высота при выборе')
   const rows = await table(id === 'calendar' ? cardFor(page, 'trend') : card)
   if (circle || id === 'trend') assert.equal(await card.locator('.chart-selection').count(), 0, 'нет рамки выбора')
