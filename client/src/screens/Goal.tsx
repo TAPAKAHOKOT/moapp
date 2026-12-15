@@ -282,9 +282,13 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
   const closed = typeof problem === 'string' || invalid ? null : problem.closed
   const targetKey = closed ?? (online ? invalid : null)
   const jump = targetKey && (targetKey === shared || upcoming.some((item) => item.month === targetKey))
-  const failure = typeof problem === 'string' ? problem : closed ? `${title(closed)} уже закончился.` : ''
+  const errorMonth = (key: string) => {
+    const repeated = upcoming.filter(({ month }) => month.slice(5) === key.slice(5)).length > 1
+    return repeated ? `${title(key)} ${year(key)}` : title(key)
+  }
+  const failure = typeof problem === 'string' ? problem : closed ? `${errorMonth(closed)} уже закончился.` : ''
   const notice = failure || (!online ? (choosing ? 'Без сети категории не меняются' : 'Без сети цель не меняется.')
-    : invalid && invalid !== shared ? `${title(invalid)} · нужна целая сумма больше нуля`
+    : invalid && invalid !== shared ? `${errorMonth(invalid)} · нужна целая сумма больше нуля`
     : invalid ? 'Укажите целую сумму больше нуля.'
     : !choosing && editing && original && original.currency !== currency ? `Сейчас цель — ${display(original)}. Нет курса для пересчёта в ${currency}.` : '')
   const fieldLabel = month ? `Только на ${monthName(month.month)} ${year(month.month)}` : 'Откладывать каждый месяц'

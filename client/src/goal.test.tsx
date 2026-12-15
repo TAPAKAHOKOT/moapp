@@ -537,6 +537,17 @@ describe('Сетка месяцев', () => {
     expect(plain(shared())).toContain('42')
   })
 
+  it.each(['2027', '2028'])('различает по году два февраля в сетке и возвращает к сумме за февраль %s', (year) => {
+    open()
+    const tile = () => button(new RegExp(`^Февраль ${year},`))
+    fireEvent.click(tile())
+    edit('0')
+    fireEvent.click(march())
+    fireEvent.click(button(`Февраль ${year} · нужна целая сумма больше нуля`))
+    expect(tile().getAttribute('aria-pressed')).toBe('true')
+    expect(value(`Только на февраль ${year}`)).toBe('0')
+  })
+
   it('при смене месяца неверный ввод в исчезнувшей плитке не блокирует остальные суммы', async () => {
     const put = vi.spyOn(api, 'putGoal').mockResolvedValue(goal)
     const form = (day: string) => <GoalSheet bootstrap={{ ...data, goal }} setBootstrap={vi.fn()} today={day}
@@ -569,8 +580,8 @@ describe('Сетка месяцев', () => {
     expect(plain(await screen.findByRole('alert'))).toContain('Не удалось сохранить цель')
     expect(value('Только на февраль 2027')).toBe('25000')
     fireEvent.click(save())
-    fireEvent.click(await screen.findByText('Февраль уже закончился.'))
-    expect(button(/Февраль 2027/).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(await screen.findByText('Февраль 2027 уже закончился.'))
+    expect(button(/Февраль 2027,/).getAttribute('aria-pressed')).toBe('true')
     expect(put.mock.calls[1]).toEqual(put.mock.calls[0])
     expect(plain(march())).toContain('55 000')
     expect(save().disabled).toBe(false)
