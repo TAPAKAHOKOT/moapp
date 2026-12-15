@@ -559,7 +559,7 @@ plus the last earlier record for each position.
 Any member may use these workspace routes. Mutations require the usual origin and JSON checks.
 
 - `GET /moex/search?q=…` returns `{securities: [{secid,board,shortname,isin}]}` for 2–80 characters,
-  up to 20 traded shares and funds on TQBR or TQTF. Search results are cached for 10 minutes.
+  up to 20 traded shares and funds on TQBR, TQTF or TQIF. Search results are cached for 10 minutes.
 - `GET /moex/quote?secid=…&board=…` returns `{priceE4,priceDay,currency}` without writing a day.
 - `POST /positions/:positionId/moex` with `{secid,board,tz?}` links the security and writes the
   server quote with the latest quantity. With `{refresh:true}` it updates the existing link on open.
@@ -572,7 +572,9 @@ Any member may use these workspace routes. Mutations require the usual origin an
 - Both PUT paths accept just `shares` for linked rows and reject a different price with `400 MOEX_PRICE`.
   An unavailable security returns `409 MOEX_LOST`, a failed ISS request `502 MOEX_UNAVAILABLE`.
 
-`priceDay` records the trading date even for a later link or quantity change. The closing run uses
+`priceDay` records the trading date even for a later link or quantity change. Live prices require
+positive `NUMTRADES` or `VALTODAY` for the Moscow session. Otherwise the server uses `PREVPRICE`
+and `PREVDATE`. Refresh never writes a day later than the device calendar date. The closing run uses
 history for that Moscow date at 19:15. No history row means no write. Only the server contacts ISS.
 
 ## Offline synchronization

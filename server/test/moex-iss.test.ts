@@ -56,13 +56,16 @@ test("three stock groups, only traded securities on supported boards, at most 20
       ["SBER", "Акция A", "RU0009029540", 1, "TQBR"],
       ["SBERP", "Акция Б", null, 0, "TQBR"],
       ["OTHER", "Акция В", null, 1, "EQBR"]
-    ] : group === "stock_ppif" ? [["TMOS", "Фонд C", null, 1, "TQBR"]]
+    ] : group === "stock_ppif" ? [
+      ["TMOS", "Фонд C", null, 1, "TQBR"], ["PIF", "Пай", null, 1, "TQIF"], ["OLD", "Пай", null, 0, "TQIF"]
+    ]
       : group === "stock_etf" ? [["ETF", "Фонд D", null, 1, "TQTF"]] : [];
     if (query.get("q") === "все") for (let i = 0; i < 25; i++) data.push(["A" + i, "A", null, 1, "TQBR"]);
     return Response.json({ securities: { columns: ["secid", "shortname", "isin", "is_traded", "primary_boardid"], data } });
   });
   const found = await searchMoex(app, "сбер");
-  assert.deepEqual(found.map((item) => item.secid), ["SBER", "TMOS", "ETF"]);
+  assert.deepEqual(found.map((item) => item.secid), ["SBER", "TMOS", "PIF", "ETF"]);
+  assert.equal(found[2]?.board, "TQIF");
   assert.deepEqual(found[0], { ...paper, shortname: "Акция A", isin: "RU0009029540" });
   t.mock.timers.tick(599_999);
   assert.deepEqual(await searchMoex(app, "Сбер"), found);
@@ -77,6 +80,7 @@ test("live price, market, previous trading date, cache per paper and the exact d
   const app = await buildTestApp();
   t.after(() => app.close());
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-02-12T10:00Z") });
+  let trades = 1, turnover = 0;
   let last: number | null = 12.3456, market: number | null = 12, traded = 1;
   const fetch = t.mock.method(globalThis, "fetch", async (input: string) => {
     const url = new URL(input);
@@ -85,22 +89,27 @@ test("live price, market, previous trading date, cache per paper and the exact d
       history: { columns: ["TRADEDATE", "CLOSE", "LEGALCLOSEPRICE"], data: [["2026-02-11", 14, 15], ["2026-02-12", 16, null]] },
       "history.cursor": { columns: ["INDEX", "TOTAL", "PAGESIZE"], data: [[0, 2, 100]] }
     });
+    assert.ok(url.searchParams.get("marketdata.columns")?.includes("NUMTRADES"));
+    assert.ok(url.searchParams.get("marketdata.columns")?.includes("VALTODAY"));
     return Response.json({
       securities: { columns: ["SECID", "PREVPRICE", "PREVDATE", "CURRENCYID", "LOTSIZE", "IS_TRADED"],
         data: [["SBER", 11, "2026-02-11", "SUR", 100, traded]] },
-      marketdata: { columns: ["SECID", "LAST", "MARKETPRICE", "UPDATETIME", "SYSTIME"],
-        data: [["SBER", last, market, "16:36:47", "2026-02-12 16:51:47"]] }
+      marketdata: { columns: ["SECID", "LAST", "MARKETPRICE", "NUMTRADES", "VALTODAY", "SYSTIME"],
+        data: [["SBER", last, market, trades, turnover, "2026-02-13 00:01:00"]] }
     });
   });
   const quote = () => moexQuote(app, paper);
   assert.deepEqual(await quote(), { price: 123456, priceDay: "2026-02-12", currency: "RUB" });
   last = null;
+  trades = 0;
+  turnover = 50;
   t.mock.timers.tick(899_999);
   assert.equal((await quote())?.price, 123456);
   assert.equal(fetch.mock.callCount(), 1);
   t.mock.timers.tick(1);
   assert.equal((await quote())?.price, 120000);
-  market = null;
+  last = 19;
+  turnover = 0;
   t.mock.timers.tick(900_000);
   assert.deepEqual(await quote(), { price: 110000, priceDay: "2026-02-11", currency: "RUB" });
   traded = 0;

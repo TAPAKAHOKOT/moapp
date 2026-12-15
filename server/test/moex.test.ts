@@ -42,7 +42,7 @@ async function fixture(t: TestContext) {
     assert.equal(answer.json().positions[0].moex, null);
     return { place, id, path: `/positions/${id}/moex` };
   };
-  const state = { mode: "ok", previous: shift(-2), history: [] as unknown[][], historyCalls: [] as number[] };
+  const state = { mode: "ok", tradeTime: "00:00:00", previous: shift(-2), history: [] as unknown[][], historyCalls: [] as number[] };
   const fetch = t.mock.method(globalThis, "fetch", async (url: string) => {
     assert.ok(url.startsWith(app.config.moexIssUrl + "/"), url);
     if (state.mode === "down") throw new Error("offline");
@@ -59,8 +59,9 @@ async function fixture(t: TestContext) {
     return Response.json({
       securities: { columns: ["SECID", "PREVPRICE", "PREVDATE", "CURRENCYID", "LOTSIZE"],
         data: state.mode === "lost" ? [] : [[code, 12, state.previous, "SUR", 10]] },
-      marketdata: { columns: ["SECID", "LAST", "MARKETPRICE", "UPDATETIME", "SYSTIME"],
-        data: [[code, state.mode === "weekend" ? null : 12.34, null, "12:00:00", today + " 12:15:00"]] }
+      marketdata: { columns: ["SECID", "LAST", "MARKETPRICE", "NUMTRADES", "VALTODAY", "TIME", "SYSTIME"],
+        data: [[code, 12.34, 13, state.mode === "weekend" ? 0 : 4, 0, state.tradeTime,
+          localDateKey(new Date(), "Europe/Moscow") + " 00:30:00"]] }
     });
   });
   const days = (id: string, space = workspace) => app.db.prepare(`SELECT day,price_e4,shares_e6,moex_price_day FROM position_days
@@ -71,6 +72,7 @@ async function fixture(t: TestContext) {
 test("search and link are scoped, price comes from ISS, both PUT paths protect it until unlink", async (t) => {
   const { api, fetch, wallet, days, other } = await fixture(t);
   const { id, path, place } = await wallet(undefined, undefined, 3, "EUR");
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(today + "T10:00Z") });
   assert.equal((await api("GET", "/moex/search?q=a")).statusCode, 400);
   assert.equal((await api("GET", "/moex/search?q=sb", undefined, randomUUID())).statusCode, 404);
   assert.equal((await api("POST", path, paper, other)).statusCode, 404);
@@ -104,6 +106,7 @@ test("search and link are scoped, price comes from ISS, both PUT paths protect i
 test("preview leaves the EUR position untouched, wallet save commits shares, currency, link and price together", async (t) => {
   const { api, wallet, state } = await fixture(t);
   const { id, place } = await wallet(undefined, undefined, 3, "EUR");
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(today + "T10:00Z") });
   const read = async () => {
     const { positions, positionDays } = (await api("GET", "/bootstrap")).json();
     return { positions, positionDays };
@@ -196,6 +199,7 @@ test("preview and new rows use the server quote inside one wallet save, with the
 
 test("one close per board and code across workspaces, paced, archived entries skipped, outages keep the last price", async (t) => {
   const { app, api, wallet, state, days, other } = await fixture(t);
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(today + "T10:00Z") });
   const a = await wallet(), b = await wallet(other, a.id, 5), c = await wallet();
   const d = await wallet(), e = await wallet();
   await api("POST", a.path, paper);
@@ -228,6 +232,37 @@ test("one close per board and code across workspaces, paced, archived entries sk
   await refreshMoexPrices(app, shift(1));
   assert.equal(days(a.id).at(-1)!.price_e4, 150000);
   assert.equal(days(a.id).length, 3);
+});
+
+test("after Moscow midnight a Belgrade refresh keeps the trading date and permits saving shares", async (t) => {
+  const { api, wallet, state, days } = await fixture(t);
+  const { id, path, place } = await wallet();
+  const tz = "Europe/Belgrade";
+  const evening = shift(-1);
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(evening + "T20:00Z") });
+  const save = (change: object) => api("PUT", `/places/${place}`, { day: evening, positions: [{ id, ...change }] });
+  assert.equal((await save({ shares: 3, moex: paper })).statusCode, 200);
+  const before = days(id);
+  assert.equal(before.at(-1)?.moex_price_day, evening);
+  t.mock.timers.setTime(Date.parse(evening + "T21:10Z"));
+  state.previous = evening;
+  state.mode = "weekend";
+  const refresh = () => api("POST", path, { refresh: true, tz });
+  assert.equal((await refresh()).json().day.priceDay, evening);
+  assert.deepEqual(days(id), before);
+  // Даже с оставшимся счётчиком время 23:00 не может быть сделкой сегодняшней сессии в 00:25.
+  state.mode = "ok";
+  state.tradeTime = "23:00:00";
+  t.mock.timers.tick(901_000);
+  assert.equal((await api("GET", "/moex/quote?secid=SBER&board=TQBR")).json().priceDay, evening);
+  // Даже если ISS сообщает о новых сделках, день телефона ещё не сменился.
+  state.tradeTime = "00:01:00";
+  t.mock.timers.tick(901_000);
+  assert.equal((await refresh()).json().day.day, evening);
+  assert.deepEqual(days(id), before);
+  assert.equal((await save({ shares: 5 })).statusCode, 200);
+  assert.equal(days(id).at(-1)?.shares_e6, 5_000_000);
+  assert.equal((await save({ shares: 5, price: 12, moex: null })).statusCode, 200);
 });
 
 test("opening on a day without trades never backfills PREVDATE, and live trading resumes with the same quantity", async (t) => {

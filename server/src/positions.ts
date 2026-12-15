@@ -303,14 +303,15 @@ export async function registerPositionRoutes(app: FastifyInstance): Promise<void
       if (!quote) return lostPaper;
       const price = quote;
       const binding = !same || !!current.moex_lost || current.currency !== price.currency;
-      const row = binding ? setLink(app, workspaceId, positionId, paper, price.currency) : current;
       const now = new Date();
+      const today = localDateKey(now, requestTimeZone(body.tz));
+      if (binding && today < last.day) return invalid("Invalid day");
+      const row = binding ? setLink(app, workspaceId, positionId, paper, price.currency) : current;
       let day = dayJson(last);
       if (binding) {
         // PREVDATE может быть до привязки. Предыдущие дни не переписываем.
-        const today = localDateKey(now, requestTimeZone(body.tz));
-        day = writeDay(app, workspaceId, positionId, today < last.day ? last.day : today, { shares: last.shares_e6, ...price });
-      } else if (price.priceDay === localDateKey(now, "Europe/Moscow") && price.priceDay >= last.day &&
+        day = writeDay(app, workspaceId, positionId, today, { shares: last.shares_e6, ...price });
+      } else if (price.priceDay === localDateKey(now, "Europe/Moscow") && price.priceDay <= today && price.priceDay >= last.day &&
           !(last.moex_closed && price.priceDay === last.moex_price_day) &&
           (price.priceDay !== last.moex_price_day || price.price !== last.price_e4)) {
         // В выходной не переносим PREVPRICE задним числом. Закрытие важнее LAST.

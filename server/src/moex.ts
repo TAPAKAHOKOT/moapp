@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import https from "node:https";
 import tls from "node:tls";
 import type { FastifyInstance } from "fastify";
+import { localDateKey } from "./calendar.js";
 import { isCalendarDate, jsonError, normalizeCurrencyCode } from "./validation.js";
 
 export type Paper = { secid: string; board: string };
@@ -11,7 +12,7 @@ type Match = Paper & { shortname: string; isin: string | null };
 export function paperOf(input: unknown): Paper | undefined {
   if (!input || typeof input !== "object") return;
   const { secid, board } = input as Partial<Paper>;
-  if (typeof secid === "string" && /^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(secid) && (board === "TQBR" || board === "TQTF")) {
+  if (typeof secid === "string" && /^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(secid) && (board === "TQBR" || board === "TQTF" || board === "TQIF")) {
     return { secid, board };
   }
 }
@@ -116,7 +117,7 @@ export function moexQuote(app: FastifyInstance, paper: Paper) {
   return quotes(app, pathOf(paper), async () => {
     const data = await iss(app, pathOf(paper), {
       "iss.only": "marketdata,securities",
-      "marketdata.columns": "SECID,LAST,MARKETPRICE,UPDATETIME,SYSTIME",
+      "marketdata.columns": "SECID,LAST,MARKETPRICE,NUMTRADES,VALTODAY,TIME",
       "securities.columns": "SECID,PREVPRICE,PREVDATE,CURRENCYID,LOTSIZE,IS_TRADED"
     });
     const securities = rows(data.securities);
@@ -126,9 +127,14 @@ export function moexQuote(app: FastifyInstance, paper: Paper) {
     if (security.is_traded === 0 || security.is_traded === "0") return null;
     const currency = normalizeCurrencyCode(security.currencyid === "SUR" ? "RUB" : security.currencyid);
     const market = rows(data.marketdata).find((row) => row.secid === paper.secid);
-    const live = priceE4(market?.last) ?? priceE4(market?.marketprice);
+    // После полуночи в LAST ещё может остаться последняя сделка прошлой сессии.
+    const now = new Date();
+    const today = localDateKey(now, "Europe/Moscow");
+    const traded = Number(market?.numtrades) > 0 || Number(market?.valtoday) > 0;
+    const stale = typeof market?.time === "string" && Date.parse(`${today}T${market.time}+03:00`) > now.getTime();
+    const live = traded && !stale ? priceE4(market?.last) ?? priceE4(market?.marketprice) : undefined;
     const price = live ?? priceE4(security.prevprice);
-    const priceDay = live ? String(market?.systime).slice(0, 10) : security.prevdate;
+    const priceDay = live ? today : security.prevdate;
     if (!price || !isCalendarDate(priceDay) || !currency) throw new Error("Invalid ISS quote");
     return { price, priceDay, currency };
   });
