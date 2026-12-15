@@ -799,6 +799,15 @@ textarea,
   grid-column: 1 / -1;
 }
 
+.date-calendar {
+  display: flow-root;
+}
+
+.editor .date-error {
+  min-height: 1.4em;
+  margin: 0;
+}
+
 .calendar-sheet .date-presets {
   grid-template-columns: 1fr 1fr;
   margin-top: 12px;

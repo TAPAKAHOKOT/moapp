@@ -6,7 +6,7 @@ import { AnalyticsView, EntryView, HistoryView, SettingsView } from './App'
 import { balanceCaption, balanceMonths, balancePeriod, fallbackBalance } from './balance'
 import { money } from './format'
 import * as february from './test/fixtures/february-2027'
-import { usualIncomes } from './screens/Entry'
+import { DateSheet, usualIncomes } from './screens/Entry'
 import * as workspaceApi from './workspace-api'
 import type { AuthenticatedSession, BlockLayout, Expense, Income, IncomeCategory, WorkspaceBootstrap } from './types'
 import { isoToLocalInput, localDateKey, shiftDateKey } from './utils'
@@ -157,6 +157,27 @@ let outside: { setBootstrap: React.Dispatch<React.SetStateAction<WorkspaceBootst
 
 const checkedKind = () => within(screen.getByRole('radiogroup', { name: 'Что записываем' })).getAllByRole('radio').find((node) => node.getAttribute('aria-checked') === 'true')?.textContent
 
+it('«Когда» сохраняет время и меняет дату только по «Готово» в одной шторке', () => {
+  vi.useFakeTimers({ now: new Date('2027-04-15T12:30') })
+  const pick = vi.fn(), close = vi.fn()
+  render(<DateSheet value="2027-04-12T09:40" onPick={pick} onClose={close}/>)
+  const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+  press('Другая дата')
+  expect(screen.getAllByRole('dialog')).toHaveLength(1)
+  press('Предыдущий месяц')
+  press('Вчера')
+  expect(screen.getByRole('button', { name: /· 14 апреля 2027/, pressed: true })).toBeTruthy()
+  const field = screen.getByLabelText(/Дата и время/) as HTMLInputElement
+  expect(field.value).toBe('2027-04-14T09:40')
+  fireEvent.change(field, { target: { value: '2027-03-01T10:20' } })
+  press(/· 4 марта 2027/)
+  expect(pick).not.toHaveBeenCalled()
+  expect(close).not.toHaveBeenCalled()
+  expect(field.value).toBe('2027-03-04T10:20')
+  press('Готово')
+  expect(pick).toHaveBeenCalledExactlyOnceWith('2027-03-04T10:20')
+})
+
 describe('ввод прошлых доходов', () => {
   const start = (withSalary = true) => {
     vi.useFakeTimers({ now: new Date('2027-04-15T09:40:00+02:00') })
@@ -173,9 +194,10 @@ describe('ввод прошлых доходов', () => {
   const setMarch = (day: number) => {
     fireEvent.click(screen.getByRole('button', { name: /15 апреля 2027/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Другая дата' }))
-    const calendar = within(screen.getByRole('dialog', { name: 'Другая дата' }))
+    const calendar = within(screen.getByRole('dialog', { name: 'Когда' }))
     fireEvent.click(calendar.getByRole('button', { name: 'Предыдущий месяц' }))
     fireEvent.click(calendar.getByRole('button', { name: new RegExp('· ' + day + ' марта 2027') }))
+    fireEvent.click(calendar.getByRole('button', { name: 'Готово' }))
   }
   const repeat = () => {
     fireEvent.click(screen.getByRole('button', { name: /^Как обычно: \+210\s000, Зарплата/ }))

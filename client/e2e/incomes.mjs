@@ -696,9 +696,10 @@ async function design(theme) {
   const pickDate = async () => {
     await live.locator('.date-chip').click()
     await page.getByRole('button', { name: 'Другая дата' }).click()
-    const calendar = page.getByRole('dialog', { name: 'Другая дата' })
+    const calendar = page.getByRole('dialog', { name: 'Когда' })
     await calendar.getByRole('button', { name: 'Предыдущий месяц' }).click()
     await calendar.locator('.calendar-grid button:not(.other)').filter({ hasText: /^5$/ }).click()
+    await calendar.getByRole('button', { name: 'Готово' }).click()
   }
   try {
     await checkKeypadLayouts(page)

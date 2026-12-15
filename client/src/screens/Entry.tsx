@@ -7,13 +7,13 @@ import { patchSettings } from '../settings'
 import type { SettingsPatch } from '../settings'
 import type { AccountSettings, BlockLayout, Category, Currency, Expense, Income, IncomeCategory, RateSnapshot, RecordKind, ScreenOrder, Tag, WorkspaceOutboxItem, WorkspaceSummary } from '../types'
 import { amountToMinor, appTimeZone, applyKeypad, cachedNumberFormat, formatAmountInput, isoToLocalInput, localDateKey, localInputToIso, monthDateRange, swipeDirection, workspaceCurrency } from '../utils'
-import { CategoryMark, ChevronIcon, CurrencySheet, EditBlock, GridIcon, KeypadIcon, KindSwitch, MoreSheet, RemoveBadge, SignIcon, Toast, TrashIcon, prefersReducedMotion, tap, trackEasing, useConfirm, useDialog, useDragOrder, useFlip, useHold, useToast } from '../ui'
+import { CategoryMark, ChevronIcon, CurrencySheet, EditBlock, GlideSlot, GridIcon, KeypadIcon, KindSwitch, MoreSheet, RemoveBadge, SignIcon, Toast, TrashIcon, prefersReducedMotion, tap, trackEasing, useConfirm, useDialog, useDragOrder, useFlip, useHold, useToast } from '../ui'
 import type { Notify } from '../ui'
 import { amountSize, formatAnalyticsAmount, formatEntryDate, formatShortWeekday, inputFromExpense, money, pluralRu } from '../format'
 import { historyTotals } from '../history'
 import { sharedMonth, weekLine } from '../money-math'
 import { WeekButton, WeekSheet } from './Week'
-import { CalendarSheet } from './History'
+import { CalendarGrid } from './History'
 import type { Bootstrap } from '../format'
 import { ExtrasRow, NoteSheet, TAG_COLORS, createTagOrReuse, tagStyle } from '../tags'
 import type { Layout } from '../screen-order'
@@ -104,31 +104,42 @@ export function styleEntryActions(node: HTMLElement | null, presence: number, du
 export function DateSheet({ value, onClose, onPick }: { value: string; onClose: () => void; onPick: (value: string) => void }) {
   const now = () => isoToLocalInput(new Date().toISOString())
   const [draft, setDraft] = useState(value || now())
-  const [calendar, setCalendar] = useState(false)
+  const [calendar, setCalendar] = useState<string | null>(null)
   const calendarDate = (draft || now()).slice(0, 10)
   const [validation, setValidation] = useState('')
   const dialogRef = useDialog(onClose)
+  const choose = (value: string) => {
+    setValidation('')
+    setDraft(value)
+    if (calendar && value) setCalendar(monthDateRange(value.slice(0, 10)).from)
+  }
+  const chooseDay = (day: string) => choose(day + (draft || now()).slice(10))
   const shift = (days: number) => {
     const date = new Date()
     date.setDate(date.getDate() - days)
-    setValidation('')
-    setDraft(isoToLocalInput(date.toISOString()))
+    const local = isoToLocalInput(date.toISOString())
+    if (days) chooseDay(local.slice(0, 10))
+    else choose(local)
   }
   const valid = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(draft)
-  return <><div className="sheet-backdrop" onMouseDown={onClose}>
-    <form ref={dialogRef as React.Ref<HTMLFormElement>} className="bottom-sheet editor" role="dialog" aria-modal="true" aria-labelledby="date-title" noValidate onSubmit={(event) => { event.preventDefault(); if (!draft) { setValidation('Выберите дату и время.'); return } onPick(draft) }} onMouseDown={(event) => event.stopPropagation()}>
+  return <div className="sheet-backdrop" onMouseDown={onClose}>
+    <form ref={dialogRef as React.Ref<HTMLFormElement>} className="bottom-sheet editor" role="dialog" aria-modal="true" aria-labelledby="date-title" noValidate onSubmit={(event) => { event.preventDefault(); if (!valid) { setValidation('Выберите дату и время.'); return } onPick(draft) }} onMouseDown={(event) => event.stopPropagation()}>
       <div className="sheet-handle"/>
       <div className="sheet-title"><h2 id="date-title">Когда</h2><button type="button" className="icon-button" data-dialog-initial-focus onClick={onClose} aria-label="Закрыть">×</button></div>
-      <p className="date-preview" aria-live="polite">{valid ? formatEntryDate(draft) : 'Дата не выбрана'}</p>
-      <div className="date-presets"><button type="button" onClick={() => shift(0)}>Сейчас</button><button type="button" onClick={() => shift(1)}>Вчера</button><button type="button" onClick={() => shift(2)}>Позавчера</button>
-        <button type="button" onClick={() => setCalendar(true)}>Другая дата</button>
+      <div className="sheet-body">
+        <p className="date-preview" aria-live="polite">{valid ? formatEntryDate(draft) : 'Дата не выбрана'}</p>
+        <div className="date-presets"><button type="button" onClick={() => shift(0)}>Сейчас</button><button type="button" onClick={() => shift(1)}>Вчера</button><button type="button" onClick={() => shift(2)}>Позавчера</button>
+          <button type="button" aria-expanded={!!calendar} onClick={() => setCalendar(calendar ? null : monthDateRange(calendarDate).from)}>Другая дата</button>
+        </div>
+        <GlideSlot className="date-calendar" view={calendar ? 'month' : null}>
+          {calendar && <CalendarGrid month={calendar} onMonth={setCalendar} from={calendarDate} to={calendarDate} onPick={chooseDay}/>}
+        </GlideSlot>
+        <label className="date-field">Дата и время <b className="weekday-badge">{formatShortWeekday(draft)}</b><input type="datetime-local" aria-invalid={Boolean(validation)} value={draft} onChange={(event) => choose(event.target.value)}/></label>
       </div>
-      <label className="date-field">Дата и время <b className="weekday-badge">{formatShortWeekday(draft)}</b><input type="datetime-local" aria-invalid={Boolean(validation)} value={draft} onChange={(event) => { setValidation(''); setDraft(event.target.value) }}/></label>
-      {validation && <p className="form-error" role="alert">{validation}</p>}
+      <p className="form-error date-error" role={validation ? 'alert' : undefined}>{validation}</p>
       <button className="primary">Готово</button>
     </form>
   </div>
-  {calendar && <CalendarSheet single from={calendarDate} to={calendarDate} onClose={() => setCalendar(false)} onPick={(day) => onPick(day + (draft || now()).slice(10))}/>}</>
 }
 
 // Переносим местные дату и время, а не длительность месяца в миллисекундах.
