@@ -14,7 +14,17 @@ const shots = typeof flags.shots === 'string' ? flags.shots : null
 if (shots) mkdirSync(shots, { recursive: true })
 const stand = await gwStand(port)
 const home = `/api/workspaces/${stand.workspaceId}`
-const data = await api(port, 'GET', `${home}/bootstrap?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`)
+const bootstrap = `${home}/bootstrap?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`
+const data = await api(port, 'GET', bootstrap)
+const rates = data.rates.pending ? (await api(port, 'GET', bootstrap + '&afterRates=1')).rates : data.rates
+function priceNote(code) {
+  const today = new Date().toLocaleDateString('sv-SE')
+  const day = [rates.quoteDates?.[code] ?? rates.date, rates.quoteDates?.RSD ?? rates.date].sort()[0]
+  if (!day || day >= today) return ''
+  const year = day.slice(0, 4) === today.slice(0, 4) ? undefined : 'numeric'
+  const label = new Date(day).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year, timeZone: 'UTC' })
+  return ' · курс на ' + plain(label).replace(' г.', '')
+}
 const wallet = 'Холодный кошелёк'
 const original = data.places.find((place) => place.name === wallet && place.currency === 'BTC')
 const firstAmount = data.placeAmounts.find((amount) => amount.placeId === original?.id)
@@ -104,7 +114,7 @@ async function removePlace(page, tile, name) {
 }
 
 async function foreground(page) {
-  const fresh = page.waitForResponse((response) => response.ok() && new URL(response.url()).pathname === `${home}/bootstrap`)
+  const fresh = page.waitForResponse((response) => response.ok() && new URL(response.url()).pathname === `${home}/bootstrap` && !new URL(response.url()).searchParams.has('afterRates'))
   await page.evaluate(() => {
     for (const state of ['hidden', 'visible']) {
       Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
@@ -151,11 +161,11 @@ for (const theme of ['light', 'dark']) {
 
     const input = sheet.getByLabel('Сколько монет')
     await input.fill('0,1')
-    assert.match(await text(sheet.locator('.place-hint')), /^≈ [\d ]+ RSD$/)
+    assert.match((await text(sheet.locator('.place-hint'))).replace(priceNote('BTC'), ''), /^≈ [\d ]+ RSD$/)
     await input.fill('0,12')
     assert.equal(await input.inputValue(), '0,12')
     const converted = await text(row(page, wallet).locator('b'))
-    assert.equal(await text(sheet.locator('.place-hint')), `≈ ${converted} RSD`)
+    assert.equal(await text(sheet.locator('.place-hint')), `≈ ${converted} RSD${priceNote('BTC')}`)
     await shot(page, theme, '5.2')
 
     // Для двух строк «Раньше» делаем копию с сегодняшней суммой. Кошелёк из demo остаётся для 5.3.
@@ -186,7 +196,7 @@ for (const theme of ['light', 'dark']) {
     const hint = detail.locator('.place-hint')
     const savedHint = await text(hint)
     assert.equal(await quantity.inputValue(), '0,12')
-    assert.match(savedHint, /^≈ [\d ]+ RSD ▲ [\d ]+ с \d+ [а-я]+(?: \d{4})?$/)
+    assert.match(savedHint.replace(priceNote('BTC'), ''), /^≈ [\d ]+ RSD ▲ [\d ]+ с \d+ [а-я]+(?: \d{4})?$/)
     await detail.getByRole('img', { name: /^В динарах, с / }).waitFor()
     assert.match(await text(detail.getByRole('group', { name: 'Раньше' })), /кошелёк добавлен\s*0,12 BTC/)
     await quantity.blur()
@@ -194,7 +204,7 @@ for (const theme of ['light', 'dark']) {
     await shot(page, theme, '5.3')
     await quantity.fill('0,24')
     assert.equal(await quantity.inputValue(), '0,24')
-    assert.match(await text(hint), /^≈ [\d ]+ RSD$/)
+    assert.match((await text(hint)).replace(priceNote('BTC'), ''), /^≈ [\d ]+ RSD$/)
     await quantity.fill('0,12')
     assert.equal(await text(hint), savedHint)
     await button(detail, 'Закрыть').click()
@@ -223,10 +233,10 @@ for (const theme of ['light', 'dark']) {
     await ada.click()
     assert.equal(await text(button(sheet, 'Монета')), 'ADA · Cardano')
     await input.fill('10')
-    const price = data.rates.ratesToRsd.ADA
+    const price = rates.ratesToRsd.ADA
     assert.ok(price > 0, 'В demo нужен курс ADA')
     const value = plain(Math.round(10 * price).toLocaleString('ru-RU'))
-    assert.equal(await text(sheet.locator('.place-hint')), `≈ ${value} RSD`)
+    assert.equal(await text(sheet.locator('.place-hint')), `≈ ${value} RSD${priceNote('ADA')}`)
     const addedAda = await addPlace(page, sheet)
     createdId = addedAda.place.id
     assert.deepEqual([addedAda.place.currency, addedAda.amount.amountMinor, addedAda.amount.scale], ['ADA', 1_000_000_000, 8])

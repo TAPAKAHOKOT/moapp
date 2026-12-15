@@ -4,7 +4,7 @@ import { readCategories, registerCategoryRoutes } from "./categories.js";
 import { EXPENSE_SELECT, expenseJson, registerExpenseRoutes, type ExpenseRow } from "./expenses.js";
 import { registerTagRoutes, TAGS_ORDERED, tagJson, type TagRow } from "./tags.js";
 import { INCOME_CATEGORIES_ORDERED, incomeCategoryJson, incomeJson, registerIncomeRoutes, type IncomeCategoryRow, type IncomeRow } from "./incomes.js";
-import { buildRateLookup, coinCatalogue, daysFrom, ensureRates, registerRateRoutes } from "./rates.js";
+import { buildQuoteLookup, coinCatalogue, daysFrom, registerRateRoutes, requestRates, waitForRates } from "./rates.js";
 import { registerSyncRoutes } from "./sync.js";
 import { noStore, workspaceContext } from "./tenant-domain-guard.js";
 import { jsonError } from "./validation.js";
@@ -43,38 +43,49 @@ function currencyList() {
  *
  * Places add today, the 1st, month ends and the comparison day. Coins and foreign shares also need every day since the first holding in the window.
  */
-function dailyRates(app: FastifyInstance, codes: Set<string>, days: Set<string>, coins: Map<string, string>) {
-  const lookup = buildRateLookup(app, codes);
+function dailyRates(app: FastifyInstance, codes: Set<string>, days: Set<string>, coins: Map<string, string>, today: string) {
+  const lookup = buildQuoteLookup(app, codes);
+  const latest = bootstrapRates(app.db);
   const daily: Record<string, Record<string, number>> = {};
   for (const date of days) {
-    const rsd = lookup("RSD", date);
+    const rsd = lookup("RSD", date)?.rate;
     if (!rsd) continue;
     const table: Record<string, number> = { RSD: 1 };
     for (const code of codes) {
       if (code === "RSD" || date < (coins.get(code) ?? "")) continue;
-      const rate = lookup(code, date);
-      if (rate) table[code] = rsd / rate;
+      const quote = lookup(code, date);
+      if (quote) table[code] = rsd / quote.rate;
     }
     daily[date] = table;
   }
-  return daily;
+  // Ключ в daily — день оценки, а цена монеты, как и цена валюты итога, может быть старше.
+  for (const code of codes) {
+    const quote = lookup(code, today);
+    if (quote) latest.quoteDates[code] = quote.date;
+  }
+  return { ...latest, daily };
 }
 
 function bootstrapRates(db: FastifyInstance["db"]) {
   const latest = db.prepare(`SELECT MAX(rate_date) date FROM exchange_rates
     WHERE base_currency='EUR' AND quote_currency='RSD'`).get() as { date: string | null };
   const ratesToRsd: Record<string, number> = { RSD: 1 };
-  if (!latest.date) return { base: "RSD", date: null, ratesToRsd };
-  const rows = db.prepare(`SELECT rate.quote_currency quote,rate.rate
+  const quoteDates: Record<string, string> = {};
+  if (!latest.date) return { base: "RSD", date: null, ratesToRsd, quoteDates };
+  const rows = db.prepare(`SELECT rate.quote_currency quote,rate.rate,rate.rate_date day
     FROM exchange_rates rate
     JOIN (SELECT quote_currency,MAX(rate_date) rate_date FROM exchange_rates
       WHERE base_currency='EUR' GROUP BY quote_currency) newest
       ON newest.quote_currency=rate.quote_currency AND newest.rate_date=rate.rate_date
-    WHERE rate.base_currency='EUR'`).all() as Array<{ quote: string; rate: number }>;
+    WHERE rate.base_currency='EUR'`).all() as Array<{ quote: string; rate: number; day: string }>;
   const rsd = rows.find((row) => row.quote === "RSD")?.rate;
-  if (rsd) for (const row of rows) ratesToRsd[row.quote] = rsd / row.rate;
+  if (rsd) for (const row of rows) {
+    ratesToRsd[row.quote] = rsd / row.rate;
+    // Для ещё не выбранной монеты достаточно передать отличие от общей даты.
+    if (row.day !== latest.date) quoteDates[row.quote] = row.day;
+  }
   ratesToRsd.RSD = 1;
-  return { base: "RSD", date: latest.date, ratesToRsd };
+  return { base: "RSD", date: latest.date, ratesToRsd, quoteDates };
 }
 
 async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
@@ -83,24 +94,26 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     onSend: noStore
   }, async (request, reply) => {
     const { workspaceId, userId } = workspaceContext(request);
-    const timeZone = requestTimeZone((request.query as { tz?: string }).tz);
+    const query = request.query as { tz?: string; afterRates?: string };
+    const timeZone = requestTimeZone(query.tz);
     const today = localDateKey(new Date(), timeZone);
-    const coins = coinStarts(app, workspaceId, today);
-    const first = [...coins.values()].sort()[0];
-    const catalogue = coinCatalogue(app);
-    if (first) await ensureRates(app, first, today, Date.now, coins);
+    const followUp = query.afterRates === "1";
+    if (followUp) {
+      const since = [...coinStarts(app, workspaceId, today).values()].sort()[0];
+      if (since) await waitForRates(app, since, today);
+    }
     // После обращения к источнику заново проверяем членство и читаем свежие данные пространства.
     const workspace = getWorkspaceSummary(app.db, workspaceId, userId);
     if (!workspace) return reply.code(404).send(jsonError("WORKSPACE_NOT_FOUND", "Workspace not found"));
-    const categories = readCategories(app, workspaceId, true);
+    const coins = coinStarts(app, workspaceId, today);
+    const first = [...coins.values()].sort()[0];
+    const pending = !followUp && first && requestRates(app, first, today, coins);
     // Первичная загрузка отдаёт последние 12 месяцев по календарю клиента; более ранние записи считаются и
     // подгружаются с экрана истории по запросу (GET /expenses?to=…), чтобы стартовый ответ не рос вместе с историей.
     const expensesSince = bootstrapWindowStart(today);
     const lower = utcBound(expensesSince, -1);
     // У старых записей не читаем поля и связи тегов. Отменённые банком остаются в истории.
-    const older = app.db.prepare(`SELECT COUNT(*) AS count FROM expenses
-      WHERE workspace_id=? AND deleted_at IS NULL AND occurred_at < ?`).get(workspaceId, lower) as { count: number };
-    const rows = app.db.prepare(`${EXPENSE_SELECT}
+    const rows = followUp ? [] : app.db.prepare(`${EXPENSE_SELECT}
       WHERE e.workspace_id=? AND e.deleted_at IS NULL AND e.occurred_at >= ?
       ORDER BY e.occurred_at DESC,e.id DESC`).all(workspaceId, lower) as ExpenseRow[];
     const days = new Set<string>();
@@ -110,10 +123,8 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
       days.add(day);
       return true;
     });
-    const tags = app.db.prepare(TAGS_ORDERED).all(workspaceId) as TagRow[];
     // Доходов в месяц единицы, поэтому они приходят все, без окна в двенадцать месяцев: история и «Итог» их не догружают.
-    const incomeCategories = app.db.prepare(INCOME_CATEGORIES_ORDERED).all(workspaceId) as IncomeCategoryRow[];
-    const incomes = app.db.prepare(`SELECT * FROM incomes WHERE workspace_id=? AND deleted_at IS NULL
+    const incomes = followUp ? [] : app.db.prepare(`SELECT * FROM incomes WHERE workspace_id=? AND deleted_at IS NULL
       ORDER BY occurred_at DESC,id DESC`).all(workspaceId) as IncomeRow[];
     // Свои настройки человека в этом пространстве; чужие сюда не попадают. Валюта аналитики — тоже своя у каждого.
     const settings = readMemberSettings(app.db, workspaceId, userId);
@@ -153,6 +164,26 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     for (const row of expenses) codes.add(row.currency);
     for (const row of incomes) codes.add(row.currency);
     for (const code of placeCurrencies) codes.add(code);
+    if (followUp) {
+      // Для уточнения нужны только даты и валюты. Не собираем теги и не сортируем записи повторно.
+      const records = app.db.prepare(`SELECT currency,occurred_at,1 AS expense FROM expenses
+        WHERE workspace_id=? AND deleted_at IS NULL AND occurred_at>=?
+        UNION ALL SELECT currency,occurred_at,0 FROM incomes WHERE workspace_id=? AND deleted_at IS NULL`);
+      for (const row of records.iterate(workspaceId, lower, workspaceId) as Iterable<{ currency: string; occurred_at: string; expense: number }>) {
+        const day = localDateKey(row.occurred_at, timeZone);
+        if (row.expense && day < expensesSince) continue;
+        days.add(day);
+        codes.add(row.currency);
+      }
+      return { workspaceId, rates: dailyRates(app, codes, days, coins, today) };
+    }
+    const rates = { ...dailyRates(app, codes, days, coins, today), ...(pending && { pending: true }) };
+    const older = app.db.prepare(`SELECT COUNT(*) AS count FROM expenses
+      WHERE workspace_id=? AND deleted_at IS NULL AND occurred_at < ?`).get(workspaceId, lower) as { count: number };
+    const catalogue = coinCatalogue(app);
+    const categories = readCategories(app, workspaceId, true);
+    const tags = app.db.prepare(TAGS_ORDERED).all(workspaceId) as TagRow[];
+    const incomeCategories = app.db.prepare(INCOME_CATEGORIES_ORDERED).all(workspaceId) as IncomeCategoryRow[];
     return {
       workspaceId,
       workspace,
@@ -169,7 +200,7 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
       ...holdings,
       currencies: currencyList(),
       placeCoins: catalogue?.current ?? fallbackCoins(coins.keys()),
-      rates: { ...bootstrapRates(app.db), daily: dailyRates(app, codes, days, coins) },
+      rates,
       timeZone,
       // Итоги по умолчанию показываются в валюте пространства; поле оставлено под именем, которое знают старые кэши.
       defaultAnalyticsCurrency: workspace.currency,

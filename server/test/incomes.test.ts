@@ -369,7 +369,8 @@ test("split=1 groups the card month by local day and the preceding year by month
   const path = "/analytics/balance?from=2027-01-15&to=2027-01-31&currency=RSD&tz=Europe/Belgrade&sources=6";
   const plain = (await call(first, "GET", path)).json();
   assert.equal(plain.split, undefined);
-  const { split, ...totals } = (await call(second, "GET", path + "&split=1")).json();
+  const { split, rateDate, ...totals } = (await call(second, "GET", path + "&split=1")).json();
+  assert.equal(rateDate, "2026-06-10", "the breakdown includes the prior year’s foreign expenses");
   assert.deepEqual(totals, plain);
   assert.equal(totals.expenseMinor, 400);
   assert.equal(split.incomeMinor, 245_000_00);

@@ -41,7 +41,7 @@ const card: Place = { id: 'card', name: 'Карта', currency: 'RSD', kind: 'su
 const amount = (day: string, major: number): PlaceAmount => ({ placeId: 'card', day, amountMinor: major * 100, scale: 2 })
 const otherExpense: Expense = { id: 'other', amountMinor: 50_000, currency: 'RSD', categoryId: 'products', note: 'хлеб', tagIds: [], occurredAt: '2026-12-13T08:00:00.000Z', createdAt: '2026-12-13T08:00:00.000Z', updatedAt: '2026-12-13T08:00:00.000Z', version: 1, deletedAt: null }
 
-type Server = { places: Place[]; amounts: PlaceAmount[]; expenses: Expense[]; settings: MemberSettings; snapshotFails?: boolean; syncFails?: boolean; created: Map<string, string>
+type Server = { rates?: WorkspaceBootstrap['rates']; places: Place[]; amounts: PlaceAmount[]; expenses: Expense[]; settings: MemberSettings; snapshotFails?: boolean; syncFails?: boolean; created: Map<string, string>
   accounts: Map<string, AccountSettings>; accountSaves: Array<{ userId: string; settings: SettingsPatch<AccountSettings> }> }
 let server: Server
 let requests: string[]
@@ -57,7 +57,7 @@ function snapshot(): WorkspaceBootstrap {
     tags: [],
     currencies: [{ code: 'RSD', name: 'сербский динар', symbol: 'RSD', decimals: 2 }, { code: 'EUR', name: 'евро', symbol: '€', decimals: 2 }],
     placeCoins: [{ code: 'ADA', name: 'Cardano' }, { code: 'USDT', name: 'Tether' }],
-    rates: { base: 'RSD', date: TODAY, ratesToRsd: { RSD: 1, EUR: 117 } },
+    rates: server.rates ?? { base: 'RSD', date: TODAY, ratesToRsd: { RSD: 1, EUR: 117 } },
     // Удалённые места снимок, как настоящий сервер, не отдаёт.
     expenses: server.expenses, places: server.places.filter((place) => !place.archivedAt),
     placeAmounts: server.amounts.filter((item) => server.places.some((place) => place.id === item.placeId && !place.archivedAt)), settings: server.settings,
@@ -316,6 +316,26 @@ async function addLost(name: string, major: number) {
 const ADDED = 'Этот кошелёк уже был добавлен. Нажмите «Сохранить», чтобы записать правки.'
 
 describe('a workspace snapshot and a place saved while it was on its way', () => {
+  it('shows the last price immediately, then updates only rates and keeps a concurrent edit', async () => {
+    server.places.push({ ...card, id: 'coin', name: 'Биржа', currency: 'USDT', sortOrder: 1 })
+    server.amounts.push({ placeId: 'coin', day: YESTERDAY, amountMinor: 100_000_000, scale: 8 })
+    server.rates = { ...snapshot().rates, pending: true, ratesToRsd: { RSD: 1, USDT: 100 }, quoteDates: { USDT: YESTERDAY } }
+    let finish!: (rates: WorkspaceBootstrap['rates']) => void
+    const update = vi.spyOn(workspaceApi, 'getUpdatedRates').mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    await startOnAnalytics()
+    expect(placeAmount('Биржа')).toBe('100')
+    expect(screen.getByText('Всё в динарах по курсу на 12 декабря')).toBeTruthy()
+    await saveAmount('321')
+    finish({ base: 'RSD', date: TODAY, ratesToRsd: { RSD: 1, USDT: 110 } })
+    await waitFor(() => expect(placeAmount('Биржа')).toBe('110'))
+    expect(cardAmount()).toBe('321')
+    expect(screen.getByText('Всё в динарах по курсу на сегодня')).toBeTruthy()
+    await waitFor(async () => expect((await phone())?.rates.ratesToRsd.USDT).toBe(110))
+    expect(await amountsOf('card')).toContainEqual(amount(TODAY, 321))
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(bootstrapRequests()).toBe(1)
+  })
+
   it('keeps the saved amount on the screen and on the phone and takes the rest of the snapshot', async () => {
     await seedPhone(snapshot())
     // Второй участник записал трату до снимка; снимок сформирован сразу, но придёт после сохранения суммы.

@@ -118,7 +118,7 @@ type WorkspaceBootstrap = {
   positionDays?: PositionDay[]
   placeCoins?: { code: string; name: string }[] // absent from caches before coin search
   currencies: Currency[]
-  rates: { base: 'RSD'; date: string | null; ratesToRsd: Record<string, number>; daily?: Record<string, Record<string, number>> }
+  rates: { base: 'RSD'; date: string | null; quoteDates?: Record<string, string>; pending?: true; ratesToRsd: Record<string, number>; daily?: Record<string, Record<string, number>> }
   defaultAnalyticsCurrency: string
   settings: MemberSettings // absent in caches written before settings moved to the account
   serverTime: string
@@ -133,6 +133,10 @@ there are places, today, the 1st of the month, the last 13 month ends and the da
 add each day from the first holding within the 13-month window. Missing quotes use the last known rate or
 the nearest later one before the first quote.
 The latest `ratesToRsd` also provides prices for coins without a place yet.
+The first response uses stored quotes. For older coin estimates the client displays the earlier of the coin
+and target quote dates from `rates.quoteDates`, falling back to `rates.date`. When `rates.pending` is true,
+one request with `afterRates=1` returns `{ workspaceId, rates }` after the outstanding downloads finish.
+Only rates for the same live snapshot are replaced. Local edits stay in place.
 
 The client rejects a bootstrap whose `workspaceId` differs from the requested workspace. IndexedDB bootstrap records use the compound key `(userId, workspaceId)`. Outbox records use `(userId, workspaceId, operationId)`, and their stored `userId`/`workspaceId` must match the requested storage scope. Offline fallback reads only the current authenticated user's cache for the requested workspace.
 
@@ -777,6 +781,7 @@ type AnalyticsData = {
   expenseCount: number
   convertedCount: number
   rateDate: string | null
+  ratesPending?: true
   missingCurrencies: string[]
   daily: { date: string; amountMinor: number; count: number }[]
   categories: { categoryId: string; name: string; color: string | null; amountMinor: number; count: number }[]
@@ -786,6 +791,11 @@ type AnalyticsData = {
 ```
 
 The current wrapper supplies `from`, `to`, and `currency`; `categoryId` is optional. `missingCurrencies` identifies expenses omitted from converted totals, and `rateDate` is nullable. Date filters use the `Europe/Belgrade` calendar while expense instants remain ISO UTC.
+
+Both analytics routes use cached quotes immediately. Reports that need no conversion skip the source.
+`rateDate` is the oldest quote used for conversion and is optional on balance reports. If `ratesPending`
+is true, the client shows the estimate, repeats that query once with `afterRates=1` and caches only the
+settled report. Changing the period cancels the follow-up.
 
 The server also exposes normal-session-only global rate routes:
 

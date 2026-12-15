@@ -182,6 +182,8 @@ type WorkspaceBootstrap = {
   rates: {
     base: 'RSD'
     date: string | null
+    quoteDates: Record<string, string>
+    pending?: true
     ratesToRsd: Record<string, number>
     daily: Record<string, Record<string, number>> // YYYY-MM-DD → RSD per major unit of each currency
   }
@@ -213,6 +215,11 @@ Bootstrap checks for missing quotes even inside ranges already covered for fiat,
 Frankfurter request queue, retry interval and nearest-rate fallback as analytics. The latest rates include all stored
 coins for a preview before creating a place. The fiat catalogue stays unchanged.
 
+Bootstrap returns stored rates immediately. `rates.quoteDates[code]` gives the original quote date for today's
+estimate, with `rates.date` as the default for preview coins. If `rates.pending` is true, one follow-up
+`GET /api/workspaces/:workspaceId/bootstrap?tz=…&afterRates=1` waits for the outstanding price downloads,
+rechecks membership and returns only `{ workspaceId, rates }`. It starts no downloads.
+
 `placeCoins` lists the coins allowed for new places. Bootstrap and coin creation share one in-memory catalogue
 per server. The first request and the first request after 24 hours fetch `/v2/currencies` from Frankfurter,
 taking the code and name of entries with `type` equal to `crypto`. Concurrent requests share the download.
@@ -231,7 +238,7 @@ type WorkspaceBootstrap = {
   placeAmounts: PlaceAmount[]
   positions: PlacePosition[]
   positionDays: PositionDay[]
-  rates: { base: 'RSD'; date: string | null; ratesToRsd: Record<string, number>; daily: Record<string, Record<string, number>> }
+  rates: { base: 'RSD'; date: string | null; quoteDates: Record<string, string>; pending?: true; ratesToRsd: Record<string, number>; daily: Record<string, Record<string, number>> }
 }
 ```
 
@@ -684,6 +691,7 @@ counted in `skipped`.
   expenseCount: number
   convertedCount: number
   rateDate: string | null
+  ratesPending?: true
   missingCurrencies: string[]
   daily: { date: string; amountMinor: number; count: number }[]
   categories: { categoryId: string; name: string; color: string | null; amountMinor: number; count: number }[]
@@ -703,6 +711,8 @@ All four query parameters are optional: `from` defaults to the first day of the 
   from: string
   to: string
   seriesFrom: string
+  rateDate?: string
+  ratesPending?: true
   incomeMinor: number
   incomeCount: number
   expenseMinor: number
@@ -737,7 +747,9 @@ Rate routes are global rather than workspace-scoped, but still require a normal 
 - `POST /api/rates/refresh` is a JSON mutation (send `{}`) and returns `{fetched:number,dates:string[]}`; an upstream failure returns `502 RATES_UNAVAILABLE`.
 - `GET /api/rates/convert?amount=10&from=EUR&to=RSD&date=2026-08-03` converts a fiat major-unit amount and returns `{amount,rateDate,currency}`; no cached conversion returns `503 RATE_MISSING`.
 
-A day takes the last rate known on or before it; a day before the first known rate takes the nearest later one. Bootstrap day rates, both analytics routes and `/rates/convert` follow this one rule. Before converting, the analytics routes and `/rates/convert` download the days of `[from − 7, to]` — the period and the week before it, so a weekend at the start gets Friday's rate — that no download has brought yet. Each missing piece is a download of its own; at most four downloads of missing days run at once and the rest wait their turn. The refresh of the latest rates (`POST /api/rates/refresh` and the daily scheduled run) is a separate single request outside this limit. The server remembers which days the source has actually returned. Which days an answer covers depends on the kind of source, told by the configured `FRANKFURTER_URL`: Frankfurter v2 (an address ending in `/v2`, the default) publishes a rate for every calendar day, so exactly the returned dates are covered; a compatible v1 mirror (any other address) publishes workdays only, so the returned dates and every day between two neighbouring known dates — its weekends and holidays — are covered, the known dates being the returned ones and, when an earlier download covered them, the days right before and after the piece. An answer without a single good date of the piece covers nothing with either source, even between two covered neighbours: such days are asked again, at most once per half hour. The days after the last known date stay uncovered. Dates outside the requested piece are dropped, neither stored nor covered, and an answer holding only such dates covers nothing. An answer is refused whole when any row is in another base or has none, or when its form is broken: neither an array nor a v1 object, a row that is not an object, a row or a v1 object without a calendar date. A refused answer stores and covers nothing, the stored rates stay, and it counts as a failed attempt. A row whose rate is not a finite positive number (like `"N/A"` or `0`) or whose currency code is empty — in a v1 object, such a currency of `rates` — is skipped alone: it is not stored, the stored rate stays, and its day is not covered, even inside a workday gap, so the day is asked again after half an hour; the other rows are stored and cover their days. Rates and their coverage are written in one transaction: if the coverage cannot be written, the rates are not kept either. Today and later days are never covered, as the source keeps refining a day until it is over. Rates stored without this record (an older base, the daily download of the latest rates) count as not downloaded, so each requested period is downloaded once more. Migration 18 drops stored rates that are not finite positive numbers — an older server could store text such as `"N/A"` or an infinite rate — so such a day counts by the nearest good rate. Days tried in the last 30 minutes, whatever the answer was, and days being downloaded or waiting for their turn are never asked again; the half hour counts from the moment a download calls the source, not from when it was queued; a request waits for every download that touches its `[from − 7, to]`, its own and those started before it, instead of answering from the old cache.
+A day takes the last rate known on or before it; a day before the first known rate takes the nearest later one. Bootstrap day rates, both analytics routes and `/rates/convert` follow this one rule. Both analytics routes return stored estimates immediately and skip the source entirely if no conversion is needed after filtering. `rateDate` gives the oldest quote used for conversion. If `ratesPending` is true, the client may repeat the same query once with `afterRates=1` to wait for ongoing downloads. Membership is checked again after waiting.
+
+When conversion is needed, the analytics routes and `/rates/convert` download the days of `[from − 7, to]` — the period and the week before it, so a weekend at the start gets Friday's rate — that no download has brought yet. Each missing piece is a download of its own; at most four downloads of missing days run at once and the rest wait their turn. The refresh of the latest rates (`POST /api/rates/refresh` and the daily scheduled run) is a separate single request outside this limit. The server remembers which days the source has actually returned. Which days an answer covers depends on the kind of source, told by the configured `FRANKFURTER_URL`: Frankfurter v2 (an address ending in `/v2`, the default) publishes a rate for every calendar day, so exactly the returned dates are covered; a compatible v1 mirror (any other address) publishes workdays only, so the returned dates and every day between two neighbouring known dates — its weekends and holidays — are covered, the known dates being the returned ones and, when an earlier download covered them, the days right before and after the piece. An answer without a single good date of the piece covers nothing with either source, even between two covered neighbours: such days are asked again, at most once per half hour. The days after the last known date stay uncovered. Dates outside the requested piece are dropped, neither stored nor covered, and an answer holding only such dates covers nothing. An answer is refused whole when any row is in another base or has none, or when its form is broken: neither an array nor a v1 object, a row that is not an object, a row or a v1 object without a calendar date. A refused answer stores and covers nothing, the stored rates stay, and it counts as a failed attempt. A row whose rate is not a finite positive number (like `"N/A"` or `0`) or whose currency code is empty — in a v1 object, such a currency of `rates` — is skipped alone: it is not stored, the stored rate stays, and its day is not covered, even inside a workday gap, so the day is asked again after half an hour; the other rows are stored and cover their days. Rates and their coverage are written in one transaction: if the coverage cannot be written, the rates are not kept either. Today and later days are never covered, as the source keeps refining a day until it is over. Rates stored without this record (an older base, the daily download of the latest rates) count as not downloaded, so each requested period is downloaded once more. Migration 18 drops stored rates that are not finite positive numbers — an older server could store text such as `"N/A"` or an infinite rate — so such a day counts by the nearest good rate. Days tried in the last 30 minutes, whatever the answer was, and days being downloaded or waiting for their turn are never asked again; the half hour counts from the moment a download calls the source, not from when it was queued. Only `/rates/convert` and explicit follow-ups wait for the downloads touching their period.
 
 ## Invitations and capability links
 

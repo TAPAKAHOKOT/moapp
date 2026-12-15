@@ -365,8 +365,16 @@ const CURRENCY_IN_WORDS: Record<string, string> = {
 export const currencyInWords = (currency: string) => CURRENCY_IN_WORDS[currency] ?? `в ${currency}`
 
 /** «Всё в динарах по курсу на сегодня»; у редкой валюты — её код. */
-export function totalCaption(currency: string) {
-  return `Всё ${currencyInWords(currency)} по курсу на сегодня`
+export function totalCaption(currency: string, day = 'сегодня') {
+  return `Всё ${currencyInWords(currency)} по курсу на ${day}`
+}
+
+// Общая дата в старых снимках относится к динару. Из двух котировок берём более раннюю,
+// евро служит базой и собственной котировки не требует.
+export function coinRateDay(rates: RateSnapshot, coin: string, target: string) {
+  const source = rates.quoteDates?.[coin] ?? rates.date
+  const dest = target === 'EUR' ? null : rates.quoteDates?.[target] ?? rates.date
+  return dest && (!source || dest < source) ? dest : source
 }
 
 // ——— Данные пространства после ответа сервера: места меняются только при сети, поэтому кладём ровно то, что он вернул ———

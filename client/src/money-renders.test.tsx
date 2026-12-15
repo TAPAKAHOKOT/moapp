@@ -1322,6 +1322,16 @@ describe('coin places', () => {
     expect(textOf(row('Биржа'))).toContain('10 000 000 USDT · сегодня')
   })
 
+  it('dates the estimate by the oldest quote used and keeps the amount date separate', () => {
+    const quoteDates = { RSD: '2027-02-14', BTC: '2027-02-13', USDT: today }
+    render(<Harness initial={{ ...coins, rates: { ...rates, pending: true, quoteDates } }}/>)
+    expect(textOf(card())).toContain('Всё в динарах по курсу на 13 февраля')
+    expect(textOf(row('Биржа'))).toContain('20 дней назад')
+    fireEvent.click(row('Биржа'))
+    const sheet = within(screen.getByRole('dialog', { name: 'Биржа' }))
+    expect(hintLines(sheet.getByRole('status'))[0]).toContain('RSD · курс на 14 февраля')
+  })
+
   it('без сети оставляет график и историю монеты, на месте пересчёта показывает сообщение', () => {
     render(<Harness initial={coins} online={false}/>)
     expect(textOf(row('Холодный кошелёк'))).toBe('Холодный кошелёк620 3590,12 BTC · 20 дней назад')
@@ -1393,6 +1403,7 @@ describe('coin places', () => {
     expect(row('Биржа').querySelector('small')!.className).toBe('')
     expect(textOf(card())).toContain('без USDC: нет курса')
     fireEvent.click(row('Биржа'))
+    expect(textOf(screen.getByRole('status'))).toBe('Нет курса USDC')
     expect(screen.queryByRole('img')).toBeNull()
     expect(textOf(screen.getByRole('group', { name: 'Раньше' }))).toContain('1 500 USDC')
   })

@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { AnalyticsActivity } from '../analytics-visibility'
-import { getBalance } from '../workspace-api'
+import { getBalance, readReport } from '../workspace-api'
 import { readOutbox, subscribeOutbox } from '../workspace-offline'
 import type { BalanceData, Currency, IncomeCategory, RateSnapshot, WorkspaceOutboxItem } from '../types'
 import { BALANCE_MONTHS, balanceCaption, fallbackBalance, monthOf, monthName, shortMonth } from '../balance'
@@ -173,9 +173,9 @@ export function useBalanceReport({ userId, workspaceId, online, shown, withSourc
     if (cached) { setRemote({ key, data: cached }); return }
     const controller = new AbortController()
     const timer = setTimeout(() => { controller.abort(); setFailure(key) }, BALANCE_WAIT_MS)
-    getBalance(workspaceId, { from, to, seriesFrom, sources, withSplit }, target, controller.signal).then((data) => {
-      if (controller.signal.aborted) return
-      answers.set(key, data)
+    const load = (afterRates: boolean) => getBalance(workspaceId, { from, to, seriesFrom, sources, withSplit }, target, controller.signal, afterRates)
+    readReport(load, controller.signal, (data) => {
+      if (!data.ratesPending) answers.set(key, data)
       if (answers.size > 24) answers.delete(answers.keys().next().value!)
       setRemote({ key, data })
     }).catch(() => { if (!controller.signal.aborted) setFailure(key) }).finally(() => clearTimeout(timer))

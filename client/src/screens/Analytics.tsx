@@ -1,6 +1,6 @@
 import { Suspense, lazy, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { WorkspaceApiError as ApiError, getAnalytics, saveMemberSettings } from '../workspace-api'
+import { WorkspaceApiError as ApiError, getAnalytics, readReport, saveMemberSettings } from '../workspace-api'
 import { AnalyticsVisible } from '../analytics-visibility'
 import { patchSettings } from '../settings'
 import type { SettingsPatch } from '../settings'
@@ -695,9 +695,9 @@ function useExpenseReport({ cache, workspaceId, target, timeZone, categoryId, ta
     // Ответ другого периода уже исключён по ключу. Сбрасываем только ошибку
     // при повторе, иначе пустой ответ сам вызвал бы лишний рендер.
     if (answer?.error) setAnswer(undefined)
-    getAnalytics(workspaceId, from, to, target, filter, controller.signal).then((data) => {
-      if (controller.signal.aborted) return
-      cache.set(key, data)
+    const load = (afterRates: boolean) => getAnalytics(workspaceId, from, to, target, filter, controller.signal, afterRates)
+    readReport(load, controller.signal, (data) => {
+      if (!data.ratesPending) cache.set(key, data)
       if (cache.size > 40) cache.delete(cache.keys().next().value!)
       setAnswer({ cache, key, data })
     }).catch((reason) => {

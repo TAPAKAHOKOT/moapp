@@ -1,6 +1,6 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { appTimeZone, localDateKey, localInputToIso, workspaceCurrency } from './utils'
-import { WorkspaceApiError as ApiError, allowWorkspaceMutations, blockWorkspaceMutations, discardOutboxIssues, flushSettings, getBootstrap, getCardQueueStatus, getSession, listExpenses, listMods, logoutExpected, prepareInitialOrManualRecovery, probeServer, retryOutboxIssue, saveAccountSettings, setSessionContext, syncAllWorkspaces, withLoadedPlaces, withPhonePlaces } from './workspace-api'
+import { WorkspaceApiError as ApiError, allowWorkspaceMutations, blockWorkspaceMutations, discardOutboxIssues, flushSettings, getBootstrap, getCardQueueStatus, getSession, getUpdatedRates, listExpenses, listMods, logoutExpected, prepareInitialOrManualRecovery, probeServer, retryOutboxIssue, saveAccountSettings, setSessionContext, syncAllWorkspaces, withLoadedPlaces, withPhonePlaces } from './workspace-api'
 import { cacheBootstrap, cachePlaces, cacheProfile, migrateLegacyOfflineData, outboxStats, readCachedProfile, waitForWorkspaceOfflineWrites } from './workspace-offline'
 import { patchSettings, sameButHistoryFilters } from './settings'
 import type { SettingsPatch } from './settings'
@@ -695,6 +695,23 @@ export default function App({ capability = null }: { capability?: CapabilityInte
       })
     }
   },[auth?.currentSessionId,auth?.user.id,updateState,workspaceId])
+
+  // После загрузки цен меняются только курсы того же снимка. Записи, введённые за
+  // это время, остаются на месте. Новый снимок или смена пространства отменяют уточнение.
+  const liveSnapshot=workspaceId && state.runtimes[workspaceId]?.source==='network'
+  const pendingRates=liveSnapshot && activeBootstrap?.rates.pending ? activeBootstrap.rates : null
+  useEffect(()=>{
+    if(!workspaceId||!pendingRates||!online)return
+    const controller=new AbortController()
+    void getUpdatedRates(workspaceId,controller.signal).then((rates)=>{
+      if(!controller.signal.aborted)setWorkspaceData((data)=>data.rates===pendingRates?{...data,rates}:data)
+    }).catch((error)=>{
+      if(controller.signal.aborted)return
+      // При потере доступа перепроверяем сессию. При сбое сети остаётся оценка с датой.
+      if(error instanceof ApiError&&(error.status===401||error.code==='WORKSPACE_NOT_FOUND'||error.code==='SESSION_CONTEXT_CHANGED'))void refresh()
+    })
+    return()=>controller.abort()
+  },[workspaceId,pendingRates,online,setWorkspaceData,refresh])
 
   const refreshPending=useCallback(()=>{
     const current=stateRef.current

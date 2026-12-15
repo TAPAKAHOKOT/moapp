@@ -168,6 +168,9 @@ export type TbankStatementResult = {
 }
 
 export type RateSnapshot = {
+  /** Даты котировок для оценки на сегодня. У каждой монеты и валюты своя дата. */
+  quoteDates?: Record<string, string>
+  pending?: boolean
   base: 'RSD'
   date: string | null
   ratesToRsd: Record<string, number>
@@ -186,6 +189,7 @@ export type SyncResult = {
 }
 
 export type AnalyticsData = {
+  ratesPending?: boolean
   currency: string
   from: string
   to: string
@@ -214,6 +218,8 @@ export type BalanceSplit = {
 
 /** Пришло и ушло за период и по месяцам ряда (`seriesFrom`…`to`), в одной валюте по курсу дня каждой записи. */
 export type BalanceData = {
+  ratesPending?: boolean
+  rateDate?: string
   currency: string
   timeZone: string
   from: string

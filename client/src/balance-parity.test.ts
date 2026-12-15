@@ -86,6 +86,12 @@ type Member = Awaited<ReturnType<typeof member>>
 const snapshot = async (who: Member) => await who.call('GET', `/bootstrap?tz=${encodeURIComponent(TZ)}`) as WorkspaceBootstrap
 const routeBalance = async (who: Member, period: BalancePeriod & { sources?: '6'; split?: '1' }, currency: string) =>
   await who.call('GET', `/analytics/balance?${new URLSearchParams({ ...period, currency, tz: TZ })}`) as BalanceData
+// Только сервер знает дату исходной котировки. Сводку, суммы и все ряды сравниваем целиком.
+async function comparableBalance(who: Member, period: BalancePeriod, currency: string) {
+  const { rateDate, ...balance } = await routeBalance(who, period, currency)
+  if (rateDate) expect(rateDate).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+  return balance
+}
 const phoneBalance = (data: WorkspaceBootstrap, period: BalancePeriod, currency: string, incomes = data.incomes ?? []) =>
   fallbackBalance({ expenses: data.expenses, incomes, incomeCategories: data.incomeCategories ?? [], currencies: data.currencies, rates: data.rates }, currency, period, TZ)
 
@@ -242,7 +248,7 @@ describe('«Итог» on the phone and on the server', () => {
     for (const period of periods()) {
       const phone = phoneBalance(data, period, currency)
       expect(phone.missingCurrencies).toEqual([])
-      expect(phone).toEqual(await routeBalance(home, period, currency))
+      expect(phone).toEqual(await comparableBalance(home, period, currency))
       const sources = incomeSourcesByMonth({ ...data, incomes: data.incomes ?? [] }, currency, period.to, TZ)
       const response = await routeBalance(home, { ...period, sources: '6' }, currency)
       expect(response.sourcesByMonth).toEqual(sources)
@@ -263,7 +269,7 @@ describe('«Итог» on the phone and on the server', () => {
     // считает сервер). Последний курс к её дню не подставляется.
     for (const currency of ['RSD', 'EUR', 'GBP']) expect(phoneBalance(data, period, currency, [late, ...data.incomes ?? []]).missingCurrencies).toEqual(['USD'])
     const fresh = await snapshot(home)
-    for (const currency of ['RSD', 'EUR', 'GBP']) expect(phoneBalance(fresh, period, currency)).toEqual(await routeBalance(home, period, currency))
+    for (const currency of ['RSD', 'EUR', 'GBP']) expect(phoneBalance(fresh, period, currency)).toEqual(await comparableBalance(home, period, currency))
   })
 })
 
@@ -280,7 +286,7 @@ describe('«Итог» in the analytics currency of a member', () => {
     const period = balancePeriod(previous.to, today)
     const phone = phoneBalance(data, period, 'GBP')
     expect(phone.missingCurrencies).toEqual([])
-    expect(phone).toEqual(await routeBalance(flat, period, 'GBP'))
+    expect(phone).toEqual(await comparableBalance(flat, period, 'GBP'))
     // По курсу дня: 11 700 / 117,21 × 0,8 = 79,86 GBP, а не 89,84 по последнему курсу 0,9.
     expect([phone.incomeMinor, phone.expenseMinor]).toEqual([79_86, 7_99])
   })

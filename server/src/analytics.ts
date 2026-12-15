@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { EXPENSE_TAG_IDS, parseTagIds, type ExpenseRow } from "./expenses.js";
-import { buildRateLookup, convertMajor, ensureRates } from "./rates.js";
+import { buildQuoteLookup, requestRates, waitForRates } from "./rates.js";
 import { hasWorkspaceMembership, noStore, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
 import { isCalendarDate, isCurrency, jsonError, minorDigits, repeatedQueryError } from "./validation.js";
 import { bootstrapWindowStart, localDateKey, requestTimeZone, utcBound } from "./calendar.js";
@@ -37,6 +37,38 @@ function monthsBetween(from: string, to: string): string[] {
   }
 }
 
+// Один поиск в памяти на оба вида отчёта. До первого перевода валют нет ни чтения цен,
+// ни обращения к источнику. Дата евро к самому себе не участвует в дате котировки.
+function reportRates(app: FastifyInstance, target: string, codes: () => Iterable<string>) {
+  let prices: ReturnType<typeof buildQuoteLookup> | undefined;
+  const lookup = (code: string, date: string) => (prices ??= buildQuoteLookup(app, codes()))(code, date);
+  let foreign = false, provisional = false;
+  let rateDate: string | undefined;
+  const targetUnit = 10 ** minorDigits(target);
+  function pair(currency: string, date: string) {
+    foreign = true;
+    const source = lookup(currency, date);
+    const dest = lookup(target, date);
+    if (source?.date !== date || dest?.date !== date) provisional = true;
+    if (!source || !dest) return undefined;
+    const used = currency === "EUR" ? dest.date : target === "EUR" || source.date < dest.date ? source.date : dest.date;
+    if (!rateDate || used < rateDate) rateDate = used;
+    return { source, dest };
+  }
+  function convert(amountMinor: number, currency: string, date: string, share = 1) {
+    // Сохраняем порядок округления доли тега в основной валюте.
+    if (currency === target) return share === 1 ? amountMinor : Math.round(amountMinor / targetUnit * share * targetUnit);
+    const prices = pair(currency, date);
+    if (!prices) return undefined;
+    return Math.round(amountMinor / 10 ** minorDigits(currency) / prices.source.rate * prices.dest.rate * share * targetUnit);
+  }
+  function status(from: string, to: string, afterRates?: string) {
+    const pending = foreign && afterRates !== "1" && requestRates(app, from, to);
+    return { ...(rateDate && { rateDate }), ...(pending && provisional && { ratesPending: true }) };
+  }
+  return { lookup, pair, convert, status };
+}
+
 export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/workspaces/:workspaceId/analytics", {
     preHandler: app.requireWorkspaceMember,
@@ -45,7 +77,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
     const { workspaceId, userId } = workspaceContext(request);
     const repeated = repeatedQueryError(request.query);
     if (repeated) return reply.code(400).send(jsonError("VALIDATION", repeated));
-    const q = request.query as { from?: string; to?: string; currency?: string; categoryId?: string; tagId?: string; tz?: string };
+    const q = request.query as { from?: string; to?: string; currency?: string; categoryId?: string; tagId?: string; tz?: string; afterRates?: string };
     const timeZone = requestTimeZone(q.tz);
     const today = localDateKey(new Date(), timeZone);
     const defaultFrom = `${today.slice(0, 8)}01`;
@@ -59,10 +91,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       return reply.code(400).send(jsonError("VALIDATION", "Valid from, to and currency are required"));
     }
 
-    await ensureRates(app, from, to);
-
-    // ensureRates performs network I/O. Membership must be checked again before
-    // any tenant data is read, in case access was removed while rates loaded.
+    if (q.afterRates === "1") await waitForRates(app, from, to);
     if (!hasWorkspaceMembership(app, workspaceId, userId)) return sendWorkspaceNotFound(reply);
     if (categoryId && !app.db.prepare("SELECT 1 FROM categories WHERE workspace_id=? AND id=?")
       .get(workspaceId, categoryId)) {
@@ -87,8 +116,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
     const missing = new Set<string>();
     let totalMinor = 0;
     let convertedCount = 0;
-    let oldestRateDate: string | undefined;
-    const targetDigits = minorDigits(target);
+    const rates = reportRates(app, target, () => [target, ...rows.map((row) => row.currency)]);
     for (const row of rows) {
       const date = localDateKey(row.occurred_at, timeZone);
       if (date < from || date > to) continue;
@@ -97,13 +125,10 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       expenseCount++;
       // В фокусе на теге берём только его долю. Без фокуса делим уже округлённую сумму.
       const share = tagId && tagId !== UNTAGGED ? 1 / ids.length : 1;
-      const sourceDigits = minorDigits(row.currency);
-      const converted = convertMajor(app, row.amount_minor / 10 ** sourceDigits, row.currency, target, date);
-      if (!converted) { missing.add(row.currency); continue; }
-      const amountMinor = Math.round(converted.amount * share * 10 ** targetDigits);
+      const amountMinor = rates.convert(row.amount_minor, row.currency, date, share);
+      if (amountMinor === undefined) { missing.add(row.currency); continue; }
       convertedCount++;
       totalMinor += amountMinor;
-      oldestRateDate = !oldestRateDate || converted.rateDate < oldestRateDate ? converted.rateDate : oldestRateDate;
       const day = daily.get(date) ?? { amountMinor: 0, count: 0 };
       day.amountMinor += amountMinor;
       day.count++;
@@ -123,6 +148,8 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       weekdays[weekday]!.amountMinor += amountMinor;
       weekdays[weekday]!.count++;
     }
+    // Только после календаря и обоих фильтров известно, нужен ли перевод хотя бы одной записи.
+    const status = rates.status(from, to, q.afterRates);
     const names = new Map((app.db.prepare(`SELECT id,name,color FROM categories WHERE workspace_id=?`)
       .all(workspaceId) as Array<{ id: string; name: string; color: string | null }>).map((category) => [category.id, category]));
     const tagNames = new Map((app.db.prepare(`SELECT id,name,color FROM tags WHERE workspace_id=?`)
@@ -135,7 +162,8 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       totalMinor,
       expenseCount,
       convertedCount,
-      rateDate: oldestRateDate ?? null,
+      rateDate: null,
+      ...status,
       missingCurrencies: [...missing],
       daily: [...daily].map(([date, point]) => ({ date, ...point })),
       categories: [...categories]
@@ -162,7 +190,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
     const { workspaceId, userId } = workspaceContext(request);
     const repeated = repeatedQueryError(request.query);
     if (repeated) return reply.code(400).send(jsonError("VALIDATION", repeated));
-    const q = request.query as { from?: string; to?: string; seriesFrom?: string; currency?: string; tz?: string; sources?: string; split?: string };
+    const q = request.query as { from?: string; to?: string; seriesFrom?: string; currency?: string; tz?: string; sources?: string; split?: string; afterRates?: string };
     if (q.sources !== undefined && q.sources !== "6") {
       return reply.code(400).send(jsonError("VALIDATION", "sources must be 6"));
     }
@@ -192,8 +220,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
     const points = new Map<string, { categoryId: string; date: string; amountMinor: number | null }>();
     const expenseFrom = splitFrom && splitFrom < seriesFrom ? splitFrom : seriesFrom;
     const readFrom = sourcesFrom && sourcesFrom < expenseFrom ? sourcesFrom : expenseFrom;
-    await ensureRates(app, readFrom, to);
-    // ensureRates ходит в сеть: членство проверяется ещё раз, прежде чем читать данные пространства.
+    if (q.afterRates === "1") await waitForRates(app, readFrom, to);
     if (!hasWorkspaceMembership(app, workspaceId, userId)) return sendWorkspaceNotFound(reply);
 
     const { window, bounds } = dateWindow(readFrom, to);
@@ -205,19 +232,15 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       .all(workspaceId, ...bounds) as Array<{ amount_minor: number; currency: string; occurred_at: string; category_id: string }>;
     const goal = splitFrom && readGoal(app, workspaceId);
     const codes = new Set(goal ? ["RSD", "EUR", target, ...[...goal.plans, ...goal.months].map((item) => item.currency)] : []);
-    const lookup = buildRateLookup(app, [target, ...codes, ...expenses.map((row) => row.currency), ...incomes.map((row) => row.currency)]);
-    const targetDigits = minorDigits(target);
+    const rates = reportRates(app, target, () => [target, ...codes, ...expenses.map((row) => row.currency), ...incomes.map((row) => row.currency)]);
+    const plan = goal && (goal.months.find((row) => row.month === splitMonth)
+      ?? goal.plans.findLast((row) => row.fromMonth <= splitMonth));
+    if (plan && plan.amountMinor !== null && plan.currency !== target) rates.pair(plan.currency, to);
     const missing = new Set<string>();
-    // Каждая запись округляется до копеек отдельно, как в аналитике трат, чтобы «Ушло» совпадало с её итогом.
-    const convert = (amountMinor: number, currency: string, date: string): number | undefined => {
-      if (currency === target) return amountMinor;
-      const sourceRate = lookup(currency, date);
-      const targetRate = lookup(target, date);
-      if (!sourceRate || !targetRate) {
-        if (date >= seriesFrom) missing.add(currency);
-        return undefined;
-      }
-      return Math.round(amountMinor / 10 ** minorDigits(currency) / sourceRate * targetRate * 10 ** targetDigits);
+    const convert = (amountMinor: number, currency: string, date: string) => {
+      const amount = rates.convert(amountMinor, currency, date);
+      if (amount === undefined && date >= seriesFrom) missing.add(currency);
+      return amount;
     };
 
     const series = new Map(months.map((month) => [month, { incomeMinor: 0, expenseMinor: 0 }]));
@@ -247,6 +270,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       const date = localDateKey(row.occurred_at, timeZone);
       if (date < readFrom || date > to) continue;
       const month = date.slice(0, 7);
+      if (date < seriesFrom && !sources?.has(month) && !(splitFrom && month === splitMonth)) continue;
       const amount = convert(row.amount_minor, row.currency, date);
       if (splitFrom && month === splitMonth) {
         splitIncome = amount === undefined || splitIncome === null ? null : splitIncome + amount;
@@ -270,9 +294,9 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
     }
     // Курсы на конец старого месяца могут быть уже за пределами bootstrap.
     const ratesToRsd: Record<string, number> = {};
-    const rsd = splitFrom && lookup("RSD", to);
+    const rsd = splitFrom && rates.lookup("RSD", to)?.rate;
     if (rsd) for (const code of codes) {
-      const rate = lookup(code, to);
+      const rate = rates.lookup(code, to)?.rate;
       if (rate) ratesToRsd[code] = rsd / rate;
     }
     const names = new Map((app.db.prepare("SELECT id,name,color,emoji FROM income_categories WHERE workspace_id=?")
@@ -283,6 +307,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       from,
       to,
       seriesFrom,
+      ...rates.status(readFrom, to, q.afterRates),
       incomeMinor,
       incomeCount,
       expenseMinor,

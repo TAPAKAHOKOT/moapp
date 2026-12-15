@@ -7,7 +7,7 @@ import { DIRECT_SAVE_MS, saveTimeout, saveStocks, type NewPosition, type Positio
 import { PINNED_CURRENCIES, amountToMinor, cachedNumberFormat, formatAmountInput, localDateKey, sanitizeAmount, workspaceCurrency } from '../utils'
 import { ChevronIcon, ConfirmSheetContent, CurrencySheet, GlideSlot, keepLeaving, tap, useConfirm, useDialog } from '../ui'
 import {
-  COIN_SCALE, PLACE_COINS, coinHistory, currencyInWords, formatPrice, formatPriceChange,
+  COIN_SCALE, PLACE_COINS, coinHistory, coinRateDay, currencyInWords, formatPrice, formatPriceChange,
   changeTone, formatChange, formatCompactChange, formatDayMonth, formatDaysAgo, formatMoneyCompact, formatPlaceChange, formatPlaceDelta, formatPlaceMoney,
   formatWhole, isStale, moneySummary, placeDraft, placeHistory, totalCaption, withPlace, withPlaceAmount, withoutPlace,
 } from '../places'
@@ -37,7 +37,13 @@ function useMoney(bootstrap: Bootstrap, today: string) {
   const { rates, positions, positionDays } = bootstrap
   const summary = useMemo(() => moneySummary({ places: places ?? [], amounts: amounts ?? [], positions, positionDays, rates, currency, today }),
     [places, amounts, positions, positionDays, rates, currency, today])
-  return { currency, summary }
+  let rateDay = today
+  for (const { amount, value, place } of summary.rows) {
+    if (amount?.scale !== COIN_SCALE || value === null) continue
+    const day = coinRateDay(rates, place.currency, currency)
+    if (day && day < rateDay) rateDay = day
+  }
+  return { currency, summary, rateDay: rateDay < today ? formatDayMonth(rateDay, today) : undefined }
 }
 
 const tone = (value: number) => `money-${changeTone(value)}`
@@ -54,12 +60,12 @@ type CardProps = {
 }
 
 export function MoneyCard({ bootstrap, online, today, onOpen }: CardProps) {
-  const { currency, summary } = useMoney(bootstrap, today)
+  const { currency, summary, rateDay } = useMoney(bootstrap, today)
   const open = (next: MoneySheet) => { tap(4); onOpen(next) }
   const empty = summary.rows.length === 0
   const missing = missingCaption(summary.missingRates)
   return <div className="chart-card money-card">
-    <div><h2>Деньги</h2><p>{empty ? 'Где сколько лежит: карты, наличные, крипта, брокер' : totalCaption(currency)}</p></div>
+    <div><h2>Деньги</h2><p>{empty ? 'Где сколько лежит: карты, наличные, крипта, брокер' : totalCaption(currency, rateDay)}</p></div>
     <GlideSlot view={empty ? 'empty' : 'places'} className="money-body">
       {empty ? <>
         <p className="money-empty">Добавьте кошельки и обновляйте суммы, когда захотите. Траты их не трогают.</p>
@@ -131,11 +137,11 @@ export function MoneySheets({ sheet, onSheet, workspaceId, bootstrap, setBootstr
 
 /** Маленький вид: итог коротко и рост с 1-го; места без курса не входят в итог — об этом коротко ниже. */
 export function MoneySmallCard({ bootstrap, today, selected }: Pick<CardProps, 'bootstrap' | 'today'> & { selected: string }) {
-  const { currency, summary } = useMoney(bootstrap, today)
+  const { currency, summary, rateDay } = useMoney(bootstrap, today)
   const missing = missingCaption(summary.missingRates)
   return <div className="chart-card small money-card">
     <h2>Деньги</h2>
-    <p>на сегодня</p>
+    <p>{rateDay ? `курс на ${rateDay}` : 'на сегодня'}</p>
     {summary.rows.length ? <>
       <p className="money-total small">{formatMoneyCompact(summary.total)}{currency !== selected && <> <small>{currency}</small></>}</p>
       {summary.change !== null && <p className="money-change"><span className={tone(Math.round(summary.change))}>{formatCompactChange(summary.change)}</span> с 1-го</p>}
@@ -247,8 +253,10 @@ function DraftHint({ place, minor, decimals, bootstrap, currency, today }: { pla
   const draft = placeDraft({ place, amounts: bootstrap.placeAmounts ?? [], positions: bootstrap.positions, positionDays: bootstrap.positionDays, draftMajor: minor / 10 ** decimals, scale: decimals, rates: bootstrap.rates, currency, today })
   const value = place.currency === currency ? null : draft.value
   const { base } = draft
+  const day = decimals === COIN_SCALE ? coinRateDay(bootstrap.rates, place.currency, currency) : null
+  if (decimals === COIN_SCALE && value === null) return <>Нет курса {place.currency}</>
   return <>
-    {value !== null && <>≈ <b>{formatWhole(value)}</b> {currency}</>}
+    {value !== null && <>≈ <b>{formatWhole(value)}</b> {currency}{day && day < today && ` · курс на ${formatDayMonth(day, today)}`}</>}
     {base && <>
       {'\n'}
       {decimals === COIN_SCALE

@@ -201,7 +201,7 @@ function rateFor(app: FastifyInstance, currency: string, date: string): StoredRa
  * Per-day rates for the client: the same "latest rate on or before the day, else the nearest later one" rule as
  * convertMajor, computed in memory for many (day, currency) pairs at once instead of one query per pair.
  */
-export function buildRateLookup(app: FastifyInstance, codes: Iterable<string>): (currency: string, date: string) => number | undefined {
+export function buildQuoteLookup(app: FastifyInstance, codes: Iterable<string>) {
   const wanted = [...new Set([...codes].filter((code) => code !== "EUR"))];
   const byCode = new Map<string, Array<{ date: string; rate: number }>>();
   if (wanted.length) {
@@ -214,8 +214,8 @@ export function buildRateLookup(app: FastifyInstance, codes: Iterable<string>): 
       byCode.set(row.code, list);
     }
   }
-  return (currency, date) => {
-    if (currency === "EUR") return 1;
+  return (currency: string, date: string) => {
+    if (currency === "EUR") return { rate: 1, date };
     const list = byCode.get(currency);
     if (!list?.length) return undefined;
     let low = 0, high = list.length;
@@ -223,7 +223,7 @@ export function buildRateLookup(app: FastifyInstance, codes: Iterable<string>): 
       const middle = (low + high) >> 1;
       if (list[middle]!.date <= date) low = middle + 1; else high = middle;
     }
-    return (low > 0 ? list[low - 1] : list[0])!.rate;
+    return low > 0 ? list[low - 1] : list[0];
   };
 }
 
@@ -298,12 +298,12 @@ function uncoveredRates(app: FastifyInstance, from: string, to: string, coins?: 
  * Курсы за [from, to] — из базы, а дни, которых ещё не отдавала ни одна загрузка, докачиваются. Дню нужен курс этого
  * дня или ближайшего перед ним, поэтому период запроса — [from − 7, to]. Каждый недостающий кусок качается отдельно.
  * Дни, которые пробовали в последние полчаса или качают сейчас, заново не спрашиваются ни при каких условиях. Запрос
- * ждёт все загрузки, которые касаются его периода, — и свои, и начатые до него, — поэтому параллельные запросы
- * считают по одним курсам. Полчаса попытки отсчитываются от её обращения к источнику: пока кусок ждёт места в очереди,
+ * может взять готовые цены сразу или дождаться уже запущенных загрузок. Полчаса попытки отсчитываются
+ * от её обращения к источнику: пока кусок ждёт места в очереди,
  * его защищает сама загрузка, а время ставится, когда место получено. `now` — момент вызова или часы.
  */
-export async function ensureRates(app: FastifyInstance, from: string, to: string, now: number | (() => number) = Date.now,
-  coins?: ReadonlyMap<string, string>): Promise<void> {
+function startDownloads(app: FastifyInstance, from: string, to: string, now: number | (() => number),
+  coins?: ReadonlyMap<string, string>) {
   const clock = typeof now === "number" ? () => now : now;
   const state = downloads(app);
   const time = clock();
@@ -323,7 +323,23 @@ export async function ensureRates(app: FastifyInstance, from: string, to: string
     state.attempts.push(attempt);
     waits.push(attempt.download);
   }
-  await Promise.all(waits);
+  return waits;
+}
+
+export async function ensureRates(app: FastifyInstance, from: string, to: string, now: number | (() => number) = Date.now,
+  coins?: ReadonlyMap<string, string>): Promise<void> {
+  await Promise.all(startDownloads(app, from, to, now, coins));
+}
+
+// Обычный ответ не ждёт сети. Уточнение с телефона ждёт только уже начатые куски,
+// не запускает новых попыток и заново проверяет доступ перед чтением данных.
+export function requestRates(app: FastifyInstance, from: string, to: string, coins?: ReadonlyMap<string, string>): boolean {
+  return startDownloads(app, from, to, Date.now, coins).length > 0;
+}
+
+export async function waitForRates(app: FastifyInstance, from: string, to: string) {
+  const period = { from: shiftDate(from, -7), to };
+  await Promise.all(downloads(app).attempts.filter((item) => item.download && overlaps(item, period)).map((item) => item.download));
 }
 
 export async function registerRateRoutes(app: FastifyInstance): Promise<void> {

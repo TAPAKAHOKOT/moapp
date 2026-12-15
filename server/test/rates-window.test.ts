@@ -8,7 +8,7 @@ import { setImmediate } from "node:timers/promises";
 import type { FastifyInstance } from "fastify";
 import { createSession, sessionCookieName } from "../src/auth.js";
 import { openDatabase } from "../src/db.js";
-import { ensureRates, refreshRates } from "../src/rates.js";
+import { ensureRates, refreshRates, waitForRates } from "../src/rates.js";
 import { registerSettingsRoutes } from "../src/settings.js";
 import { registerTenantDomainRoutes } from "../src/tenant-domain.js";
 import type { AppConfig } from "../src/types.js";
@@ -166,7 +166,46 @@ const balanceOf = (from: string, to: string, extra = "") =>
 const spendingOf = (from: string, to: string) => `/analytics?from=${from}&to=${to}&currency=RSD&tz=Europe/Belgrade`;
 const MINUTE = 60_000;
 
-test("days between two separately loaded days are downloaded before they are counted", async () => {
+test("reports in the target currency skip the source, even with a foreign expense outside the filter", async () => {
+  const { call, income, expense, sasha, close } = await stand();
+  try {
+    const path = spendingOf("2026-11-01", "2026-11-30");
+    assert.equal((await call(sasha, "GET", path)).json().totalMinor, 0);
+    await income(sasha, "2026-11-10T10:00:00.000Z", 20_000, "RSD");
+    await expense(sasha, "2026-11-10T11:00:00.000Z", 10_000, "RSD");
+    assert.equal((await call(sasha, "GET", path)).json().totalMinor, 10_000);
+    const balance = (await call(sasha, "GET", balanceOf("2026-11-01", "2026-11-30", "&sources=6&split=1"))).json();
+    assert.deepEqual([balance.incomeMinor, balance.expenseMinor, balance.ratesPending], [20_000, 10_000, undefined]);
+    await expense(sasha, "2026-11-11T11:00:00.000Z", 100);
+    assert.equal((await call(sasha, "GET", path + "&categoryId=home")).json().expenseCount, 0);
+    assert.deepEqual(asked, []);
+  } finally { await close(); }
+});
+
+test("spending uses the last real quote, and a domestic report never waits for a concurrent download", async () => {
+  const { known, call, expense, sasha, close } = await stand();
+  try {
+    known(["2026-11-02"], { RSD: 110 });
+    source.set("2026-11-05", { RSD: 120 });
+    await expense(sasha, "2026-11-01T10:00:00.000Z", 100, "RSD");
+    await expense(sasha, "2026-11-05T10:00:00.000Z", 100);
+    const path = spendingOf("2026-11-01", "2026-11-30");
+    const held = holdSource();
+    const estimate = watch(call(sasha, "GET", path));
+    await until(() => estimate.done && running > 0);
+    const first = (await estimate.promise).json();
+    assert.deepEqual([first.totalMinor, first.rateDate, first.ratesPending], [11_100, "2026-11-02", true]);
+    const domestic = watch(call(sasha, "GET", balanceOf("2026-11-01", "2026-11-01")));
+    await until(() => domestic.done);
+    assert.equal((await domestic.promise).json().expenseMinor, 100);
+    held.release();
+    const next = (await call(sasha, "GET", path + "&afterRates=1")).json();
+    assert.deepEqual([next.totalMinor, next.rateDate, next.ratesPending], [12_100, "2026-11-05", undefined]);
+    assert.deepEqual(asked, ["2026-10-25..2026-11-30"]);
+  } finally { await close(); }
+});
+
+test("days between two separately loaded days are filled after the initial estimate", async () => {
   const { app, call, income, expense, sasha, close } = await stand();
   try {
     // Ежедневная загрузка последнего дня застала 2 и 9 ноября. Курс 5-го у источника есть, но его никто не скачивал.
@@ -178,7 +217,11 @@ test("days between two separately loaded days are downloaded before they are cou
     assert.deepEqual(asked, ["latest", "latest"]);
     await income(sasha, "2026-11-05T10:00:00.000Z", 10_000);
     await expense(sasha, "2026-11-05T11:00:00.000Z", 10_000);
-    const balance = await call(sasha, "GET", balanceOf("2026-11-01", "2026-11-30"));
+    const path = balanceOf("2026-11-01", "2026-11-30");
+    const estimate = (await call(sasha, "GET", path)).json();
+    assert.deepEqual([estimate.incomeMinor, estimate.rateDate, estimate.ratesPending], [1_110_000, "2026-11-02", true]);
+    const balance = await call(sasha, "GET", path + "&afterRates=1");
+    assert.equal(balance.json().ratesPending, undefined);
     assert.equal(balance.statusCode, 200, balance.body);
     assert.deepEqual(asked.slice(2), ["2026-10-25..2026-11-30"], "the month with the week before it: no download has brought it");
     assert.equal(balance.json().incomeMinor, 1_170_000, "100 EUR by the rate of 5 November, 117");
@@ -203,7 +246,11 @@ test("only the days no download has brought are asked", async () => {
     for (const date of days("2026-09-01", "2026-11-30")) source.set(date, { RSD: date < "2026-09-06" ? 111 : date < "2026-11-20" ? 115 : 120 });
     await income(sasha, "2026-10-15T10:00:00.000Z", 10_000);
     await expense(sasha, "2026-10-20T10:00:00.000Z", 1_000);
-    const balance = await call(sasha, "GET", balanceOf("2026-09-01", "2026-11-30"));
+    const path = balanceOf("2026-09-01", "2026-11-30");
+    const estimate = (await call(sasha, "GET", path)).json();
+    assert.deepEqual([estimate.incomeMinor, estimate.rateDate, estimate.ratesPending], [1_110_000, "2026-09-05", true]);
+    const balance = await call(sasha, "GET", path + "&afterRates=1");
+    assert.equal(balance.json().ratesPending, undefined);
     assert.equal(balance.statusCode, 200, balance.body);
     assert.deepEqual(asked, ["2026-09-06..2026-11-12"]);
     assert.equal(balance.json().incomeMinor, 1_150_000, "100 EUR by the rate of 15 October, 115");
@@ -229,12 +276,15 @@ test("each missing piece is its own download, and no more than four go at once",
     await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
     await expense(sasha, "2026-11-18T11:00:00.000Z", 10_000);
     const held = holdSource();
-    const request = call(sasha, "GET", balanceOf("2026-11-01", "2026-11-30", "&seriesFrom=2026-09-01"));
+    const path = balanceOf("2026-11-01", "2026-11-30", "&seriesFrom=2026-09-01");
+    const request = watch(call(sasha, "GET", path));
     await until(() => asked.length >= 4);
     await pause(50);
     assert.deepEqual(asked, SIX_GAPS.slice(0, 4), "four pieces go at once, each on its own; the other two wait their turn");
+    assert.equal(request.done, true);
+    assert.equal((await request.promise).json().incomeMinor, 1_110_000);
     held.release();
-    const balance = await request;
+    const balance = await call(sasha, "GET", path + "&afterRates=1");
     assert.deepEqual(asked, SIX_GAPS, "six pieces, six downloads, none merged with another");
     assert.equal(peak, 4);
     assert.equal(balance.json().incomeMinor, 1_170_000, "100 EUR by the rate of 18 November, 117");
@@ -303,9 +353,14 @@ test("a narrow download already running inside a wide request is waited for, and
     await until(() => asked.length >= 8);
     await pause(50);
     assert.deepEqual(asked, ["2026-11-11..2026-11-18", ...SIX_GAPS.slice(0, 5), "2026-11-02..2026-11-10", "2026-11-19..2026-11-29"]);
-    assert.equal(wide.done, false, "the wide request waits for the narrow download");
+    assert.equal(wide.done, true);
+    assert.equal((await daily).json().incomeMinor, 1_110_000);
+    assert.equal((await wide.promise).json().incomeMinor, 1_110_000);
+    const updated = watch(call(zhenya, "GET", balanceOf("2026-11-01", "2026-11-30", "&seriesFrom=2026-09-01&afterRates=1")));
+    await setImmediate();
+    assert.equal(updated.done, false, "only the follow-up waits for the narrow download");
     narrow.release();
-    const answers = await Promise.all([daily, wide.promise]);
+    const answers = await Promise.all([call(sasha, "GET", balanceOf("2026-11-18", "2026-11-18", "&afterRates=1")), updated.promise]);
     assert.deepEqual(answers.map((balance) => [balance.json().incomeMinor, balance.json().expenseMinor]),
       [[1_170_000, 1_170_000], [1_170_000, 1_170_000]]);
     assert.equal(asked.length, 8);
@@ -336,6 +391,7 @@ test("days tried in the last half hour are not asked inside a wider request, and
     await until(() => quick.done);
     held.release();
     const [daily, wide] = await Promise.all([quick.promise, month]);
+    await waitForRates(app, "2026-09-01", "2026-11-30");
     assert.deepEqual(asked.slice(4), ["2026-08-25..2026-09-02", "2026-09-11..2026-09-17", "2026-09-26..2026-10-02", "2026-10-11..2026-11-10",
       "2026-11-19..2026-11-30"], "neither the three loaded pieces nor the failed one are asked again");
     assert.deepEqual([daily, wide].map((balance) => balance.json().incomeMinor), [1_110_000, 1_110_000],
@@ -379,7 +435,9 @@ test("a day a daily source left out of its answer is not covered and is asked ag
     await income(sasha, "2026-11-05T10:00:00.000Z", 10_000);
     await expense(sasha, "2026-11-05T11:00:00.000Z", 10_000);
     const start = Date.now();
-    const first = await call(sasha, "GET", balanceOf("2026-11-01", "2026-11-30"));
+    const path = balanceOf("2026-11-01", "2026-11-30");
+    assert.deepEqual((await call(sasha, "GET", path)).json().missingCurrencies, ["EUR"]);
+    const first = await call(sasha, "GET", path + "&afterRates=1");
     assert.deepEqual(asked, ["2026-10-25..2026-11-30"]);
     assert.equal(first.json().incomeMinor, 1_110_000, "meanwhile 5 November takes the rate of the 4th");
     source.set("2026-11-05", { RSD: 117 });
@@ -879,19 +937,22 @@ test("today is asked again every half hour until it is over", async () => {
   } finally { await close(); }
 });
 
-test("parallel requests of one period wait for the same download", async () => {
+test("parallel reports show missing prices immediately and share one download", async () => {
   const { call, income, sasha, zhenya, close } = await stand();
   try {
     // Курсов в базе нет совсем. Пока источник отвечает первому, второй участник спрашивает тот же период.
     for (const date of days("2026-10-20", "2026-11-30")) source.set(date, { RSD: 117 });
     await income(sasha, "2026-11-18T10:00:00.000Z", 10_000);
     const held = holdSource();
-    const first = call(sasha, "GET", "/analytics/balance?from=2026-11-01&to=2026-11-30&currency=RSD&tz=Europe/Belgrade");
-    await until(() => asked.length >= 1);
-    const second = call(zhenya, "GET", "/analytics/balance?from=2026-11-01&to=2026-11-30&currency=RSD&tz=Europe/Belgrade");
-    await pause(50);
+    const path = balanceOf("2026-11-01", "2026-11-30");
+    const initial = watch(Promise.all([call(sasha, "GET", path), call(zhenya, "GET", path)]));
+    await until(() => initial.done);
+    for (const response of await initial.promise) {
+      assert.deepEqual(response.json().missingCurrencies, ["EUR"]);
+      assert.equal(response.json().ratesPending, true);
+    }
     held.release();
-    const answers = await Promise.all([first, second]);
+    const answers = await Promise.all([sasha, zhenya].map((who) => call(who, "GET", path + "&afterRates=1")));
     assert.deepEqual(answers.map((answer) => answer.statusCode), [200, 200]);
     assert.deepEqual(answers.map((answer) => answer.json().incomeMinor), [1_170_000, 1_170_000]);
     assert.deepEqual(answers.map((answer) => answer.json().missingCurrencies), [[], []]);
@@ -1042,18 +1103,23 @@ test("attempts are forgotten when they expire, not when there are many of them",
   } finally { await close(); }
 });
 
-test("access removed while rates load leaves the period unread", async () => {
-  const { app, workspaceId, call, income, zhenya, close } = await stand();
+test("access removed while rates load blocks both updated reports", async () => {
+  const { app, workspaceId, call, income, expense, zhenya, close } = await stand();
   try {
     for (const date of days("2026-09-20", "2026-11-30")) source.set(date, { RSD: 117 });
     await income(zhenya, "2026-11-18T10:00:00.000Z", 10_000);
+    await expense(zhenya, "2026-10-18T11:00:00.000Z", 10_000);
     // Разные периоды — разные куски курсов: каждому запросу есть что скачивать.
     for (const path of ["/analytics/balance?from=2026-11-01&to=2026-11-30", "/analytics?from=2026-10-01&to=2026-10-31"]) {
       app.db.prepare("INSERT OR IGNORE INTO memberships(workspace_id,user_id,joined_at,added_by_user_id) VALUES (?,?,?,NULL)").run(workspaceId, zhenya.userId, created);
       const held = holdSource();
       const seen = asked.length;
-      const answer = call(zhenya, "GET", `${path}&currency=RSD&tz=Europe/Belgrade`);
-      await until(() => asked.length > seen);
+      const url = path + "&currency=RSD&tz=Europe/Belgrade";
+      const first = watch(call(zhenya, "GET", url));
+      await until(() => asked.length > seen && first.done);
+      assert.equal((await first.promise).json().ratesPending, true);
+      const answer = call(zhenya, "GET", url + "&afterRates=1");
+      await setImmediate();
       app.db.prepare("DELETE FROM memberships WHERE workspace_id=? AND user_id=?").run(workspaceId, zhenya.userId);
       held.release();
       const settled = await answer;
@@ -1064,7 +1130,7 @@ test("access removed while rates load leaves the period unread", async () => {
 });
 
 test("bootstrap fills coin gaps inside covered dates and returns daily values since the first holding of each coin", async (t) => {
-  const { app, sasha, zhenya, call, covered, known, close } = await stand();
+  const { app, sasha, zhenya, call, income, expense, covered, known, close } = await stand();
   try {
     t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-02-15T08:40:00Z") });
     covered("2026-01-01", "2026-02-14");
@@ -1077,10 +1143,32 @@ test("bootstrap fills coin gaps inside covered dates and returns daily values si
       const response = await call(sasha, "POST", "/places", { id: randomUUID(), name: "Кошелёк", currency, day, amountMinor: 12_000_000 });
       assert.equal(response.statusCode, 201, response.body);
     }
+    await income(sasha, "2026-02-03T11:00:00.000Z", 100, "USD");
+    await expense(sasha, "2026-02-05T11:00:00.000Z", 100, "GBP");
+    known(["2026-02-02"], { GBP: 0.8, USD: 1.1 });
     source.set("2026-02-12", { BTC: 0.000025 });
     source.set("2026-02-14", { USDT: 1.1 });
     source.set("2026-02-15", { BTC: 0.000023, USDT: 1.08, USDC: 1.09 });
-    const { rates, currencies, placeAmounts } = await boot();
+    const held = holdSource();
+    const first = watch(boot());
+    await until(() => first.done);
+    const { rates: estimate, currencies, placeAmounts } = await first.promise;
+    assert.equal(estimate.pending, true);
+    assert.equal(estimate.daily["2026-02-15"].BTC, 120 / 0.000024);
+    assert.equal(estimate.daily["2026-02-15"].USDT, undefined);
+    assert.equal(estimate.quoteDates.BTC, "2026-02-14");
+    assert.equal(estimate.quoteDates.RSD, "2026-02-15");
+    const next = watch(call(zhenya, "GET", "/bootstrap?tz=Europe/Belgrade&afterRates=1"));
+    await setImmediate();
+    assert.equal(next.done, false);
+    held.release();
+    const updated = (await next.promise).json();
+    assert.deepEqual(Object.keys(updated).sort(), ["rates", "workspaceId"]);
+    const { rates } = updated;
+    assert.equal(rates.pending, undefined);
+    assert.equal(rates.quoteDates.BTC, "2026-02-15");
+    assert.deepEqual(rates.daily["2026-02-03"], estimate.daily["2026-02-03"]);
+    assert.equal(rates.daily["2026-02-05"].GBP, 150);
     assert.deepEqual(asked, ["2026-02-12..2026-02-15"]);
     assert.equal(currencies.some((item: {code: string}) => ["BTC", "USDT"].includes(item.code)), false);
     assert.deepEqual(placeAmounts.map((row: {scale: number}) => row.scale), [8, 8]);
@@ -1126,8 +1214,11 @@ test("bootstrap rechecks membership after fetching coin rates", async () => {
   try {
     const hold = holdSource();
     await call(sasha, "POST", "/places", { name: "Кошелёк", currency: "SOL", amountMinor: 1 });
-    const pending = call(zhenya, "GET", "/bootstrap").then((response) => response.statusCode);
-    await until(() => running > 0);
+    const initial = watch(call(zhenya, "GET", "/bootstrap"));
+    await until(() => running > 0 && initial.done);
+    assert.equal((await initial.promise).json().rates.pending, true);
+    const pending = call(zhenya, "GET", "/bootstrap?afterRates=1").then((response) => response.statusCode);
+    await setImmediate();
     app.db.prepare("DELETE FROM memberships WHERE workspace_id=? AND user_id=?").run(workspaceId, zhenya.userId);
     hold.release();
     assert.equal(await pending, 404);
@@ -1230,7 +1321,10 @@ test("a listed coin gets missing day prices, eight digits and the limit, then re
     const first = await boot();
     assert.deepEqual(asked, ["2026-02-14..2026-02-15"]);
     assert.equal(first.rates.daily["2026-02-13"].ADA, 40);
-    assert.equal(first.rates.daily["2026-02-14"].ADA, 60);
+    assert.equal(first.rates.daily["2026-02-14"].ADA, 40);
+    const updated = (await call(zhenya, "GET", "/bootstrap?afterRates=1")).json().rates;
+    assert.equal(updated.daily["2026-02-14"].ADA, 60);
+    assert.equal(updated.quoteDates.ADA, "2026-02-14");
     assert.equal(first.currencies.some((item: { code: string }) => item.code === "ADA"), false);
     currencies = [btc, fiat];
     t.mock.timers.setTime(start + 86_400_000);

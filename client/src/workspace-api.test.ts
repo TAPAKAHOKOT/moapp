@@ -5,7 +5,7 @@ vi.mock('./workspace-offline', () => ({
 }))
 
 import { cacheBootstrap, queueMutation, queueMutations, readCachedBootstrap, readOutbox, removeMutation } from './workspace-offline'
-import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, deleteGoal, putGoal, discardOutboxIssues, flushSettings, getAnalytics, getBootstrap, getSession, getSessionContext, forgetPlace, prepareRecovery, previewInvitation, putPlaceAmount, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, SEND_WAIT_MS, sendTimeout, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, undoExpenseDeletion, undoExpenseDeletions, updateCategory, updateExpense, withLoadedPlaces, withPhonePlaces, createPlace, isServerReachable, probeServer, updatePlace } from './workspace-api'
+import { acceptDeviceLink, allowWorkspaceMutations, blockWorkspaceMutations, buildExpenseOperation, createCategory, createExpense, createInvitation, deleteCategory, deleteGoal, putGoal, discardOutboxIssues, flushSettings, getAnalytics, getBootstrap, getUpdatedRates, readReport, getSession, getSessionContext, forgetPlace, prepareRecovery, previewInvitation, putPlaceAmount, request, retryOutboxIssue, saveAccountSettings, saveMemberSettings, SEND_WAIT_MS, sendTimeout, setSessionContext, SETTINGS_SEND_DELAY_MS, submitExpenseOperation, submitExpenseOperations, syncAllWorkspaces, syncOutbox, undoExpenseDeletion, undoExpenseDeletions, updateCategory, updateExpense, withLoadedPlaces, withPhonePlaces, createPlace, isServerReachable, probeServer, updatePlace } from './workspace-api'
 import { queueMemberSettings, queuedAccountSettings, queuedMemberSettings } from './settings'
 import type { AuthenticatedSession, Expense, SyncResult, WorkspaceBootstrap, WorkspaceOutboxItem } from './types'
 
@@ -25,6 +25,31 @@ const errorResponse = (status: number, code: string) => new Response(JSON.string
 
 describe('workspace api identity context', () => {
   beforeEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); setSessionContext(null); allowWorkspaceMutations() })
+
+  it('checks the workspace of a rates-only response', async () => {
+    setSessionContext(session)
+    const send = vi.fn().mockResolvedValueOnce(response({ workspaceId: 'other', rates: {} }))
+    vi.stubGlobal('fetch', send)
+    await expect(getUpdatedRates('home', new AbortController().signal)).rejects.toMatchObject({ code: 'WORKSPACE_RESPONSE_MISMATCH' })
+    expect(send.mock.calls[0][0]).toMatch(/^\/api\/workspaces\/home\/bootstrap\?tz=.+&afterRates=1$/)
+  })
+
+  it.each([true, false])('shows an estimate before the update and respects a period change (%s)', async (cancel) => {
+    const controller = new AbortController()
+    type Report = { totalMinor: number; ratesPending?: boolean }
+    let finish!: (value: Report) => void
+    const updated = new Promise<Report>((resolve) => { finish = resolve })
+    const load = vi.fn(async (after: boolean) => after ? updated : { totalMinor: 100, ratesPending: true })
+    const show = vi.fn()
+    await readReport(load, controller.signal, show)
+    expect(show.mock.calls).toEqual([[{ totalMinor: 100, ratesPending: true }]])
+    if (cancel) controller.abort()
+    finish({ totalMinor: 120 })
+    await load.mock.results[1].value
+    expect(load.mock.calls).toEqual([[false], [true]])
+    expect(show).toHaveBeenCalledTimes(cancel ? 1 : 2)
+    if (!cancel) expect(show).toHaveBeenLastCalledWith({ totalMinor: 120 })
+  })
 
   it('sends shared goal changes directly in the device timezone and returns the full plan history', async () => {
     setSessionContext(session)

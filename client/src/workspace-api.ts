@@ -365,6 +365,16 @@ export async function getBootstrap(workspaceId: string, signal?: AbortSignal): P
     throw error
   }
 }
+// Уточнение не загружает пространство заново и не пишет старые записи поверх новых.
+export async function getUpdatedRates(workspaceId: string, signal: AbortSignal) {
+  const snapshot = context
+  const result = await request<Pick<WorkspaceBootstrap, 'workspaceId' | 'rates'>>(
+    workspacePath(workspaceId, `/bootstrap?tz=${encodeURIComponent(appTimeZone())}&afterRates=1`), { signal })
+  assertCurrentContext(snapshot)
+  if (result.workspaceId !== workspaceId) throw new WorkspaceApiError(409, 'WORKSPACE_RESPONSE_MISMATCH', 'Ответ сервера относится к другому пространству')
+  return result.rates
+}
+
 // Страница записей новее → старше; `to` — ISO-момент включительно, `cursor` — nextCursor прошлой страницы.
 export function listExpenses(workspaceId: string, options: { to?: string; cursor?: string; limit?: number } = {}, signal?: AbortSignal) {
   const query = new URLSearchParams()
@@ -497,19 +507,34 @@ export function saveStocks(workspaceId: string, placeId: string,
   }))
 }
 
+// Первый ответ сразу виден. Если пересчёт ещё идёт, уточняем один раз, без опроса по таймеру.
+// Неудача уточнения оставляет на экране уже полученный расчёт.
+export async function readReport<T extends { ratesPending?: boolean }>(
+  load: (afterRates: boolean) => Promise<T>, signal: AbortSignal, show: (data: T) => void,
+) {
+  const data = await load(false)
+  if (signal.aborted) return
+  show(data)
+  if (data.ratesPending) void load(true).then((updated) => {
+    if (!signal.aborted) show(updated)
+  }).catch(() => {})
+}
+
 // Аналитику сервер считает по тому, что уже получил, поэтому запрос ждёт, пока уйдут изменения, сделанные до него.
-export async function getAnalytics(workspaceId: string, from: string, to: string, currency: string, filter: { categoryId?: string; tagId?: string } = {}, signal?: AbortSignal) {
+export async function getAnalytics(workspaceId: string, from: string, to: string, currency: string, filter: { categoryId?: string; tagId?: string } = {}, signal?: AbortSignal, afterRates = false) {
   const query = new URLSearchParams({ from, to, currency, tz: appTimeZone() }); if (filter.categoryId) query.set('categoryId', filter.categoryId); if (filter.tagId) query.set('tagId', filter.tagId)
+  if (afterRates) query.set('afterRates', '1')
   const sending = afterSends(workspaceId, signal)
   if (sending) await sending
   return request<AnalyticsData>(workspacePath(workspaceId, `/analytics?${query}`), { signal })
 }
 /** Пришло и ушло за период `from`…`to` и по месяцам с `seriesFrom`: дни считаются по календарю телефона. Как и
  *  аналитика, запрос ждёт, пока уйдут изменения, сделанные до него. */
-export async function getBalance(workspaceId: string, period: { from: string; to: string; seriesFrom: string; sources?: 6; withSplit?: boolean }, currency: string, signal?: AbortSignal) {
+export async function getBalance(workspaceId: string, period: { from: string; to: string; seriesFrom: string; sources?: 6; withSplit?: boolean }, currency: string, signal?: AbortSignal, afterRates = false) {
   const query = new URLSearchParams({ from: period.from, to: period.to, seriesFrom: period.seriesFrom, currency, tz: appTimeZone() })
   if (period.sources) query.set('sources', String(period.sources))
   if (period.withSplit) query.set('split', '1')
+  if (afterRates) query.set('afterRates', '1')
   const sending = afterSends(workspaceId, signal)
   if (sending) await sending
   return request<BalanceData>(workspacePath(workspaceId, `/analytics/balance?${query}`), { signal })
