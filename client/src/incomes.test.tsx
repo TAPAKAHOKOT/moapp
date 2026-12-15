@@ -681,6 +681,22 @@ describe('incomes in the history', () => {
     expect(edit.mock.calls).toEqual([[pay.id], [groceries.id]])
   })
 
+  it('без курса показывает исходные суммы за день и период в расходах, доходах и во «Всех»', () => {
+    const date = '2027-02-05'
+    const bootstrap = bootstrapWith({
+      rates: { base: 'RSD', date, ratesToRsd: { RSD: 1 } },
+      expenses: [february.record(date, 'products', 500), { ...february.record(date, 'phone', 12.50), currency: 'EUR' }],
+      incomes: [february.record(date, 'salary', 600), { ...february.record(date, 'freelance', 2), currency: 'EUR' }],
+    })
+    const { container } = render(<HistoryView {...historyProps} bootstrap={bootstrap} today={date} setBootstrap={vi.fn()}/>)
+    for (const [mode, expected] of [['Расходы', '500 RSD + 12,50 €'], ['Доходы', '+600 RSD + 2 €'],
+      ['Все', '+600 RSD · +2 € · −500 RSD · −12,50 €']] as const) {
+      fireEvent.click(screen.getByRole('radio', { name: mode }))
+      expect(plain(container.querySelector('.history-total')?.textContent)).toBe(expected)
+      expect(plain(container.querySelector('.history-date b')?.textContent)).toBe(expected)
+    }
+  })
+
   it('во «Всех» пересчёт за день и за весь период округляется так же, как в списках своего вида', () => {
     const date = '2027-02-05'
     const bootstrap = bootstrapWith({

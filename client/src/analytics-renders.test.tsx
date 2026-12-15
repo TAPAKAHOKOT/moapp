@@ -468,6 +468,42 @@ describe('expense report periods', () => {
   const page = (data: WorkspaceBootstrap, timeZone = 'Europe/Belgrade') =>
     <AnalyticsView {...props} online bootstrap={data} today={today} period="month" timeZone={timeZone}/>
 
+  it('без сети отличает пустой период от отсутствующего и частично загруженного', () => {
+    const view = (data: WorkspaceBootstrap) => <AnalyticsView {...props} bootstrap={data} today={today} period="month"/>
+    const base = workspace([], { olderExpenses: 1, expensesSince: '2027-03-01' })
+    const { container, rerender } = render(view(base))
+    const { total, perDay } = header(container)
+    expect(total()).toBe('—')
+    expect(perDay()).toBe('Не все записи на телефоне')
+    expect(container.querySelectorAll('.analytics-comparison')[1]?.textContent?.trim()).toBe('')
+    rerender(view({ ...base, expenses: [row], expensesSince: '2027-02-09' }))
+    expect(total()).toBe('—')
+    rerender(view({ ...base, expensesSince: '2027-02-01' }))
+    expect(total()).toBe('0')
+    expect(perDay()).toContain('0 операций')
+  })
+
+  it('возвращает сумму старого периода с ответом сервера, при ошибке сохраняет прочерк и повтор', async () => {
+    const base = workspace([], { olderExpenses: 1, expensesSince: '2027-03-01' })
+    const get = vi.spyOn(workspaceApi, 'getAnalytics').mockRejectedValue(new Error())
+    const { container } = render(page(base))
+    const { total } = header(container)
+    expect(total()).toBe('—')
+    await act(async () => {})
+    expect(total()).toBe('—')
+    get.mockImplementation(async (_, from, to, currency) => fallbackAnalytics(workspace([row]), currency, from, to, null))
+    await act(async () => screen.getByRole('button', { name: 'Повторить' }).click())
+    expect(total()).toBe('5')
+    expect(get).toHaveBeenCalledTimes(4)
+  })
+
+  it('без курса сохраняет предупреждение о валюте и дату снимка', () => {
+    const base = workspace([{ ...row, currency: 'EUR' }], { rates: { base: 'RSD', date: today, ratesToRsd: { RSD: 1 } } })
+    const { container } = render(<AnalyticsView {...props} bootstrap={base} today={today} period="month"/>)
+    expect(header(container).total()).toBe('—')
+    expect(screen.getByRole('status').textContent).toMatch(/Нет курса: EUR.*Показаны сохранённые данные/)
+  })
+
   it('invalidates only affected dates including moves, tag shares and deletions', async () => {
     const base = workspace([jan])
     const get = vi.spyOn(workspaceApi, 'getAnalytics').mockImplementation(async (_, from, to, currency) => fallbackAnalytics(base, currency, from, to, null))

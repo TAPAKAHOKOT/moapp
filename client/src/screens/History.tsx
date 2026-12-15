@@ -574,6 +574,8 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
       const label = totals.byCurrency.length === 1 ? sign + money(totals.byCurrency[0]!.amountMinor, totals.byCurrency[0]!.currency, currencies)
         : totals.converted !== null ? `≈ ${sign}${formatAnalyticsAmount(totals.converted, totals.target)}` : null
       const parts = totals.byCurrency.length > 1 ? totals.byCurrency.map((part) => money(part.amountMinor, part.currency, currencies)).join(' + ') : ''
+      // Без общего курса показываем исходные суммы сразу, как во «Всех».
+      if (!label && parts) return { label: sign + parts, parts: '', missing: totals.missing }
       return { label, parts, missing: totals.missing }
     }
     // Заголовок дня показывает сумму дня, а не число записей: по ней читается ритм трат.
