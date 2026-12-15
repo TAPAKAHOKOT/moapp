@@ -145,14 +145,20 @@ async function scenario(theme) {
       return {
         checked: item.textContent.includes('✓'), font: getComputedStyle(caption).fontSize,
         down: rect.top >= zero - 0.5, height: rect.height, color: getComputedStyle(bar).backgroundColor,
-        grey: getComputedStyle(caption).color, dashed: getComputedStyle(line).borderTopStyle,
+        caption: getComputedStyle(caption).color, mark: getComputedStyle(item.querySelector('.goal-mark')).color,
+        dashed: getComputedStyle(line).borderTopStyle,
         goal: zero - line.getBoundingClientRect().bottom,
       }
     }))
     assert.deepEqual(bars.map((bar) => bar.checked), saved.map((value) => value >= 40))
     assert.ok(bars.every((bar) => bar.font === '10px' && bar.dashed === 'dashed' && Math.abs(bar.goal - 52) < 1))
     assert.deepEqual(bars.map((bar) => bar.down), saved.map((value) => value < 0))
-    assert.equal(bars[9].color, bars[9].grey, 'единственный минус — серым вниз')
+    // Цвет столбика остался прежним. У подписи месяца свой, более контрастный серый.
+    const grey = theme === 'dark' ? 'rgb(133, 134, 129)' : 'rgb(138, 143, 134)'
+    const muted = theme === 'dark' ? 'rgb(179, 179, 174)' : 'rgb(98, 104, 95)'
+    assert.equal(bars[9].color, grey, 'единственный минус — серым вниз')
+    assert.ok(bars.every((bar) => bar.caption === muted), 'подписи месяцев используют --muted')
+    assert.ok(bars.every((bar) => !bar.checked || bar.mark === bar.color), 'галочки совпадают с цветом достигнутой цели')
     assert.ok(bars[9].height > 0 && bars[9].height <= 12)
     assert.notEqual(bars[0].color, bars[1].color)
     await buttons.nth(9).tap()

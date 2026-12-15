@@ -35,6 +35,19 @@ it('отдаёт поля вкладкам цели', () => {
   expect(css('.analytics-period button').minHeight).toBe('44px')
 })
 
+it.each(['light', 'dark'])('годовой график сохраняет цвета столбиков и отметок в теме %s', (theme) => {
+  document.documentElement.dataset.theme = theme
+  document.body.innerHTML = `
+    <div class="chart-card year-card"><div class="balance-months"><button>
+      <span class="balance-bars"><i class="out"></i><i class="in"></i></span>
+      <small></small><span class="goal-mark"></span>
+    </button></div></div>`
+  expect(css('i.out').background).toBe('var(--text-tertiary)')
+  expect(css('i.in').background).toBe('var(--income)')
+  expect(css('.goal-mark').color).toBe('var(--income)')
+  expect(css('small').color).toBe('var(--muted)')
+})
+
 it.each(['light', 'dark'])('подписи используют цвет основного пояснения в теме %s', (theme) => {
   document.documentElement.dataset.theme = theme
   document.body.innerHTML = `
