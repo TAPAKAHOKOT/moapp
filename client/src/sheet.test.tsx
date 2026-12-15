@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SHEET_EXIT_MS, SHEET_LEAVE_MS, SHEET_MOTION_MS, SHEET_SLOP, useDialog } from './ui'
+import { CurrencySheet, TextSheet, SHEET_EXIT_MS, SHEET_LEAVE_MS, SHEET_MOTION_MS, SHEET_SLOP, useDialog } from './ui'
 
 afterEach(() => {
   cleanup()
@@ -74,6 +74,59 @@ const pull = (node: Element, [start, ...moves]: [number, number][], end?: 'touch
   if (end) touch(node, end, y)
 }
 const sheet = () => document.querySelector<HTMLElement>('.bottom-sheet:not([inert] *)')!
+
+describe('шторки над клавиатурой', () => {
+  it('учитывает сдвиг окна и прокручивает только середину к активному полю', () => {
+    vi.useFakeTimers()
+    const viewport = Object.assign(new EventTarget(), { height: window.innerHeight - 300, offsetTop: 40 })
+    vi.stubGlobal('visualViewport', viewport)
+    const view = render(<TextSheet title="Название" value="" onSave={vi.fn()} onClose={vi.fn()}/>)
+    const backdrop = sheet().parentElement!
+    expect(backdrop.style.getPropertyValue('--sheet-top')).toBe('40px')
+    expect(backdrop.style.getPropertyValue('--sheet-bottom')).toBe('260px')
+    const middle = sheet().querySelector<HTMLElement>('.sheet-body')!
+    const field = sheet().querySelector('input')!
+    expect(middle.contains(sheet().querySelector('.primary'))).toBe(false)
+    expect(middle.contains(sheet().querySelector('.sheet-title'))).toBe(false)
+    vi.spyOn(middle, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 300, 120))
+    const box = vi.spyOn(field, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 240, 300, 44))
+    field.focus()
+    frames(20)
+    expect(middle.scrollTop).toBe(70)
+    expect(sheet().scrollTop).toBe(0)
+    box.mockReturnValue(new DOMRect(0, 80, 300, 44))
+    viewport.offsetTop = 70
+    viewport.dispatchEvent(new Event('scroll'))
+    frames(20)
+    expect(middle.scrollTop).toBe(44)
+    expect(backdrop.style.getPropertyValue('--sheet-bottom')).toBe('230px')
+    view.unmount()
+    const after = vi.spyOn(backdrop, 'toggleAttribute')
+    viewport.dispatchEvent(new Event('resize'))
+    frames(20)
+    expect(after).not.toHaveBeenCalled()
+  })
+
+  it('подстраивает поиск валюты при появлении и уходе клавиатуры', () => {
+    vi.useFakeTimers()
+    const viewport = Object.assign(new EventTarget(), { height: window.innerHeight - 48, offsetTop: 0 })
+    vi.stubGlobal('visualViewport', viewport)
+    render(<CurrencySheet currencies={[]} selected="RSD" onClose={vi.fn()} onSelect={vi.fn()}/>)
+    const backdrop = sheet().parentElement!
+    expect(backdrop.hasAttribute('data-keyboard')).toBe(false)
+    const field = sheet().querySelector('input')!
+    field.focus()
+    viewport.height = window.innerHeight - 325
+    viewport.dispatchEvent(new Event('resize'))
+    frames(20)
+    expect(backdrop.style.getPropertyValue('--sheet-bottom')).toBe('325px')
+    expect(document.activeElement).toBe(field)
+    viewport.height = window.innerHeight
+    viewport.dispatchEvent(new Event('resize'))
+    frames(20)
+    expect(backdrop.hasAttribute('data-keyboard')).toBe(false)
+  })
+})
 
 describe('sheets on a phone', () => {
   it('slide in from below the bottom edge while the shade comes up, and stand with no styles of their own', () => {

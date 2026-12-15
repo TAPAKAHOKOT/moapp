@@ -34,6 +34,7 @@ const marks = () => within(screen.getByRole('group', { name: 'По месяца�
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -190,15 +191,16 @@ describe('Общая шторка цели', () => {
   })
 
   it.each([
-    { view: 'первая цель', saved: false, categories: false, height: 720, withoutKeyboard: 420 },
-    { view: 'обязательные траты первой цели', saved: false, categories: true, height: 720, withoutKeyboard: 420 },
-    { view: 'планировщик', saved: true, categories: false, height: 862, withoutKeyboard: 862 },
-  ])('$view — при смене экрана учитывает уход клавиатуры ровно один раз', ({ saved, categories, height, withoutKeyboard }) => {
+    { view: 'первая цель', saved: false, categories: false, height: 420 },
+    { view: 'обязательные траты первой цели', saved: false, categories: true, height: 420 },
+    { view: 'планировщик', saved: true, categories: false, height: 462 },
+  ])('$view — при смене экрана учитывает уход клавиатуры ровно один раз', ({ saved, categories, height }) => {
+    vi.useFakeTimers()
     const viewport = Object.assign(new EventTarget(), { height: window.innerHeight, offsetTop: 0 })
     vi.stubGlobal('visualViewport', viewport)
     const resize = (keyboard: number) => {
       viewport.height = window.innerHeight - keyboard
-      act(() => { viewport.dispatchEvent(new Event('resize')) })
+      act(() => { viewport.dispatchEvent(new Event('resize')); vi.advanceTimersByTime(17) })
     }
     render(<GoalSheet bootstrap={saved ? { ...data, goal } : data} setBootstrap={vi.fn()} today={today}
       timeZone={timeZone} online onClose={vi.fn()}/>)
@@ -206,13 +208,14 @@ describe('Общая шторка цели', () => {
     type('35000')
     resize(300)
     const form = screen.getByRole('dialog')
-    expect(form.style.getPropertyValue('--goal-keyboard')).toBe('300px')
+    expect(form.parentElement?.style.getPropertyValue('--sheet-bottom')).toBe('300px')
     vi.spyOn(form, 'offsetHeight', 'get').mockReturnValue(height)
     fireEvent.click(button(categories ? /Обязательные траты/ : 'Закрыть'))
     const next = categories ? screen.getByRole('dialog', { name: 'Обязательные траты' }) : screen.getByRole('alertdialog')
     expect(next.style.height).toBe(`${height}px`)
     resize(0)
-    expect(next.style.height).toBe(`${withoutKeyboard}px`)
+    expect(next.style.height).toBe(`${height}px`)
+    expect(next.parentElement?.hasAttribute('data-keyboard')).toBe(false)
   })
 
   it.each([data, { ...data, goal }])('сохраняет фокус при выборе обязательных трат и озвучивает валюту', (source) => {

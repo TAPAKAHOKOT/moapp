@@ -511,7 +511,6 @@ function CatalogSheet({ kind, items, hidden, online, workspaceName, blank, onKin
   const asking = questionHeight !== null
   const titleId = useId(), errorId = useId()
   const input = useRef<HTMLInputElement>(null)
-  const list = useRef<HTMLDivElement>(null)
   const lock = busy || !online
   const close = () => {
     if (busy) return
@@ -532,10 +531,7 @@ function CatalogSheet({ kind, items, hidden, online, workspaceName, blank, onKin
   }
   const active = edit?.adding ? 'new' : edit?.item?.id
   useLayoutEffect(() => {
-    if (!active || asking || !input.current || !list.current) return
-    input.current.focus({ preventScroll: true })
-    const row = input.current.closest<HTMLElement>('.catalog-row')
-    if (row) list.current.scrollTop = row.offsetTop
+    if (active && !asking) input.current?.focus({ preventScroll: true })
   }, [active, asking])
 
   async function write(send: () => WriteResult) {
@@ -602,7 +598,7 @@ function CatalogSheet({ kind, items, hidden, online, workspaceName, blank, onKin
         {!tags && <KindSwitch categories value={kind} onChange={busy ? undefined : (next) => {
           setEdit(null); setError(''); onKind(next)
         }}/>}
-        <div ref={list} key={kind} className="category-scroll catalog-list">
+        <div key={kind} className="sheet-body category-scroll catalog-list">
           <div className="drag-list category-list">
             {visible.map((item) => {
               const expanded = !edit?.adding && item.id === active

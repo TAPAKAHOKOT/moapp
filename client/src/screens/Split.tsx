@@ -84,31 +84,33 @@ export function SplitSheet({ totalMinor, currency, currencies, busy = false, err
         <h2 id="split-title">Разделить {amountNumber(totalMinor, currency, currencies)} {currency}</h2>
         <button type="button" className="icon-button" disabled={busy} onClick={onClose} aria-label="Закрыть">×</button>
       </div>
-      <ol className="split-rows">
-        {rows.map((row, index) => {
-          const last = index === rows.length - 1
-          return <li key={row.id} className={last ? 'split-row remainder' : 'split-row'}>
-            <span className="split-ordinal" aria-hidden="true">{index + 1}</span>
-            {last
-              ? <span className="split-amount static">{draft.remainder > 0 ? amountNumber(draft.remainder, currency, currencies) : '—'}<small>остаток</small></span>
-              : <input
-                  className="split-amount"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  disabled={busy}
-                  placeholder="0"
-                  aria-label={`Сумма части ${index + 1}`}
-                  {...(index === 0 ? { 'data-dialog-initial-focus': true } : {})}
-                  value={formatAmountInput(row.amount)}
-                  onChange={(event) => change(row.id, sanitizeAmount(event.target.value, decimals))}
-                />}
-            {!last && rows.length > 2 && <button type="button" className="icon-button split-remove" disabled={busy} onClick={() => removeRow(row.id)} aria-label={`Убрать часть ${index + 1}`}>×</button>}
-          </li>
-        })}
-      </ol>
-      {/* Кнопка не исчезает на пределе частей и на нулевом остатке: пропадая, она дёргала всю шторку. */}
-      <button type="button" className="split-add" disabled={busy || rows.length >= MAX_PARTS || draft.remainder <= 0} onClick={addRow}>Ещё часть</button>
-      {(hint || error) && <p className={error ? 'form-error' : 'split-hint'} role={error ? 'alert' : 'status'}>{error || hint}</p>}
+      <div className="sheet-body">
+        <ol className="split-rows">
+          {rows.map((row, index) => {
+            const last = index === rows.length - 1
+            return <li key={row.id} className={last ? 'split-row remainder' : 'split-row'}>
+              <span className="split-ordinal" aria-hidden="true">{index + 1}</span>
+              {last
+                ? <span className="split-amount static">{draft.remainder > 0 ? amountNumber(draft.remainder, currency, currencies) : '—'}<small>остаток</small></span>
+                : <input
+                    className="split-amount"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    disabled={busy}
+                    placeholder="0"
+                    aria-label={`Сумма части ${index + 1}`}
+                    {...(index === 0 ? { 'data-dialog-initial-focus': true } : {})}
+                    value={formatAmountInput(row.amount)}
+                    onChange={(event) => change(row.id, sanitizeAmount(event.target.value, decimals))}
+                  />}
+              {!last && rows.length > 2 && <button type="button" className="icon-button split-remove" disabled={busy} onClick={() => removeRow(row.id)} aria-label={`Убрать часть ${index + 1}`}>×</button>}
+            </li>
+          })}
+        </ol>
+        {/* Кнопка не исчезает на пределе частей и на нулевом остатке: пропадая, она дёргала всю шторку. */}
+        <button type="button" className="split-add" disabled={busy || rows.length >= MAX_PARTS || draft.remainder <= 0} onClick={addRow}>Ещё часть</button>
+        {(hint || error) && <p className={error ? 'form-error' : 'split-hint'} role={error ? 'alert' : 'status'}>{error || hint}</p>}
+      </div>
       <button className="primary" disabled={!draft.canSave || busy}>{busy ? 'Делим…' : `Разделить на ${rows.length} ${pluralRu(rows.length, ['часть', 'части', 'частей'])}`}</button>
     </form>
   </div>

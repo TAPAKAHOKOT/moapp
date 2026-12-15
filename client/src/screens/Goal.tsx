@@ -79,27 +79,6 @@ const Pencil = () => <svg viewBox="0 0 24 24" width="15" height="15" fill="none"
   <path d="M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19zM14 6l4 4"/>
 </svg>
 
-// На iPhone клавиатура сокращает видимую часть экрана, но не высоту окна.
-function useGoalKeyboard() {
-  const [keyboard, setKeyboard] = useState(0)
-  useLayoutEffect(() => {
-    const viewport = window.visualViewport
-    if (!viewport) return
-    const measure = () => {
-      const bottom = window.innerHeight - viewport.height - viewport.offsetTop
-      setKeyboard(bottom > 80 ? bottom : 0)
-    }
-    measure()
-    viewport.addEventListener('resize', measure)
-    viewport.addEventListener('scroll', measure)
-    return () => {
-      viewport.removeEventListener('resize', measure)
-      viewport.removeEventListener('scroll', measure)
-    }
-  }, [])
-  return keyboard
-}
-
 type GoalSheetProps = {
   bootstrap: Bootstrap; setBootstrap: React.Dispatch<React.SetStateAction<Bootstrap>>; online: boolean
   today: string; timeZone: string; onClose: () => void
@@ -152,10 +131,6 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
   const back = useRef<HTMLButtonElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const grid = useRef<HTMLDivElement>(null)
-  const keyboard = useGoalKeyboard()
-  // Первая шторка растёт на высоту клавиатуры, в планировщике на столько же сжимается сетка.
-  // Для переходов запоминаем высоту без этой прибавки, даже если клавиатура ещё уходит.
-  const extraHeight = saved ? 0 : keyboard
   const fixedHeight = prompt?.height ?? (saved ? undefined : firstHeight)
   // Отмеченные при открытии идут первыми. Во время выбора строки не переставляем.
   const ordered = useMemo(() => inOrder(categoryLayout(bootstrap.categories, bootstrap.settings?.categoryOrder))
@@ -194,7 +169,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
 
   function ask(action: 'remove' | 'exit') {
     const form = dialogRef.current
-    if (form) setPrompt({ action, height: form.offsetHeight - extraHeight })
+    if (form) setPrompt({ action, height: form.offsetHeight })
   }
 
   const display = (amount: Amount) => amount ? money(amount.amountMinor, amount.currency, currencies, amount.currency !== currency) : '—'
@@ -226,7 +201,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
 
   function showCategories() {
     // У первой цели высота зависит от проверки под полем. Держим её до следующего ввода.
-    if (!saved && dialogRef.current) setFirstHeight(dialogRef.current.offsetHeight - extraHeight)
+    if (!saved && dialogRef.current) setFirstHeight(dialogRef.current.offsetHeight)
     flushSync(() => setChoosing(true))
     back.current?.focus({ preventScroll: true })
   }
@@ -329,8 +304,8 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
   return <div className="sheet-backdrop goal-backdrop" onMouseDown={close}>
     <form ref={dialogRef as React.Ref<HTMLFormElement>} aria-modal="true" role={prompt ? 'alertdialog' : 'dialog'}
       aria-labelledby={prompt ? 'confirm-title' : 'goal-title'} aria-describedby={prompt ? 'confirm-message' : undefined}
-      style={{ '--goal-keyboard': `${keyboard}px`, height: fixedHeight === undefined ? undefined : fixedHeight + extraHeight } as React.CSSProperties}
-      className={prompt ? 'bottom-sheet confirm-sheet' : `bottom-sheet editor place-sheet goal-sheet${saved ? ' goal-planner' : ''}${keyboard ? ' typing' : ''}`}
+      style={{ height: fixedHeight }}
+      className={prompt ? 'bottom-sheet confirm-sheet' : `bottom-sheet editor place-sheet goal-sheet${saved ? ' goal-planner' : ''}`}
       onMouseDown={(event) => event.stopPropagation()}
       onSubmit={(event) => { event.preventDefault(); if (!prompt && canSave) void save(changes) }}>
       {prompt ? <ConfirmSheetContent options={confirmation} onResult={(result) => {
@@ -368,7 +343,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
           </div>
           <p className="place-hint" aria-live="polite">{total === null ? 'Не хватает курсов для расчёта.' : <><b>{approximate(total)}</b> в месяц.
             {remaining !== null && <> На остальное остаётся <b>{approximate(remaining)}</b>.</>}</>}</p>
-        </> : !saved ? <>{field}{check}</> : history ? <GoalHistory months={months} currencies={currencies}/> : <>
+        </> : !saved ? <div className="sheet-body">{field}{check}</div> : history ? <GoalHistory months={months} currencies={currencies}/> : <div className="sheet-body goal-plan">
           <div className="goal-spot">
             {editing ? field : <>
               <span>Пока отложили в {inMonth(current.month)}</span>
@@ -402,7 +377,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
               </button>}
             </>}
           </div>
-        </>}
+        </div>}
         {!choosing && !history && <div className="settings-rows">
           <SettingsRow ref={categoryButton} label="Обязательные траты" disabled={busy} onClick={showCategories}
             value={!marked.length ? 'не отмечены' : total === null ? '—' : approximate(total)}/>

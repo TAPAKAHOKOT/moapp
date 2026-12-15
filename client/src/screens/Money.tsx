@@ -539,6 +539,7 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
   const nameField = <label>Название<input maxLength={80} aria-invalid={!trimmed} value={name} disabled={locked}
     onChange={(event) => { const value = event.target.value; setProblem(null); setNameEdit((edit) => ({ draft: value, from: edit ? edit.from : place.name, version: edit ? edit.version : place.version })) }}/></label>
   return <><PlaceEditor title={place.name} busy={busy} dirty={dirty} onClose={onClose} onSave={save}
+    submit={<PlaceSubmit problem={notice} online={online} disabled={locked || !valid} label={busy ? 'Сохраняем…' : 'Сохранить'}/>}
     removal={{ prompt, disabled: locked || !online, ask: remove }}>
     {stocks ? <>
       {nameField}
@@ -560,7 +561,6 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
       </div>}
       {nameField}
     </>}
-    <PlaceSubmit problem={notice} online={online} disabled={locked || !valid} label={busy ? 'Сохраняем…' : 'Сохранить'}/>
   </PlaceEditor>{portfolio.picker}</>
 }
 
@@ -693,7 +693,8 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
     }
   }
   return <>
-    <PlaceEditor title="Новый кошелёк" dirty={dirty} busy={busy} onClose={onClose} onSave={submit}>
+    <PlaceEditor title="Новый кошелёк" dirty={dirty} busy={busy} onClose={onClose} onSave={submit}
+      submit={<PlaceSubmit problem={problem} online={online} disabled={busy || !valid} label={busy ? 'Добавляем…' : 'Добавить'}/>}>
       <p className="sheet-copy">Карта, наличные, крипта, брокер. Кошелёк видят все участники.</p>
       <label>Название<input data-dialog-initial-focus maxLength={80} value={name} disabled={busy} onChange={(event) => { setProblem(null); setName(event.target.value) }}/></label>
       <div className="segmented" role="group" aria-label="Тип кошелька">
@@ -710,7 +711,6 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
             <DraftHint place={{ id: id.current, currency: code }} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>
           </WalletHint>
         </>}
-      <PlaceSubmit problem={problem} online={online} disabled={busy || !valid} label={busy ? 'Добавляем…' : 'Добавить'}/>
     </PlaceEditor>
     {shares && portfolio.picker}
     {currencyOpen && <CurrencySheet currencies={bootstrap.currencies} used={['RSD', 'EUR', 'RUB', 'USD']}
@@ -728,8 +728,8 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
 const exitQuestion = { title: 'Выйти без сохранения?', message: 'Правки не сохранятся.', confirmLabel: 'Выйти', danger: true }
 
 /** И выход, и удаление на время заменяют содержимое формы. Черновик живёт у родителя. */
-function PlaceEditor({ title, busy, dirty, removal, onClose, onSave, children }: {
-  title: string; busy: boolean; dirty: boolean; onClose: () => void; onSave: () => void; children: React.ReactNode
+function PlaceEditor({ title, busy, dirty, removal, onClose, onSave, submit, children }: {
+  title: string; busy: boolean; dirty: boolean; submit: React.ReactNode; onClose: () => void; onSave: () => void; children: React.ReactNode
   removal?: { prompt: ReturnType<typeof useConfirm>['prompt']; disabled: boolean; ask: () => void }
 }) {
   const [exiting, setExiting] = useState(false)
@@ -760,7 +760,8 @@ function PlaceEditor({ title, busy, dirty, removal, onClose, onSave, children }:
       {prompt ? <ConfirmSheetContent {...prompt}/> : <>
         <div className="sheet-handle"/>
         <div className="sheet-title"><h2 id={titleId}>{title}</h2><button type="button" className="icon-button" disabled={busy} aria-label="Закрыть" onClick={close}>×</button></div>
-        {children}
+        <div className="sheet-body">{children}</div>
+        {submit}
         {removal && <button type="button" className="danger-link" disabled={removal.disabled} onClick={() => {
           height.current = dialogRef.current?.offsetHeight ?? 0
           removal.ask()

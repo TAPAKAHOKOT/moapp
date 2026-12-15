@@ -90,7 +90,7 @@ export function NoteSheet({ value, onClose, onSave }: { value: string; onClose: 
     <form ref={dialogRef as React.Ref<HTMLFormElement>} className="bottom-sheet editor note-sheet" role="dialog" aria-modal="true" aria-labelledby="note-title" noValidate onSubmit={(event) => { event.preventDefault(); onSave(draft.trim()) }} onMouseDown={(event) => event.stopPropagation()}>
       <div className="sheet-handle"/>
       <div className="sheet-title"><h2 id="note-title">Заметка</h2><button type="button" className="icon-button" onClick={onClose} aria-label="Закрыть">×</button></div>
-      <label>Заметка<input data-dialog-initial-focus maxLength={200} placeholder="Например, IKEA" value={draft} onChange={(event) => setDraft(event.target.value)}/></label>
+      <div className="sheet-body"><label>Заметка<input data-dialog-initial-focus maxLength={200} placeholder="Например, IKEA" value={draft} onChange={(event) => setDraft(event.target.value)}/></label></div>
       <button className="primary">Готово</button>
       {value && <button type="button" className="danger-link" onClick={() => onSave('')}>Убрать заметку</button>}
     </form>

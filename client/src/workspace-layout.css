@@ -267,6 +267,51 @@ textarea,
   z-index: 90;
 }
 
+/* Подложка остаётся во всё окно. Её внутренние границы следуют за
+   visualViewport, в том числе когда Safari прокрутил окно к полю. */
+.sheet-backdrop[data-keyboard] {
+  padding-top: calc(var(--sheet-top) + max(4px, env(safe-area-inset-top)));
+  padding-bottom: var(--sheet-bottom);
+}
+
+.sheet-backdrop[data-keyboard] > .bottom-sheet {
+  max-height: 100%;
+  padding-bottom: 10px;
+}
+
+.bottom-sheet:has(> .sheet-body) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.bottom-sheet > :is(.sheet-handle, .sheet-title, .primary, .danger-link, .sheet-cancel, .search, .place-messages) {
+  flex: none;
+}
+
+.bottom-sheet > .sheet-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  /* Кольцо фокуса остаётся внутри прокручиваемой области. */
+  margin-inline: -6px;
+  padding-inline: 6px;
+}
+
+.bottom-sheet > .sheet-body.catalog-list {
+  flex: 1;
+}
+
+.sheet-backdrop[data-keyboard] .bottom-sheet > .sheet-empty {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.sheet-backdrop[data-keyboard] .bottom-sheet > .sheet-done {
+  margin-top: 4px;
+}
+
 /* Header controls share one row without covering the workspace name. */
 .workspace-header {
   gap: 8px;
@@ -2148,7 +2193,7 @@ button.settings-row:disabled .settings-row-value {
   height: auto;
 }
 
-.catalog-tags .catalog-list {
+.catalog-tags > .sheet-body.catalog-list {
   flex: 0 1 auto;
 }
 
@@ -3223,7 +3268,7 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .goal-backdrop .confirm-sheet {
-  padding-bottom: calc(18px + max(env(safe-area-inset-bottom), var(--goal-keyboard)));
+  padding-bottom: calc(18px + env(safe-area-inset-bottom));
 }
 
 .catalog-confirm h2,
@@ -3633,17 +3678,24 @@ button.settings-row:disabled .settings-row-value {
   text-align: left;
 }
 
-.goal-sheet.typing {
-  padding-bottom: calc(16px + var(--goal-keyboard));
+.goal-planner > .sheet-body.goal-plan {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
 }
 
-.goal-planner.typing .goal-grid {
+.goal-plan .goal-spot,
+.goal-plan .goal-advice {
+  flex: none;
+}
+
+[data-keyboard] > .goal-planner .goal-grid {
   min-height: 72px;
   grid-template-rows: repeat(5, 72px);
 }
 
-.goal-planner.typing .settings-rows,
-.goal-planner.typing .goal-remove {
+[data-keyboard] > .goal-planner .settings-rows,
+[data-keyboard] > .goal-planner .goal-remove {
   display: none;
 }
 
@@ -4302,6 +4354,10 @@ button.incomes-card {
   line-height: 1.4;
 }
 
+.place-sheet > .sheet-body > :last-child:is(label, .wallet, .stock-fields) {
+  margin-bottom: 0;
+}
+
 /* Строка ответа остаётся у кнопки. Длинный конфликт названий можно прокрутить. */
 .place-messages {
   height: 2.8em;
@@ -4463,8 +4519,8 @@ button.incomes-card {
   align-items: start;
   align-content: start;
   width: 100%;
-  /* Место под название и подпись остаётся тем же и с крупным текстом. */
-  min-height: calc(30px * var(--text-scale) + 14px);
+  /* Две строки, зазор 2px и вертикальные поля. При раскрытии высота та же. */
+  min-height: calc(34px + 13.75px * var(--text-scale));
   padding: 6px 0;
   appearance: none;
   border: 0;
@@ -4510,6 +4566,8 @@ button.incomes-card {
   background: none;
   color: var(--ink);
   font: inherit;
+  /* Safari не увеличивает страницу при фокусе в названии. */
+  font-size: 16px;
   font-weight: 650;
   white-space: nowrap;
   overflow: hidden;

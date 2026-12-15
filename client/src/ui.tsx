@@ -191,8 +191,76 @@ function fingerSpeed(samples: { y: number; time: number }[]) {
   return last && first && last.time > first.time ? (last.y - first.y) / (last.time - first.time) : 0
 }
 
+// На iPhone клавиатура сокращает visualViewport и может сдвинуть его
+// относительно окна. Учитываем обе границы один раз, на подложке шторки.
+function useSheetViewport(ref: React.RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const sheet = ref.current
+    const backdrop = sheet?.parentElement
+    if (!sheet || !backdrop?.classList.contains('sheet-backdrop')) return
+    const viewport = window.visualViewport
+    let frame = 0
+    const fit = () => {
+      frame = 0
+      // Небольшие изменения при показе адресной строки оставляем браузеру.
+      const cut = viewport ? window.innerHeight - viewport.height : 0
+      const keyboard = cut > 80
+      backdrop.toggleAttribute('data-keyboard', keyboard)
+      if (keyboard && viewport) {
+        const top = Math.max(0, Math.min(viewport.offsetTop, cut))
+        backdrop.style.setProperty('--sheet-top', `${top}px`)
+        backdrop.style.setProperty('--sheet-bottom', `${cut - top}px`)
+      } else {
+        backdrop.style.removeProperty('--sheet-top')
+        backdrop.style.removeProperty('--sheet-bottom')
+      }
+      const field = document.activeElement
+      if (!(field instanceof HTMLInputElement) || field.closest('.bottom-sheet') !== sheet) return
+      const body = field.closest<HTMLElement>('.sheet-body')
+      if (!body) return
+      // scrollIntoView мог бы прокрутить ещё и страницу под шторкой.
+      const area = body.getBoundingClientRect()
+      const box = field.getBoundingClientRect()
+      const margin = Math.min(6, Math.max(0, (area.height - box.height) / 2))
+      if (box.top < area.top + margin) body.scrollTop += box.top - area.top - margin
+      else if (box.bottom > area.bottom - margin) body.scrollTop += box.bottom - area.bottom + margin
+    }
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(fit) }
+    // Строка может ещё раскрываться, когда её поле получило фокус.
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
+    const watch = () => {
+      observer?.disconnect()
+      const field = document.activeElement
+      if (!(field instanceof HTMLInputElement) || field.closest('.bottom-sheet') !== sheet) return
+      for (let parent = field.parentElement; parent && parent !== sheet; parent = parent.parentElement) {
+        observer?.observe(parent)
+        if (parent.classList.contains('sheet-body')) break
+      }
+      schedule()
+    }
+    fit()
+    watch()
+    const release = () => observer?.disconnect()
+    sheet.addEventListener('focusin', watch)
+    sheet.addEventListener('focusout', release)
+    viewport?.addEventListener('resize', schedule)
+    viewport?.addEventListener('scroll', schedule)
+    window.addEventListener('resize', schedule)
+    return () => {
+      sheet.removeEventListener('focusin', watch)
+      sheet.removeEventListener('focusout', release)
+      viewport?.removeEventListener('resize', schedule)
+      viewport?.removeEventListener('scroll', schedule)
+      window.removeEventListener('resize', schedule)
+      observer?.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }, [ref])
+}
+
 export function useDialog(onClose: () => void, dismissible = true, instanceKey: unknown = null) {
   const ref = useRef<HTMLElement>(null)
+  useSheetViewport(ref)
   const motion = useRef<SheetMotion>({ node: null, frame: 0, offset: 0, tint: null })
   // Шит на телефоне выезжает от нижнего края, а затемнение под ним набирает цвет; уходит он вниз оттуда, где его застали:
   // с места, посреди выезда или с протяжки. React снимает узел мгновенно, поэтому на время ухода в body остаётся
@@ -414,7 +482,9 @@ export function useDialog(onClose: () => void, dismissible = true, instanceKey: 
     const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((node) => !node.hidden && node.getAttribute('aria-hidden') !== 'true' && !(node instanceof HTMLButtonElement && node.disabled))
     const preferred = dialog.querySelector<HTMLElement>('[data-dialog-initial-focus]')
     const initial = preferred && focusable().includes(preferred) ? preferred : focusable()[0]
-    requestAnimationFrame(() => initial?.focus({ preventScroll: true }))
+    const focusFrame = requestAnimationFrame(() => {
+      if (!dialog.contains(document.activeElement)) initial?.focus({ preventScroll: true })
+    })
     const keydown = (event: KeyboardEvent) => {
       const openDialogs = Array.from(document.querySelectorAll<HTMLElement>('[aria-modal="true"]'))
       if (openDialogs.at(-1) !== dialog) return
@@ -436,6 +506,7 @@ export function useDialog(onClose: () => void, dismissible = true, instanceKey: 
     }
     document.addEventListener('keydown', keydown)
     return () => {
+      cancelAnimationFrame(focusFrame)
       document.removeEventListener('keydown', keydown)
       for (const node of background) unlockDialogBackground(node)
       requestAnimationFrame(() => returnFocus?.isConnected && returnFocus.focus({ preventScroll: true }))
@@ -1161,8 +1232,10 @@ export function TextSheet({ title, value, placeholder, maxLength = 80, onClose, 
     <form ref={dialogRef as React.Ref<HTMLFormElement>} className="bottom-sheet editor" role="dialog" aria-modal="true" aria-labelledby={titleId} noValidate onSubmit={(event) => { event.preventDefault(); void submit() }} onMouseDown={(event) => event.stopPropagation()}>
       <div className="sheet-handle"/>
       <div className="sheet-title"><h2 id={titleId}>{title}</h2><button type="button" className="icon-button" disabled={busy} onClick={onClose} aria-label="Закрыть">×</button></div>
-      <label>{title}<input data-dialog-initial-focus maxLength={maxLength} placeholder={placeholder} aria-invalid={Boolean(error)} value={draft} disabled={busy} onChange={(event) => { setError(''); setDraft(event.target.value) }}/></label>
-      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="sheet-body">
+        <label>{title}<input data-dialog-initial-focus maxLength={maxLength} placeholder={placeholder} aria-invalid={Boolean(error)} value={draft} disabled={busy} onChange={(event) => { setError(''); setDraft(event.target.value) }}/></label>
+        {error && <p className="form-error" role="alert">{error}</p>}
+      </div>
       <button className="primary" disabled={busy}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
     </form>
   </div>
