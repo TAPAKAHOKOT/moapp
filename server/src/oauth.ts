@@ -87,6 +87,7 @@ function page(title: string, content: string): string {
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${htmlEscape(title)} · Moapp</title><style>
     :root{color-scheme:light dark;font-family:Inter,ui-sans-serif,system-ui,sans-serif;background:#f6f7f3;color:#20251f}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;box-sizing:border-box}.card{width:min(100%,460px);background:#fff;border:1px solid #dfe4dc;border-radius:24px;padding:28px;box-sizing:border-box;box-shadow:0 18px 50px #27312414}.brand{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;background:#758d69;color:#fff;font-size:24px;font-weight:800}h1{font-size:24px;margin:22px 0 10px}p,li{color:#626960;line-height:1.5;font-size:14px}ul{padding-left:20px}.actions{display:flex;gap:10px;margin-top:24px;flex-wrap:wrap}button,.button{appearance:none;border:0;border-radius:14px;padding:13px 18px;font:inherit;font-size:14px;font-weight:700;min-height:46px;text-decoration:none;cursor:pointer;background:#758d69;color:#fff}.secondary{background:#eef1eb;color:#4e594a}.muted{font-size:12px}.error{color:#a13f37}@media(prefers-color-scheme:dark){:root{background:#181b18;color:#edf0e9}.card{background:#232722;border-color:#3a4039}.secondary{background:#2e352d;color:#dfe6dc}p,li{color:#a6aaa1}}
     .card{overflow-wrap:anywhere;min-width:0}body{grid-template-columns:minmax(0,1fr)}
+    .warning{font-weight:650;color:inherit;border-left:3px solid #cc8726;padding-left:10px;margin:12px 0}
     .choice{display:flex;align-items:flex-start;gap:12px;padding:14px;margin:10px 0;border:1px solid #dfe4dc;border-radius:16px;cursor:pointer}
     .choice input{accent-color:#526e48;flex:none;width:20px;height:20px;margin:0}
     .choice small{display:block;margin-top:5px;font-size:14px;line-height:1.45;color:#515b50}
@@ -402,9 +403,12 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
     const workspaces = listWorkspaceSummaries(app.db, request.auth.userId);
     const csrfToken = consentCsrfToken(app, input, request.auth.userId, request.auth.sessionId);
     const client = htmlEscape(input.client.client_name);
+    const domain = new URL(input.redirectUri).hostname;
+    const trusted = /(^|\.)(chatgpt\.com|openai\.com)$/.test(domain);
     const spaces = workspaces.map(({ name }) => `<li>${htmlEscape(name)}</li>`).join("");
     return sendPage(reply, 200, "Разрешить доступ", `
-      <h1 id="question">Что разрешить ${client}?</h1>
+      <h1 id="question">Что разрешить <bdi>${client}</bdi> (${htmlEscape(domain)})?</h1>
+      ${trusted ? "" : '<p class="warning">Это не ChatGPT. Разрешайте, только если подключаете сами</p>'}
       <form method="post" action="/oauth/authorize">
         ${authorizationFields(input, csrfToken)}
         <div role="radiogroup" aria-labelledby="question">
@@ -417,7 +421,7 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
         </div>
         <p>Доступ ко всем пространствам, в которых вы участвуете как <strong>${htmlEscape(profile?.display_name ?? "Moapp")}</strong>.</p>
         ${spaces ? `<ul>${spaces}</ul>` : "<p>Пока нет пространств.</p>"}
-        <p class="muted">Чтобы изменить выбор, подключите ${client} заново.<br>Адрес подключения — ${htmlEscape(new URL(input.redirectUri).origin)}</p>
+        <p class="muted">Чтобы изменить выбор, подключите ${client} заново.</p>
         <div class="actions">
           <button type="submit" name="decision" value="approve">Разрешить</button>
           <button class="secondary" type="submit" name="decision" value="deny">Отказать</button>
@@ -495,11 +499,14 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
       const row = app.db.prepare("SELECT * FROM oauth_tokens WHERE refresh_token_hash=?")
         .get(hashSecret(refreshToken)) as OAuthTokenRow | undefined;
       const requestedResource = stringValue(body.resource);
-      const requestedScope = stringValue(body.scope);
       if (!row || row.client_id !== client.client_id || row.revoked_at !== null || row.refresh_expires_at <= now.toISOString()
-        || row.resource !== mcpResource(app) || (requestedResource !== undefined && requestedResource !== row.resource)
-        || (requestedScope !== undefined && requestedScope !== row.scope)) {
-        return oauthError(reply, 400, "invalid_grant", "Refresh token is invalid, expired, revoked, or cannot grant the requested access");
+        || row.resource !== mcpResource(app) || (requestedResource !== undefined && requestedResource !== row.resource)) {
+        return oauthError(reply, 400, "invalid_grant", "Refresh token is invalid, expired or revoked");
+      }
+      // Обновление сохраняет выданный набор, в том числе при запросе только его части.
+      const granted = new Set(row.scope.split(/\s+/));
+      if (body.scope !== undefined && (typeof body.scope !== "string" || body.scope.split(/\s+/).some((scope) => scope && !granted.has(scope)))) {
+        return oauthError(reply, 400, "invalid_scope", "Requested scope exceeds the original grant");
       }
       const result = app.db.transaction(() => {
         const revoked = app.db.prepare("UPDATE oauth_tokens SET revoked_at=? WHERE refresh_token_hash=? AND revoked_at IS NULL AND refresh_expires_at>?")

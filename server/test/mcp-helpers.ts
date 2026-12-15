@@ -77,7 +77,7 @@ export async function submitAuthorization(
   });
   const consent = await app.inject({ method: "GET", url: `/oauth/authorize?${fields}`, headers: { cookie: identity.cookie } });
   assert.equal(consent.statusCode, 200, consent.body);
-  assert.match(consent.body, /Что разрешить ChatGPT test\?/);
+  assert.ok(consent.body.includes("Что разрешить <bdi>ChatGPT test</bdi> (" + new URL(client.redirectUri).hostname + ")?"));
   assert.match(consent.body, /type="radio" name="access" value="read" checked/);
   assert.match(consent.body, /type="radio" name="access" value="write">/);
   assert.match(consent.body, /Только смотреть/);
@@ -100,7 +100,7 @@ export async function submitAuthorization(
     headers,
     payload: approval.toString()
   });
-  return { approved, verifier };
+  return { approved, verifier, page: consent.body };
 }
 
 export async function authorize(app: FastifyInstance, identity: Identity, client: { clientId: string; redirectUri: string }, origin?: string | null) {

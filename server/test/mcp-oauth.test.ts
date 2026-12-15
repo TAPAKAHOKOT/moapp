@@ -201,15 +201,21 @@ test("consent alone selects the grant, refresh cannot widen it and legacy pairs 
     payload: { grant_type: "refresh_token", client_id: pair.clientId, refresh_token: pair.refreshToken, scope }
   });
   const read = await connect(app, owner, "read", "moapp:read moapp:write");
-  assert.equal((await refresh(read, "moapp:read moapp:write")).json().error, "invalid_grant");
+  assert.equal((await refresh(read, "moapp:read moapp:write")).json().error, "invalid_scope");
   assert.equal((await refresh(read)).json().scope, "moapp:read");
   for (const requested of [null, "history:read", "moapp:read", "moapp:write", "history:read moapp:read moapp:write"]) {
     const write = await connect(app, owner, "write", requested);
     assert.equal((await refresh(write)).json().scope, "moapp:read moapp:write");
   }
+  for (const scope of ["moapp:read", "moapp:write", "moapp:write moapp:read", "moapp:read  moapp:read"]) {
+    const write = await connect(app, owner, "write");
+    const rotated = (await refresh(write, scope)).json();
+    assert.equal(rotated.scope, "moapp:read moapp:write");
+    assert.equal((await refresh({ ...write, refreshToken: rotated.refresh_token })).json().scope, rotated.scope);
+  }
   const pair = await connect(app, owner, "read");
   app.db.prepare("UPDATE oauth_tokens SET scope='history:read' WHERE access_token_hash=?").run(hashSecret(pair.accessToken));
-  assert.equal((await refresh(pair, "moapp:read")).json().error, "invalid_grant");
+  assert.equal((await refresh(pair, "moapp:read")).json().error, "invalid_scope");
   assert.equal((await refresh(pair)).json().scope, "history:read");
   const client = await registerClient(app);
   const denied = await submitAuthorization(app, owner, client, undefined, { decision: "deny", access: "write" });
@@ -219,4 +225,20 @@ test("consent alone selects the grant, refresh cannot widen it and legacy pairs 
   const query = new URLSearchParams({ client_id: client.clientId, redirect_uri: client.redirectUri, response_type: "code", scope: "unknown" });
   const response = await app.inject({ url: `/oauth/authorize?${query}`, headers: { cookie: owner.cookie } });
   assert.equal(new URL(response.headers.location!).searchParams.get("error"), "invalid_scope");
+});
+
+test("consent identifies the actual callback host and warns outside ChatGPT and OpenAI domains", async () => {
+  const app = await buildTestApp({ plugins: [registerOAuthRoutes] });
+  apps.push(app);
+  const owner = await createIdentity(app, "Профиль", "Общее");
+  const warning = "Это не ChatGPT. Разрешайте, только если подключаете сами";
+  for (const domain of ["chatgpt.com", "test.chatgpt.com", "openai.com", "a.b.openai.com",
+    "chatgpt.com.invalid", "otheropenai.com", "callback.invalid"]) {
+    const client = await registerClient(app, "https://" + domain + "/cb");
+    const { page, approved } = await submitAuthorization(app, owner, client);
+    assert.equal(approved.statusCode, 302);
+    const foreign = ["chatgpt.com.invalid", "otheropenai.com", "callback.invalid"].includes(domain);
+    assert.equal(page.includes(warning), foreign);
+    if (foreign) assert.ok(page.indexOf(warning) < page.indexOf('role="radiogroup"'));
+  }
 });
