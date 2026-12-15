@@ -10,6 +10,7 @@ import { registerAuth } from "./auth.js";
 import { registerCoreRoutes } from "./core.js";
 import { registerTenantDomainRoutes } from "./tenant-domain.js";
 import { registerAccessRoutes, cleanupExpiredAccessRows } from "./access/index.js";
+import { startMoexScheduler } from "./moex-scheduler.js";
 import { startRateScheduler } from "./rates.js";
 import { jsonError } from "./validation.js";
 import { cleanupExpiredOAuthRows, registerOAuthRoutes } from "./oauth.js";
@@ -113,6 +114,7 @@ export async function buildApp(config: AppConfig, options: { logger?: boolean; s
 
   if (options.scheduler !== false) {
     const stop = startRateScheduler(app);
+    const stopMoex = startMoexScheduler(app);
     const stopBybitCard = startBybitCardScheduler(app);
     cleanupExpiredAccessRows(db);
     cleanupExpiredOAuthRows(db);
@@ -126,6 +128,7 @@ export async function buildApp(config: AppConfig, options: { logger?: boolean; s
     app.addHook("onClose", async () => {
       stop();
       stopBybitCard();
+      stopMoex();
       clearInterval(accessCleanup);
       clearInterval(oauthCleanup);
       clearInterval(syncCleanup);

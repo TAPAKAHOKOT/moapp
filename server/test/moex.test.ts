@@ -1,0 +1,190 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test, type TestContext } from "node:test";
+import { createSession, sessionCookieName } from "../src/auth.js";
+import { localDateKey } from "../src/calendar.js";
+import { refreshMoexPrices } from "../src/moex-scheduler.js";
+import { registerTenantDomainRoutes } from "../src/tenant-domain.js";
+import { createUser } from "../src/users.js";
+import { buildTestApp, coverRates } from "./test-app.js";
+
+const paper = { secid: "SBER", board: "TQBR" };
+const today = localDateKey(new Date());
+function shift(offset: number) {
+  const date = new Date(today);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+async function fixture(t: TestContext) {
+  const app = await buildTestApp({ plugins: [registerTenantDomainRoutes] });
+  t.after(() => app.close());
+  coverRates(app, shift(-500), shift(3));
+  const now = new Date().toISOString();
+  const workspace = randomUUID(), other = randomUUID();
+  const user = createUser(app.db, "A", now);
+  const session = createSession(app.db, app.config, { userId: user.id });
+  const headers = {
+    cookie: `${sessionCookieName(app.config)}=${app.signCookie(session.token)}`, origin: app.config.appOrigin,
+    "x-moapp-expected-user-id": user.id, "x-moapp-expected-session-id": session.id
+  };
+  for (const id of [workspace, other]) app.db.transaction(() => {
+    app.db.prepare("INSERT INTO workspaces(id,name,owner_user_id,version,created_at,updated_at) VALUES (?,'W',?,1,?,?)").run(id, user.id, now, now);
+    app.db.prepare("INSERT INTO memberships(workspace_id,user_id,joined_at) VALUES (?,?,?)").run(id, user.id, now);
+  })();
+  const api = (method: "GET" | "POST" | "PUT" | "DELETE", path: string, payload?: object, space = workspace) =>
+    app.inject({ method, url: `/api/workspaces/${space}${path}`, headers, ...(payload ? { payload } : {}) });
+  const wallet = async (space = workspace, id = randomUUID(), shares = 3) => {
+    const place = randomUUID();
+    const answer = await api("POST", "/places", { id: place, name: "Брокер", kind: "shares", day: shift(-3),
+      positions: [{ id, name: "А", shares, price: 9, currency: "RUB" }] }, space);
+    assert.equal(answer.statusCode, 201, answer.body);
+    assert.equal(answer.json().positions[0].moex, null);
+    return { place, id, path: `/positions/${id}/moex` };
+  };
+  const state = { mode: "ok", history: [] as unknown[][], historyCalls: [] as number[] };
+  const fetch = t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.ok(url.startsWith(app.config.moexIssUrl + "/"), url);
+    if (state.mode === "down") throw new Error("offline");
+    if (state.mode === "5xx") return new Response(null, { status: 503 });
+    const path = new URL(url).pathname;
+    if (path.startsWith("/iss/history/")) {
+      state.historyCalls.push(performance.now());
+      return Response.json({ history: { columns: ["TRADEDATE", "CLOSE", "LEGALCLOSEPRICE"], data: state.history } });
+    }
+    if (path === "/iss/securities.json") return Response.json({ securities: {
+      columns: ["secid", "shortname", "isin", "is_traded", "primary_boardid"], data: [["SBER", "Акция A", null, 1, "TQBR"]]
+    } });
+    const code = path.split("/").at(-1)!.split(".")[0];
+    return Response.json({
+      securities: { columns: ["SECID", "PREVPRICE", "PREVDATE", "CURRENCYID", "LOTSIZE"],
+        data: state.mode === "lost" ? [] : [[code, 12, shift(-2), code === "AAPL" ? "USD" : "SUR", 10]] },
+      marketdata: { columns: ["SECID", "LAST", "MARKETPRICE", "UPDATETIME", "SYSTIME"],
+        data: [[code, state.mode === "weekend" ? null : 12.34, null, "12:00:00", today + " 12:15:00"]] }
+    });
+  });
+  const days = (id: string, space = workspace) => app.db.prepare(`SELECT day,price_e4,shares_e6,moex_price_day FROM position_days
+    WHERE workspace_id=? AND position_id=? ORDER BY day`).all(space, id) as { day: string; price_e4: number; shares_e6: number; moex_price_day: string }[];
+  return { app, fetch, api, wallet, state, days, workspace, other };
+}
+
+test("search and link are scoped, price comes from ISS, both PUT paths protect it until unlink", async (t) => {
+  const { api, fetch, wallet, days, other } = await fixture(t);
+  const { id, path, place } = await wallet();
+  assert.equal((await api("GET", "/moex/search?q=a")).statusCode, 400);
+  assert.equal((await api("GET", "/moex/search?q=sb", undefined, randomUUID())).statusCode, 404);
+  assert.equal((await api("POST", path, paper, other)).statusCode, 404);
+  assert.equal((await api("POST", path, { ...paper, board: "TQCB" })).statusCode, 400);
+  assert.equal((await api("POST", path, { ...paper, workspaceId: other })).statusCode, 400);
+  assert.equal(fetch.mock.callCount(), 0);
+  const found = await api("GET", "/moex/search?q=sb");
+  assert.equal(found.json().securities[0].secid, paper.secid);
+  const before = days(id);
+  const link = await api("POST", path, { ...paper, price: 99 });
+  assert.equal(link.statusCode, 200, link.body);
+  assert.deepEqual(link.json().position.moex, { ...paper, lost: false });
+  assert.deepEqual(link.json().day, { positionId: id, day: today, priceDay: today, priceE4: 123400, sharesE6: 3_000_000 });
+  assert.deepEqual(days(id).slice(0, -1), before);
+  assert.deepEqual((await api("GET", "/bootstrap")).json().positions[0], link.json().position);
+  const update = `/positions/${id}/days/${today}`;
+  assert.equal((await api("PUT", update, { shares: 4, price: 99 })).json().error.code, "MOEX_PRICE");
+  assert.equal((await api("PUT", `/places/${place}`, { day: today, positions: [{ id, shares: 4, price: 99 }] })).json().error.code, "MOEX_PRICE");
+  assert.equal((await api("PUT", update, { shares: "4.5", price: 12.34 })).json().sharesE6, 4500000);
+  assert.equal((await api("PUT", `/places/${place}`, { day: today, positions: [{ id, shares: 5 }] })).statusCode, 200);
+  assert.equal((await api("POST", path, { refresh: true })).json().day.sharesE6, 5000000);
+  assert.equal(days(id).length, 2);
+  assert.equal((await api("DELETE", path, {}, other)).statusCode, 404);
+  const removed = (await api("DELETE", path, {})).json();
+  assert.equal(removed.position.moex, null);
+  assert.equal(removed.day.priceE4, 123400);
+  assert.equal((await api("PUT", update, { shares: 5, price: 99 })).json().priceE4, 990000);
+});
+
+test("currency, network and missing security do not replace a manual price or another link", async (t) => {
+  const { api, wallet, state, days } = await fixture(t);
+  const { id, path } = await wallet();
+  const before = days(id);
+  const mismatch = await api("POST", path, { ...paper, secid: "AAPL" });
+  assert.equal(mismatch.json().error.message, "Эта бумага торгуется в USD, а место — в ₽");
+  for (const mode of ["down", "5xx"]) {
+    state.mode = mode;
+    assert.equal((await api("POST", path, paper)).statusCode, 502);
+    assert.equal((await api("GET", "/moex/search?q=sb")).json().error.code, "MOEX_UNAVAILABLE");
+  }
+  assert.deepEqual(days(id), before);
+  assert.equal((await api("GET", "/bootstrap")).json().positions[0].moex, null);
+  state.mode = "ok";
+  const linked = (await api("POST", path, paper)).json();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  t.mock.timers.tick(901_000);
+  state.mode = "lost";
+  const lost = (await api("POST", path, { refresh: true })).json();
+  assert.deepEqual(lost.position.moex, { ...paper, lost: true });
+  assert.deepEqual(lost.day, linked.day);
+  assert.equal((await api("POST", path, { ...paper, secid: "TMOS" })).statusCode, 409);
+  state.mode = "ok";
+  const again = (await api("POST", path, { ...paper, secid: "SBERP" })).json();
+  assert.equal(again.position.moex.lost, false);
+});
+
+test("preview and new rows use the server quote inside one wallet save, with the previous trading date on a weekend", async (t) => {
+  const { app, api, state, days } = await fixture(t);
+  state.mode = "weekend";
+  const preview = await api("GET", "/moex/quote?secid=SBER&board=TQBR&currency=RUB");
+  assert.deepEqual(preview.json(), { priceE4: 120000, priceDay: shift(-2) });
+  const place = randomUUID(), id = randomUUID();
+  const first = { id, name: "А", currency: "RUB", shares: 3, price: 999, moex: paper };
+  const create = { id: place, day: today, kind: "shares", name: "Брокер", positions: [first] };
+  const added = await api("POST", "/places", create);
+  assert.equal(added.statusCode, 201, added.body);
+  assert.equal(added.json().positionDays[0].priceE4, 120000);
+  assert.equal(added.json().positions[0].moex.secid, "SBER");
+  assert.equal((await api("POST", "/places", create)).statusCode, 200);
+  const second = { ...first, id: randomUUID(), moex: { ...paper, secid: "TMOS" } };
+  const put = (currency: string) => api("PUT", `/places/${place}`, { day: today, positions: [{ id, shares: 4 }, { ...second, currency }] });
+  assert.equal((await put("USD")).json().error.code, "MOEX_CURRENCY");
+  assert.equal(days(id)[0]!.shares_e6, 3000000);
+  assert.equal((await put("RUB")).statusCode, 200);
+  assert.equal(days(second.id)[0]!.price_e4, 120000);
+  assert.equal(days(id)[0]!.moex_price_day, shift(-2));
+  await api("DELETE", `/positions/${second.id}`, {});
+  await refreshMoexPrices(app, shift(1));
+  assert.equal(days(id).length, 1);
+  assert.equal((await api("GET", "/bootstrap")).json().positionDays.find((row: { positionId: string }) => row.positionId === id).priceDay, shift(-2));
+});
+
+test("one close per board and code across workspaces, paced, archived entries skipped, outages keep the last price", async (t) => {
+  const { app, api, wallet, state, days, other } = await fixture(t);
+  const a = await wallet(), b = await wallet(other, a.id, 5), c = await wallet();
+  const d = await wallet(), e = await wallet();
+  await api("POST", a.path, paper);
+  await api("POST", b.path, paper, other);
+  await api("POST", c.path, { ...paper, secid: "TMOS" });
+  await api("POST", d.path, { ...paper, secid: "SBERP" });
+  await api("POST", e.path, { ...paper, secid: "SBERP" });
+  await api("DELETE", `/places/${d.place}`, {});
+  await api("DELETE", `/positions/${e.id}`, {});
+  state.history = [[today, 13, 14]];
+  await refreshMoexPrices(app, today);
+  assert.equal(state.historyCalls.length, 2);
+  assert.ok(state.historyCalls[1]! - state.historyCalls[0]! >= 999);
+  assert.equal(days(a.id).at(-1)!.price_e4, 140000);
+  assert.equal(days(a.id).at(-1)!.shares_e6, 3000000);
+  assert.equal(days(b.id, other).at(-1)!.shares_e6, 5000000);
+  assert.equal(days(b.id, other).at(-1)!.price_e4, 140000);
+  assert.equal(days(c.id).at(-1)!.price_e4, 140000);
+  assert.equal(days(d.id).at(-1)!.price_e4, 123400);
+  assert.equal(days(e.id).at(-1)!.price_e4, 123400);
+  assert.equal((await api("POST", a.path, { refresh: true })).json().day.priceE4, 140000);
+  await api("DELETE", c.path, {});
+  for (const mode of ["down", "5xx"]) {
+    state.mode = mode;
+    await refreshMoexPrices(app, shift(1));
+    assert.equal(days(a.id).at(-1)!.price_e4, 140000);
+  }
+  state.mode = "ok";
+  state.history = [[shift(1), 15, null]];
+  await refreshMoexPrices(app, shift(1));
+  assert.equal(days(a.id).at(-1)!.price_e4, 150000);
+  assert.equal(days(a.id).length, 3);
+});

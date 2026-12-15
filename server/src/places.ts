@@ -4,7 +4,7 @@ import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.
 import { coinCatalogue, convertMajor } from "./rates.js";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
 import { isPlaceDay, normalizePlaceName } from "./place-input.js";
-import { bootstrapPositions, insertPosition, positionInput, preparePositionChanges, type NewPosition } from "./positions.js";
+import { bootstrapPositions, insertPosition, newPositionQuotes, positionInput, preparePositionChanges, type NewPosition } from "./positions.js";
 import { getWorkspaceCurrency } from "./workspaces.js";
 import { isUuid, jsonError, isCurrency, minorDigits } from "./validation.js";
 
@@ -183,6 +183,8 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     const day = body.day === undefined ? localDateKey(now, requestTimeZone(body.tz)) : body.day;
     if (!isPlaceDay(day, now)) return reply.code(400).send(jsonError("VALIDATION", "day must be a calendar date that is not in the future"));
     const holdings = (place: PlaceRow) => place.kind === "shares" ? bootstrapPositions(app, workspaceId, day, place.id) : {};
+    const prices = await newPositionQuotes(app, positions, day, now);
+    if ("status" in prices) return reply.code(prices.status).send(prices.body);
     const catalogue = scale === COIN_SCALE ? coinCatalogue(app) : undefined;
     if (catalogue?.loading) await catalogue.loading;
     const outcome = app.db.transaction(() => {
@@ -206,7 +208,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
       app.db.prepare(`INSERT INTO places(workspace_id,id,name,currency,kind,sort_order,version,created_at,created_by_user_id,create_request)
         VALUES (?,?,?,?,?,?,1,?,?,?)`).run(workspaceId, id, name, currency, kind, next, now.toISOString(), userId, createRequest);
       writeAmount(workspaceId, id, day, amountMinor, scale);
-      positions.forEach((position, index) => insertPosition(app, workspaceId, id, position, index, day, now));
+      positions.forEach((position, index) => insertPosition(app, workspaceId, id, position, index, day, now, prices.quotes.get(position.id)));
       const place = byId(workspaceId, id)!;
       return { member: true as const, place, amount: amountOf(workspaceId, id, day)!, holdings: holdings(place) };
     })();
@@ -234,6 +236,8 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
       (body.name !== undefined && (!name || !Number.isSafeInteger(body.version)))) {
       return reply.code(400).send(jsonError("VALIDATION", "Invalid wallet changes"));
     }
+    const prices = await newPositionQuotes(app, positions, day, now);
+    if ("status" in prices) return reply.code(prices.status).send(prices.body);
     const result = app.db.transaction(() => {
       if (!hasWorkspaceMembership(app, workspaceId, userId)) return { status: 404, body: jsonError("WORKSPACE_NOT_FOUND", "Workspace not found") };
       const place = byId(workspaceId, placeId);
@@ -242,7 +246,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
       if (name && name !== place.name && body.version !== place.version) {
         return { status: 409, body: jsonError("VERSION_CONFLICT", "Place was changed", { current: placeJson(place) }) };
       }
-      const changes = preparePositionChanges(app, workspaceId, placeId, positions, day, now);
+      const changes = preparePositionChanges(app, workspaceId, placeId, positions, day, now, prices.quotes);
       if ("status" in changes) return changes;
       if (name && name !== place.name) {
         app.db.prepare("UPDATE places SET name=?,version=version+1 WHERE workspace_id=? AND id=?").run(name, workspaceId, placeId);

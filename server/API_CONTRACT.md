@@ -523,6 +523,7 @@ type PlacePosition = {
   placeId: string
   name: string
   currency: string // immutable ISO 4217 price currency
+  moex: { secid: string; board: string; lost: boolean } | null
   sortOrder: number
   version: number
   createdAt: string
@@ -530,7 +531,7 @@ type PlacePosition = {
   archivedAt: string | null
   archivedDay: string | null
 }
-type PositionDay = { positionId: string; day: string; sharesE6: number; priceE4: number }
+type PositionDay = { positionId: string; day: string; sharesE6: number; priceE4: number; priceDay?: string }
 ```
 
 Any member can write while online. Paths below are relative to `/api/workspaces/:workspaceId`.
@@ -552,6 +553,25 @@ strings, up to 6 and 4 places respectively). Returned values are safe integers s
 Bootstrap includes archived positions for live places. Each position contributes from `createdDay` inclusive
 to `archivedDay` exclusive, regardless of current place kind. The days cover the same 13 months as cash
 plus the last earlier record for each position.
+
+### MOEX prices
+
+Any member may use these workspace routes. Mutations require the usual origin and JSON checks.
+
+- `GET /moex/search?q=…` returns `{securities: [{secid,board,shortname,isin}]}` for 2–80 characters,
+  up to 20 traded shares and funds on TQBR or TQTF. Search results are cached for 10 minutes.
+- `GET /moex/quote?secid=…&board=…&currency=…` returns `{priceE4,priceDay}` for a draft.
+- `POST /positions/:positionId/moex` with `{secid,board,tz?}` links the security and writes the
+  server quote with the latest quantity. With `{refresh:true}` it updates the existing link on open.
+  A missing security sets `lost` and keeps the last price. Quotes are cached for 15 minutes.
+- `DELETE /positions/:positionId/moex` with `{}` clears the link. Both mutations return `{position,day}`.
+- New rows in `POST /places` and `PUT /places/:placeId` accept `moex: {secid,board}`. The server obtains
+  the price before the wallet transaction. Both PUT paths accept just `shares` for linked rows and
+  reject a different price with `400 MOEX_PRICE`. A currency mismatch returns `400 MOEX_CURRENCY`,
+  an unavailable security `409 MOEX_LOST`, a failed ISS request `502 MOEX_UNAVAILABLE`.
+
+`priceDay` records the trading date even for a later link or quantity change. The closing run uses
+history for that Moscow date at 19:15. No history row means no write. Only the server contacts ISS.
 
 ## Offline synchronization
 

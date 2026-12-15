@@ -26,7 +26,7 @@ function getIss(url: URL, signal: AbortSignal): Promise<unknown> {
     });
   }
   agent ??= new https.Agent({ ca: [
-    ...tls.getCACertificates?.("default") ?? tls.rootCertificates,
+    ...(tls.getCACertificates?.("default") ?? tls.rootCertificates),
     readFileSync(new URL("../certs/russian-trusted-root-ca.pem", import.meta.url), "utf8")
   ] });
   return new Promise((resolve, reject) => {
@@ -50,7 +50,7 @@ function getIss(url: URL, signal: AbortSignal): Promise<unknown> {
 async function iss(app: FastifyInstance, path: string, params: Record<string, string>) {
   const url = new URL(`${app.config.moexIssUrl}/${path}.json`);
   url.search = new URLSearchParams({ "iss.meta": "off", ...params }).toString();
-  const data = await getIss(url, AbortSignal.timeout(8_000));
+  const data = await getIss(url, AbortSignal.timeout(6_000));
   if (!data || typeof data !== "object") throw new Error("Invalid ISS response");
   return data as Record<string, unknown>;
 }
@@ -146,11 +146,12 @@ export function moexUnavailable(app: FastifyInstance, error: unknown) {
   return { status: 502, body: jsonError("MOEX_UNAVAILABLE", "Мосбиржа не отвечает. Цену можно вписать руками.") };
 }
 
-export function checkQuote(quote: Quote | null, currency: string) {
+export function checkQuote(quote: Quote | null, currency: string): { quote: Quote } | { status: number; body: ReturnType<typeof jsonError> } {
   if (!quote) return { status: 409, body: jsonError("MOEX_LOST", "Бумага больше не торгуется. Выберите другую.") };
   if (quote.currency !== currency) {
     const unit = currency === "RUB" ? "₽" : currency;
     const traded = quote.currency === "RUB" ? "₽" : quote.currency;
     return { status: 400, body: jsonError("MOEX_CURRENCY", `Эта бумага торгуется в ${traded}, а место — в ${unit}`) };
   }
+  return { quote };
 }

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
+import { checkQuote, moexQuote, moexUnavailable, paperOf, searchMoex, type Paper, type Quote } from "./moex.js";
 import { isPlaceDay, normalizePlaceName } from "./place-input.js";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, workspaceContext } from "./tenant-domain-guard.js";
 import { isUuid, jsonError, normalizeCurrencyCode } from "./validation.js";
@@ -17,19 +18,24 @@ type PositionRow = {
   archived_at: string | null;
   archived_day: string | null;
   create_request: string;
+  moex_secid: string | null;
+  moex_board: string | null;
+  moex_lost: number | null;
 };
 
-type DayRow = { position_id: string; day: string; shares_e6: number; price_e4: number };
+type DayRow = { position_id: string; day: string; shares_e6: number; price_e4: number; moex_price_day: string | null; moex_closed: number | null };
 
 function positionJson(row: PositionRow) {
   return {
     id: row.id, placeId: row.place_id, name: row.name, currency: row.currency, sortOrder: row.sort_order, version: row.version,
+    moex: row.moex_secid ? { secid: row.moex_secid, board: row.moex_board!, lost: !!row.moex_lost } : null,
     createdAt: row.created_at, createdDay: row.created_day, archivedAt: row.archived_at, archivedDay: row.archived_day
   };
 }
 
 function dayJson(row: DayRow) {
-  return { positionId: row.position_id, day: row.day, sharesE6: row.shares_e6, priceE4: row.price_e4 };
+  return { positionId: row.position_id, day: row.day, sharesE6: row.shares_e6, priceE4: row.price_e4,
+    ...(row.moex_price_day ? { priceDay: row.moex_price_day } : {}) };
 }
 
 // В истории нужны и убранные акции, даже если само место уже вернули к одной сумме.
@@ -72,38 +78,81 @@ export function positionInput(input: unknown) {
   const name = normalizePlaceName(body.name);
   const currency = normalizeCurrencyCode(body.currency);
   const values = fields(body);
-  return isUuid(body.id) && name && currency && values ? { id: body.id, name, currency, ...values } : null;
+  const moex = paperOf(body.moex);
+  if (body.moex !== undefined && !moex) return null;
+  return isUuid(body.id) && name && currency && values ? { id: body.id, name, currency, ...values, ...(moex ? { moex } : {}) } : null;
 }
 
 export type NewPosition = NonNullable<ReturnType<typeof positionInput>>;
 
 function positionRequest(placeId: string, item: NewPosition, day: unknown, tz?: unknown) {
-  return JSON.stringify([placeId, item.name, item.currency, item.shares, item.price, day ?? null, day === undefined ? tz : null]);
+  return JSON.stringify([placeId, item.name, item.currency, item.shares, item.price, day ?? null, day === undefined ? tz : null, ...(item.moex ? [item.moex] : [])]);
 }
 
-function writeDay(app: FastifyInstance, workspaceId: string, id: string, day: string, { shares, price }: { shares: number; price: number }) {
-  const row = app.db.prepare(`INSERT INTO position_days(workspace_id,position_id,day,shares_e6,price_e4) VALUES (?,?,?,?,?)
-    ON CONFLICT(workspace_id,position_id,day) DO UPDATE SET shares_e6=excluded.shares_e6,price_e4=excluded.price_e4
-    RETURNING *`).get(workspaceId, id, day, shares, price) as DayRow;
+type DayValues = { shares: number; price: number; priceDay?: string; closed?: boolean };
+
+function latestDay(app: FastifyInstance, workspaceId: string, id: string) {
+  return app.db.prepare("SELECT * FROM position_days WHERE workspace_id=? AND position_id=? ORDER BY day DESC LIMIT 1")
+    .get(workspaceId, id) as DayRow;
+}
+
+export function writeDay(app: FastifyInstance, workspaceId: string, id: string, day: string, values: DayValues) {
+  const { shares, price, priceDay, closed } = values;
+  const row = app.db.prepare(`INSERT INTO position_days(workspace_id,position_id,day,shares_e6,price_e4,moex_price_day,moex_closed)
+    VALUES (?,?,?,?,?,?,?) ON CONFLICT(workspace_id,position_id,day) DO UPDATE SET shares_e6=excluded.shares_e6,
+      price_e4=excluded.price_e4,moex_price_day=excluded.moex_price_day,moex_closed=excluded.moex_closed
+    RETURNING *`).get(workspaceId, id, day, shares, price, priceDay ?? null, priceDay ? Number(!!closed) : null) as DayRow;
   return dayJson(row);
 }
 
 // Оба маршрута вызывают запись внутри транзакции кошелька или отдельной акции.
 export function insertPosition(app: FastifyInstance, workspaceId: string, placeId: string, item: NewPosition,
-  order: number, day: string, now: Date, createRequest = positionRequest(placeId, item, day)) {
-  const row = app.db.prepare(`INSERT INTO place_positions(workspace_id,id,place_id,name,currency,sort_order,created_at,created_day,create_request)
-    VALUES (?,?,?,?,?,?,?,?,?) RETURNING *`).get(workspaceId, item.id, placeId, item.name, item.currency, order, now.toISOString(), day, createRequest) as PositionRow;
-  return { position: positionJson(row), day: writeDay(app, workspaceId, item.id, day, item) };
+  order: number, day: string, now: Date, quote?: Quote, createRequest = positionRequest(placeId, item, day)) {
+  const row = app.db.prepare(`INSERT INTO place_positions(workspace_id,id,place_id,name,currency,sort_order,created_at,created_day,create_request,
+    moex_secid,moex_board,moex_lost) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`)
+    .get(workspaceId, item.id, placeId, item.name, item.currency, order, now.toISOString(), day, createRequest,
+      item.moex?.secid ?? null, item.moex?.board ?? null, item.moex ? 0 : null) as PositionRow;
+  return { position: positionJson(row), day: writeDay(app, workspaceId, item.id, day, { ...item, ...quote }) };
 }
 
 const invalid = (message: string) => ({ status: 400, body: jsonError("VALIDATION", message) });
 const missing = { status: 404, body: jsonError("NOT_FOUND", "Position or place not found") };
 type Result = { status: number; body: unknown };
 
+// Одна проверка для PUT дня и общей кнопки «Сохранить». Количество можно прислать без цены.
+function editedDay(app: FastifyInstance, workspaceId: string, row: PositionRow, day: string, body: Record<string, unknown>): DayValues | Result {
+  if (!row.moex_secid) return fields(body) ?? invalid("Invalid shares or price");
+  const last = latestDay(app, workspaceId, row.id);
+  const shares = scaled(body.shares, 6);
+  if (shares === null || day < last.day) return invalid("Invalid day or shares");
+  if (body.price !== undefined && scaled(body.price, 4) !== last.price_e4) {
+    return { status: 400, body: jsonError("MOEX_PRICE", "Цена с Мосбиржи. Чтобы вписать свою, отвяжите бумагу.") };
+  }
+  return { shares, price: last.price_e4, priceDay: last.moex_price_day ?? last.day, closed: !!last.moex_closed };
+}
+
+// У новой строки ещё нет id на сервере. Цену для неё получаем до транзакции кошелька.
+export async function newPositionQuotes(app: FastifyInstance, items: unknown[], day: string, now: Date) {
+  const quotes = new Map<string, Quote>();
+  for (const input of items) {
+    if (!input || typeof input !== "object" || !("moex" in input)) continue;
+    const item = positionInput(input);
+    if (!item?.moex || day < localDateKey(now, "Etc/GMT+12")) return invalid("Invalid new position or day");
+    let quote;
+    try { quote = await moexQuote(app, item.moex); }
+    catch (error) { return moexUnavailable(app, error); }
+    const result = checkQuote(quote, item.currency);
+    if ("status" in result) return result;
+    quotes.set(item.id, result.quote);
+  }
+  return { quotes };
+}
+
+
 // В PUT кошелька передают только затронутые строки. Проверяем весь список до первой
 // записи, внутри той же транзакции, что и название кошелька.
 export function preparePositionChanges(app: FastifyInstance, workspaceId: string, placeId: string,
-  changes: unknown[], day: string, now: Date) {
+  changes: unknown[], day: string, now: Date, quotes: Map<string, Quote>) {
   const find = app.db.prepare("SELECT * FROM place_positions WHERE workspace_id=? AND id=?");
   const ids = new Set<string>();
   const writes: Array<() => void> = [];
@@ -112,7 +161,7 @@ export function preparePositionChanges(app: FastifyInstance, workspaceId: string
   for (const change of changes) {
     if (!change || typeof change !== "object" || Array.isArray(change) || rejectsWorkspaceId(change)) return invalid("Invalid position");
     const item = change as Record<string, unknown>;
-    if (Object.keys(item).some((key) => !["id", "currency", "name", "version", "shares", "price", "removed"].includes(key))) {
+    if (Object.keys(item).some((key) => !["id", "currency", "name", "version", "shares", "price", "removed", "moex"].includes(key))) {
       return invalid("Unexpected position field");
     }
     const { id } = item;
@@ -127,9 +176,10 @@ export function preparePositionChanges(app: FastifyInstance, workspaceId: string
         return { status: 409, body: jsonError("IDEMPOTENCY_CONFLICT", "Position id already exists") };
       }
       const order = next++;
-      writes.push(() => insertPosition(app, workspaceId, placeId, added, order, day, now));
+      writes.push(() => insertPosition(app, workspaceId, placeId, added, order, day, now, quotes.get(id)));
       continue;
     }
+    if (item.moex !== undefined) return invalid("Use the position link route");
     if (!current || current.place_id !== placeId || day < current.created_day) return invalid("Invalid position or day");
     if (item.removed === true) {
       if (Object.keys(item).length !== 2) return invalid("Unexpected fields for removal");
@@ -150,8 +200,8 @@ export function preparePositionChanges(app: FastifyInstance, workspaceId: string
       }
     }
     if (item.shares !== undefined || item.price !== undefined || item.name === undefined) {
-      const values = fields(item);
-      if (!values) return invalid("Invalid shares or price");
+      const values = editedDay(app, workspaceId, current, day, item);
+      if ("status" in values) return values;
       writes.push(() => writeDay(app, workspaceId, id, day, values));
     }
   }
@@ -181,8 +231,85 @@ export async function registerPositionRoutes(app: FastifyInstance): Promise<void
     JOIN places m ON m.workspace_id=p.workspace_id AND m.id=p.place_id
     WHERE p.workspace_id=? AND p.id=? AND m.archived_at IS NULL`).get(workspaceId, id) as PositionRow | undefined;
 
+  const read = { preHandler: app.requireWorkspaceMember, onSend: noStore };
+  app.get(`${root}/moex/search`, read, async (request, reply) => {
+    const { q } = request.query as { q?: unknown };
+    if (typeof q !== "string" || q.trim().length < 2 || q.length > 80) {
+      return reply.code(400).send(jsonError("VALIDATION", "Expected 2 to 80 characters"));
+    }
+    try { return { securities: await searchMoex(app, q.trim()) }; }
+    catch (error) { return reply.code(502).send(moexUnavailable(app, error).body); }
+  });
+
+  // Предпросмотр в ещё не сохранённом кошельке. При записи цену также берёт сервер.
+  app.get(`${root}/moex/quote`, read, async (request, reply) => {
+    const paper = paperOf(request.query);
+    const currency = normalizeCurrencyCode((request.query as { currency?: unknown }).currency);
+    if (!paper || !currency) return reply.code(400).send(jsonError("VALIDATION", "Invalid paper or currency"));
+    let quote;
+    try { quote = await moexQuote(app, paper); }
+    catch (error) { return reply.code(502).send(moexUnavailable(app, error).body); }
+    const result = checkQuote(quote, currency);
+    if ("status" in result) return reply.code(result.status).send(result.body);
+    return { priceE4: result.quote.price, priceDay: result.quote.priceDay };
+  });
+
+  const setLink = (workspaceId: string, id: string, paper: Paper | null, lost = false) =>
+    app.db.prepare(`UPDATE place_positions SET moex_secid=?,moex_board=?,moex_lost=?
+      WHERE workspace_id=? AND id=? RETURNING *`).get(paper?.secid ?? null, paper?.board ?? null,
+      paper ? Number(lost) : null, workspaceId, id) as PositionRow;
+
+  app.post(`${path}/moex`, options, async (request, reply) => {
+    const { workspaceId } = workspaceContext(request);
+    const { positionId } = request.params as { positionId: string };
+    const body = request.body as Record<string, unknown>;
+    if (rejectsWorkspaceId(body)) return reply.code(400).send(invalid("workspaceId is defined by the route").body);
+    const position = byId(workspaceId, positionId);
+    if (!position || position.archived_at) return reply.code(404).send(missing.body);
+    const refresh = body.refresh === true;
+    const paper = refresh ? positionJson(position).moex : paperOf(body);
+    if (!paper) return reply.code(400).send(invalid("Invalid paper").body);
+    let quote: Quote | null;
+    try { quote = await moexQuote(app, paper); }
+    catch (error) { return reply.code(502).send(moexUnavailable(app, error).body); }
+
+    return change(() => {
+      const current = byId(workspaceId, positionId);
+      if (!current || current.archived_at) return missing;
+      const last = latestDay(app, workspaceId, positionId);
+      const same = current.moex_secid === paper.secid && current.moex_board === paper.board;
+      if (refresh && !same) return { status: 200, body: { position: positionJson(current), day: dayJson(last) } };
+      if (!quote && same) {
+        const lost = setLink(workspaceId, positionId, paper, true);
+        return { status: 200, body: { position: positionJson(lost), day: dayJson(last) } };
+      }
+      const result = checkQuote(quote, current.currency);
+      if ("status" in result) return result;
+      const price = result.quote;
+      const row = setLink(workspaceId, positionId, paper);
+      // PREVDATE может быть до привязки. Предыдущие дни не переписываем.
+      const today = localDateKey(new Date(), requestTimeZone(body.tz));
+      let day = dayJson(last);
+      if (!same || current.moex_lost) {
+        day = writeDay(app, workspaceId, positionId, today < last.day ? last.day : today, { shares: last.shares_e6, ...price });
+      } else if (price.priceDay >= last.day && !(last.moex_closed && price.priceDay === last.moex_price_day)) {
+        day = writeDay(app, workspaceId, positionId, price.priceDay, { shares: last.shares_e6, ...price });
+      }
+      return { status: 200, body: { position: positionJson(row), day } };
+    })(request, reply);
+  });
+
+  app.delete(`${path}/moex`, options, change((workspaceId, params) => {
+    const current = byId(workspaceId, params.positionId!);
+    if (!current || current.archived_at) return missing;
+    const row = setLink(workspaceId, current.id, null);
+    return { status: 200, body: { position: positionJson(row), day: dayJson(latestDay(app, workspaceId, row.id)) } };
+  }));
+
+
   app.post(`${root}/places/:placeId/positions`, options, change((workspaceId, { placeId }, body) => {
     const item = positionInput(body.id === undefined ? { ...body, id: randomUUID() } : body);
+    if (item?.moex) return invalid("Use the position link route");
     if (!placeId || !item) return invalid("Expected a UUID, name, fiat currency, shares (up to 6 decimals) and price (up to 4)");
     const { id } = item;
     const now = new Date();
@@ -194,8 +321,7 @@ export async function registerPositionRoutes(app: FastifyInstance): Promise<void
     const createRequest = positionRequest(placeId, item, body.day, body.tz);
     const existing = app.db.prepare("SELECT * FROM place_positions WHERE workspace_id=? AND id=?").get(workspaceId, id) as PositionRow | undefined;
     if (existing) {
-      const last = app.db.prepare("SELECT * FROM position_days WHERE workspace_id=? AND position_id=? ORDER BY day DESC LIMIT 1")
-        .get(workspaceId, id) as DayRow;
+      const last = latestDay(app, workspaceId, id);
       const current = { position: positionJson(existing), day: dayJson(last) };
       return !existing.archived_at && existing.create_request === createRequest
         ? { status: 200, body: current }
@@ -204,7 +330,7 @@ export async function registerPositionRoutes(app: FastifyInstance): Promise<void
     if (place.kind !== "shares") return invalid("The place must hold shares");
     const next = app.db.prepare("SELECT COALESCE(MAX(sort_order)+1,0) FROM place_positions WHERE workspace_id=? AND place_id=?")
       .pluck().get(workspaceId, placeId);
-    return { status: 201, body: insertPosition(app, workspaceId, placeId, item, next as number, day, now, createRequest) };
+    return { status: 201, body: insertPosition(app, workspaceId, placeId, item, next as number, day, now, undefined, createRequest) };
   }));
 
   app.patch(path, options, change((workspaceId, params, body) => {
@@ -228,8 +354,9 @@ export async function registerPositionRoutes(app: FastifyInstance): Promise<void
     const current = byId(workspaceId, params.positionId!);
     if (!current || current.archived_at) return missing;
     if (body.currency !== undefined) return invalid("Position currency cannot be changed");
-    const values = fields(body);
-    if (!values || !isPlaceDay(params.day) || params.day < current.created_day) return invalid("Invalid day, shares or price");
+    if (!isPlaceDay(params.day) || params.day < current.created_day) return invalid("Invalid day");
+    const values = editedDay(app, workspaceId, current, params.day, body);
+    if ("status" in values) return values;
     return { status: 200, body: writeDay(app, workspaceId, current.id, params.day, values) };
   }));
 
