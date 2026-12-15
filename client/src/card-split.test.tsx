@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fallbackBalance } from './balance'
@@ -89,6 +89,23 @@ describe(name, () => {
     expect(text()).toContain('За февраль, по 15-е')
   })
 
+  it('в январе до первой цели показывает только факт в обоих размерах и не запрашивает историю для среднего', async () => {
+    const bootstrap = { ...data, goal: { plans: [{ fromMonth: '2027-02', currency, amountMinor: 40_000_00 }], months: [] },
+      expensesSince: '2027-01-01', olderExpenses: 10, expenses: expenses.filter((row) => row.occurredAt >= '2027-01') }
+    const january = { ...props, bootstrap, period: 'range' as const, range: { from: '2026-12-25', to: '2027-01-03' }, online: true }
+    vi.spyOn(api, 'getAnalytics').mockImplementation(async (_, from, to, target) => fallbackAnalytics(bootstrap, target, from, to, null))
+    const get = vi.spyOn(api, 'getBalance').mockRejectedValue(new Error('Для факта достаточно записей телефона'))
+    const view = render(<AnalyticsView {...january}/>)
+    expect(text()).toContain('За январьОбязательные68 700Остальные155 300')
+    expect(weeks()).toContain('155 3001–7')
+    expect(text()).not.toMatch(/цел|можно|дальше|оплачено|· эта/i)
+    expect(within(card()).queryByRole('button')).toBeNull()
+    // Запрос отчёта мог бы начаться только после асинхронного чтения очереди.
+    await act(async () => view.rerender(<AnalyticsView {...january} blocks={{ ...blocks, small: ['split'] }}/>))
+    expect(text()).toBe(`${name}остальные155 300за январь`)
+    expect(get).not.toHaveBeenCalled()
+  })
+
   it('без цели открывает существующую шторку, даже когда нет ни доходов, ни «Итога»', () => {
     render(<AnalyticsView {...props} bootstrap={{ ...data, goal: undefined, incomes: [] }}/>)
     expect(text()).toBe(`${name}Цели ещё нетПоставьте цель — покажем, сколько можно тратить на остальное.Поставить цель`)
@@ -106,7 +123,7 @@ describe(name, () => {
     expect(text()).toContain('можно 101 300 за месяц')
     expect(text()).not.toContain('на 0')
     view.rerender(<AnalyticsView {...props} today="2027-02-02" bootstrap={early}/>)
-    expect(text()).toContain('К 2-му потратили на 618 меньше — дальше можно чуть больше, по 25 500 в неделю.')
+    expect(text()).toContain('К 2-му потратили на 617,86 меньше — дальше можно чуть больше, по 25 500 в неделю.')
     view.rerender(<AnalyticsView {...props} bootstrap={{ ...data, categories: categories.map((item) => ({ ...item, obligatory: false })) }}/>)
     expect(text()).toContain('Обязательные · не отмеченыОстальные · можно 170 000 за месяц128 700')
     view.rerender(<AnalyticsView {...props} bootstrap={{ ...data, incomes: [] }}/>)
@@ -118,7 +135,7 @@ describe(name, () => {
   it('сохраняет сравнение по вчера и показывает сегодняшние 45 000 в неделе без «можно ещё»', () => {
     const extra = [record('2027-02-16', 'products', 6_800), record('2027-02-18', 'products', 45_000)]
     render(<AnalyticsView {...props} today="2027-02-18" bootstrap={{ ...data, expenses: [...expenses, ...extra] }}/>)
-    expect(text()).toContain('К 18-му потратили на 5 296 больше, чем можно было.')
+    expect(text()).toContain('К 18-му потратили на 5 296,43 больше, чем можно было.')
     expect(text()).toContain('Цель февраля не выйдет. Чтобы не уйти в минус — по 18 750 в неделю.')
     expect(weeks()).toContain('51 80015–21 · эта')
     expect(weeks()).not.toContain('можно')
@@ -170,6 +187,10 @@ describe(name, () => {
     await screen.findByText(/можно было 136 300/)
     expect(text()).toContain('можно было 136 300')
     expect(get.mock.calls[0]?.[1]).toMatchObject({ withSplit: true, from: '2027-01-01', to: '2027-01-31' })
+    view.rerender(<AnalyticsView {...props} online bootstrap={{ ...partial, goal: undefined }}/>)
+    expect(text()).toContain('Обязательные68 700Остальные155 300')
+    expect(text()).not.toMatch(/цел|можно/i)
+    expect(get).toHaveBeenCalledTimes(1)
     view.rerender(<AnalyticsView {...props} bootstrap={partial}/>)
     expect(text()).toContain('Не загружено')
     expect(text()).not.toContain('155 300')

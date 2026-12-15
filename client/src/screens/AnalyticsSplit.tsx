@@ -1,6 +1,6 @@
 import { balanceCaption } from '../balance'
 import type { BalancePeriod } from '../balance'
-import { formatAnalyticsAmount, formatCompactNumber, money } from '../format'
+import { formatCompactNumber, money } from '../format'
 import type { splitFromMonth } from '../money-math'
 import type { Currency } from '../types'
 import { ChevronIcon, GlideSlot } from '../ui'
@@ -8,13 +8,14 @@ import { WeekBars, weekWording } from './Week'
 
 type Split = ReturnType<typeof splitFromMonth>
 
-function weekText({ line, differenceMinor, day, scale }: Extract<Split, { kind: 'split' }>, currencies: Currency[]) {
+function weekText({ line, differenceMinor, day }: Extract<Split, { kind: 'split' }>, currencies: Currency[]) {
   if (!line) return null
   const { title, hint } = weekWording(line, currencies)
   if (line.kind === 'income') return `${title} — тогда посчитаю`
   if (line.kind === 'rates') return 'Нет курса'
-  const delta = Math.round((differenceMinor ?? 0) / scale)
-  const start = `К ${day}-му потратили на ${formatAnalyticsAmount(Math.abs(delta))}`
+  // Разницу показываем с точностью валюты. Меньше половины минимальной единицы даст «на 0».
+  const delta = differenceMinor !== null && Math.abs(differenceMinor) >= 0.5 ? differenceMinor : 0
+  const start = `К ${day}-му потратили на ${money(Math.abs(delta), line.currency, currencies, false)}`
   const more = delta > 0 ? `${start} больше, чем можно было. ` : ''
   if (line.kind === 'miss') return `${more}${title}. ${hint[0]!.toUpperCase()}${hint.slice(1)}.`
   if (delta < 0) {

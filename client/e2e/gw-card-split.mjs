@@ -26,7 +26,9 @@ const otherLayout = (await settings(other)).analyticsBlocks
 const name = 'Обязательные и остальные'
 const plain = (value) => value.replace(/\s+/g, ' ').trim()
 const text = async (locator) => plain(await locator.textContent())
-const amount = (value) => plain(value.toLocaleString('ru-RU'))
+const amount = (value) => plain(value.toLocaleString('ru-RU', {
+  minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2,
+}))
 const now = new Date()
 const current = gwMonths(now).at(-1)
 const caption = `За ${now.toLocaleString('ru-RU', { month: 'long' })}, по ${current.elapsed + 1}-е`
@@ -46,7 +48,7 @@ for (const item of original.expenses) {
 }
 const paid = paidMinor === 68_700_00 ? 'оплачено всё68 700' : `оплачено ${amount(paidMinor / 100)} из 68 700`
 const spent = spentMinor / 100
-const diff = Math.round(throughYesterdayMinor / 100 - 101_300 * current.elapsed / current.days)
+const diff = throughYesterdayMinor / 100 - 101_300 * current.elapsed / current.days
 
 const plan = original.goal.plans.filter((item) => item.fromMonth <= current.key).at(-1)
 assert.equal(plan?.amountMinor, 40_000_00, 'Нужна цель stand.mjs demo')

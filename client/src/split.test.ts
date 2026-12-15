@@ -75,7 +75,22 @@ describe('Обязательные и остальные', () => {
     expect(january(incomes.filter((item) => !item.occurredAt.startsWith('2027-01')))).toMatchObject({ monthlyMinor: null })
   })
 
-  it('без цели нечего считать, без отметок все траты идут в остальные', () => {
+  it('в закрытом месяце без цели факту не нужны курсы доходов и более ранних оплат', () => {
+    const january = { ...source, goal: undefined,
+      incomes: [{ ...record('2027-01-05', 'salary', 800), currency: 'EUR' }],
+      expenses: [...expenses, { ...record('2026-12-02', 'rent', 100), currency: 'EUR' }],
+    }
+    const past = (data: typeof january) => splitFromMonth(monthPlan(data, currency, today, timeZone, '2027-01-31'))
+    expect(past(january)).toMatchObject({
+      closed: true, paidMinor: 68_700_00, spentMinor: 155_300_00, monthlyMinor: null, line: null, differenceMinor: null,
+      weeks: [{ spentMinor: 155_300_00, availableMinor: null }, {}, {}, {}, { current: false }],
+    })
+    expect(past({ ...january, categories: [] })).toMatchObject({ obligatoryCount: 0, spentMinor: 224_000_00 })
+    const unknown = { ...record('2027-01-10', 'products', 10), currency: 'EUR' }
+    expect(past({ ...january, expenses: [...expenses, unknown] })).toEqual({ kind: 'rates' })
+  })
+
+  it('в текущем месяце без цели пустой вид, без отметок все траты идут в остальные', () => {
     expect(splitFromMonth(currentMonth({ ...source, goal: undefined }, currency, today, timeZone))).toBeNull()
     const unmarked = categories.map((item) => ({ ...item, obligatory: false }))
     expect(splitFromMonth(currentMonth({ ...source, categories: unmarked }, currency, today, timeZone)))

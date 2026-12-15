@@ -411,9 +411,17 @@ function monthIncome(source: MonthRecords, currency: string, today: string, time
   }
 }
 
-function monthSpending(source: MonthSource, currency: string, today: string, facts: Pick<MonthFacts, 'byCategory' | 'recent'>, obligatory: Set<string>) {
+function monthSpending(source: MonthSource, currency: string, today: string, facts: Pick<MonthFacts, 'byCategory' | 'recent'>,
+  obligatory: Set<string>, actualOnly: boolean) {
   const month = today.slice(0, 7)
-  const obligatoryMinor = obligatoryPlan(month, facts.byCategory, source.categories)
+  let paidMinor = 0
+  for (const id of obligatory) {
+    const paid = facts.byCategory.get(id)?.get(month)
+    if (paid === null) return null
+    paidMinor += paid ?? 0
+  }
+  // Для факта за месяц без цели история оплат и её курсы не нужны.
+  const obligatoryMinor = actualOnly ? paidMinor : obligatoryPlan(month, facts.byCategory, source.categories)
   if (obligatoryMinor === null) return null
 
   const { from, to } = monthDateRange(today)
@@ -423,8 +431,6 @@ function monthSpending(source: MonthSource, currency: string, today: string, fac
   const days = lastDay - elapsed
   const lookback = elapsed < 7 ? 28 : elapsed
   const daily = Array<number>(lastDay).fill(0)
-  let paidMinor = 0
-  for (const id of obligatory) paidMinor += facts.byCategory.get(id)?.get(month) ?? 0
   let spentMinor: number | null = 0
   let previous = 0
   for (const [categoryId, entries] of facts.recent) {
@@ -462,17 +468,17 @@ export function monthPlan(source: MonthSource, currency: string, today: string, 
   const goalSource = remote ? { ...source, rates: { ...source.rates, daily: { [to]: remote.ratesToRsd } } } : source
   const goal = goalFor(month, goalSource, currency, today)
   const obligatory = new Set(source.categories.filter((item) => item.obligatory && !item.archivedAt).map((item) => item.id))
-  if (!goal && (closed || !obligatory.size)) return null
+  if (!closed && !goal && !obligatory.size) return null
   const facts = remote ? remoteFacts(to, remote) : readMonth(source, currency, to, timeZone, closed)
   // У границы загрузки может не хватить одного из шести последних месяцев с оплатами.
   const first = closed && !remote && source.olderExpenses && source.expensesSince
-  const partialHistory = Boolean(first && monthDateRange(to, -12).from < first
+  const partialHistory = Boolean(goal && first && monthDateRange(to, -12).from < first
     && [...obligatory].some((id) => [...(facts.byCategory.get(id)?.keys() ?? [])].filter((key) => key < month).length < 6))
   return {
     month, currency, goal, closed, obligatoryCount: obligatory.size, partialHistory,
     missingMonth: Boolean(first && `${month}-01` < first),
     income: facts.income,
-    spending: monthSpending(source, currency, to, facts, obligatory),
+    spending: monthSpending(source, currency, to, facts, obligatory, closed && !goal),
   }
 }
 
@@ -521,13 +527,13 @@ export type WeekLine = NonNullable<ReturnType<typeof weekLine>>
 
 /** Сравнение начинается с 1-го даже в первую неделю, когда «тратили по» берётся за 28 дней. */
 export function splitFromMonth(plan: MonthPlan) {
-  if (!plan?.goal) return null
+  if (!plan || (!plan.closed && !plan.goal)) return null
   if (plan.missingMonth) return { kind: 'missing' } as const
   const { spending, income, currency, goal, obligatoryCount, closed } = plan
-  if (!spending || spending.spentMinor === null || !income || goal.currency !== currency) return { kind: 'rates' } as const
+  if (!spending || spending.spentMinor === null || (goal && (!income || goal.currency !== currency))) return { kind: 'rates' } as const
   const { paidMinor, obligatoryMinor, spentMinor, daily, elapsed, day, lastDay, scale } = spending
   const partial = plan.partialHistory
-  const monthlyMinor = partial ? null : forOtherSpending({ incomeMinor: income.incomeMinor, goal, currency }, obligatoryMinor)
+  const monthlyMinor = partial || !income ? null : forOtherSpending({ incomeMinor: income.incomeMinor, goal, currency }, obligatoryMinor)
   const line = weekFromMonth(plan)
   const weeks = line && line.kind !== 'income' && line.kind !== 'rates' ? line.weeks
     : monthWeeks(daily, closed ? lastDay : elapsed, null, scale)
