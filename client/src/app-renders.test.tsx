@@ -132,15 +132,83 @@ describe('renders on a tab switch', () => {
     for (const name of TABS) await tap(name)
     expect(screen.getByRole('button', { name: 'Расход' }).getAttribute('aria-current')).toBe('page')
 
-    // Палец увёл ленту на страницу вправо: браузер присылает scroll, через 90 мс таймер смотрит, где она встала.
+    // Палец увёл ленту на страницу вправо. Повторное событие конца не будит приложение.
     appRenders.mockClear()
     const pager = document.querySelector<HTMLElement>('.pager')!
     fireEvent.pointerDown(pager)
     pager.scrollLeft = 390
     fireEvent.scroll(pager)
-    await act(() => new Promise((done) => setTimeout(done, 120)))
+    fireEvent(pager, new Event('scrollend'))
+    fireEvent(pager, new Event('scrollend'))
     expect(screen.getByRole('button', { name: 'История' }).getAttribute('aria-current')).toBe('page')
     expect(appRenders).toHaveBeenCalledTimes(1)
+  })
+
+  it('ждёт конца свайпа на привязке, даже при паузе, развороте и прокрутке внутри страницы', async () => {
+    await renderApp()
+    vi.useFakeTimers()
+    const pager = document.querySelector<HTMLElement>('.pager')!
+    const scroll = (left: number) => { pager.scrollLeft = left; fireEvent.scroll(pager) }
+    const end = (node: Element = pager) => fireEvent(node, new Event('scrollend'))
+    const active = (index: number) => {
+      for (const [i, slot] of [...pager.children].entries()) {
+        expect(slot.hasAttribute('inert')).toBe(i !== index)
+        expect(slot.getAttribute('aria-hidden')).toBe(String(i !== index))
+      }
+    }
+    fireEvent.touchStart(pager, { touches: [{ identifier: 1 }] })
+    scroll(390)
+    fireEvent.pointerCancel(pager)
+    end()
+    act(() => vi.advanceTimersByTime(150))
+    active(0)
+    scroll(250)
+    fireEvent.touchEnd(pager)
+    end()
+    act(() => vi.advanceTimersByTime(150))
+    active(0)
+    scroll(389)
+    end()
+    active(0)
+    scroll(389.5)
+    end(pager.children[0]!)
+    act(() => vi.advanceTimersByTime(48))
+    active(0)
+    end()
+    active(1)
+  })
+
+  it('без scrollend ждёт два неподвижных кадра после отпускания, отменяет их при движении и тапе по меню', async () => {
+    await renderApp()
+    vi.useFakeTimers()
+    const pager = document.querySelector<HTMLElement>('.pager')!
+    Object.defineProperty(pager, 'onscrollend', { value: undefined })
+    const frame = () => act(() => vi.advanceTimersToNextFrame())
+    const scroll = (left: number) => { pager.scrollLeft = left; fireEvent.scroll(pager) }
+    const current = () => document.querySelector('.bottom-nav [aria-current]')?.textContent
+    fireEvent.touchStart(pager, { touches: [{ identifier: 1 }] })
+    scroll(390)
+    frame(); frame()
+    expect(current()).toBe('Расход')
+    fireEvent.touchCancel(pager)
+    frame()
+    expect(current()).toBe('Расход')
+    scroll(390.5)
+    frame()
+    expect(current()).toBe('Расход')
+    pager.scrollLeft = 390
+    frame()
+    expect(current()).toBe('Расход')
+    scroll(390)
+    frame(); frame()
+    expect(current()).toBe('История')
+    scroll(0)
+    frame()
+    fireEvent.click(screen.getByRole('button', { name: 'Аналитика' }))
+    fireEvent(pager, new Event('scrollend'))
+    frame()
+    expect(current()).toBe('Аналитика')
+    expect(pager.scrollLeft).toBe(780)
   })
 
   it('leaves «Настройки» and «Аналитика» alone while other tabs are picked', async () => {

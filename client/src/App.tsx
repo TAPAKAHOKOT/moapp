@@ -321,6 +321,13 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   },[])
   const pagerWorkspace=useRef<string|null>(null)
   const pagerTimer=useRef<ReturnType<typeof setTimeout>>(undefined)
+  const swipe=useRef({touching:false,pending:false,frame:0})
+  const cancelPagerSettle=()=>{
+    clearTimeout(pagerTimer.current)
+    if(swipe.current.frame)cancelAnimationFrame(swipe.current.frame)
+    swipe.current.frame=0
+    swipe.current.pending=false
+  }
   const draftDirtyRef=useRef(draftDirty); draftDirtyRef.current=draftDirty
   const requestEpoch=useRef<Record<string,number>>({})
 
@@ -446,7 +453,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
       pagerWorkspace.current=workspaceId
       // Путь ленты, начатый в прежнем пространстве, и всё, что ждало его конца, к новому не относятся.
       stopPagerAnimation();pagerTarget.current=null
-      clearTimeout(pagerTimer.current)
+      cancelPagerSettle();swipe.current.touching=false
       blankEntryAfterSlide.current=null
       for(const release of slideWaiters.current.splice(0))release()
       node.scrollLeft=0
@@ -457,10 +464,11 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     if(Math.abs(node.scrollLeft-left)<1&&pagerAnimation.current===null)return
     // Тап по вкладке едет так же плавно, как свайп между страницами. Пока лента в пути, обработчик скролла
     // не должен переключать вкладку на промежуточную, иначе анимация развернётся обратно.
+    cancelPagerSettle()
     pagerTarget.current=left
     animatePager(node,left)
   },[state.activeWorkspaceId,tab,Boolean(state.activeWorkspaceId&&state.runtimes[state.activeWorkspaceId]?.bootstrap)])
-  useEffect(()=>()=>clearTimeout(pagerTimer.current),[])
+  useEffect(()=>cancelPagerSettle,[])
   // Подложка встаёт по ленте при появлении вкладок, смене пространства и повороте экрана; дальше её ведёт onPagerScroll.
   useLayoutEffect(placeNavLens,[placeNavLens,state.activeWorkspaceId,tab,Boolean(state.activeWorkspaceId&&state.runtimes[state.activeWorkspaceId]?.bootstrap)])
   useEffect(()=>{
@@ -921,14 +929,50 @@ export default function App({ capability = null }: { capability?: CapabilityInte
         const mounted=[...previous.mounted,...visible.filter((item)=>!previous.mounted.includes(item))]
         return {...previous,mounted,analyticsEdge}
       })
-    }
-    armPagerSettle()
+      watchSwipe(node)
+    }else armPagerSettle()
   }
-  // Лента постояла 90 мс — решаем, где она встала. Пока она сама едет к вкладке, решение ждёт конца пути: таймер
-  // срабатывает посреди него, если кадр задержала долгая задача, и дожатая к цели лента следующим кадром поехала бы назад.
+  // Промежуточная позиция и отскок за крайнюю страницу не дают права переключать inert.
+  const snapped=(node:HTMLElement)=>{
+    const width=node.clientWidth,left=node.scrollLeft
+    const index=Math.round(left/width)
+    return width>0&&index>=0&&index<navigationTabs.length&&Math.abs(left-index*width)<1
+  }
+  const finishSwipe=()=>{
+    const node=pager.current
+    if(!swipe.current.pending||swipe.current.touching||pagerTarget.current!==null||pagerAnimation.current!==null||!node||!snapped(node))return
+    cancelPagerSettle()
+    settlePager()
+  }
+  const watchSwipe=(node:HTMLElement)=>{
+    cancelPagerSettle()
+    swipe.current.pending=true
+    if(swipe.current.touching||node.onscrollend!==undefined||!snapped(node))return
+    // В старом Safari ждём два кадра на одной координате. Новый scroll начинает отсчёт заново.
+    const left=node.scrollLeft
+    let frames=0
+    const check=()=>{
+      swipe.current.frame=0
+      if(node.scrollLeft!==left)return
+      if(++frames===2)finishSwipe()
+      else swipe.current.frame=requestAnimationFrame(check)
+    }
+    swipe.current.frame=requestAnimationFrame(check)
+  }
+  const releaseSwipe=(event:React.TouchEvent<HTMLElement>)=>{
+    if(event.touches.length)return
+    swipe.current.touching=false
+    if(!swipe.current.pending)return
+    watchSwipe(event.currentTarget)
+    // Если палец остановил ленту точно у страницы, после отпускания может не быть ни scroll, ни scrollend.
+    if(event.currentTarget.onscrollend!==undefined&&snapped(event.currentTarget))pagerTimer.current=setTimeout(finishSwipe,90)
+  }
+  // Для программного пути остаётся таймер: scrollend может прийти на каждом шаге анимации либо не прийти вовсе.
   const settlePager=()=>{
     const node=pager.current
     if(!node?.clientWidth||pagerAnimation.current!==null)return
+    // Палец прервал программную поездку до первого scroll. Не выбираем страницу под пальцем.
+    if(pagerTarget.current===null&&swipe.current.touching){swipe.current.pending=true;return}
     if(pagerTarget.current!==null){
       // Safari может остановить плавную прокрутку между точками привязки, особенно при быстрых тапах по вкладкам — дожимаем без анимации.
       if(Math.abs(node.scrollLeft-pagerTarget.current)>1)node.scrollLeft=pagerTarget.current
@@ -972,7 +1016,10 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     <header className={`workspace-header${editingScreen?' arranging':''}`}>{editingScreen
       ?<><div className="screen-edit-title"><b>Настройка экрана</b><small>Видно только вам</small></div><button type="button" ref={editDoneRef} className="screen-edit-done" onClick={stopEditing}>Готово</button></>
       :<><button type="button" className="workspace-name-button" onClick={()=>setSwitchOpen(true)}><span>{workspace.name}</span><ChevronIcon/></button><div className="workspace-header-actions">{updateWaiting&&<button type="button" className="update-button" onClick={activateUpdate}>Обновить</button>}{syncPill}{arrangeable&&<button type="button" className="screen-edit-open" aria-label="Настроить экран" onClick={()=>{tap(4);startEditing(tab as BlockScreen)}}><ArrangeIcon/></button>}</div></>}</header>
-    <main className="pager" ref={pager} onScroll={onPagerScroll} onPointerDown={()=>{stopPagerAnimation();pagerTarget.current=null}} onTouchStart={()=>{stopPagerAnimation();pagerTarget.current=null}}>
+    <main className="pager" ref={pager} onScroll={onPagerScroll} onScrollEnd={(event)=>{if(event.target===event.currentTarget)finishSwipe()}}
+      onPointerDown={()=>{stopPagerAnimation();pagerTarget.current=null}}
+      onTouchStartCapture={()=>{swipe.current.touching=true;stopPagerAnimation();pagerTarget.current=null}}
+      onTouchEndCapture={releaseSwipe} onTouchCancelCapture={releaseSwipe}>
       <div className="page-slot" inert={tab!=='entry'} aria-hidden={tab!=='entry'}>{mountedTabs.includes('entry')&&<EntryView userId={auth.user.id} workspaceId={workspaceId} workspace={workspace} bootstrap={sharedBootstrap} timeZone={timeZone} today={today} setBootstrap={setWorkspaceData} currentId={currentId} setCurrentId={setCurrentId} refreshPending={refreshPending} onDraftDirtyChange={setDraftDirty} onSaving={idle.holdUntil} onEditSaved={editSaved} onEditKept={editKept} onNotice={setNotice} active={tab==='entry'} newExpenseRequest={newExpenseRequest} expenseRequest={expenseRequest} incomeRequest={incomeRequest} onNewIncome={createNewIncome} blocks={auth.settings?.entryBlocks} editing={editingScreen==='entry'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
       <div className="page-slot" inert={tab!=='history'} aria-hidden={tab!=='history'}>{mountedTabs.includes('history')&&<HistoryView userId={auth.user.id} workspaceId={workspaceId} bootstrap={bootstrap} setBootstrap={setWorkspaceData} edit={editExpense} light={historyLight} createNew={createNewExpense} onNewIncome={createNewIncome} refreshPending={refreshPending} inbox={historyInbox} reminder={historyReminder} timeZone={timeZone} today={today} older={historyOlder} blocks={auth.settings?.historyBlocks} editing={editingScreen==='history'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
       <div className="page-slot" inert={tab!=='analytics'} aria-hidden={tab!=='analytics'}>{analyticsMounted&&<AnalyticsSlot paused={draftDirty} idle={idle} visible={tab==='analytics'||Boolean(pagerState.analyticsEdge)}><AnalyticsView userId={auth.user.id} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} theme={theme} accent={appearance.accent} online={serverAvailable} timeZone={timeZone} today={today} blocks={auth.settings?.analyticsBlocks} period={auth.settings?.analyticsPeriod} range={auth.settings?.analyticsRange} editing={editingScreen==='analytics'} onEditScreen={startEditing} onScreensChange={changeAccountSettings} onNewIncome={createNewIncome} checkDay={checkCalendar}/></AnalyticsSlot>}</div>

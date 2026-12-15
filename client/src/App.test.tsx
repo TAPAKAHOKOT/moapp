@@ -3199,6 +3199,9 @@ describe('an edit opened from «История»', () => {
     expect(current('История')).toBe('page')
     // Второй тап по «Сохранить», пока долгий коммит держит первый кадр: палец лёг на ленту, и путь остановлен, не начавшись.
     fireEvent.touchStart(pager())
+    await act(() => new Promise((done) => setTimeout(done, 120)))
+    expect(current('История')).toBe('page')
+    fireEvent.touchEnd(pager())
     await settle()
     // Вкладка там, где стоит лента, — не «История» за краем экрана, — правка на месте, и ответ сервера не застрял.
     expect(current('Расход')).toBe('page')
