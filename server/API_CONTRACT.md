@@ -23,6 +23,8 @@ Every current mutation requires `Origin` to exactly equal configured `APP_ORIGIN
 
 - `DELETE /api/session`
 - `DELETE /api/me/sessions/:sessionId`
+- `DELETE /api/me/sessions`
+- `DELETE /api/me/connections/:connectionId`
 - `DELETE /api/workspaces/:workspaceId/members/me`
 - `DELETE /api/workspaces/:workspaceId/members/:userId`
 - `DELETE /api/workspaces/:workspaceId/invitations/:invitationId`
@@ -64,11 +66,16 @@ registered redirect URI and a supported scope if requested. Both metadata
 documents advertise `history:read`, `moapp:read` and `moapp:write`. Regardless of
 the requested subset (including none), the user chooses `moapp:read` (default)
 or `moapp:read moapp:write` on the form. The token response reports that
-choice in `scope`. A refresh accepts an omitted or unchanged scope and retains
-the exact grant, including for legacy tokens. Access tokens expire after
+choice in `scope`. A refresh accepts an omitted scope or any subset of the
+grant, independent of order and duplicates. It preserves the original grant,
+including for legacy tokens. Any extra scope returns `invalid_scope`. Access tokens expire after
 one hour. Refresh tokens expire after 30 days and rotate on every use. Authorization codes are single-use and expire after five minutes. Only
 SHA-256 hashes of codes and tokens are stored in SQLite. OAuth endpoints return
 `Cache-Control: no-store`.
+
+Registration is open to any client meeting the redirect checks. Consent shows
+the selected callback host next to the self-reported client name. Hosts outside
+`chatgpt.com`, `openai.com` and their subdomains trigger a warning.
 
 The authorization page does not introduce another identity provider. It uses
 the signed `SameSite=Strict` Moapp cookie but intentionally does not require
@@ -85,7 +92,8 @@ with that valid form token for compatibility with sandboxed OAuth windows.
 tools. Each call requires its own scope.
 
 - Legacy `history:read` lists and permits only the original `list_workspaces`
-  and `get_expense_history` with their original fields and filters.
+  and `get_expense_history` with their original fields and filters. Unknown
+  fields are stripped for legacy calls and the original output schemas apply.
 - `moapp:read` includes those tools, text search, local calendar dates,
   `get_income_history`, `list_income_sources`, `list_categories`, `list_tags`,
   `list_wallets` (including positions), `search_moex`, `get_goals`,
@@ -105,7 +113,15 @@ expose no membership management, credentials, integration settings, CSV
 upload, session management or personal settings. Changes go through the
 same workspace routes as in the app, including `/sync` for expenses and
 incomes. The server supplies the OAuth user internally. HTTP headers cannot
-supply this identity. Browser API responses are unchanged.
+supply this identity. Only explicitly allowed method and route combinations
+accept it. Internal rate limits are keyed by OAuth user.
+
+In `get_analytics`, `balance.balanceMinor` is the full period difference.
+`balance.savingsByMonth` and `balance.savedMinor` include only months with
+income, even if an individual payment rounds to zero. The complete monthly
+cash flows in `balance.months` have `savedMinor: null` when no income was recorded.
+`moneyByMonth` waits for quotes and returns `series: null` with `missingRates`
+if valuation is incomplete.
 
 Supply amounts as decimal strings in the record's currency. Responses pair
 `amountMinor` with `amount` and retain record versions. Dates use `YYYY-MM-DD`
@@ -150,7 +166,9 @@ A restricted legacy-claim session has `restrictedToRecovery: true` and `workspac
 
 - `POST /api/identity` with `{displayName}` creates a new profile and normal session. It returns `AuthenticatedSession` with `201`. A browser with a valid session gets `409 ALREADY_AUTHENTICATED`.
 - `PATCH /api/me` with `{displayName}` returns `{user}`.
-- `GET /api/me/sessions` returns `{sessions: DeviceSession[]}` for active, unexpired sessions. Each item has `id`, `label`, `createdAt`, `lastSeenAt`, `expiresAt`, and `current`.
+- `GET /api/me/sessions` returns `{sessions: DeviceSession[], connections: OAuthConnection[]}`. Active device sessions have `id`, `label`, `createdAt`, `lastSeenAt`, `expiresAt`, and `current`. Each live OAuth grant has a stable opaque `id`, client `name`, callback `domain` and `canWrite`. An older grant with multiple possible hosts has `domain: null`. Rotating a pair preserves its connection ID and domain.
+- `DELETE /api/me/connections/:connectionId` immediately revokes the profile's matching access and refresh tokens and returns `204`. Unknown or foreign connections return `404`.
+- `DELETE /api/me/sessions` signs out all devices, clears the cookie, revokes all OAuth grants, cancels outstanding authorization codes and invalidates device links and unconsumed invitations for this profile. It returns `204`.
 - `DELETE /api/me/sessions/:sessionId` returns `204`. It only revokes another session owned by the current user; the current session returns `409 USE_LOGOUT`. Revocation also invalidates device links created by or accepted into that session and its active unconsumed invitations.
 - `DELETE /api/session` returns `204`, revokes a valid current session, clears the cookie, and applies the same access-link revocation. With no valid cookie it is idempotent and still returns `204`.
 
@@ -836,7 +854,7 @@ Recovery rotation is two-phase. `prepare` returns a new recovery URL plus a shor
 - `POST /api/me/recovery/rotation/complete` with `{completionToken}` requires that same session and returns `AuthenticatedSession`. Completing the initial restricted flow closes the legacy claim and replaces the restricted cookie with a normal session.
 - `POST /api/access/recovery/preview` with `{token}` returns `{kind:'recovery',targetUserId,displayName}`.
 - `POST /api/access/recovery/prepare` with `{token}` returns `{recoveryUrl,completionToken,expiresAt,nextGeneration}`.
-- `POST /api/access/recovery/complete` with `{completionToken}` rotates recovery, revokes the user's old sessions, active device links targeting the user, and active unconsumed invitations created by the user, creates a normal session, and returns `AuthenticatedSession`.
+- `POST /api/access/recovery/complete` with `{completionToken}` rotates recovery, revokes the user's old sessions, OAuth grants, outstanding authorization codes, active device links targeting the user, and active unconsumed invitations created by the user, creates a normal session, and returns `AuthenticatedSession`.
 
 External recovery prepare/complete may run as a guest. A valid normal cookie requires expected-context headers; a missing/mismatched context returns `409 SESSION_CONTEXT_CHANGED`. Once the context matches, a cookie belonging to another profile returns `409 IDENTITY_CONFLICT`.
 

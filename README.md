@@ -71,7 +71,10 @@ and offers two choices.
 - **Смотреть и менять** adds `moapp:write` to manage records and review the
   queue as the connected profile.
 
-Reconnect to change permissions. Existing `history:read` tokens keep their
+The consent page shows the actual callback host and warns about third-party
+domains. In Moapp, use **Настройки → Подключения → Отключить** to revoke one
+connection and its refresh token. Account recovery and **Выйти везде** revoke
+all connections. Reconnect to change permissions. Existing `history:read` tokens keep their
 original access to the workspace list and expense history. Access tokens
 last one hour. Refresh tokens expire after 30 days and rotate on use
 with the original grant. SQLite stores only SHA-256 hashes of codes

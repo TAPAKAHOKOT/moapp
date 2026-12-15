@@ -63,6 +63,8 @@ type AuthenticatedSession = {
   settings: AccountSettings // absent in profiles cached before settings moved to the account
 }
 
+type OAuthConnection = { id: string; name: string; domain: string | null; canWrite: boolean }
+
 type DeviceSession = {
   id: string
   label: string
@@ -78,7 +80,9 @@ The current client calls:
 - `GET /api/session` → `GuestSession | AuthenticatedSession`.
 - `POST /api/identity` with `{displayName}` → `201 AuthenticatedSession`.
 - `PATCH /api/me` with `{displayName}` → `{user: UserProfile}`.
-- `GET /api/me/sessions` → `{sessions: DeviceSession[]}`.
+- `GET /api/me/sessions` → `{sessions: DeviceSession[], connections: OAuthConnection[]}`. An older server may omit `connections`. The settings row appears only for nonempty live connections.
+- `DELETE /api/me/connections/:connectionId` → `204` after revoking that connection, including its refresh token.
+- `DELETE /api/me/sessions` → `204` after global sign-out, including OAuth access. Completing recovery also revokes those grants.
 - `DELETE /api/me/sessions/:sessionId` → `204`; the current session must use logout.
 - `DELETE /api/session` → `204` and clears the server session cookie.
 
