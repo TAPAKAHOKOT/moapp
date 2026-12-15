@@ -3801,6 +3801,7 @@ button.settings-row:disabled .settings-row-value {
 
 .pace-card.small .pace-value,
 .balance-card.small .pace-value,
+.split-card.small .pace-value,
 .incomes-card.small .pace-value {
   font-size: calc(20px * var(--text-scale));
   font-weight: 800;
@@ -3809,6 +3810,7 @@ button.settings-row:disabled .settings-row-value {
 
 .pace-card.small .pace-value + .mini-empty,
 .balance-card.small .pace-value + .mini-empty:not(.balance-minus),
+.split-card.small .pace-value + .mini-empty,
 .incomes-card.small .pace-value + .mini-empty {
   margin-top: 5px;
   color: var(--muted);
@@ -3822,6 +3824,7 @@ button.incomes-card {
 .incomes-card .balance-empty,
 .money-months-card .balance-empty,
 .year-card .balance-empty,
+.split-card .balance-empty,
 .year-empty::after {
   margin-top: 8px;
   font-size: calc(12px * var(--text-scale));
@@ -3830,11 +3833,13 @@ button.incomes-card {
 
 .incomes-card.small h2,
 .money-months-card.small h2,
-.year-card.small h2 {
+.year-card.small h2,
+.split-card.small h2 {
   font-size: calc(12px * var(--text-scale));
 }
 
 .incomes-card.small .pace-value,
+.split-card.small .pace-value,
 .incomes-card.small .mini-empty {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4897,8 +4902,51 @@ button.incomes-card {
   margin-top: 4px;
 }
 
-.week-sheet .balance-row > span {
+.week-sheet .balance-row > span,
+.split-card .balance-row > span,
+.split-card.small h2 {
   white-space: normal;
+}
+
+.split-card .balance-goal {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 44px;
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 650;
+}
+
+/* Место двух строк и столбиков, пока загружается прошлый месяц. */
+.split-card[aria-busy="true"]:not(.small) .balance-empty {
+  min-height: calc(2px + 2 * 38px + 4px + 98px);
+}
+
+.split-card.small[aria-busy="true"] .balance-empty {
+  min-height: calc(40px * var(--text-scale));
+}
+
+.split-card .balance-goal,
+.split-card .balance-goal .chevron {
+  color: var(--sage);
+}
+
+.split-card .balance-row > i {
+  background: #7a8ca8;
+}
+
+.split-card .balance-row + .balance-row > i {
+  background: #7cb98b;
+}
+
+.split-card .split-note {
+  margin-top: 8px;
+  font-size: calc(12px * var(--text-scale));
+  line-height: 1.25;
+}
+
+.split-card .week-bars {
+  margin-top: 4px;
 }
 
 .week-history {

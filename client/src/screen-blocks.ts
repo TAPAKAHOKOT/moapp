@@ -99,6 +99,7 @@ export const SCREENS: Readonly<Record<BlockScreen, ScreenInfo>> = {
       { id: 'incomes', name: 'Доходы', hint: 'откуда пришло, полгода по источникам', optional: true, resizable: true },
       { id: 'money-months', name: 'Деньги по месяцам', hint: 'как растёт всё вместе', optional: true, resizable: true },
       { id: 'year', name: 'Отложено за год', hint: 'сколько откладывали каждый месяц и цель', shownHint: '12 месяцев и цель', optional: true, resizable: true },
+      { id: 'split', name: 'Обязательные и остальные', hint: 'сколько ушло на остальное и сколько можно дальше', shownHint: 'сколько можно дальше', optional: true, resizable: true },
     ],
   },
 }

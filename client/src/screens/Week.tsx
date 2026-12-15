@@ -36,7 +36,7 @@ export function weekCaption(line: WeekLine | null, currencies: Currency[]) {
   return line.kind === 'end' ? `до конца ${monthOf(line.month)} можно ${limit}` : `дальше по ${limit} в неделю`
 }
 
-function wording(line: WeekLine, currencies: Currency[]) {
+export function weekWording(line: WeekLine, currencies: Currency[]) {
   const month = monthOf(line.month)
   if (line.kind === 'income') return { title: `Запишите доход ${month}`, hint: '— тогда посчитаю неделю' }
   if (line.kind === 'rates') return { title: 'Неделя до цели', hint: 'не хватает курса' }
@@ -53,7 +53,7 @@ export function WeekButton({ line, currencies, onOpen }: {
   line: WeekLine; currencies: Currency[]; onOpen?: () => void
 }) {
   const id = useId()
-  const { title, hint } = wording(line, currencies)
+  const { title, hint } = weekWording(line, currencies)
   const text = <span className="week-text" id={id}>
     {line.kind === 'week' && <span>Дальше </span>}
     <b className={line.kind === 'miss' ? 'week-warning' : undefined}>{title}</b>{' '}
@@ -66,27 +66,24 @@ export function WeekButton({ line, currencies, onOpen }: {
   </button> : <div className="entry-week">{text}<ChevronIcon/></div>
 }
 
-function WeekBars({ line, amount }: { line: Calculation; amount: Amount }) {
-  const peak = Math.max(1, ...line.weeks.map((week) => week.spentMinor + (week.availableMinor ?? 0)))
+export function WeekBars({ weeks, day, amount }: { weeks: Calculation['weeks']; day?: number; amount: Amount }) {
+  const peak = Math.max(1, ...weeks.map((week) => week.spentMinor + (week.availableMinor ?? 0)))
   const height = (value: number) => value ? Math.max(1, 61 * value / peak) : 0
-  return <div className="place-history week-history">
-    <h3>Остальные траты по неделям</h3>
-    <div className="week-bars">
-      {line.weeks.map(({ from, to, current, spentMinor, availableMinor }) => {
-        const started = from < line.day
-        return <div key={from}>
-          <span className="week-label">
-            {started && <b>{amount(spentMinor)}</b>}
-            {availableMinor !== null && <span>{started ? 'можно ещё' : 'можно'} {amount(availableMinor)}</span>}
-          </span>
-          <span className="week-bar" aria-hidden="true">
-            {availableMinor !== null && <i className="week-available" style={{ height: height(availableMinor) }}/>}
-            {spentMinor > 0 && <i style={{ height: height(spentMinor) }}/>}
-          </span>
-          <span className={current ? 'current' : undefined}>{from === to ? from : `${from}–${to}`}{current && ' · эта'}</span>
-        </div>
-      })}
-    </div>
+  return <div className="week-bars" role="group" aria-label="Остальные траты по неделям">
+    {weeks.map(({ from, to, current, spentMinor, availableMinor }) => {
+      const started = day === undefined || from < day || spentMinor > 0
+      return <div key={from}>
+        <span className="week-label">
+          {started && <b>{amount(spentMinor)}</b>}
+          {availableMinor !== null && <span>{started ? 'можно ещё' : 'можно'} {amount(availableMinor)}</span>}
+        </span>
+        <span className="week-bar" aria-hidden="true">
+          {availableMinor !== null && <i className="week-available" style={{ height: height(availableMinor) }}/>}
+          {spentMinor > 0 && <i style={{ height: height(spentMinor) }}/>}
+        </span>
+        <span className={current ? 'current' : undefined}>{from === to ? from : `${from}–${to}`}{current && ' · эта'}</span>
+      </div>
+    })}
   </div>
 }
 
@@ -99,7 +96,7 @@ export function WeekSheet({ line, currencies, onClose }: {
   const { month, days, lastDay, obligatoryCount, remainingMinor } = line
   const name = monthOf(month)
   const amount = amountFor(line, currencies)
-  const { title, hint } = wording(line, currencies)
+  const { title, hint } = weekWording(line, currencies)
   const note = incomeNote(line, false)
   return <ListSheet title="Неделя до цели" onClose={onClose}>
     <div className="week-sheet">
@@ -125,7 +122,10 @@ export function WeekSheet({ line, currencies, onClose }: {
           </b>
         </div>
       </div>
-      <WeekBars line={line} amount={amount}/>
+      <div className="place-history week-history">
+        <h3>Остальные траты по неделям</h3>
+        <WeekBars weeks={line.weeks} day={line.day} amount={amount}/>
+      </div>
     </div>
   </ListSheet>
 }

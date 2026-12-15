@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { balancePeriod, fallbackBalance, yearPeriod } from './balance'
-import { incomeSourcesByMonth, sharedMonth, yearSavings } from './money-math'
+import { incomeSourcesByMonth, monthPlan, sharedMonth, splitFromMonth, yearSavings } from './money-math'
 import { moneyMonths } from './places'
 import * as february from './test/fixtures/february-2027'
 import type { BalancePeriod } from './balance'
@@ -84,7 +84,7 @@ async function member(name: string) {
 
 type Member = Awaited<ReturnType<typeof member>>
 const snapshot = async (who: Member) => await who.call('GET', `/bootstrap?tz=${encodeURIComponent(TZ)}`) as WorkspaceBootstrap
-const routeBalance = async (who: Member, period: BalancePeriod & { sources?: '6' }, currency: string) =>
+const routeBalance = async (who: Member, period: BalancePeriod & { sources?: '6'; split?: '1' }, currency: string) =>
   await who.call('GET', `/analytics/balance?${new URLSearchParams({ ...period, currency, tz: TZ })}`) as BalanceData
 const phoneBalance = (data: WorkspaceBootstrap, period: BalancePeriod, currency: string, incomes = data.incomes ?? []) =>
   fallbackBalance({ expenses: data.expenses, incomes, incomeCategories: data.incomeCategories ?? [], currencies: data.currencies, rates: data.rates }, currency, period, TZ)
@@ -153,6 +153,29 @@ it('сверяет год на телефоне и /analytics/balance по вс�
   expect(yearSavings(phone, data, date)).toEqual(year)
   expect(yearSavings(response, data, date)).toEqual(year)
   expect(year).toMatchObject({ totalMinor: 421_000_00, averageMinor: 35_100_00, reached: 7, withGoal: 12 })
+})
+
+it('сверяет недели, оплаченные суммы и «можно» по данным телефона и разбивке сервера', async () => {
+  const who = await member('Разбивка')
+  const date = '2027-03-01'
+  const { currency } = february
+  const ids = new Map([['rent', 'home'], ['utilities', 'subscriptions'], ['phone', 'other']])
+  const expenses = february.expenses.map((item) => ({ ...item, categoryId: ids.get(item.categoryId) ?? item.categoryId }))
+  const incomes = february.incomes.map((item) => ({ ...item, categoryId: item.categoryId === 'freelance' ? 'side-job' : item.categoryId }))
+  await who.call('PUT', '/goal', { amountMinor: 40_000_00, obligatoryCategoryIds: [...ids.values()], tz: TZ })
+  for (const row of expenses) await who.write('expenses', row.amountMinor, currency, row.occurredAt, row.categoryId)
+  for (const row of incomes) await who.write('incomes', row.amountMinor, currency, row.occurredAt, row.categoryId)
+  app.db.prepare('INSERT OR IGNORE INTO exchange_rate_coverage(from_date,to_date) VALUES (?,?)').run('2025-12-01', date)
+  const data = await snapshot(who)
+  // Окно bootstrap зависит от настоящих часов сессии. На телефоне фиксируем все записи примера.
+  for (const to of ['2027-01-31', '2027-02-28']) {
+    const { split } = await routeBalance(who, { ...balancePeriod(to, date), split: '1' }, currency)
+    expect(split).toBeDefined()
+    const phone = splitFromMonth(monthPlan({ ...data, expenses, incomes }, currency, date, TZ, to))
+    const remote = splitFromMonth(monthPlan({ ...data, expenses: [], incomes: [] }, currency, date, TZ, to, split))
+    expect(remote).toMatchObject({ paidMinor: 68_700_00, spentMinor: to === '2027-02-28' ? 60_000_00 : 155_300_00 })
+    expect(remote).toEqual(phone)
+  }
 })
 
 describe('«Итог» on the phone and on the server', () => {

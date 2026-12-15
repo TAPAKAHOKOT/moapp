@@ -1,6 +1,6 @@
 import { BALANCE_MONTHS, balanceConverter, balanceMonths, phoneBalance } from './balance'
 import type { BalanceSource } from './balance'
-import type { BalanceData, Category, Income, IncomeCategory, IncomeMonth, IncomeSource, PlaceData, PlacePosition, PositionDay, RateSnapshot, WorkspaceBootstrap } from './types'
+import type { BalanceData, BalanceSplit, Category, Income, IncomeCategory, IncomeMonth, IncomeSource, PlaceData, PlacePosition, PositionDay, RateSnapshot, WorkspaceBootstrap } from './types'
 import { localDateKey, monthDateRange, rateToRsd, shiftDateKey } from './utils'
 
 type RecurringIncome = Pick<Income, 'categoryId' | 'amountMinor' | 'currency'> & { day: number }
@@ -249,19 +249,12 @@ export function incomeBreakdown(series: IncomeMonth[], categories: IncomeCategor
 
 type SpendingHistory = Map<string, number | null>
 
-/** За один проход по расходам получаем «Итог» по месяцам, историю категорий и дни для темпа.
- * Цель и обязательные категории применяются позже, их правка не меняет исходные суммы. */
-function monthFacts(source: MonthRecords, currency: string, today: string, timeZone: string) {
+function spendingFacts(today: string) {
   const from = today.slice(0, 8) + '01'
-  const period = { from, to: today, seriesFrom: monthDateRange(today, -12).from }
   const first = Number(today.slice(8)) <= 7 ? shiftDateKey(today, -28) : from
   const byCategory = new Map<string, SpendingHistory>()
   const recent = new Map<string, Map<string, { amount: number; missing: boolean }>>()
-  const records = {
-    expenses: source.expenses, currencies: source.currencies, rates: source.rates,
-    incomes: source.incomes ?? [], incomeCategories: source.incomeCategories ?? [],
-  }
-  const balance = phoneBalance(records, currency, period, timeZone, ({ categoryId }, date, amount) => {
+  const add = ({ categoryId }: { categoryId: string }, date: string, amount: number | undefined) => {
     const month = date.slice(0, 7)
     const history = byCategory.get(categoryId) ?? new Map<string, number | null>()
     const previous = history.get(month)
@@ -274,8 +267,34 @@ function monthFacts(source: MonthRecords, currency: string, today: string, timeZ
     else day.amount += amount
     days.set(date, day)
     recent.set(categoryId, days)
-  })
-  return { ...balance, byCategory, recent, income: monthIncome(source, currency, today, timeZone) }
+  }
+  return { byCategory, recent, add }
+}
+
+/** За один проход по расходам получаем «Итог» по месяцам, историю категорий и дни для темпа.
+ * Цель и обязательные категории применяются позже, их правка не меняет исходные суммы. */
+function monthFacts(source: MonthRecords, currency: string, today: string, timeZone: string, closed = false) {
+  const from = today.slice(0, 8) + '01'
+  const period = { from, to: today, seriesFrom: monthDateRange(today, -12).from }
+  const records = {
+    expenses: source.expenses, currencies: source.currencies, rates: source.rates,
+    incomes: source.incomes ?? [], incomeCategories: source.incomeCategories ?? [],
+  }
+  const { byCategory, recent, add } = spendingFacts(today)
+  const balance = phoneBalance(records, currency, period, timeZone, add)
+  const income = closed ? recordedIncome(balance.incomplete.has(today.slice(0, 7)) ? null : balance.data.incomeMinor)
+    : monthIncome(source, currency, today, timeZone)
+  return { ...balance, byCategory, recent, income }
+}
+
+function recordedIncome(incomeMinor: number | null) {
+  return incomeMinor === null ? null : { incomeMinor, expectedDays: [], receivedDay: undefined }
+}
+
+function remoteFacts(to: string, split: BalanceSplit) {
+  const { byCategory, recent, add } = spendingFacts(to)
+  for (const item of split.expenses) add(item, item.date, item.amountMinor ?? undefined)
+  return { byCategory, recent, income: recordedIncome(split.incomeMinor) }
 }
 
 type MonthFacts = ReturnType<typeof monthFacts>
@@ -337,23 +356,23 @@ export function obligatoryPlan(month: string, spending: Map<string, SpendingHist
 }
 
 /** На все остальные траты месяца, включая уже оплаченные. */
-export function forOtherSpending({ incomeMinor, goal, currency }: GoalMonth, obligatoryMinor: number | null) {
+export function forOtherSpending({ incomeMinor, goal, currency }: Pick<GoalMonth, 'incomeMinor' | 'goal' | 'currency'>, obligatoryMinor: number | null) {
   if (!incomeMinor || !goal || goal.currency !== currency || obligatoryMinor === null) return null
   return incomeMinor - obligatoryMinor - goal.amountMinor
 }
 
-/** От 1-го числа, независимо от дня недели. В факте нет сегодняшних трат:
- * они уже вычтены из остатка, который делим с сегодняшнего дня включительно. */
-export function monthWeeks(daily: number[], elapsed: number, remainingMinor: number, scale: number) {
+/** В шторке факт по вчера, на карточке видны и сегодняшние траты.
+ * В обоих случаях остаток уже за вычетом сегодняшних трат, делим с сегодняшнего дня. */
+export function monthWeeks(daily: number[], elapsed: number, remainingMinor: number | null, scale: number, includeToday = false) {
   const weeks = []
   const days = daily.length - elapsed
   for (let start = 0; start < daily.length; start += 7) {
     const end = Math.min(start + 7, daily.length)
     const ahead = end - Math.max(start, elapsed)
-    const spentMinor = daily.slice(start, Math.min(end, elapsed)).reduce((sum, amount) => sum + amount, 0)
+    const spentMinor = daily.slice(start, Math.min(end, elapsed + Number(includeToday))).reduce((sum, amount) => sum + amount, 0)
     weeks.push({
       from: start + 1, to: end, current: start <= elapsed && elapsed < end,
-      spentMinor, availableMinor: ahead > 0 && remainingMinor >= 0 ? roundWeek(remainingMinor * ahead / days, scale) : null,
+      spentMinor, availableMinor: ahead > 0 && remainingMinor !== null && remainingMinor >= 0 ? roundWeek(remainingMinor * ahead / days, scale) : null,
     })
   }
   return weeks
@@ -364,7 +383,7 @@ function roundWeek(minor: number, scale: number) {
   return Math.round(minor / step) * step
 }
 
-type MonthSource = GoalHistory & Pick<WorkspaceBootstrap, 'categories'>
+type MonthSource = GoalHistory & Pick<WorkspaceBootstrap, 'categories' | 'olderExpenses' | 'expensesSince'>
 
 function monthIncome(source: MonthRecords, currency: string, today: string, timeZone: string) {
   const month = today.slice(0, 7)
@@ -393,8 +412,9 @@ function monthIncome(source: MonthRecords, currency: string, today: string, time
   }
 }
 
-function monthSpending(source: MonthSource, currency: string, today: string, facts: MonthFacts, obligatory: Set<string>) {
-  const obligatoryMinor = obligatoryPlan(today.slice(0, 7), facts.byCategory, source.categories)
+function monthSpending(source: MonthSource, currency: string, today: string, facts: Pick<MonthFacts, 'byCategory' | 'recent'>, obligatory: Set<string>) {
+  const month = today.slice(0, 7)
+  const obligatoryMinor = obligatoryPlan(month, facts.byCategory, source.categories)
   if (obligatoryMinor === null) return null
 
   const { from, to } = monthDateRange(today)
@@ -404,6 +424,8 @@ function monthSpending(source: MonthSource, currency: string, today: string, fac
   const days = lastDay - elapsed
   const lookback = elapsed < 7 ? 28 : elapsed
   const daily = Array<number>(lastDay).fill(0)
+  let paidMinor = 0
+  for (const id of obligatory) paidMinor += facts.byCategory.get(id)?.get(month) ?? 0
   let spentMinor: number | null = 0
   let previous = 0
   for (const [categoryId, entries] of facts.recent) {
@@ -424,29 +446,41 @@ function monthSpending(source: MonthSource, currency: string, today: string, fac
 
   const scale = 10 ** (source.currencies.find((item) => item.code === currency)?.decimals ?? 2)
   return {
-    obligatoryMinor, spentMinor, daily, day, days, lastDay, elapsed, scale,
+    obligatoryMinor, paidMinor, spentMinor, daily, day, days, lastDay, elapsed, scale,
     previous, lookback, previousWeeklyMinor: roundWeek(previous * 7 / lookback, scale),
   }
 }
 
-/** Общие данные для «Темпа» и подсказки недели в «Итоге». */
 export function currentMonth(source: MonthSource, currency: string, today: string, timeZone: string, readMonth = monthFacts) {
-  const month = today.slice(0, 7)
-  const goal = goalFor(month, source, currency, today)
+  return monthPlan(source, currency, today, timeZone, today, undefined, readMonth)
+}
+
+/** Один расчёт для строки недели, «Темпа», «Итога» и «Обязательных и остальных». */
+export function monthPlan(source: MonthSource, currency: string, today: string, timeZone: string, to: string,
+  remote?: BalanceSplit, readMonth = monthFacts) {
+  const month = to.slice(0, 7)
+  const closed = month < today.slice(0, 7)
+  const goalSource = remote ? { ...source, rates: { ...source.rates, daily: { [to]: remote.ratesToRsd } } } : source
+  const goal = goalFor(month, goalSource, currency, today)
   const obligatory = new Set(source.categories.filter((item) => item.obligatory && !item.archivedAt).map((item) => item.id))
-  if (!goal && !obligatory.size) return null
-  const facts = readMonth(source, currency, today, timeZone)
+  if (!goal && (closed || !obligatory.size)) return null
+  const facts = remote ? remoteFacts(to, remote) : readMonth(source, currency, to, timeZone, closed)
+  // У границы загрузки может не хватить одного из шести последних месяцев с оплатами.
+  const first = closed && !remote && source.olderExpenses && source.expensesSince
+  const partialHistory = Boolean(first && monthDateRange(to, -12).from < first
+    && [...obligatory].some((id) => [...(facts.byCategory.get(id)?.keys() ?? [])].filter((key) => key < month).length < 6))
   return {
-    month, currency, goal, obligatoryCount: obligatory.size,
+    month, currency, goal, closed, obligatoryCount: obligatory.size, partialHistory,
+    missingMonth: Boolean(first && `${month}-01` < first),
     income: facts.income,
-    spending: monthSpending(source, currency, today, facts, obligatory),
+    spending: monthSpending(source, currency, to, facts, obligatory),
   }
 }
 
-type CurrentMonth = ReturnType<typeof currentMonth>
+type MonthPlan = ReturnType<typeof monthPlan>
 
 /** Без отмеченных категорий у карточки остаётся прежний прогноз по всем тратам. */
-export function tempo(plan: CurrentMonth) {
+export function tempo(plan: MonthPlan) {
   if (!plan?.obligatoryCount) return null
   const { spending, income, goal } = plan
   if (!spending) return { kind: 'rates' } as const
@@ -462,8 +496,8 @@ export function weekLine(source: MonthSource, currency: string, today: string, t
 }
 
 /** Условия проверяем по точным остаткам. Округляем только числа для показа. */
-export function weekFromMonth(plan: CurrentMonth) {
-  if (!plan?.goal) return null
+export function weekFromMonth(plan: MonthPlan, includeToday = false) {
+  if (!plan?.goal || plan.closed) return null
   const { month, currency, goal, income, spending, obligatoryCount } = plan
   const missing = { kind: 'rates', month } as const
   if (!income) return missing
@@ -480,11 +514,32 @@ export function weekFromMonth(plan: CurrentMonth) {
     kind, month, day, days, lastDay, currency, incomeMinor, obligatoryMinor, obligatoryCount,
     goalMinor: goal.amountMinor, spentMinor, remainingMinor, beforeGoalMinor, limitMinor,
     previousWeeklyMinor, receivedDay, expectedDays,
-    weeks: monthWeeks(daily, elapsed, remainingMinor, scale),
+    weeks: monthWeeks(daily, elapsed, remainingMinor, scale, includeToday),
   } as const
 }
 
 export type WeekLine = NonNullable<ReturnType<typeof weekLine>>
+
+/** Сравнение начинается с 1-го даже в первую неделю, когда «тратили по» берётся за 28 дней. */
+export function splitFromMonth(plan: MonthPlan) {
+  if (!plan?.goal) return null
+  if (plan.missingMonth) return { kind: 'missing' } as const
+  const { spending, income, currency, goal, obligatoryCount, closed } = plan
+  if (!spending || spending.spentMinor === null || !income || goal.currency !== currency) return { kind: 'rates' } as const
+  const { paidMinor, obligatoryMinor, spentMinor, daily, elapsed, day, lastDay, scale } = spending
+  const partial = plan.partialHistory
+  const monthlyMinor = partial ? null : forOtherSpending({ incomeMinor: income.incomeMinor, goal, currency }, obligatoryMinor)
+  const line = weekFromMonth(plan, true)
+  const weeks = line && line.kind !== 'income' && line.kind !== 'rates' ? line.weeks
+    : monthWeeks(daily, closed ? lastDay : elapsed, null, scale, true)
+  const throughYesterdayMinor = spentMinor - daily[elapsed]!
+  const allowedMinor = closed || monthlyMinor === null ? null : monthlyMinor * elapsed / lastDay
+  return {
+    kind: 'split', closed, day, scale, obligatoryCount, paidMinor, obligatoryMinor, spentMinor, monthlyMinor, partial,
+    allowedMinor, differenceMinor: allowedMinor === null ? null : throughYesterdayMinor - allowedMinor,
+    line, weeks,
+  } as const
+}
 
 // Штуки × цена в масштабе 10¹⁰. До округления даже 10 000 × 10 000 не помещается в безопасное целое Number.
 function product(sharesE6: number, priceE4: number) {

@@ -1258,9 +1258,9 @@ describe('«Деньги» waiting for the first place', () => {
   const sasha: AuthenticatedSession = { ...session, user: { ...session.user, displayName: 'Саша' }, settings: {} }
   const zhenyaApp: AuthenticatedSession = { ...session, user: { ...session.user, id: 'user-b', displayName: 'Женя' }, currentSessionId: 'session-b', settings: {} }
   const other = zhenya
-  const putWithPlus = { shown: ['money', 'trend', 'categories', 'tags', 'weekdays'], hidden: ['pace', 'top', 'calendar', 'incomes', 'money-months', 'year'] }
+  const putWithPlus = { shown: ['money', 'trend', 'categories', 'tags', 'weekdays'], hidden: ['pace', 'top', 'calendar', 'incomes', 'money-months', 'year', 'split'] }
   // Этот же литерал проверяет настоящий сервер: server/test/settings.test.ts.
-  const stoodBySelfAndSmall = { shown: ['money', 'trend', 'categories', 'tags', 'weekdays'], hidden: ['pace', 'top', 'calendar', 'incomes', 'money-months', 'year'], small: ['money'], waiting: ['money'] }
+  const stoodBySelfAndSmall = { shown: ['money', 'trend', 'categories', 'tags', 'weekdays'], hidden: ['pace', 'top', 'calendar', 'incomes', 'money-months', 'year', 'split'], small: ['money'], waiting: ['money'] }
   const layoutSaves = (who: AuthenticatedSession) => server.accountSaves.filter((save) => save.userId === who.user.id).map((save) => save.settings)
   const moneyCard = () => document.querySelector<HTMLElement>('.analytics-cards > .money-card')
   const firstCard = () => document.querySelector('.analytics-cards')?.firstElementChild ?? null
@@ -1338,7 +1338,7 @@ describe('«Деньги» waiting for the first place', () => {
     await arrange(() => fireEvent.click(screen.getByRole('button', { name: 'Убрать «Деньги»' })))
     expect(moneyCard()).toBeNull()
     await savesOf(sasha, 1)
-    expect(layoutSaves(sasha)).toEqual([{ analyticsBlocks: { shown: ['trend', 'categories', 'tags', 'weekdays'], hidden: ['money', 'pace', 'top', 'calendar', 'incomes', 'money-months', 'year'] } }])
+    expect(layoutSaves(sasha)).toEqual([{ analyticsBlocks: { shown: ['trend', 'categories', 'tags', 'weekdays'], hidden: ['money', 'pace', 'top', 'calendar', 'incomes', 'money-months', 'year', 'split'] } }])
 
     // Второй участник добавляет ещё место; Саша возвращается в приложение, потом открывает его заново.
     other.create('safe', 'Сейф', 500)

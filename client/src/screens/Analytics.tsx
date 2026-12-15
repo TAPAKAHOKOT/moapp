@@ -20,11 +20,12 @@ import { ChartNumbers, useChartSelection } from '../ChartPoints'
 import { BalanceCard, useBalance, useBalanceReport, useQueuedChanges } from './AnalyticsBalance'
 import { balancePeriod, inMonth, monthOf, shortMonth, yearPeriod } from '../balance'
 import { changeTone, formatChange, formatCompactChange, formatDayMonth, moneyMonths } from '../places'
-import { currentMonth, goalMonths, sharedMonth, tempo, weekFromMonth } from '../money-math'
+import { currentMonth, goalMonths, monthPlan, sharedMonth, splitFromMonth, tempo, weekFromMonth } from '../money-math'
 import { weekCaption } from './Week'
 import { GoalSheet } from './Goal'
 import { IncomesCard } from './AnalyticsIncomes'
 import { YearCard } from './AnalyticsYear'
+import { SplitCard } from './AnalyticsSplit'
 import { MoneyCard, MoneySheets, MoneySmallCard } from './Money'
 import type { MoneySheet } from './Money'
 
@@ -219,18 +220,9 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const incomes=bootstrap.incomes??NO_INCOMES
   const incomesShown=isShown(analyticsBlocks,'incomes')
   const balanceShown=isShown(analyticsBlocks,'balance')
-  const needsBalance=balanceShown||incomesShown
+  const splitShown=isShown(analyticsBlocks,'split')
   const balanceRange=useMemo(()=>balancePeriod(analyticsTo,today),[analyticsTo,today])
   const balanceSource=useMemo(()=>({expenses:bootstrap.expenses,incomes,incomeCategories:bootstrap.incomeCategories??NO_INCOME_CATEGORIES,currencies:bootstrap.currencies,rates:bootstrap.rates}),[bootstrap.expenses,incomes,bootstrap.incomeCategories,bootstrap.currencies,bootstrap.rates])
-  const yearShown=isShown(analyticsBlocks,'year')
-  const needsRevision=needsBalance||yearShown
-  const expenseRevision=useMemo(()=>needsRevision?expensesRevision(bootstrap.expenses):'',[needsRevision,bootstrap.expenses])
-  const incomeRevision=useMemo(()=>needsRevision?expensesRevision(incomes):'',[needsRevision,incomes])
-  const changes=useQueuedChanges(userId,workspaceId,needsRevision)
-  const balanceOptions={userId,workspaceId,online,source:balanceSource,target,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone,changes}
-  const balance=useBalance({...balanceOptions,shown:needsBalance,withSources:incomesShown,period:balanceRange})
-  const yearRange=useMemo(()=>yearPeriod(today),[today])
-  const year=useBalanceReport({...balanceOptions,shown:yearShown,period:yearRange})
   const [goalOpen,setGoalOpen]=useState(false)
   const hasIncomes=incomes.some((item)=>!item.deletedAt)
   const goals=useMemo(()=>balanceShown&&hasIncomes&&bootstrap.goal?.plans.length
@@ -238,9 +230,26 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const paceShown=isShown(analyticsBlocks,'pace')
   const monthPace=paceShown&&period==='month'&&monthOffset===0&&!categoryId&&!tagId
   const showWeekHint=Boolean(goals.at(-1)?.goal)&&balanceRange.from.slice(0,7)===today.slice(0,7)
-  const plan=useMemo(()=>monthPace||showWeekHint
-    ?currentMonth(bootstrap,target,today,timeZone,sharedMonth):null,
-    [monthPace,showWeekHint,balanceSource,bootstrap.categories,bootstrap.goal,target,today,timeZone])
+  const plan=useMemo(()=>{
+    if (splitShown&&balanceRange.to<today) return monthPlan(bootstrap,target,today,timeZone,balanceRange.to)
+    return monthPace||showWeekHint||splitShown?currentMonth(bootstrap,target,today,timeZone,sharedMonth):null
+  },[monthPace,showWeekHint,splitShown,balanceSource,bootstrap.categories,bootstrap.goal,bootstrap.olderExpenses,bootstrap.expensesSince,target,today,timeZone,balanceRange.to])
+  const phoneSplit=useMemo(()=>splitShown?splitFromMonth(plan):null,[splitShown,plan])
+  // Текущий месяц всегда совпадает с «Расходом». За прошлый запрашиваем только недостающие данные.
+  const withSplit=Boolean(plan?.closed&&phoneSplit&&(phoneSplit.kind!=='split'||phoneSplit.partial))
+  const needsBalance=balanceShown||incomesShown||withSplit
+  const yearShown=isShown(analyticsBlocks,'year')
+  const needsRevision=needsBalance||yearShown
+  const expenseRevision=useMemo(()=>needsRevision?expensesRevision(bootstrap.expenses):'',[needsRevision,bootstrap.expenses])
+  const incomeRevision=useMemo(()=>needsRevision?expensesRevision(incomes):'',[needsRevision,incomes])
+  const changes=useQueuedChanges(userId,workspaceId,needsRevision)
+  const balanceOptions={userId,workspaceId,online,source:balanceSource,target,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone,changes}
+  const balance=useBalance({...balanceOptions,shown:needsBalance,withSources:incomesShown,withSplit,period:balanceRange})
+  const yearRange=useMemo(()=>yearPeriod(today),[today])
+  const year=useBalanceReport({...balanceOptions,shown:yearShown,period:yearRange})
+  const remoteSplit=withSplit?balance?.data.split:undefined
+  const split=useMemo(()=>remoteSplit?splitFromMonth(monthPlan(bootstrap,target,today,timeZone,balanceRange.to,remoteSplit)):phoneSplit,
+    [remoteSplit,bootstrap,target,today,timeZone,balanceRange.to,phoneSplit])
   const weekHint=useMemo(()=>showWeekHint?weekCaption(weekFromMonth(plan),bootstrap.currencies):null,[showWeekHint,plan,bootstrap.currencies])
   const pace=monthPace?tempo(plan):null
   const canOpenGoal=hasIncomes&&balanceRange.from>=monthDateRange(today,-12).from
@@ -329,6 +338,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
       :block.id==='year'?<YearCard key="year" data={year.data} bootstrap={bootstrap} currency={target} timeZone={timeZone} today={today} small={isSmall(analyticsBlocks,'year')}/>
       :block.id==='incomes'?balance&&<IncomesCard key="incomes" data={balance.data} source={balanceSource} timeZone={timeZone} today={today} small={isSmall(analyticsBlocks,'incomes')} onNewIncome={onNewIncome}/>
       :block.id==='money-months'?<MoneyMonthsCard key="money-months" bootstrap={bootstrap} today={today} small={isSmall(analyticsBlocks,block.id)} theme={theme} accent={accent}/>
+      :block.id==='split'?<SplitCard key="split" data={split} small={isSmall(analyticsBlocks,'split')} period={balanceRange} today={today} currency={target} currencies={bootstrap.currencies} onGoal={()=>setGoalOpen(true)} pending={withSplit&&online&&balance?.local&&!balance.failed} queued={balance?.queued} retry={withSplit&&balance?.failed?balance.retry:undefined}/>
       :block.id==='pace'&&pace?<MonthPace key="pace" pace={pace} small={isSmall(analyticsBlocks,'pace')} target={target} divisor={divisor} currencies={bootstrap.currencies}/>
       :isSmall(analyticsBlocks,block.id)?smallCard(block.id)
       :block.id==='money'?<MoneyCard key="money" bootstrap={bootstrap} online={online} today={today} onOpen={showMoneySheet}/>
@@ -484,6 +494,7 @@ const BLOCK_ICONS:Record<string,React.ReactNode>={
   balance:<path d="M6.5 16V4.5M3.5 7.5l3-3 3 3M13.5 4v11.5M10.5 12.5l3 3 3-3"/>,
   year:<path d="M3 15l4-4 2.5 2.5L16 6M12 6h4v4"/>,
   incomes:<path d="M10 3.5v9M6.25 8.75 10 12.5l3.75-3.75M4 16.25h12"/>,
+  split:<><rect x="3.5" y="4" width="13" height="4" rx="1.6"/><rect x="3.5" y="12" width="8.5" height="4" rx="1.6"/></>,
   money:<><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5H15v2"/><rect x="3.5" y="7.5" width="13" height="9" rx="2.2"/><circle cx="13.2" cy="12" r="1" fill="currentColor" stroke="none"/></>,
   trend:<path d="M3 14l4.2-4.2 3.3 3 6.5-6.8"/>,
   'money-months':<path d="M3 13l4.2-4.2 3.3 3 6.5-6.8M3 16h14"/>,

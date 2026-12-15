@@ -450,6 +450,15 @@ The card uses the same phone calculation and queue rules as «Итог». It sum
 only for months with recorded income. The average rounds to the nearest hundred. Each month uses
 its own goal or the shared plan in effect then. The score covers only displayed months with a goal.
 
+«Обязательные и остальные» (`split`) is optional. It uses the month of «Итог» and the same local calculation
+as «Неделя до цели», including unsent changes. The comparison ends yesterday. The chart includes today.
+Only when the phone lacks history or rates for a closed month does it add `split=1` to `GET /analytics/balance`.
+The cache key includes the option. The response adds `split` with `incomeMinor` for the month through `to`,
+`ratesToRsd` on `to` for goal conversion and `expenses` grouped by `categoryId` and `date` (day in the selected
+month, month in the preceding year). Each `amountMinor` and `incomeMinor` is in the analytics currency, or null
+if a rate is missing. The phone applies its category flags and goal. Offline it shows the available facts
+and omits the allowance when the history for an average is incomplete.
+
 ## Income categories
 
 ```ts

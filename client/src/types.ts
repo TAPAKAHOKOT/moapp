@@ -205,6 +205,13 @@ export type AnalyticsData = {
 export type IncomeSource = { categoryId: string; amountMinor: number; lastDay: number; missingRate?: boolean }
 export type IncomeMonth = { month: string; sources: IncomeSource[] }
 
+export type BalanceSplit = {
+  /** По дням выбранного месяца и по месяцам предшествующего года. null — не хватило курса. */
+  expenses: { categoryId: string; date: string; amountMinor: number | null }[]
+  incomeMinor: number | null
+  ratesToRsd: Record<string, number>
+}
+
 /** Пришло и ушло за период и по месяцам ряда (`seriesFrom`…`to`), в одной валюте по курсу дня каждой записи. */
 export type BalanceData = {
   currency: string
@@ -219,6 +226,7 @@ export type BalanceData = {
   missingCurrencies: string[]
   months: { month: string; incomeMinor: number; expenseMinor: number }[]
   sourcesByMonth?: IncomeMonth[]
+  split?: BalanceSplit
   complete?: boolean
   incomeCategories: { categoryId: string; name: string; color: string | null; emoji?: string | null; amountMinor: number; count: number }[]
 }

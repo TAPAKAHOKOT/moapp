@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sharedMonth, currentMonth, tempo, weekLine, monthWeeks, averageSpending, forOtherSpending, obligatoryPlan, roundHundreds, spendingByCategory, checkGoal, expectedIncomes, goalEstimate, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, monthsList, recurringIncomes, sharedGoalFor, yearSavings } from './money-math'
+import { sharedMonth, currentMonth, splitFromMonth, tempo, weekLine, monthWeeks, averageSpending, forOtherSpending, obligatoryPlan, roundHundreds, spendingByCategory, checkGoal, expectedIncomes, goalEstimate, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, monthsList, recurringIncomes, sharedGoalFor, yearSavings } from './money-math'
 import { categories, currency, expenses, goal, incomeCategories, incomes, now, record, timeZone } from './test/fixtures/february-2027'
 import { fallbackBalance, yearPeriod } from './balance'
 import { localDateKey } from './utils'
@@ -9,7 +9,7 @@ const beforePay = new Date('2027-02-02T09:40:00+01:00')
 const recorded = incomes.filter((item) => Date.parse(item.createdAt) <= beforePay.getTime())
 const salary = { categoryId: 'salary', amountMinor: 210_000_00, currency, day: 5 }
 
-it('делит проход по расходам между неделей, целью, темпом и годом только для одного снимка, дня, пояса и валюты', () => {
+it('делит проход по расходам между неделей, целью, темпом, годом и разбивкой трат только для одного снимка, дня, пояса и валюты', () => {
   const today = localDateKey(now, timeZone)
   let reads = 0
   const rates = { base: 'RSD' as const, date: today, ratesToRsd: { RSD: 1 } }
@@ -18,6 +18,8 @@ it('делит проход по расходам между неделей, ц�
     ...item, get occurredAt() { reads++; return occurredAt },
   })) }
   expect(weekLine(source, currency, today, timeZone, sharedMonth)).toEqual(weekLine(plain, currency, today, timeZone))
+  expect(splitFromMonth(currentMonth(source, currency, today, timeZone, sharedMonth)))
+    .toEqual(splitFromMonth(currentMonth(plain, currency, today, timeZone)))
   expect(monthsList(source, currency, today, timeZone, sharedMonth)).toEqual(monthsList(plain, currency, today, timeZone))
   expect(yearSavings({ currency, timeZone }, source, today, sharedMonth))
     .toEqual(yearSavings(fallbackBalance(plain, currency, yearPeriod(today), timeZone), plain, today))
