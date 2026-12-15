@@ -303,6 +303,8 @@ export type AuthenticatedSession = {
   serverTime: string
   restrictedToRecovery: boolean
   workspaces: WorkspaceSummary[]
+  /** В старых снимках профиля на телефоне списка ещё нет. */
+  connections?: OAuthConnection[]
   legacyWorkspaceId: string | null
   /** Absent in profiles cached before settings moved to the account: then what the account holds is unknown. */
   settings?: AccountSettings

@@ -1793,7 +1793,7 @@ textarea,
   transition: background-color .15s ease;
 }
 
-.settings-row:last-child {
+.settings-rows > .settings-row:last-child {
   border-bottom: 0;
 }
 

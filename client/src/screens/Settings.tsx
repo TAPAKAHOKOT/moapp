@@ -68,7 +68,7 @@ export type AccessSheet = 'members' | 'devices' | 'workspace-name' | 'display-na
 
 // Две группы строк — «Пространство» и «Профиль»; списки участников и устройств живут в шитах, на первом уровне только счётчик.
 // `children` дописываются в «Пространство», `profileRows` — в «Профиль».
-export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), user, workspace, bootstrap, setBootstrap, pendingCount, online, onSession, onNotice, onBusyChange, onLogoutEverywhere, children, profileRows }: {
+export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), user, workspace, bootstrap, setBootstrap, pendingCount, online, onSession, onNotice, onBusyChange, onLogoutEverywhere, onDisconnected, children, profileRows }: {
   user: AuthenticatedSession
   workspace: WorkspaceSummary
   bootstrap: Bootstrap
@@ -79,14 +79,17 @@ export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(
   onNotice: (message: string, urgent?: boolean) => void
   onBusyChange: (busy: boolean) => void
   onLogoutEverywhere?: () => void
+  onDisconnected?: (id: string) => void
   children?: React.ReactNode
   today?: string
   timeZone?: string
   profileRows?: React.ReactNode
 }) {
   const [members, setMembers] = useState<import('../types').Participant[]>([])
-  const [connections, setConnections] = useState<OAuthConnection[]>([])
+  // Профиль уже на телефоне к первому кадру. Ответ со списком устройств не меняет высоту группы.
+  const connections = user.connections ?? []
   const [expanded, setExpanded] = useState(false)
+  if (expanded && !connections.length) setExpanded(false)
   const [devices, setDevices] = useState<import('../types').DeviceSession[]>([])
   const [invitations, setInvitations] = useState<import('../types').InvitationMetadata[]>([])
   const [link, setLink] = useState<{ title: string; url: string; expiresAt?: string; hint?: string; revoke?: () => Promise<void> } | null>(null)
@@ -122,8 +125,6 @@ export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(
       ])
       if (signal?.aborted) return
       setMembers(people.members); setDevices(sessions.sessions); setInvitations(links.invitations)
-      setConnections(sessions.connections ?? [])
-      if (!sessions.connections?.length) setExpanded(false)
       setLoading(false)
     } catch (reason) {
       if (signal?.aborted) return
@@ -134,7 +135,7 @@ export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(
   useEffect(() => {
     let controller = new AbortController()
     void refresh(controller.signal)
-    // Согласие могло открываться в другой вкладке, пока настройки оставались на экране.
+    // Пока вкладка была в фоне, могли измениться участники и устройства.
     const resume = () => {
       if (document.visibilityState !== 'visible') return
       controller.abort()
@@ -209,8 +210,7 @@ export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(
       catch (error) {
         if (!(error instanceof ApiError && error.status === 404)) throw error
       }
-      setConnections((items) => items.filter((item) => item.id !== connection.id))
-      if (connections.length === 1) setExpanded(false)
+      onDisconnected?.(connection.id)
     }, 'Не удалось отключить приложение', 'Приложение отключено')
   }
 
@@ -252,13 +252,15 @@ export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(
       <SettingsRow label="Ваше имя" value={user.user.displayName} onClick={() => setSheet('display-name')} disabled={!online}/>
       <SettingsRow label="Ссылка доступа" value={busyAction === 'recovery' ? 'Готовим…' : user.user.recoveryConfigured ? 'сохранена' : 'не сохранена'} tone={user.user.recoveryConfigured ? undefined : 'warn'} onClick={() => void rotateRecovery()} disabled={!online || busy}/>
       <SettingsRow label="Другие устройства" value={loading ? '…' : otherDevices.length ? String(otherDevices.length) : 'нет'} onClick={() => setSheet('devices')}/>
-      {connections.length > 0 && <>
+      <GlideSlot className="oauth-toggle" view={connections.length ? 'row' : null}>
         <SettingsRow label="Подключения" value={String(connections.length)} expanded={expanded} onClick={() => setExpanded((value) => !value)}/>
+      </GlideSlot>
+      <GlideSlot className="oauth-list" view={expanded && connections.length ? String(connections.length) : null}>
         {expanded && connections.map((connection) => <div key={connection.id} className="oauth-connection">
           <span><bdi>{connection.name}</bdi> · {connection.domain ?? 'домен неизвестен'} · {connection.canWrite ? 'смотреть и менять' : 'смотреть'}</span>
           <button type="button" disabled={!online || busy} onClick={() => void disconnect(connection)}>{busyAction === `oauth-${connection.id}` ? 'Отключаем…' : 'Отключить'}</button>
         </div>)}
-      </>}
+      </GlideSlot>
       {profileRows}
     </div></div>
     {sheet === 'workspace-name' && <TextSheet title="Название пространства" value={workspace.name} placeholder="Например, Дом или Поездка" onClose={() => setSheet(null)} onSave={saveWorkspaceName}/>}
@@ -360,7 +362,7 @@ export type SettingsSheet = 'categories' | 'tags' | 'appearance' | 'screens' | n
 // строка = одно понятие, всё, что требует экрана, открывается шитом.
 // Вкладка живёт, пока открыто пространство, поэтому мемоизирована: перерисовывается от своих данных и колбэков
 // (родитель отдаёт их стабильными), а не от каждого рендера приложения.
-export const SettingsView = memo(function SettingsView({ timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), user, workspace, workspaceId, bootstrap, setBootstrap, pendingCount, refreshPending, onLogout, appearance=DEFAULT_APPEARANCE, onAppearanceChange=()=>{}, onEditScreen=()=>{}, onSession, online, mods=null, onOpenMods=()=>{}, loadOlderExpenses }: { today?:string;timeZone?:string;user: AuthenticatedSession; workspace:WorkspaceSummary; workspaceId:string; bootstrap:Bootstrap; setBootstrap:React.Dispatch<React.SetStateAction<Bootstrap>>; pendingCount:number; refreshPending:()=>void;onLogout:(everywhere?:boolean)=>void;appearance?:Appearance;onAppearanceChange?:(patch:Partial<Appearance>)=>void;onEditScreen?:(screen:BlockScreen)=>void;onSession:(session:SessionState)=>Promise<void>;online:boolean;mods?:WorkspaceMod[]|null;onOpenMods?:()=>void;loadOlderExpenses?:()=>Promise<Expense[]> }) {
+export const SettingsView = memo(function SettingsView({ timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), user, workspace, workspaceId, bootstrap, setBootstrap, pendingCount, refreshPending, onLogout, appearance=DEFAULT_APPEARANCE, onAppearanceChange=()=>{}, onEditScreen=()=>{}, onSession, onDisconnected, online, mods=null, onOpenMods=()=>{}, loadOlderExpenses }: { today?:string;timeZone?:string;user: AuthenticatedSession; workspace:WorkspaceSummary; workspaceId:string; bootstrap:Bootstrap; setBootstrap:React.Dispatch<React.SetStateAction<Bootstrap>>; pendingCount:number; refreshPending:()=>void;onLogout:(everywhere?:boolean)=>void;appearance?:Appearance;onAppearanceChange?:(patch:Partial<Appearance>)=>void;onEditScreen?:(screen:BlockScreen)=>void;onSession:(session:SessionState)=>Promise<void>;onDisconnected?:(id:string)=>void;online:boolean;mods?:WorkspaceMod[]|null;onOpenMods?:()=>void;loadOlderExpenses?:()=>Promise<Expense[]> }) {
   const [sheet,setSheet]=useState<SettingsSheet>(null)
   const [categoryKind,setCategoryKind]=useState<RecordKind>('expense')
   const [accessBusy,setAccessBusy]=useState(false)
@@ -470,7 +472,7 @@ export const SettingsView = memo(function SettingsView({ timeZone = appTimeZone(
   })
   const countLabel=(count:number)=>count?`можно добавить ${count}`:'всё на месте'
   return <section className="page settings-page">
-    <AccessSettings today={today} timeZone={timeZone} user={user} workspace={workspace} bootstrap={bootstrap} setBootstrap={setBootstrap} pendingCount={pendingCount} online={online} onSession={onSession} onNotice={accessNotice} onBusyChange={setAccessBusy} onLogoutEverywhere={()=>onLogout(true)}
+    <AccessSettings today={today} timeZone={timeZone} user={user} workspace={workspace} bootstrap={bootstrap} setBootstrap={setBootstrap} pendingCount={pendingCount} online={online} onSession={onSession} onDisconnected={onDisconnected} onNotice={accessNotice} onBusyChange={setAccessBusy} onLogoutEverywhere={()=>onLogout(true)}
       profileRows={<>
         <SettingsRow label="Внешний вид" value={<AppearanceValue appearance={appearance}/>} onClick={()=>setSheet('appearance')}/>
         <SettingsRow label="Мои экраны" value={countLabel(screens.reduce((sum,row)=>sum+row.hidden,0))} onClick={()=>setSheet('screens')}/>

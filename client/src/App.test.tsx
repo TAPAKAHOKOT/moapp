@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { useEffect, useState } from 'react'
+import { Profiler, useEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as accessFlow from './access-flow'
 import App, { AnalyticsView, CapabilityScreen, CreateWorkspaceSheet, EntryView, fallbackAnalytics, formatEntryDate, formatHistoryDate, HistoryView, pagerTabsAt, RecoverySave, SettingsView, useToast, WorkspaceSwitcher } from './App'
@@ -2765,12 +2765,12 @@ const authSession = (recoveryConfigured: boolean, settings: AccountSettings = {}
 // Целое приложение в jsdom: сеть и офлайн-хранилище подменены. Сервер доступен: неудачный запрос из прошлого теста
 // мог оставить в модуле пометку «сервер недоступен», поэтому сначала её снимает удачная проверка связи.
 // Другие пространства профиля (otherWorkspaces) грузятся так, как скажет тест (loadOther).
-async function renderSignedInApp({ recoveryConfigured = true, mods = [] as WorkspaceMod[], settings = {} as AccountSettings, bootstrap = expenseBootstrap(), otherWorkspaces = [] as AuthenticatedSession['workspaces'], loadOther = (_id: string): Promise<{ data: WorkspaceBootstrap; offline: boolean; ticket: number }> => new Promise(() => {}) } = {}) {
+async function renderSignedInApp({ recoveryConfigured = true, connections = undefined as AuthenticatedSession['connections'], mods = [] as WorkspaceMod[], settings = {} as AccountSettings, bootstrap = expenseBootstrap(), otherWorkspaces = [] as AuthenticatedSession['workspaces'], loadOther = (_id: string): Promise<{ data: WorkspaceBootstrap; offline: boolean; ticket: number }> => new Promise(() => {}) } = {}) {
   const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(null, { status: 204 }))
   vi.stubGlobal('fetch', fetchMock)
   await workspaceApi.probeServer()
   let loggedOut = false
-  vi.spyOn(workspaceApi, 'getSession').mockImplementation(async () => loggedOut ? guest : { ...authSession(recoveryConfigured, settings), workspaces: [appWorkspace, ...otherWorkspaces] })
+  vi.spyOn(workspaceApi, 'getSession').mockImplementation(async () => loggedOut ? guest : { ...authSession(recoveryConfigured, settings), connections, workspaces: [appWorkspace, ...otherWorkspaces] })
   vi.spyOn(workspaceApi, 'getBootstrap').mockImplementation(async (id: string) => id === appWorkspace.id ? { data: bootstrap, offline: false, ticket: 0 } : loadOther(id))
   vi.spyOn(workspaceApi, 'syncAllWorkspaces').mockResolvedValue(undefined)
   vi.spyOn(workspaceApi, 'listMods').mockResolvedValue(mods)
@@ -2995,16 +2995,72 @@ describe('mods in the app', () => {
   })
 })
 
-describe('logout confirmation', () => {
+describe('OAuth connections in settings', () => {
   afterEach(() => { workspaceApi.allowWorkspaceMutations(); workspaceApi.setSessionContext(null) })
+  const connections = [
+    { id: 'one', name: 'Тест', domain: 'example.invalid', canWrite: false },
+    { id: 'two', name: 'Тест', domain: 'another.invalid', canWrite: true },
+  ]
+
+  it('shows the profile count on the first render and keeps the row when devices arrive', async () => {
+    vi.spyOn(workspaceApi, 'listMembers').mockResolvedValue({ members: [] })
+    vi.spyOn(workspaceApi, 'listInvitations').mockResolvedValue({ invitations: [] })
+    vi.spyOn(workspaceApi, 'listSessions').mockResolvedValue({ sessions: [], connections: [] })
+    let rowAtMount: HTMLElement | null = null
+    render(<Profiler id="settings" onRender={(_, phase) => {
+      if (phase === 'mount') rowAtMount = screen.queryByRole('button', { name: /^Подключения/ })
+    }}>
+      <SettingsView user={{ ...authSession(true), connections }} workspace={appWorkspace} workspaceId={appWorkspace.id}
+        bootstrap={expenseBootstrap()} setBootstrap={vi.fn()} pendingCount={0} refreshPending={vi.fn()} onLogout={vi.fn()} onSession={vi.fn()} online/>
+    </Profiler>)
+    const row = screen.getByRole('button', { name: /^Подключения\s*2$/ })
+    expect(rowAtMount).toBe(row)
+    expect(row.parentElement!.style.height).toBe('')
+    await screen.findByRole('button', { name: /^Другие устройства\s*нет$/ })
+    expect(screen.getByRole('button', { name: /^Подключения\s*2$/ })).toBe(row)
+  })
+
+  it('keeps an empty profile free of a late row from the device response', async () => {
+    await renderSignedInApp({ connections: [] })
+    vi.mocked(workspaceApi.listSessions).mockResolvedValue({ sessions: [], connections })
+    fireEvent.click(await screen.findByRole('button', { name: 'Настройки' }))
+    expect(screen.queryByRole('button', { name: /^Подключения/ })).toBeNull()
+    await screen.findByRole('button', { name: /^Другие устройства\s*нет$/ })
+    expect(screen.queryByRole('button', { name: /^Подключения/ })).toBeNull()
+    expect(document.querySelector('.oauth-toggle')).toBeNull()
+  })
+
+  it('animates the cached list in both directions even offline', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, 360, this.querySelectorAll('.oauth-connection').length * 60)
+    })
+    render(<SettingsView user={{ ...authSession(true), connections }} workspace={appWorkspace} workspaceId={appWorkspace.id}
+      bootstrap={expenseBootstrap()} setBootstrap={vi.fn()} pendingCount={0} refreshPending={vi.fn()} onLogout={vi.fn()} onSession={vi.fn()} online={false}/>)
+    const row = screen.getByRole('button', { name: /^Подключения/ })
+    const toggle = async () => { fireEvent.click(row); await act(async () => {}) }
+    const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms) })
+    await toggle()
+    const list = document.querySelector<HTMLElement>('.oauth-list')!
+    expect(list.style.height).toBe('0px')
+    advance(CARD_MOTION_MS / 2)
+    expect(parseFloat(list.style.height)).toBeGreaterThan(0)
+    expect(parseFloat(list.style.height)).toBeLessThan(120)
+    advance(CARD_MOTION_MS)
+    expect(list.style.height).toBe('')
+    await toggle()
+    expect(list.style.height).toBe('120px')
+    expect(list.hasAttribute('inert')).toBe(true)
+    advance(CARD_MOTION_MS / 2)
+    expect(parseFloat(list.style.height)).toBeGreaterThan(0)
+    expect(parseFloat(list.style.height)).toBeLessThan(120)
+    advance(CARD_MOTION_MS)
+    expect(list.isConnected).toBe(false)
+    expect(row.isConnected).toBe(true)
+  })
 
   it('keeps connections inline and confirms only the selected grant before hiding the last row', async () => {
-    await renderSignedInApp()
-    const connections = [
-      { id: 'one', name: 'Тест', domain: 'example.invalid', canWrite: false },
-      { id: 'two', name: 'Тест', domain: 'another.invalid', canWrite: true },
-    ]
-    vi.mocked(workspaceApi.listSessions).mockResolvedValue({ sessions: [], connections })
+    await renderSignedInApp({ connections })
     const disconnect = vi.spyOn(workspaceApi, 'disconnectOAuth').mockResolvedValue(undefined)
     fireEvent.click(await screen.findByRole('button', { name: 'Настройки' }))
     const row = await screen.findByRole('button', { name: /Подключения/ })
@@ -3025,7 +3081,12 @@ describe('logout confirmation', () => {
       await waitFor(() => expect(disconnect).toHaveBeenLastCalledWith(id))
     }
     expect(screen.queryByRole('button', { name: /Подключения/ })).toBeNull()
+    expect(workspaceOffline.cacheProfile).toHaveBeenLastCalledWith('user-a', expect.objectContaining({ connections: [] }))
   })
+})
+
+describe('logout confirmation', () => {
+  afterEach(() => { workspaceApi.allowWorkspaceMutations(); workspaceApi.setSessionContext(null) })
 
   it('confirms logout everywhere after closing the devices sheet', async () => {
     const { logout } = await renderSignedInApp()
