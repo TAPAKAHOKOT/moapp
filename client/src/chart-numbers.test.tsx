@@ -92,6 +92,28 @@ describe('Деньги по месяцам без сети', () => {
     expect(numbers(name)).toBe('28 февраля 2026Всего1 100 000 RSD')
   })
 
+  it.each([false, true])('сохраняет место для даты курса у «Сейчас» при уточнении цен (маленькая = %s)', async (small) => {
+    const places = [wallet, { ...wallet, id: 'coin', currency: 'BTC' }]
+    const placeAmounts = [...bootstrap.placeAmounts, { placeId: 'coin', day: '2027-01-01', amountMinor: 100_000_000, scale: 8 }]
+    const view = (day: string, price: number, pending = false) => {
+      const rates = { ...data.rates, ratesToRsd: { ...data.rates.ratesToRsd, BTC: price }, quoteDates: { BTC: day }, pending }
+      return <AnalyticsView {...props} blocks={{ ...blocks, small: small ? blocks.shown : [] }}
+        bootstrap={{ ...bootstrap, places, placeAmounts, rates }}/>
+    }
+    const { rerender } = render(view('2027-02-13', 100, true))
+    await card(name).findByRole('img')
+    const caption = card(name).getByText('по курсу на 13 февраля').closest('p')!
+    const description = small ? 'за год' : 'Все кошельки вместе, на конец месяца и сейчас'
+    expect(caption.getAttribute('data-caption')).toBe(description)
+    expect(card(name).getAllByRole('row').at(-1)?.textContent?.replace(/\s/g, '')).toBe('Сейчас1551553RSD')
+    rerender(view('2027-02-13', 100))
+    expect(card(name).getByText('по курсу на 13 февраля').closest('p')).toBe(caption)
+    rerender(view(props.today, 200))
+    expect(card(name).getByText('по курсу на сегодня').closest('p')).toBe(caption)
+    expect(caption.getAttribute('data-caption')).toBe(description)
+    expect(card(name).getAllByRole('row').at(-1)?.textContent?.replace(/\s/g, '')).toBe('Сейчас1551653RSD')
+  })
+
   it('ждёт двух закрытых месяцев, показывает падение с месяца первой суммы и убирает линию после удаления', async () => {
     const view = (placeAmounts: typeof bootstrap.placeAmounts) => <AnalyticsView {...props} bootstrap={{ ...bootstrap, placeAmounts }}/>
     const { rerender } = render(view([amount(props.today, 30)]))

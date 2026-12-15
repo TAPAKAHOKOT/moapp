@@ -4018,6 +4018,23 @@ button.incomes-card {
   letter-spacing: normal;
 }
 
+/* При обновлении курса подпись занимает столько же строк даже на узкой карточке.
+   Учитываем длинное название месяца и год у прошлогодней цены. */
+.money-months-caption[data-caption] {
+  display: grid;
+  font-variant-numeric: tabular-nums;
+}
+
+.money-months-caption[data-caption]::before {
+  content: attr(data-caption) ' · по курсу на 28 сентября 2000';
+  visibility: hidden;
+}
+
+.money-months-caption[data-caption]::before,
+.money-months-caption[data-caption] > span {
+  grid-area: 1 / 1;
+}
+
 .money-months-card .money-total {
   font-size: 22px;
 }

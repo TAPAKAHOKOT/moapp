@@ -37,13 +37,8 @@ function useMoney(bootstrap: Bootstrap, today: string) {
   const { rates, positions, positionDays } = bootstrap
   const summary = useMemo(() => moneySummary({ places: places ?? [], amounts: amounts ?? [], positions, positionDays, rates, currency, today }),
     [places, amounts, positions, positionDays, rates, currency, today])
-  let rateDay = today
-  for (const { amount, value, place } of summary.rows) {
-    if (amount?.scale !== COIN_SCALE || value === null) continue
-    const day = coinRateDay(rates, place.currency, currency)
-    if (day && day < rateDay) rateDay = day
-  }
-  return { currency, summary, rateDay: rateDay < today ? formatDayMonth(rateDay, today) : undefined }
+  const { rateDay } = summary
+  return { currency, summary, rateDay: rateDay && rateDay < today ? formatDayMonth(rateDay, today) : undefined }
 }
 
 const tone = (value: number) => `money-${changeTone(value)}`

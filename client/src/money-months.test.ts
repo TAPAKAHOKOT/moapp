@@ -36,6 +36,21 @@ describe('Деньги по месяцам на 15 февраля 2027', () => {
     expect(Math.round(change)).toBe(1_451_453)
   })
 
+  it('ставит дату самого старого курса из вошедших в «Сейчас», включая валюту итога', () => {
+    const places = [card, wallet('BTC'), wallet('USDT'), wallet('ADA')]
+    const placeAmounts = [amount('RSD', '2026-09-01', 10), ...['BTC', 'USDT', 'ADA'].map((coin) => amount(coin, '2027-01-01', 1, 8))]
+    const quoteDates = { BTC: '2027-02-13', USDT: today, RSD: '2027-02-14', ADA: '2027-01-05' }
+    const data = { places, placeAmounts, rates: { ...rates, quoteDates } }
+    const summary = moneySummary({ ...data, amounts: placeAmounts, currency, today })
+    expect(summary.missingRates).toEqual(['ADA'])
+    expect(summary.rateDay).toBe(quoteDates.BTC)
+    expect(moneyMonths(data, currency, today).rateDay).toBe(summary.rateDay)
+    const withoutBtc = { ...data, places: places.filter((place) => place.id !== 'BTC') }
+    expect(moneyMonths(withoutBtc, currency, today).rateDay).toBe(quoteDates.RSD)
+    expect(moneyMonths(withoutBtc, 'EUR', today).rateDay).toBe(today)
+    expect(moneyMonths({ ...data, places: [card] }, currency, today)).toMatchObject({ hasCoins: false, rateDay: undefined })
+  })
+
   it('пересчитывает неизменные суммы по курсам дней, заполняет пропуски кэша, исключает удалённое отовсюду', () => {
     const cash = wallet('EUR')
     const coin = wallet('BTC')

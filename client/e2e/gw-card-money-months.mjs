@@ -22,17 +22,23 @@ const value = (label) => Number(label.replace(/[^\d,]/g, '').replace(',', '.'))
 const title = 'Деньги по месяцам'
 const id = 'money-months'
 const today = new Date()
-const demo = await api(port, 'GET', `/api/workspaces/${stand.workspaceId}/bootstrap?tz=${encodeURIComponent(TZ)}`, undefined, member)
+const bootstrap = `/api/workspaces/${stand.workspaceId}/bootstrap?tz=${encodeURIComponent(TZ)}`
+const demo = await api(port, 'GET', bootstrap, undefined, member)
+const rates = demo.rates.pending ? (await api(port, 'GET', bootstrap + '&afterRates=1', undefined, member)).rates : demo.rates
+const rateDay = ['BTC', 'USDT', 'RSD'].map((code) => rates.quoteDates?.[code] ?? rates.date).sort()[0]
+const year = rateDay.slice(0, 4) === dateKey(today).slice(0, 4) ? undefined : 'numeric'
+const dateLabel = plain(new Date(rateDay).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year, timeZone: 'UTC' })).replace(' г.', '')
+const quote = 'по курсу на ' + (rateDay < dateKey(today) ? dateLabel : 'сегодня')
 const first = demo.placeAmounts.map(({ day }) => day).sort()[0]
 assert.ok(first, 'Нужен стенд после demo')
 const firstDay = new Date(`${first}T12:00:00`)
 const firstMonth = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'][firstDay.getMonth()]
 const ends = gwMonths(today).slice(0, -1).map(({ key, days }) => `${key}-${days}`)
 for (const day of ends) {
-  const table = demo.rates.daily[day]
+  const table = rates.daily[day]
   assert.ok(table?.EUR && table.RUB, `курсы валют демо на ${day}`)
 }
-const { EUR, RUB, BTC, USDT } = demo.rates.daily[dateKey(today)]
+const { EUR, RUB, BTC, USDT } = rates.daily[dateKey(today)]
 const current = 182_300 + 44_960 * RUB + 800 * EUR + .12 * BTC + 1_500 * USDT + Math.round(328_700 * RUB * 100) / 100
 
 async function analytics(page) {
@@ -91,6 +97,7 @@ async function scenario(theme) {
     await page.reload()
     await analytics(page)
     await card.getByText('Все кошельки вместе, на конец месяца и сейчас').waitFor()
+    await card.getByText(quote, { exact: true }).waitFor()
     await chart.waitFor()
     const rows = card.locator('tbody tr')
     assert.equal(await rows.count(), 13, '12 концов месяцев и сейчас')
@@ -121,6 +128,7 @@ async function scenario(theme) {
     await page.locator('.money-months-card.small').waitFor()
     await chart.waitFor()
     await card.getByText('за год', { exact: true }).waitFor()
+    await card.getByText(quote, { exact: true }).waitFor()
     assert.match(await text(card.locator('.money-total')), /^▲ [\d, ]+ (тыс\.|млн)$/)
     await shot('6.5')
     assert.equal((await chart.boundingBox()).height, 28)

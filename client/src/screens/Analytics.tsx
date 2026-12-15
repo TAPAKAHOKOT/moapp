@@ -378,9 +378,11 @@ function MoneyMonthsCard({ bootstrap, today, small, theme, accent }: {
 }) {
   const { places, placeAmounts, positions, positionDays, rates, currencies } = bootstrap
   const currency = workspaceCurrency(bootstrap)
-  const { firstMonth, series } = useMemo(() => moneyMonths({ places, placeAmounts, positions, positionDays, rates }, currency, today),
+  const { firstMonth, series, rateDay, hasCoins } = useMemo(() => moneyMonths({ places, placeAmounts, positions, positionDays, rates }, currency, today),
     [places, placeAmounts, positions, positionDays, rates, currency, today])
   const caption = series?.since ? `с ${monthOf(series.since)}` : 'за год'
+  const description = small ? caption : 'Все кошельки вместе, на конец месяца и сейчас'
+  const quote = rateDay && (rateDay < today ? formatDayMonth(rateDay, today) : 'сегодня')
   const color = accentInfo(accent)[theme]
   return <div className={`chart-card money-months-card${small ? ' small' : ''}`}>
     <h2>Деньги по месяцам</h2>
@@ -389,7 +391,9 @@ function MoneyMonthsCard({ bootstrap, today, small, theme, accent }: {
         {firstMonth && <p>Кошельки завели в {inMonth(firstMonth)}</p>}
         <p className="balance-empty">Линия появится, когда наберётся два месяца.</p>
       </> : <>
-        <p>{small ? caption : 'Все кошельки вместе, на конец месяца и сейчас'}</p>
+        <p className="money-months-caption" data-caption={hasCoins ? description : undefined}>
+          <span><span>{description}</span>{quote && <> · <span>по курсу на {quote}</span></>}</span>
+        </p>
         <p className={small ? 'money-total small' : 'money-total'}>
           <span className={`money-${changeTone(Math.round(series.change))}`}>{small ? formatCompactChange(series.change) : formatChange(series.change)}</span>
           {!small && <small> {caption}</small>}

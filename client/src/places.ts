@@ -107,6 +107,8 @@ export type MoneySummary = {
   rows: MoneyRow[]
   /** Сумма последних сумм мест в валюте итога по курсу на сегодня. */
   total: number
+  /** Самая ранняя дата курса крипты, вошедшего в сегодняшний итог. */
+  rateDay?: string
   /** Валюты мест без курса: их места не входят ни в итог, ни в сравнение. */
   missingRates: string[]
   /** 1-е число текущего месяца. */
@@ -136,6 +138,7 @@ export function moneySummary({ places, amounts, rates, currency, today, ...stock
   const valuation = { ...stocks, currency, rates }
   const missing = new Set<string>()
   let total = 0
+  let rateDay: string | undefined
   let change = 0
   let compared = 0
   const rows = orderPlaces(places).map((place): MoneyRow => {
@@ -144,7 +147,13 @@ export function moneySummary({ places, amounts, rates, currency, today, ...stock
     const amount = withStocks(cash, today, valuation, place, missing)
     const value = amount ? convertMajor(majorOf(amount), unit, currency, rates, today) : null
     if (amount && value === null) missing.add(place.currency)
-    if (value !== null) total += value
+    if (value !== null) {
+      total += value
+      if (amount?.scale === COIN_SCALE) {
+        const day = coinRateDay(rates, place.currency, currency)
+        if (day && (!rateDay || day < rateDay)) rateDay = day
+      }
+    }
     const then = withStocks(cashOnDay(amounts, place.id, firstDay), firstDay, valuation, place)
     const thenValue = then ? convertMajor(majorOf(then), unit, currency, rates, firstDay) : null
     if (value !== null && thenValue !== null) {
@@ -153,7 +162,7 @@ export function moneySummary({ places, amounts, rates, currency, today, ...stock
     }
     return { place, cash, amount, value, daysAgo: amount ? Math.max(0, daysBetween(amount.day, today)) : null }
   })
-  return { rows, total, missingRates: [...missing], firstDay, change: compared ? change : null }
+  return { rows, total, rateDay, missingRates: [...missing], firstDay, change: compared ? change : null }
 }
 
 /** История только живых кошельков. «Сейчас» берём целиком из «Денег», включая правило разных часовых поясов. */
@@ -166,8 +175,15 @@ export function moneyMonths(data: PlaceData & { rates: RateSnapshot }, currency:
     if (ids.has(placeId) && day <= today && (!first || day < first)) first = day
   }
   const valuation = { places, positions, positionDays, rates, currency }
+  let rateDay: string | undefined
+  let hasCoins: boolean | undefined
   const series = first === null ? null : moneySeries(first, today, (day) => {
-    if (day === today) return moneySummary({ ...valuation, amounts, today }).total
+    if (day === today) {
+      const summary = moneySummary({ ...valuation, amounts, today })
+      rateDay = summary.rateDay
+      hasCoins = summary.rows.some(({ amount }) => amount?.scale === COIN_SCALE)
+      return summary.total
+    }
     let total = 0
     for (const place of places) {
       const amount = placeAmountOnDay(amounts, place.id, day, valuation)
@@ -177,7 +193,7 @@ export function moneyMonths(data: PlaceData & { rates: RateSnapshot }, currency:
     }
     return total
   })
-  return { firstMonth: first?.slice(0, 7), series }
+  return { firstMonth: first?.slice(0, 7), series, rateDay, hasCoins }
 }
 
 export type PlaceHistoryRow = {
