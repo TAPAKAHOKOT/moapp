@@ -204,6 +204,28 @@ const header = (container: HTMLElement) => ({
 })
 
 describe('analytics total animation', () => {
+  it('начинает с видимой суммы и ограничивает шаг после задержки и смены периода', () => {
+    const view = (minor: number) => <AnalyticsView {...props} bootstrap={workspace([spent('a', minor)])}/>
+    const { container, rerender } = render(view(10_000))
+    const { total } = header(container)
+    rerender(view(30_000))
+    elapsed += 500
+    nextFrame()
+    expect(total()).toBe('100')
+    elapsed += 300
+    nextFrame()
+    const shown = Math.round(100 + 200 * (1 - (1 - 40 / 250) ** 3))
+    expect(total()).toBe(String(shown))
+    rerender(view(5_000))
+    elapsed += 500
+    nextFrame()
+    expect(total()).toBe(String(shown))
+    nextFrame()
+    expect(Number(total())).toBeLessThan(shown)
+    for (let step = 0; step < 20; step++) nextFrame()
+    expect(total()).toBe('50')
+  })
+
   it('moves only the numbers on each frame, while the screen and its charts draw once', () => {
     const first = workspace([spent('a', 100_000)])
     const { container, rerender } = render(<AnalyticsView {...props} bootstrap={first}/>)

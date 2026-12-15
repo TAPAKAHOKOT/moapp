@@ -9,7 +9,7 @@ import { accentInfo, chartColors } from '../appearance'
 import { appTimeZone, cachedNumberFormat, convertExpense, countCalendarWeekdays, hasRate, localDateKey, monthDateRange, shiftDateKey, startOfWeekDateKey, weekDateRange, weekdayFromDateKey, workspaceCurrency } from '../utils'
 import { expenseTagNames } from '../history'
 import { BREAKDOWN_REST, breakdownColors, categoryBreakdown, expenseGroupKeys } from '../breakdown'
-import { CategoryMark, ChevronIcon, CurrencySheet, DragList, EditBlock, GlideSlot, RemoveBadge, keepLeaving, prefersReducedMotion, tap, useFlip, useHold } from '../ui'
+import { CategoryMark, ChevronIcon, CurrencySheet, DragList, EditBlock, GlideSlot, RemoveBadge, animateFrames, keepLeaving, prefersReducedMotion, tap, useFlip, useHold } from '../ui'
 import type { Theme } from '../ui'
 import { formatAnalyticsAmount, formatCompactNumber, formatDateRange, formatShortDate, formatWeekRange, money, pluralRu } from '../format'
 import type { Bootstrap } from '../format'
@@ -606,17 +606,11 @@ export function useTweenedNumber(value:number,duration=250) {
     const from=shownRef.current
     if(from===value)return
     if(prefersReducedMotion()||!Number.isFinite(from)||!Number.isFinite(value)||typeof requestAnimationFrame!=='function'){shownRef.current=value;setShown(value);return}
-    const started=performance.now()
-    let frame=0
-    const tick=(now:number)=>{
-      const progress=Math.min(1,(now-started)/duration)
+    return animateFrames(duration,(progress)=>{
       const eased=1-Math.pow(1-progress,3)
       const next=progress<1?from+(value-from)*eased:value
       shownRef.current=next;setShown(next)
-      if(progress<1)frame=requestAnimationFrame(tick)
-    }
-    frame=requestAnimationFrame(tick)
-    return()=>cancelAnimationFrame(frame)
+    })
   },[value,duration,visible])
   return shown
 }
