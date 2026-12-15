@@ -1,0 +1,185 @@
+// node client/e2e/chatgpt-access.mjs --port=4686 --shots=/tmp/moapp-access
+// Стенд уже поднят с --gw. Для каждого оформления — своё подключение и свои записи.
+import assert from 'node:assert/strict'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+import { guard, pinLocalState, sleep } from './common.mjs'
+import { gwStand, openGwStand } from './gw-stand.mjs'
+
+guard(180_000, 'chatgpt-access')
+const { values } = parseArgs({ options: {
+  port: { type: 'string', default: '4686' },
+  'consent-url': { type: 'boolean' },
+  shots: { type: 'string', default: 'test-results/chatgpt-access' },
+} })
+const stand = await gwStand(Number(values.port))
+const { origin, workspaceId } = stand
+const viewport = { width: 390, height: 844 }
+const resource = `${origin}/mcp`
+
+// Только OAuth и MCP, без куки приложения. Для --lan оставляем в resource тот же адрес, что использует браузер.
+async function post(path, body, token) {
+  const form = body instanceof URLSearchParams
+  const response = await fetch(`http://localhost:${stand.port}${path}`, {
+    method: 'POST', redirect: 'error',
+    headers: {
+      'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json',
+      ...(token && { authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-11-25' }),
+    },
+    body: form ? body : JSON.stringify(body),
+  })
+  assert.ok(response.ok, `${path} → ${response.status}`)
+  return response.json()
+}
+
+async function authorization() {
+  const redirect = 'https://callback.invalid/moapp-test'
+  const { client_id } = await post('/oauth/register', { client_name: 'ChatGPT', redirect_uris: [redirect] })
+  const verifier = randomBytes(32).toString('base64url')
+  const state = randomUUID()
+  const fields = new URLSearchParams({
+    client_id, response_type: 'code', redirect_uri: redirect, resource, state,
+    code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+  })
+  return { client_id, redirect, verifier, state, url: `${origin}/oauth/authorize?${fields}` }
+}
+
+// Только показать страницу на телефоне. Без обмена кода, браузера и записей.
+if (values['consent-url']) {
+  console.log((await authorization()).url)
+  process.exit(0)
+}
+mkdirSync(values.shots, { recursive: true })
+
+async function connect(page, theme, shot) {
+  const { client_id, redirect, verifier, state, url: consentUrl } = await authorization()
+  await page.goto(consentUrl)
+  await page.getByRole('heading', { name: 'Что разрешить ChatGPT?' }).waitFor()
+  assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), theme === 'dark')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width)
+  assert.ok(await page.locator('li').count())
+  const read = page.getByRole('radio', { name: /Только смотреть/ })
+  const write = page.getByRole('radio', { name: /Смотреть и менять/ })
+  const approve = page.getByRole('button', { name: 'Разрешить' })
+  const deny = page.getByRole('button', { name: 'Отказать' })
+  const buttons = () => Promise.all([approve.boundingBox(), deny.boundingBox()])
+  assert.ok(await read.isChecked())
+  assert.ok(!await write.isChecked())
+  const initial = await buttons()
+  for (const box of initial) assert.ok(box && box.y + box.height <= viewport.height && box.height >= 44)
+  await shot('read')
+  await write.check()
+  assert.ok(!await read.isChecked() && await write.isChecked())
+  assert.deepEqual(await buttons(), initial)
+  await shot('write')
+  await read.check()
+  assert.deepEqual(await buttons(), initial)
+  await write.check()
+
+  // Настоящий POST браузера с кукой и подписанной формой. Перехватываем только переход
+  // по Location, чтобы код остался в тесте и браузер никуда его не отправил.
+  let response
+  await page.route(`${origin}/oauth/authorize`, async (route) => {
+    response = await route.fetch({ maxRedirects: 0 })
+    await route.fulfill({ status: 204 })
+  }, { times: 1 })
+  await Promise.all([
+    page.waitForResponse((reply) => reply.url() === `${origin}/oauth/authorize` && reply.request().method() === 'POST'),
+    approve.click(),
+  ])
+  assert.equal(response.status(), 302)
+  const url = new URL(response.headers().location)
+  assert.equal(url.origin + url.pathname, redirect)
+  assert.equal(url.searchParams.get('state'), state)
+  const code = url.searchParams.get('code')
+  assert.ok(code)
+  const tokens = await post('/oauth/token', new URLSearchParams({
+    grant_type: 'authorization_code', client_id, code, code_verifier: verifier, redirect_uri: redirect, resource,
+  }))
+  assert.equal(tokens.scope, 'moapp:read moapp:write')
+  let sequence = 0
+  async function call(name, fields = {}) {
+    const args = name === 'list_workspaces' ? {} : { workspaceId, ...fields }
+    const { result } = await post('/mcp', { jsonrpc: '2.0', id: ++sequence, method: 'tools/call', params: { name, arguments: args } }, tokens.access_token)
+    assert.ok(result && !result.isError, `${name} — ${result?.content?.[0]?.text ?? 'нет ответа'}`)
+    return result.structuredContent
+  }
+  return { call, revoke: () => post('/oauth/revoke', new URLSearchParams({ client_id, token: tokens.access_token })) }
+}
+
+for (const theme of ['light', 'dark']) {
+  const { page, close } = await openGwStand({ stand, theme, engine: 'webkit', setup: pinLocalState })
+  const cleanup = []
+  try {
+    await page.setViewportSize(viewport)
+    const shot = async (label) => {
+      await sleep(450)
+      const path = join(values.shots, `${theme}-${label}.png`)
+      await page.screenshot({ path, scale: 'css' })
+      console.log(path)
+    }
+    const { call, revoke } = await connect(page, theme, shot)
+    cleanup.push(revoke)
+    const { currency } = (await call('list_workspaces')).workspaces.find((item) => item.id === workspaceId)
+    const { tz, date } = await page.evaluate(() => {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+      const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date())
+      const { year, month, day } = Object.fromEntries(parts.map(({ type, value }) => [type, value]))
+      return { tz, date: [year, month, day].join('-') }
+    })
+    const marker = `MCP ${randomUUID().slice(0, 6)}`
+    const expenseCategory = (await call('list_categories')).categories[0]
+    const incomeSource = (await call('list_income_sources')).sources[0]
+    const expense = await call('create_expense', { id: randomUUID(), amount: '13', currency, date, tz, categoryId: expenseCategory.id, note: `${marker} расход` })
+    cleanup.push(() => call('delete_expense', { id: expense.id, version: expense.version }))
+    const income = await call('create_income', { id: randomUUID(), amount: '37', currency, date, tz, categoryId: incomeSource.id, note: `${marker} доход` })
+    cleanup.push(() => call('delete_income', { id: income.id, version: income.version }))
+    const { place } = await call('create_wallet', { id: randomUUID(), name: marker, currency, amount: '0', tz })
+    cleanup.push(() => call('delete_wallet', { id: place.id }))
+    await call('set_wallet_amount', { id: place.id, amount: '73', currency, day: date, tz })
+
+    await Promise.all([
+      page.waitForResponse((reply) => new URL(reply.url()).pathname === `/api/workspaces/${workspaceId}/bootstrap` && reply.ok()),
+      page.goto(origin),
+    ])
+    await page.locator('.bottom-nav button:has-text("История")').click()
+    const history = page.locator('.page-slot').nth(1)
+    await history.getByRole('radio', { name: 'Все', exact: true }).click()
+    await sleep(500)
+    const reset = history.locator('.history-reset')
+    if (await reset.isVisible()) await reset.click()
+    const search = history.getByRole('button', { name: 'Поиск', exact: true })
+    if (await search.isVisible()) {
+      await search.click()
+      await history.getByLabel('Поиск по истории').fill(marker)
+      await history.getByLabel('Поиск по истории').blur()
+      await sleep(450)
+    }
+    for (const [record, amount, isIncome] of [[expense, '13', false], [income, '37', true]]) {
+      const row = history.locator(`.history-day > .history-expense[data-id="${record.id}"] .history-row`)
+      await row.waitFor()
+      assert.equal(await row.locator('small').innerText(), record.note)
+      assert.ok((await row.locator('strong').innerText()).includes(amount))
+      assert.equal(await row.locator('strong.income').count(), Number(isIncome))
+    }
+    await shot('history')
+    await page.locator('.bottom-nav button:has-text("Аналитика")').click()
+    const card = page.locator('.analytics-cards .money-card')
+    await card.waitFor()
+    const expand = card.getByRole('button', { name: 'Показать кошельки' })
+    if (await expand.isVisible()) await expand.click()
+    const wallet = card.locator('.money-place', { has: page.getByText(marker, { exact: true }) })
+    await wallet.scrollIntoViewIfNeeded()
+    assert.equal((await wallet.locator('b').innerText()).trim(), '73')
+    await shot('money')
+  } finally {
+    const errors = []
+    for (const action of cleanup.reverse()) {
+      try { await action() } catch (error) { errors.push(error) }
+    }
+    await close()
+    if (errors.length) throw new AggregateError(errors, 'Не удалось убрать тестовые записи или отозвать доступ')
+  }
+}
