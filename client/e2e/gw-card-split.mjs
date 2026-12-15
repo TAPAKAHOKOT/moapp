@@ -32,19 +32,17 @@ const amount = (value) => plain(value.toLocaleString('ru-RU', {
 const now = new Date()
 const current = gwMonths(now).at(-1)
 const caption = `За ${now.toLocaleString('ru-RU', { month: 'long' })}, по ${current.elapsed + 1}-е`
-// Посев может быть старше сегодняшнего дня. В строках учитываем сегодня, в сравнении — только по вчера.
+// Посев может быть старше сегодняшнего дня. Берём траты со стенда по сегодня включительно.
 const today = dateKey(now)
 const obligatory = new Set(original.categories.filter((item) => item.obligatory && !item.archivedAt).map((item) => item.id))
-let spentMinor = 0, throughYesterdayMinor = 0
+let spentMinor = 0
 for (const item of original.expenses) {
   if (item.deletedAt || item.voidedAt || obligatory.has(item.categoryId)) continue
   const day = dateKey(new Date(item.occurredAt))
   if (!day.startsWith(current.key) || day > today) continue
   spentMinor += item.amountMinor
-  if (day < today) throughYesterdayMinor += item.amountMinor
 }
 const spent = spentMinor / 100
-const diff = Math.round(throughYesterdayMinor - 101_300_00 * current.elapsed / current.days) / 100
 
 const plan = original.goal.plans.filter((item) => item.fromMonth <= current.key).at(-1)
 assert.equal(plan?.amountMinor, 40_000_00, 'Нужна цель stand.mjs demo')
@@ -106,7 +104,6 @@ async function scenario(mode) {
     const week = page.locator('.entry-view').getByRole('button', { name: 'Неделя до цели', exact: true })
     await week.waitFor()
     const title = await text(week.locator('b'))
-    const hint = await text(week.locator('small'))
     await week.tap()
     const weekSheet = page.getByRole('dialog', { name: 'Неделя до цели' })
     const chart = await text(weekSheet.getByRole('group', { name: 'Остальные траты по неделям' }))
@@ -123,22 +120,34 @@ async function scenario(mode) {
     await card.getByText(caption, { exact: true }).waitFor()
     const rows = card.locator('.balance-row')
     assert.equal(await rows.count(), 2)
-    assert.equal(await text(rows.first()), 'Обязательные68 700')
-    assert.equal(await text(rows.last()), 'Остальные · можно 101 300 за месяц' + amount(spent))
-    const phrase = await text(card.locator('.split-note'))
-    assert.ok(phrase.includes(title), `«Расход» — ${title}, карточка — ${phrase}`)
-    if (title.includes('не выйдет')) assert.ok(phrase.toLowerCase().includes(hint), `«Расход» — ${hint}, карточка — ${phrase}`)
-    if (diff > 0) assert.ok(phrase.includes(`на ${amount(diff)} больше, чем можно было`), phrase)
-    else if (diff < 0) assert.ok(phrase.includes(`на ${amount(-diff)} меньше — дальше можно чуть больше`), phrase)
-    else assert.doesNotMatch(phrase, /потратили на/)
+    const obligatoryRow = 'Обязательные68 700'
+    const otherRow = 'Остальные · можно 101 300 за месяц' + amount(spent)
+    assert.equal(await text(rows.first()), obligatoryRow)
+    assert.equal(await text(rows.last()), otherRow)
     const bars = card.getByRole('group', { name: 'Остальные траты по неделям' })
     assert.equal(await text(bars), chart, 'В шторке недели и карточке одинаковые траты и остатки')
-    assert.equal(await bars.locator(':scope > div').count(), Math.ceil(current.days / 7))
+    assert.equal(await text(card), name + caption + obligatoryRow + otherRow + chart, 'Под суммами нет пояснения')
+    const columns = bars.locator(':scope > div')
+    assert.equal(await columns.count(), Math.ceil(current.days / 7))
     assert.ok((await text(bars)).includes('· эта'))
     assert.equal(await bars.locator('.week-available').count() > 0, spent <= 101_300)
+    // Остаток текущей недели и короткий конец месяца считаются по числу дней.
+    const nextWeek = Math.floor(current.elapsed / 7) + 1
+    const fullWeeks = Math.floor(current.days / 7)
+    if (spent <= 101_300 && nextWeek < fullWeeks) {
+      const weekly = /^по (.+) в неделю$/.exec(title)
+      assert.ok(weekly, `Ожидалась сумма на неделю на «Расходе», получено «${title}»`)
+      for (let i = nextWeek; i < fullWeeks; i++) {
+        const label = await text(columns.nth(i).locator('.week-label'))
+        assert.equal(label, `можно ${weekly[1]}`, 'Полная будущая неделя совпадает с «Расходом»')
+      }
+    }
     await shot('6.3')
+    const gap = await card.evaluate((node) => node.querySelector('.week-bars').getBoundingClientRect().top
+      - node.querySelector('.balance-rows').getBoundingClientRect().bottom)
+    assert.ok(gap >= 0 && gap <= 5, `Столбики сразу под строками, отступ ${gap} px`)
     await page.getByRole('button', { name: 'Предыдущий месяц' }).tap()
-    assert.equal(await text(rows.first()), 'Обязательные68 700')
+    assert.equal(await text(rows.first()), obligatoryRow)
     assert.ok((await text(rows.last())).includes('можно было 136 300155 300'))
     assert.doesNotMatch(await text(card), /дальше|· эта|в неделю/)
     assert.equal(await bars.locator('.week-available').count(), 0)
