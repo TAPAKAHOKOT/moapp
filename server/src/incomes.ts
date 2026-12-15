@@ -1,3 +1,4 @@
+import { injectedPrincipal } from "./workspace-injection.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { normalizeCategoryName, parseEmoji } from "./categories.js";
@@ -351,12 +352,12 @@ async function registerIncomeCategoryRoutes(app: FastifyInstance): Promise<void>
       const now = new Date().toISOString();
       app.db.prepare(`UPDATE income_categories SET archived_at=?,updated_at=?,version=version+1
         WHERE workspace_id=? AND id=? AND version=?`).run(now, now, workspaceId, id, version);
-      return { member: true as const, removed: true as const };
+      return { member: true as const, removed: injectedPrincipal(request) && incomeCategoryJson(byId(workspaceId, id)!) };
     })();
     if (!outcome.member) return sendWorkspaceNotFound(reply);
     if ("missing" in outcome) return reply.code(404).send(jsonError("NOT_FOUND", "Income category not found"));
     if ("conflict" in outcome) return reply.code(409).send(jsonError("VERSION_CONFLICT", "Income category was changed", { current: incomeCategoryJson(outcome.conflict) }));
-    return reply.code(204).send();
+    return outcome.removed ? reply.send(outcome.removed) : reply.code(204).send();
   });
 }
 

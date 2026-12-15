@@ -1,3 +1,4 @@
+import { injectedPrincipal } from "./workspace-injection.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Database } from "better-sqlite3";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -199,21 +200,23 @@ export async function registerAuth(app: FastifyInstance): Promise<void> {
   });
 
   app.decorate("requireWorkspaceMember", async (request: FastifyRequest, reply: FastifyReply) => {
-    await app.requireAuth(request, reply);
-    if (reply.sent || !request.auth) return;
+    const internal = injectedPrincipal(request);
+    if (!internal) await app.requireAuth(request, reply);
+    const userId = internal?.userId ?? request.auth?.userId;
+    if (reply.sent || !userId) return;
     const workspaceId = (request.params as { workspaceId?: unknown }).workspaceId;
-    if (typeof workspaceId !== "string") {
+    if (typeof workspaceId !== "string" || (internal && internal.workspaceId !== workspaceId)) {
       await reply.code(404).send(jsonError("WORKSPACE_NOT_FOUND", "Workspace not found"));
       return;
     }
     const membership = app.db.prepare(`SELECT w.owner_user_id FROM memberships m
       JOIN workspaces w ON w.id=m.workspace_id WHERE m.workspace_id=? AND m.user_id=?`)
-      .get(workspaceId, request.auth.userId) as { owner_user_id: string } | undefined;
+      .get(workspaceId, userId) as { owner_user_id: string } | undefined;
     if (!membership) {
       await reply.code(404).send(jsonError("WORKSPACE_NOT_FOUND", "Workspace not found"));
       return;
     }
-    request.workspaceAccess = { workspaceId, owner: membership.owner_user_id === request.auth.userId };
+    request.workspaceAccess = { workspaceId, userId, owner: membership.owner_user_id === userId };
   });
 }
 

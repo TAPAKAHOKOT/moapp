@@ -1,3 +1,4 @@
+import { injectedPrincipal } from "./workspace-injection.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createExpense, deleteExpense, EXPENSE_SELECT, expenseJson, MAX_EXPENSE_PARTS, type ExpenseRow } from "./expenses.js";
@@ -78,13 +79,20 @@ export function transactionJson(row: TransactionRow) {
 }
 
 /* Строка очереди вместе с числом частей своего платежа: у целой операции их нет. */
-const QUEUE_SELECT = `SELECT t.*, (SELECT count(*) FROM card_transactions s WHERE s.split_of_id=t.split_of_id) split_count
+const QUEUE_SELECT = `SELECT t.*, (SELECT count(*) FROM card_transactions s WHERE s.workspace_id=t.workspace_id AND s.split_of_id=t.split_of_id) split_count
   FROM card_transactions t`;
 
 export function pendingCount(app: FastifyInstance, workspaceId: string): number {
   const row = app.db.prepare(`SELECT count(*) count FROM card_transactions
     WHERE workspace_id=? AND review_status='pending' AND ${REVIEWABLE_ROW_FILTER}`).get(workspaceId) as { count: number };
   return row.count;
+}
+
+export function listPendingTransactions(app: FastifyInstance, workspaceId: string, requestedLimit: number, offset = 0) {
+  const rows = app.db.prepare(`${QUEUE_SELECT}
+    WHERE t.workspace_id=? AND t.review_status='pending' AND ${REVIEWABLE_ROW_FILTER.replace(/(\w+_status)/g, "t.$1")}
+    ORDER BY t.occurred_at,t.split_index,t.id LIMIT ? OFFSET ?`).all(workspaceId, Math.min(200, requestedLimit), offset) as TransactionRow[];
+  return { transactions: rows.map(transactionJson), pendingCount: pendingCount(app, workspaceId) };
 }
 
 function readTransaction(app: FastifyInstance, workspaceId: string, id: string): TransactionRow | undefined {
@@ -237,10 +245,7 @@ export async function registerCardQueueRoutes(app: FastifyInstance): Promise<voi
       const { workspaceId } = workspaceContext(request);
       const requestedLimit = Number((request.query as { limit?: string }).limit ?? 100);
       if (!Number.isInteger(requestedLimit) || requestedLimit < 1) return fail(reply, 400, "VALIDATION", "limit must be a positive integer");
-      const rows = app.db.prepare(`${QUEUE_SELECT}
-        WHERE t.workspace_id=? AND t.review_status='pending' AND ${REVIEWABLE_ROW_FILTER.replace(/(\w+_status)/g, "t.$1")}
-        ORDER BY t.occurred_at,t.split_index,t.id LIMIT ?`).all(workspaceId, Math.min(200, requestedLimit)) as TransactionRow[];
-      return { transactions: rows.map(transactionJson), pendingCount: pendingCount(app, workspaceId) };
+      return listPendingTransactions(app, workspaceId, requestedLimit);
     });
 
     /* Операция (или часть разделённого платежа) кладётся в одну категорию — это всегда один расход. */
@@ -371,7 +376,10 @@ export async function registerCardQueueRoutes(app: FastifyInstance): Promise<voi
           WHERE workspace_id=? AND id=? AND review_status='pending'`).run(new Date().toISOString(), workspaceId, transactionId).changes;
       })();
       if (!changed) return fail(reply, 404, "NOT_FOUND", "Pending imported transaction not found");
-      return { pendingCount: pendingCount(app, workspaceId) };
+      return {
+        pendingCount: pendingCount(app, workspaceId),
+        ...(injectedPrincipal(request) && { transaction: transactionJson(readTransaction(app, workspaceId, transactionId)!) })
+      };
     });
 
     /* Отмена снимает всю операцию целиком: разделённая операция возвращается в очередь только вместе со всеми частями. */

@@ -1,3 +1,4 @@
+import { injectedPrincipal } from "./workspace-injection.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
@@ -153,11 +154,11 @@ export async function registerTagRoutes(app: FastifyInstance): Promise<void> {
       if (row.version !== version) return { member: true as const, conflict: row };
       app.db.prepare("DELETE FROM expense_tags WHERE workspace_id=? AND tag_id=?").run(workspaceId, id);
       app.db.prepare("DELETE FROM tags WHERE workspace_id=? AND id=? AND version=?").run(workspaceId, id, version);
-      return { member: true as const, removed: true as const };
+      return { member: true as const, removed: injectedPrincipal(request) && tagJson(row) };
     })();
     if (!outcome.member) return sendWorkspaceNotFound(reply);
     if ("missing" in outcome) return reply.code(404).send(jsonError("NOT_FOUND", "Tag not found"));
     if ("conflict" in outcome) return reply.code(409).send(jsonError("VERSION_CONFLICT", "Tag was changed", { current: tagJson(outcome.conflict) }));
-    return reply.code(204).send();
+    return outcome.removed ? reply.send(outcome.removed) : reply.code(204).send();
   });
 }

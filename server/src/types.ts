@@ -11,6 +11,7 @@ export type AuthPrincipal = {
 };
 
 export type WorkspaceAccess = {
+  userId: string;
   workspaceId: string;
   owner: boolean;
 };

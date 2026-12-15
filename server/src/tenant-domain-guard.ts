@@ -13,7 +13,7 @@ export const noStore: onSendHookHandler = async (_request, reply, payload) => {
 
 export function workspaceContext(request: FastifyRequest): WorkspaceContext {
   const workspaceId = (request.params as { workspaceId?: unknown }).workspaceId;
-  const userId = request.auth?.userId;
+  const userId = request.workspaceAccess?.userId;
   if (typeof workspaceId !== "string" || userId === undefined) {
     throw new Error("Workspace route executed without an authenticated workspace context");
   }
