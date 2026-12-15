@@ -5,6 +5,7 @@ import { hasWorkspaceMembership, noStore, sendWorkspaceNotFound, workspaceContex
 import { isCalendarDate, isCurrency, jsonError, minorDigits, repeatedQueryError } from "./validation.js";
 import { bootstrapWindowStart, localDateKey, requestTimeZone, utcBound } from "./calendar.js";
 import { getWorkspaceCurrency } from "./workspaces.js";
+import { goalEntry } from "./shared/savings.js";
 import { readGoal } from "./goals.js";
 
 type Point = { amountMinor: number; count: number };
@@ -233,8 +234,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
     const goal = splitFrom && readGoal(app, workspaceId);
     const codes = new Set(goal ? ["RSD", "EUR", target, ...[...goal.plans, ...goal.months].map((item) => item.currency)] : []);
     const rates = reportRates(app, target, () => [target, ...codes, ...expenses.map((row) => row.currency), ...incomes.map((row) => row.currency)]);
-    const plan = goal && (goal.months.find((row) => row.month === splitMonth)
-      ?? goal.plans.findLast((row) => row.fromMonth <= splitMonth));
+    const plan = goal && goalEntry(goal, splitMonth);
     if (plan && plan.amountMinor !== null && plan.currency !== target) rates.pair(plan.currency, to);
     const missing = new Set<string>();
     const convert = (amountMinor: number, currency: string, date: string) => {

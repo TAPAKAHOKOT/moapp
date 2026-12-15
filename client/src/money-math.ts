@@ -2,8 +2,10 @@ import { BALANCE_MONTHS, balanceConverter, balanceMonths, phoneBalance } from '.
 import type { BalanceSource } from './balance'
 import type { BalanceData, BalanceSplit, Category, Income, IncomeCategory, IncomeMonth, IncomeSource, WorkspaceBootstrap } from './types'
 import { localDateKey, monthDateRange, shiftDateKey } from './utils'
-
+import { goalEntry, leftFor } from '../../server/src/shared/savings'
 import { recurringForMonth, type RecurringIncome } from '../../server/src/shared/recurring'
+
+export { leftFor }
 export { positionMinor, stockTotals, stocksOnDay, moneySeries, placeRate, type StockRow } from '../../server/src/shared/wallets'
 
 export function recurringIncomes(month: string, incomes: readonly Income[], timeZone: string) {
@@ -30,17 +32,14 @@ type GoalAmount = { currency: string; amountMinor: number }
 
 /** Общая сумма нужна и при своей цели — для поля «каждый месяц» и кнопки сброса. */
 export function sharedGoalFor(month: string, source: GoalSource, target: string, today: string): GoalAmount | null {
-  let plan
-  for (const row of source.goal?.plans ?? []) {
-    if (row.fromMonth <= month && (!plan || row.fromMonth > plan.fromMonth)) plan = row
-  }
+  const plan = goalEntry(source.goal, month, true)
   if (plan?.amountMinor == null) return null
   return convertGoal({ amountMinor: plan.amountMinor, currency: plan.currency }, month, source, target, today)
 }
 
 export function goalFor(month: string, source: GoalSource, target: string, today: string): GoalAmount | null {
-  const own = source.goal?.months?.find((item) => item.month === month)
-  return own ? convertGoal(own, month, source, target, today) : sharedGoalFor(month, source, target, today)
+  const row = goalEntry(source.goal, month)
+  return row?.amountMinor == null ? null : convertGoal({ amountMinor: row.amountMinor, currency: row.currency }, month, source, target, today)
 }
 
 /** Если перевести нельзя, сохраняем исходную валюту для показа. */
@@ -63,10 +62,6 @@ export type GoalMonth = {
   leftMinor: number | null
   /** «Отложили» в списке — только по записям, как в «Итоге». */
   recordedLeftMinor: number | null
-}
-
-export function leftFor({ incomeMinor, expenseMinor }: { incomeMinor: number; expenseMinor: number }) {
-  return incomeMinor - expenseMinor
 }
 
 /** Только окно телефона, даже когда в «Истории» уже догружены более старые записи. */

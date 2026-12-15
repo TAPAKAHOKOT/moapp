@@ -1,3 +1,4 @@
+import type { Goal } from '../../server/src/shared/savings'
 import type { Place, PlacePosition, PositionDay, PlaceAmount, RateSnapshot } from '../../server/src/shared/wallets'
 export type { Place, MoexPaper, PlacePosition, PositionDay, PlaceAmount, RateSnapshot } from '../../server/src/shared/wallets'
 import type { HistoryFilters } from './history'
@@ -354,11 +355,7 @@ export type DeviceLinkPreview = { kind: 'device'; targetUserId: string; displayN
 export type RecoveryPreview = { kind: 'recovery'; targetUserId: string; displayName: string }
 export type RecoveryPrepareResponse = { recoveryUrl: string; completionToken: string; expiresAt: string; nextGeneration: number }
 
-export type Goal = {
-  plans: { fromMonth: string; amountMinor: number | null; currency: string }[]
-  /** В кэше до «По месяцам» есть только общая сумма. */
-  months?: { month: string; amountMinor: number; currency: string }[]
-}
+export type { Goal } from '../../server/src/shared/savings'
 
 export type WorkspaceBootstrap = {
   workspaceId: string

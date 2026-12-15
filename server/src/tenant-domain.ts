@@ -43,7 +43,7 @@ function currencyList() {
  *
  * Places add today, the 1st, month ends and the comparison day. Coins and foreign shares also need every day since the first holding in the window.
  */
-function dailyRates(app: FastifyInstance, codes: Set<string>, days: Set<string>, coins: Map<string, string>, today: string) {
+export function dailyRates(app: FastifyInstance, codes: Set<string>, days: Set<string>, coins: Map<string, string>, today: string) {
   const lookup = buildQuoteLookup(app, codes);
   const latest = bootstrapRates(app.db);
   const daily: Record<string, Record<string, number>> = {};
@@ -71,7 +71,7 @@ function bootstrapRates(db: FastifyInstance["db"]) {
     WHERE base_currency='EUR' AND quote_currency='RSD'`).get() as { date: string | null };
   const ratesToRsd: Record<string, number> = { RSD: 1 };
   const quoteDates: Record<string, string> = {};
-  if (!latest.date) return { base: "RSD", date: null, ratesToRsd, quoteDates };
+  if (!latest.date) return { base: "RSD" as const, date: null, ratesToRsd, quoteDates };
   const rows = db.prepare(`SELECT rate.quote_currency quote,rate.rate,rate.rate_date day
     FROM exchange_rates rate
     JOIN (SELECT quote_currency,MAX(rate_date) rate_date FROM exchange_rates
@@ -85,7 +85,24 @@ function bootstrapRates(db: FastifyInstance["db"]) {
     if (row.day !== latest.date) quoteDates[row.quote] = row.day;
   }
   ratesToRsd.RSD = 1;
-  return { base: "RSD", date: latest.date, ratesToRsd, quoteDates };
+  return { base: "RSD" as const, date: latest.date, ratesToRsd, quoteDates };
+}
+
+export function walletRateDays(today: string, placeAmounts: { day: string }[], hasPlaces: boolean) {
+  const extraDays: string[] = [];
+  if (hasPlaces) {
+    // Для «за год» нужен курс самого дня, а у молодого кошелька — дня первой суммы.
+    const yearAgo = bootstrapWindowStart(today).slice(0, 7) + (today.endsWith("-02-29") ? "-28" : today.slice(7));
+    const start = placeAmounts.reduce((day, amount) => amount.day < day ? amount.day : day, today);
+    extraDays.push(`${today.slice(0, 8)}01`, start > yearAgo ? start : yearAgo);
+  }
+  const end = new Date(`${today.slice(0, 7)}-01T00:00:00Z`);
+  const months = hasPlaces ? 13 : 12;
+  for (let i = 0; i < months; i++) {
+    end.setUTCDate(0);
+    extraDays.push(end.toISOString().slice(0, 10));
+  }
+  return extraDays;
 }
 
 async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
@@ -133,12 +150,6 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     const holdings = bootstrapPositions(app, workspaceId, today);
     const placeCurrencies = [...new Set([...places, ...holdings.positions, ...holdings.positionDays].map((item) => item.currency))];
     const extraDays: string[] = [];
-    if (places.length) {
-      // Для «за год» нужен курс самого дня, а у молодого кошелька — дня первой суммы.
-      const yearAgo = expensesSince.slice(0, 7) + (today.endsWith("-02-29") ? "-28" : today.slice(7));
-      const start = placeAmounts.reduce((day, amount) => amount.day < day ? amount.day : day, today);
-      extraDays.push(`${today.slice(0, 8)}01`, start > yearAgo ? start : yearAgo);
-    }
     let historyStart = first;
     const foreignPositions = new Set(holdings.positionDays.filter((day) => day.currency !== workspace.currency).map((day) => day.positionId));
     for (const position of holdings.positions) {
@@ -151,13 +162,7 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     const goalCurrencies = [...goal.plans, ...goal.months].map((item) => item.currency);
     // Нужны и дни без записей. При другой валюте аналитики готовим курсы уже к первому сохранению.
     if (places.length || goal.plans.length || (incomes.length && analyticsCurrency !== workspace.currency)) {
-      extraDays.push(today);
-      const end = new Date(`${today.slice(0, 7)}-01T00:00:00Z`);
-      const months = places.length ? 13 : 12;
-      for (let i = 0; i < months; i++) {
-        end.setUTCDate(0);
-        extraDays.push(end.toISOString().slice(0, 10));
-      }
+      extraDays.push(today, ...walletRateDays(today, placeAmounts, places.length > 0));
     }
     for (const row of incomes) days.add(localDateKey(row.occurred_at, timeZone));
     for (const day of extraDays) days.add(day);
