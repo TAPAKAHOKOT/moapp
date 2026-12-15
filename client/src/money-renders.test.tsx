@@ -1426,6 +1426,31 @@ describe('акции и фонды', () => {
     expect(textOf(row('Брокер'))).toBe('Брокер436 948сегодня')
   })
 
+  it('при нехватке места переносит поля и возвращает в ряд после расширения', async () => {
+    let measure!: () => void
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: () => void) {}
+      observe(node: HTMLElement) { if (node.matches('.stock-measure')) measure = this.callback }
+      disconnect() {}
+    })
+    render(<Harness initial={updated}/>)
+    await press(/Брокер/)
+    await press(/Акция A/)
+    const area = document.querySelector<HTMLElement>('.stock-numbers')!
+    const sample = area.querySelector<HTMLElement>('.stock-measure')!
+    const width = vi.spyOn(area, 'clientWidth', 'get').mockReturnValue(300)
+    vi.spyOn(sample, 'offsetWidth', 'get').mockReturnValue(340)
+    fill('Цена за штуку', '450000,123')
+    expect(textOf(sample)).toContain('450 000,123')
+    const price = input('Цена за штуку')
+    act(measure)
+    expect(price.closest('.stock-price')?.classList.contains('stacked')).toBe(true)
+    width.mockReturnValue(400)
+    act(measure)
+    expect(price.closest('.stock-price')?.classList.contains('stacked')).toBe(false)
+    expect(stockName().closest('label')?.className).toBe('stock-name-target')
+  })
+
   it('правит название в первой строке и показывает новую сумму и в ней, и под ценой', async () => {
     render(<Harness initial={updated}/>)
     await press(/Брокер/)

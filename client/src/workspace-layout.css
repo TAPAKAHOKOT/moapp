@@ -4325,7 +4325,7 @@ button.incomes-card {
   background: transparent;
 }
 
-/* Вся первая строка, кроме самого поля, сворачивает акцию. */
+/* Название лежит над этой областью, сумма и стрелка сворачивают акцию. */
 .stock-fold::after {
   content: "";
   position: absolute;
@@ -4336,6 +4336,12 @@ button.incomes-card {
   transform: rotate(180deg);
 }
 
+.stock-numbers {
+  position: relative;
+  overflow: clip;
+}
+
+.stock-measure,
 .stock-price {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -4344,9 +4350,33 @@ button.incomes-card {
   color: var(--muted);
 }
 
+.stock-measure {
+  position: absolute;
+  visibility: hidden;
+  width: max-content;
+  white-space: pre;
+}
+
+.stock-measure > span,
 .stock-price .place-amount input {
   margin: 0;
-  padding-right: 48px;
+  padding-inline: 12px 48px;
+  font-size: calc(16px * var(--text-scale));
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Две границы поля и место для курсора. */
+.stock-measure > span {
+  border-inline: 2px solid transparent;
+}
+
+.stock-price.stacked {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.stock-price.stacked > [aria-hidden] {
+  display: none;
 }
 
 .stock-price .place-amount small {
@@ -4406,10 +4436,23 @@ button.incomes-card {
 }
 
 .position > span {
+  position: relative;
+  align-self: stretch;
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+}
+
+.editor .position .stock-name-target {
+  position: absolute;
+  z-index: 1;
+  inset: -6px 0;
+  min-height: 44px;
+  padding: 6px 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
 }
 
 /* В закрытой и раскрытой строке у текста и поля одна и та же высота и базовая линия. */

@@ -167,6 +167,9 @@ async function checkFirstLine(sheet) {
   await original.click()
   await sleep(350)
   sameLayout(before, await lineLayout(line))
+  assert.ok((await line.locator('.stock-name-target').boundingBox()).height >= 44)
+  await line.locator('.stock-name-target').click({ position: { x: 6, y: 2 } })
+  assert.ok(await name.evaluate((node) => document.activeElement === node))
   assert.equal(await name.inputValue(), 'Акция A')
   assert.equal(await text(lineTotal(sheet)), '184 000 ₽')
   const opened = (await sheet.boundingBox()).height
@@ -336,7 +339,16 @@ async function checkNarrowHints(page) {
     if (reserved !== undefined) assert.equal(layout.height, reserved, name + ' · высота при вводе')
     assert.ok(layout.contentWidth <= layout.width, name + ' · текст шире подсказки')
     assert.ok(layout.visible, name + ' · часть подсказки за краем')
-    await close(sheet, name === 'Т-Банк')
+    if (name === 'Брокер') {
+      await stock(sheet, 'Акция A').click()
+      const field = editor(sheet).getByLabel(price)
+      await field.fill('450000,123')
+      await sheet.locator('.stock-price.stacked').waitFor()
+      await sleep(350)
+      assert.ok(await field.evaluate((node) => node.scrollWidth <= node.clientWidth + 1))
+      assert.equal(plain(await field.inputValue()), '450 000,123')
+    }
+    await close(sheet, true)
   }
 }
 

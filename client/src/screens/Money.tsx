@@ -904,15 +904,15 @@ function PositionRow({ row, expanded, locked, online, onToggle, onChange, onCurr
   row: InlineStock; expanded: boolean; locked: boolean; online: boolean; onToggle: () => void
   onChange: (patch: StockEdit) => void; onCurrency: () => void; onRemove: () => void
 }) {
-  const { original, name, shares, price, unit, quantityUnit, priceUnit, current } = row
+  const { original, name, shares, unit, current } = row
   const disabled = locked || !online
   const previous = original?.previous?.priceE4
   const change = current && formatPriceChange(current.priceE4, previous)
   const total = current && formatPlaceMoney(positionMinor(current.sharesE6, current.priceE4, unit.decimals), unit.decimals, unit.code)
   const header = <>
     <span>{expanded
-      ? <input className="stock-name" aria-label="Название" placeholder="Название" maxLength={80} value={name}
-          autoFocus={!original} disabled={disabled} onChange={(event) => onChange({ name: event.target.value, version: row.version })}/>
+      ? <label className="stock-name-target"><input className="stock-name" aria-label="Название" placeholder="Название" maxLength={80} value={name}
+          autoFocus={!original} disabled={disabled} onChange={(event) => onChange({ name: event.target.value, version: row.version })}/></label>
       : <><b className="stock-name">{name.trim() || 'Акция или фонд'}</b>
         <small>{current && name.trim() ? `${formatAmountInput(shares)} шт. × ${formatPrice(current.priceE4, unit.code)}` : 'Заполните строку'}</small></>}
     </span>
@@ -927,17 +927,45 @@ function PositionRow({ row, expanded, locked, online, onToggle, onChange, onCurr
     disabled={locked} onClick={onToggle}>{header}</button>
   return <div className="stock-editor" role="group" aria-label="Акция или фонд">
     <div className="place-history-row position">{header}</div>
-    <div className="stock-price">
-      <AmountField inline label="Сколько штук" description="штук" value={shares} currency={quantityUnit} disabled={disabled} onChange={(shares) => onChange({ shares })}/>
-      <span aria-hidden="true">×</span>
-      <AmountField inline label="Цена за штуку" value={price} currency={priceUnit} disabled={disabled} onChange={(price) => onChange({ price })}
-        onCurrency={original ? undefined : onCurrency}/>
-    </div>
+    <StockPrice row={row} disabled={disabled} onChange={onChange} onCurrency={onCurrency}/>
     <p className="place-hint stock-value" role="status" aria-label="Стоимость акции">
       {row.invalid && 'Проверьте количество и цену.'}
       {current && <>= <b>{total}</b>
         {change && previous !== undefined && <> · <span className={tone(current.priceE4 - previous)}>{change}</span></>}</>}
     </p>
     <button type="button" className="danger-link" disabled={disabled} onClick={onRemove}>Убрать акцию</button>
+  </div>
+}
+
+// Невидимая сетка с такими же цифрами и полями всегда в две колонки.
+// Её ширина не зависит от переноса, поэтому на границе нет переключений туда-обратно.
+function StockPrice({ row, disabled, onChange, onCurrency }: {
+  row: InlineStock; disabled: boolean; onChange: (patch: StockEdit) => void; onCurrency: () => void
+}) {
+  const { original, shares, price, quantityUnit, priceUnit } = row
+  const grid = useRef<HTMLDivElement>(null)
+  const measure = useRef<HTMLDivElement>(null)
+  const [stacked, setStacked] = useState(false)
+  useLayoutEffect(() => {
+    const area = grid.current, sample = measure.current
+    if (!area || !sample) return
+    const fit = () => setStacked(sample.offsetWidth > area.clientWidth)
+    fit()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(fit)
+    observer.observe(area)
+    observer.observe(sample)
+    return () => observer.disconnect()
+  }, [])
+  return <div className="stock-numbers" ref={grid}>
+    <div className="stock-measure" ref={measure} aria-hidden="true">
+      <span>{formatAmountInput(shares) || '0'}</span>×<span>{formatAmountInput(price) || '0'}</span>
+    </div>
+    <GlideSlot className={stacked ? 'stock-price stacked' : 'stock-price'} view={stacked ? 'stacked' : 'pair'}>
+      <AmountField inline label="Сколько штук" description="штук" value={shares} currency={quantityUnit} disabled={disabled} onChange={(shares) => onChange({ shares })}/>
+      <span aria-hidden="true">×</span>
+      <AmountField inline label="Цена за штуку" value={price} currency={priceUnit} disabled={disabled} onChange={(price) => onChange({ price })}
+        onCurrency={original ? undefined : onCurrency}/>
+    </GlideSlot>
   </div>
 }
