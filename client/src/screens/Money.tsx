@@ -1106,13 +1106,13 @@ function StockEditor({ row, portfolio, today, locked, online, onChange, onCurren
       </div>
     </div>
     {searching && <MoexSearch workspaceId={workspaceId} online={online} busy={linking} problem={problem}
-      clearProblem={() => setProblem('')} onSelect={select} close={() => { setSearching(false); setProblem('') }}/>}
+      onProblem={setProblem} onSelect={select} close={() => { setSearching(false); setProblem('') }}/>}
   </div>
 }
 
-function MoexSearch({ workspaceId, online, busy, problem, clearProblem, onSelect, close }: {
+function MoexSearch({ workspaceId, online, busy, problem, onProblem, onSelect, close }: {
   workspaceId: string; online: boolean; busy: boolean; problem: string
-  clearProblem: () => void; onSelect: (match: MoexMatch) => void; close: () => void
+  onProblem: (problem: string) => void; onSelect: (match: MoexMatch) => void; close: () => void
 }) {
   const [query, setQuery] = useState('')
   const [matches, setMatches] = useState<MoexMatch[]>([])
@@ -1130,15 +1130,18 @@ function MoexSearch({ workspaceId, online, busy, problem, clearProblem, onSelect
         setMatches(securities)
         setMessage(securities.length ? '' : 'Ничего не нашли')
       } catch (reason) {
-        if (!controller.signal.aborted) setMessage(errorText(reason, unavailable))
+        if (!controller.signal.aborted) {
+          setMessage('')
+          onProblem(errorText(reason, unavailable))
+        }
       }
     }, 300)
     return () => { clearTimeout(timer); controller.abort() }
-  }, [workspaceId, online, q])
+  }, [workspaceId, online, q, onProblem])
   return <div className="moex-search">
     <div className="moex-query">
       <input autoFocus type="search" aria-label="Поиск на Мосбирже" placeholder="Название или код" autoComplete="off"
-        maxLength={80} value={query} disabled={!online || busy} onChange={(event) => { clearProblem(); setQuery(event.target.value) }}
+        maxLength={80} value={query} disabled={!online || busy} onChange={(event) => { onProblem(''); setQuery(event.target.value) }}
         onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault() }}/>
       <button type="button" className="text-button moex-link" disabled={busy} onClick={close}>Назад</button>
     </div>
@@ -1147,7 +1150,7 @@ function MoexSearch({ workspaceId, online, busy, problem, clearProblem, onSelect
       {online && matches.map((match) => <button key={match.secid} type="button" className="text-button" disabled={busy}
         onClick={() => onSelect(match)}>{match.shortname} · {match.secid}</button>)}
     </div>
-    <p className="place-hint moex-warning" role="status" aria-label="Выбор бумаги">{busy ? 'Ищем…' : problem}</p>
+    <p className="place-hint moex-warning" role="status" aria-label="Выбор бумаги">{online && (busy ? 'Ищем…' : problem)}</p>
   </div>
 }
 
@@ -1178,7 +1181,7 @@ function StockPrice({ row, disabled, onChange, onCurrency, onUnlink }: {
     </div>
     <GlideSlot className={stacked ? 'stock-price stacked' : 'stock-price'} view={stacked ? 'stacked' : 'pair'}>
       <AmountField inline label="Сколько штук" description="штук" value={shares} currency={quantityUnit} disabled={disabled} onChange={(shares) => onChange({ shares })}/>
-      <span aria-hidden="true">{!row.moex && '×'}</span>
+      <span aria-hidden="true" className={row.moex ? 'moex-spacer' : undefined}>×</span>
       {row.moex
         ? <button type="button" className="text-button moex-link" disabled={disabled} onClick={onUnlink}>Отвязать</button>
         : <AmountField inline label="Цена за штуку" value={price} currency={priceUnit} disabled={disabled} onChange={(price) => onChange({ price })}

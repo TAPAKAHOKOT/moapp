@@ -4482,6 +4482,11 @@ button.settings-row:disabled .settings-row-value {
   position: relative;
 }
 
+.moex-fields > .moex-link {
+  display: block;
+}
+
+.moex-spacer,
 .moex-fields[inert] {
   visibility: hidden;
 }
@@ -4560,7 +4565,6 @@ button.settings-row:disabled .settings-row-value {
   overflow-wrap: anywhere;
   color: var(--pending);
 }
-
 
 .stock-numbers {
   position: relative;

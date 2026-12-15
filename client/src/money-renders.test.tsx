@@ -1555,8 +1555,8 @@ describe('акции и фонды', () => {
     expect(textOf(list)).toBe('Ничего не нашли')
     fill(searchLabel, 'акция')
     await tick(300)
-    expect(textOf(list)).toBe('Мосбиржа не отвечает. Цену можно вписать руками.')
-    expect(hint.isConnected).toBe(true)
+    expect(list.isConnected).toBe(true)
+    expect(textOf(hint)).toBe('Мосбиржа не отвечает. Цену можно вписать руками.')
   })
 
   it('ставит цену с датой торгов из ответа сервера, сохраняет своё название и отправляет только штуки', async () => {
