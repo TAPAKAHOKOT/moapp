@@ -91,6 +91,15 @@ async function checkCard(page, theme, small) {
       `обязательные ${amount(obligatory)} + остальные по ${amount(weekly)} в неделю`])
     const row = pace.locator('.balance-row')
     assert.equal(plain(await row.locator('span').textContent()), 'Отложится · цель 40 000')
+    const original = page.viewportSize()
+    await page.setViewportSize({ ...original, width: 320 })
+    assert.ok(await row.evaluate((node) => {
+      const goal = node.querySelector('small')
+      const box = goal.getBoundingClientRect()
+      return box.top >= node.querySelector('b').getBoundingClientRect().bottom
+        && box.right <= node.getBoundingClientRect().right && goal.scrollWidth <= goal.clientWidth
+    }), 'На узком экране цель целиком под «Отложится»')
+    await page.setViewportSize(original)
     assert.equal(plain(await row.locator('b').textContent()), `≈ ${sign}${amount(Math.abs(saved))} RSD`)
   }
   await sleep(500)

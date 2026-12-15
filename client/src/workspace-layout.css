@@ -3091,8 +3091,38 @@ button.settings-row:disabled .settings-row-value {
   line-height: 1.1;
 }
 
+.pace-card:not(.small) {
+  container: pace / inline-size;
+}
+
 .pace-card .balance-row {
   margin-top: 8px;
+}
+
+.pace-card .balance-row > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@container pace (max-width: 340px) {
+  .pace-card .balance-row:has(small) {
+    row-gap: 2px;
+    padding-top: 6px;
+  }
+
+  /* Цель занимает всю вторую строку, в том числе место под прогнозом. */
+  .pace-card .balance-row > span:has(small) {
+    display: contents;
+  }
+
+  .pace-card .balance-row small {
+    grid-area: 2 / 2 / 3 / -1;
+    overflow-wrap: anywhere;
+  }
+
+  .pace-card .balance-row small i {
+    display: none;
+  }
 }
 
 .pace-card .danger {
@@ -4886,7 +4916,7 @@ button.incomes-card {
   justify-content: flex-end;
 }
 
-/* Неделя занимает одну или две строки. В настройке видна та же подпись без стрелки. */
+/* Неделя — две строки при любой подсказке. В настройке та же подпись без стрелки. */
 .entry-week {
   display: flex;
   align-items: center;
@@ -4905,10 +4935,13 @@ button.incomes-card {
 
 .week-text {
   flex: 1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 5px;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.week-text small {
+  display: block;
+  margin-top: 2px;
 }
 
 .entry-week .week-text .week-warning,

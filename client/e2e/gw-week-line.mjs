@@ -67,6 +67,8 @@ async function geometry(page, { key, minKey }) {
       width: innerWidth, height: innerHeight, rows,
       heights: [...root.querySelectorAll('.keypad:not([inert]) button')].map((key) => key.getBoundingClientRect().height),
       weekHeight: root.querySelector('.entry-week').getBoundingClientRect().height,
+      hintTop: root.querySelector('.week-text small').getBoundingClientRect().top,
+      titleBottom: root.querySelector('.week-text b').getBoundingClientRect().bottom,
       scroll: [root, root.closest('.page-slot')].some((node) => node.scrollHeight > node.clientHeight || node.scrollTop !== 0),
       save: save.textContent, bottom: save.getBoundingClientRect().bottom, end: root.getBoundingClientRect().bottom,
       nav: document.querySelector('.bottom-nav').getBoundingClientRect().top,
@@ -76,6 +78,7 @@ async function geometry(page, { key, minKey }) {
   assert.equal(box.heights.length, 12)
   if (key) assert.ok(box.heights.every((value) => Math.abs(value - key) < .5), `Клавиши по ${key} pt · ${details}`)
   else assert.ok(box.heights.every((value) => value >= minKey), `Клавиши от ${minKey} pt · ${details}`)
+  assert.ok(box.hintTop >= box.titleBottom, `Подсказка ниже заголовка · ${details}`)
   assert.ok(box.weekHeight >= 44 && box.rows[1].name === 'entry-week', `Положение строки · ${details}`)
   for (const [index, row] of box.rows.entries()) {
     if (index) assert.ok(box.rows[index - 1].bottom <= row.top, `Наложение рядов · ${details}`)

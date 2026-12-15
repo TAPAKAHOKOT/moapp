@@ -419,7 +419,7 @@ function MonthPace({ pace, small, target, divisor, currencies }: {
     <p className="pace-compare">обязательные {formatAnalyticsAmount(obligatoryMinor / divisor)} + остальные по {formatAnalyticsAmount(previousWeeklyMinor / divisor)} в неделю</p>
     {(saved !== null || missingIncomeRate) && <div className="balance-row">
       <i className="ring" aria-hidden="true"/>
-      <span>Отложится{goal && <small> · цель {money(goal.amountMinor, goal.currency, currencies, goal.currency !== target)}</small>}</span>
+      <span>Отложится{goal && <small><i aria-hidden="true"> · </i>цель {money(goal.amountMinor, goal.currency, currencies, goal.currency !== target)}</small>}</span>
       <b className={savedClass}>{saved === null ? 'Нет курса' : `≈ ${sign}${formatAnalyticsAmount(Math.abs(saved), target)}`}</b>
     </div>}
   </div>
