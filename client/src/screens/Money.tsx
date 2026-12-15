@@ -1,8 +1,9 @@
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { assetAmountInput, type Bootstrap } from '../format'
 import { positionMinor, stockTotals, stocksOnDay, type StockRow } from '../money-math'
-import type { Currency, Place, PlaceAmount, PlacePosition } from '../types'
+import type { Currency, MoexPaper, Place, PlaceAmount, PlacePosition } from '../types'
 import { WorkspaceApiError as ApiError, type CreatedPlace, createPlace, deletePlace, forgetPlace, getSessionContext, isObjectNotFound, isPlaceGone, isSameSession, putPlaceAmount, updatePlace } from '../workspace-api'
+import { previewMoex, saveMoex, searchMoex, type MoexMatch, type SavedPosition } from '../workspace-api'
 import { DIRECT_SAVE_MS, saveTimeout, saveStocks, type NewPosition, type PositionChange, type SavedStocks } from '../workspace-api'
 import { PINNED_CURRENCIES, amountToMinor, cachedNumberFormat, formatAmountInput, localDateKey, sanitizeAmount, workspaceCurrency } from '../utils'
 import { AnalyticsVisible } from '../analytics-visibility'
@@ -213,13 +214,18 @@ export function MoneySheets({ sheet, onSheet, workspaceId, bootstrap, setBootstr
     }
     return amount ? { ...next, placeAmounts: withPlaceAmount(next, amount) } : next
   })
+  const applyPosition = ({ position, day }: SavedPosition) => setBootstrap((data) => ({
+    ...data,
+    positions: data.positions?.map((item) => item.id === position.id ? position : item),
+    positionDays: [...(data.positionDays ?? []).filter((item) => item.positionId !== day.positionId || item.day !== day.day), day],
+  }))
   const dropPlace = (placeId: string) => { forgetPlace(workspaceId, placeId); setBootstrap((data) => ({ ...data, ...withoutPlace(data, placeId) })) }
   if (sheet.kind === 'new') {
     return <NewPlaceSheet workspaceId={workspaceId} bootstrap={bootstrap} currency={currency} online={online} today={today} checkDay={checkDay}
       onClose={close} onGone={dropPlace} onAdd={applyWallet} onExisting={(placeId, carry) => onSheet({ kind: 'place', placeId, carry })}/>
   }
   return editing ? <PlaceSheet key={editing.place.id} row={editing} removed={!found} carry={sheet.carry} workspaceId={workspaceId} bootstrap={bootstrap} currency={currency}
-    online={online} today={today} checkDay={checkDay} onClose={close} onPlace={savePlace} onStocks={applyWallet} onAmount={saveAmount} onGone={dropPlace}/> : null
+    online={online} today={today} checkDay={checkDay} onClose={close} onPlace={savePlace} onStocks={applyWallet} onPosition={applyPosition} onAmount={saveAmount} onGone={dropPlace}/> : null
 }
 
 function AddPlace({ label, online, onClick }: { label: string; online: boolean; onClick: () => void }) {
@@ -444,7 +450,8 @@ type PlaceCarry = { name: string | null; amount: string | null; sent: Sent | nul
  * — в поле уже новое. Тронутое хранит ввод. Отправляется только то, что человек поменял. Шторку «Новый кошелёк», которая
  * стала шторкой этого места, человек уже заполнил: её черновик (`carry`) — тронутые поля.
  */
-function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, online, today, checkDay, onClose, onPlace, onAmount, onStocks, onGone }: {
+function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, online, today, checkDay, onClose, onPlace, onAmount, onStocks, onPosition, onGone }: {
+  onPosition: (saved: SavedPosition) => void
   row: MoneyRow; removed: boolean; carry?: PlaceCarry; workspaceId: string; bootstrap: Bootstrap; currency: string; online: boolean; today: string; checkDay: () => void
   onClose: () => void; onPlace: (place: Place) => void; onStocks: (saved: SavedStocks, fresh: boolean) => void; onAmount: (amount: PlaceAmount) => void; onGone: (placeId: string) => void
 }) {
@@ -477,7 +484,7 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
   const { placeAmounts, positions, positionDays, rates } = bootstrap
   const stocks = useMemo(() => place.kind === 'shares' ? stocksOnDay({ positions, positionDays, currency, rates }, place.id, today, unit.decimals) : null,
     [place.kind, place.id, positions, positionDays, today, unit.decimals, currency, rates])
-  const portfolio = useStockDrafts(bootstrap, currency, () => setProblem(null), stocks?.rows)
+  const portfolio = useStockDrafts(bootstrap, currency, () => setProblem(null), stocks?.rows, onPosition)
   const message = useWalletMessage(removed ? 'Кошелёк уже удалён.' : problem, online)
   const history = useMemo(() => stocks ? [] : placeHistory(placeAmounts ?? [], place.id, today, { positions, positionDays }),
     [placeAmounts, positions, positionDays, place.id, today, stocks])
@@ -881,6 +888,7 @@ function StockTotal({ stocks, unit, today }: {
 }
 
 type StockEdit = {
+  moex?: MoexPaper & { priceDay: string }
   name?: string; version?: number; shares?: string; price?: string; removed?: boolean
   /** Указана только у добавленных на телефоне строк, пока кошелёк не сохранён. */
   currency?: string
@@ -888,7 +896,9 @@ type StockEdit = {
 
 // Введённые строки остаются в шторке, в том числе пустые и дробные с запятой на конце.
 // Нетронутые поля берём из последнего ответа сервера, а на запись отправляем только изменения.
-function useStockDrafts(bootstrap: Bootstrap, currency: string, onEdit: () => void, saved: StockRow[] = []) {
+function useStockDrafts(bootstrap: Bootstrap, currency: string, onEdit: () => void, saved: StockRow[] = [],
+  onPosition?: (saved: SavedPosition) => void) {
+  const [linking, setLinking] = useState(false)
   const [edits, setEdits] = useState<Record<string, StockEdit>>({})
   const [open, setOpen] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
@@ -906,7 +916,9 @@ function useStockDrafts(bootstrap: Bootstrap, currency: string, onEdit: () => vo
     const unit = currencyInfo(bootstrap, original?.position.currency ?? draft.currency!)
     const name = draft.name ?? original?.position.name ?? ''
     const shares = draft.shares ?? (original ? assetAmountInput(original.current.sharesE6, 6) : '')
-    const price = draft.price ?? (original ? assetAmountInput(original.current.priceE4, 4) : '')
+    const moex = original ? original.position.moex : draft.moex
+    const priceDay = original ? original.current.priceDay ?? original.current.day : draft.moex?.priceDay
+    const price = original && (moex || draft.price === undefined) ? assetAmountInput(original.current.priceE4, 4) : draft.price ?? ''
     const quantityUnit = { ...unit, decimals: 6, symbol: 'шт.' }
     const priceUnit = { ...unit, decimals: 4 }
     const sharesE6 = draftMinor(shares, quantityUnit)
@@ -919,17 +931,18 @@ function useStockDrafts(bootstrap: Bootstrap, currency: string, onEdit: () => vo
     } else if (current && trimmed) {
       const values = { shares: assetAmountInput(current.sharesE6, 6), price: assetAmountInput(current.priceE4, 4) }
       if (!original) {
-        const added = { id, name: trimmed, currency: unit.code, ...values }
+        const added = { id, name: trimmed, currency: unit.code, ...values,
+          ...(moex ? { moex: { secid: moex.secid, board: moex.board } } : {}) }
         additions.push(added)
         changes.push(added)
       } else {
         const rename = trimmed !== original.position.name
         const priced = sharesE6 !== original.current.sharesE6 || priceE4 !== original.current.priceE4
-        if (rename || priced) changes.push({ id, ...(priced ? values : {}),
+        if (rename || priced) changes.push({ id, ...(priced ? moex ? { shares: values.shares } : values : {}),
           ...(rename ? { name: trimmed, version: draft.version ?? original.position.version } : {}) })
       }
     }
-    return { id, original, name, shares, price, unit, priceUnit, quantityUnit, current, invalid,
+    return { id, original, moex, priceDay, name, shares, price, unit, priceUnit, quantityUnit, priceE4, current, invalid,
       version: draft.version ?? original?.position.version, removed: draft.removed, valid: !!draft.removed || (!!trimmed && !!current) }
   })
   const add = () => {
@@ -946,7 +959,8 @@ function useStockDrafts(bootstrap: Bootstrap, currency: string, onEdit: () => vo
     selected={selected} onClose={() => setPicking(false)} onSelect={(next) => { edit(open, { currency: next }); setPicking(false) }}/>
   const valid = rows.every((row) => row.valid)
   // В changes нет недописанных строк. При выходе их тоже нужно защитить.
-  return { rows, changes, additions, valid, dirty: !valid || changes.length > 0, open, setOpen, edit, add, renewIds,
+  return { workspaceId: bootstrap.workspaceId, onPosition, linking, setLinking,
+    rows, changes, additions, valid: valid && !linking, dirty: !valid || changes.length > 0, open, setOpen, edit, add, renewIds,
     picker, pick: () => setPicking(true), rates: bootstrap.rates }
 }
 
@@ -957,6 +971,7 @@ function StockFields({ message, portfolio, unit, today, previousDay, locked, onl
   message: WalletMessage; portfolio: Portfolio; unit: Currency; today: string; previousDay?: string; locked: boolean; online: boolean
 }) {
   const { rows, open, setOpen, edit, add, rates } = portfolio
+  const disabled = locked || portfolio.linking
   const held = rows.flatMap((row) => !row.removed && row.current
     ? [{ position: { currency: row.unit.code }, current: row.current, previous: row.original?.previous }] : [])
   const totals = stockTotals(held, today, unit.decimals, { currency: unit.code, rates })
@@ -969,23 +984,24 @@ function StockFields({ message, portfolio, unit, today, previousDay, locked, onl
           return <GlideSlot key={row.id} className="stock-slot" view={view} appear={index > 0 && !row.original}>
             {row.removed
               ? <div className="stock-removed"><span>{row.name.trim() || 'Акция'} убрана · </span>
-                <button type="button" className="text-button" disabled={locked || !online} onClick={() => edit(row.id, { removed: false })}>Вернуть</button>
+                <button type="button" className="text-button" disabled={disabled || !online} onClick={() => edit(row.id, { removed: false })}>Вернуть</button>
               </div>
-              : <PositionRow row={row} expanded={expanded} locked={locked} online={online} onToggle={() => setOpen(expanded ? null : row.id)}
+              : <PositionRow row={row} portfolio={portfolio} today={today} expanded={expanded} locked={disabled} online={online} onToggle={() => setOpen(expanded ? null : row.id)}
                   onCurrency={portfolio.pick} onChange={(patch) => edit(row.id, patch)}
                   onRemove={() => { edit(row.id, { removed: true }); setOpen(null) }}/>}
           </GlideSlot>
         })}
       </div>
     </GlideSlot>
-    <button type="button" className="sheet-cancel add-position" disabled={locked || !online} onClick={add}>＋ Акция или фонд</button>
+    <button type="button" className="sheet-cancel add-position" disabled={disabled || !online} onClick={add}>＋ Акция или фонд</button>
     <WalletHint message={message} withChange={previousDay !== undefined}>
       {(rows.length > 0 || previousDay !== undefined) && <StockTotal unit={unit} today={today} stocks={{ ...totals, previousDay }}/>}
     </WalletHint>
   </div>
 }
 
-function PositionRow({ row, expanded, locked, online, onToggle, onChange, onCurrency, onRemove }: {
+function PositionRow({ row, portfolio, today, expanded, locked, online, onToggle, onChange, onCurrency, onRemove }: {
+  portfolio: Portfolio; today: string
   row: InlineStock; expanded: boolean; locked: boolean; online: boolean; onToggle: () => void
   onChange: (patch: StockEdit) => void; onCurrency: () => void; onRemove: () => void
 }) {
@@ -1004,7 +1020,7 @@ function PositionRow({ row, expanded, locked, online, onToggle, onChange, onCurr
     <b>{total ?? '—'}</b>
     <em className={tone(current && previous !== undefined ? current.priceE4 - previous : 0)}>
       {expanded
-        ? <button type="button" className="stock-fold" aria-label="Свернуть акцию" aria-expanded="true" onClick={onToggle}><ChevronIcon/></button>
+        ? <button type="button" className="stock-fold" aria-label="Свернуть акцию" aria-expanded="true" disabled={locked} onClick={onToggle}><ChevronIcon/></button>
         : <>{change}<ChevronIcon/></>}
     </em>
   </>
@@ -1012,19 +1028,133 @@ function PositionRow({ row, expanded, locked, online, onToggle, onChange, onCurr
     disabled={locked} onClick={onToggle}>{header}</button>
   return <div className="stock-editor" role="group" aria-label="Акция или фонд">
     <div className="place-history-row position">{header}</div>
-    <StockPrice row={row} disabled={disabled} onChange={onChange} onCurrency={onCurrency}/>
-    <p className="place-hint stock-value" role="status" aria-label="Стоимость акции">
+    <StockEditor row={row} portfolio={portfolio} today={today} locked={locked} online={online} onChange={onChange}
+      onCurrency={onCurrency} onRemove={onRemove}>
       {row.invalid && 'Проверьте количество и цену.'}
       {current && <>= <b>{total}</b>
         {change && previous !== undefined && <> · <span className={tone(current.priceE4 - previous)}>{change}</span></>}</>}
-    </p>
-    <button type="button" className="danger-link" disabled={disabled} onClick={onRemove}>Убрать акцию</button>
+    </StockEditor>
+  </div>
+}
+
+const unavailable = 'Мосбиржа не отвечает. Цену можно вписать руками.'
+
+function StockEditor({ row, portfolio, today, locked, online, onChange, onCurrency, onRemove, children }: {
+  row: InlineStock; portfolio: Portfolio; today: string; locked: boolean; online: boolean
+  onChange: (patch: StockEdit) => void; onCurrency: () => void; onRemove: () => void; children: React.ReactNode
+}) {
+  const { id, original, name, moex, priceDay, unit } = row
+  const { workspaceId, onPosition, linking, setLinking } = portfolio
+  const [searching, setSearching] = useState(false)
+  const [problem, setProblem] = useState('')
+  const disabled = locked || !online
+  const own = useOwnSave(workspaceId)
+  const lost = moex && 'lost' in moex && moex.lost
+  const warning = problem && !searching ? problem
+    : lost ? `Мосбиржа больше не знает ${moex.secid} — выберите заново или отвяжите` : ''
+
+  // При раскрытии показываем сохранённую цену сразу. Обновление не меняет черновик количества.
+  useEffect(() => {
+    if (!online || !original?.position.moex || !onPosition) return
+    const controller = new AbortController()
+    void saveMoex(workspaceId, id, { refresh: true }, controller.signal).then(onPosition).catch((reason) => {
+      if (!controller.signal.aborted) setProblem(errorText(reason, unavailable))
+    })
+    return () => controller.abort()
+  }, [workspaceId, id, online])
+
+  const select = async (match: MoexMatch | null) => {
+    const paper = match && { secid: match.secid, board: match.board }
+    const fillName = match && !name.trim() ? { name: match.shortname, version: row.version } : {}
+    const mine = own()
+    setProblem('')
+    setLinking(true)
+    try {
+      if (original && onPosition) {
+        const saved = await saveMoex(workspaceId, id, paper, mine.signal)
+        if (!mine.live()) return
+        onPosition(saved)
+        onChange({ ...fillName, price: undefined })
+      } else if (paper) {
+        const quote = await previewMoex(workspaceId, paper, unit.code, mine.signal)
+        if (!mine.live()) return
+        onChange({ ...fillName, moex: { ...paper, priceDay: quote.priceDay }, price: assetAmountInput(quote.priceE4, 4) })
+      } else {
+        onChange({ moex: undefined })
+      }
+      setSearching(false)
+    } catch (reason) {
+      if (mine.live()) setProblem(errorText(reason, match ? unavailable : 'Не удалось отвязать бумагу. Проверьте связь.'))
+    } finally {
+      setLinking(false)
+    }
+  }
+  const find = <button type="button" className="text-button moex-link" disabled={locked}
+    onClick={() => { setProblem(''); setSearching(true) }}>Найти на Мосбирже ›</button>
+  return <div className="moex-panel">
+    <div className="moex-fields" inert={searching}>
+      {moex && priceDay && row.priceE4 !== null
+        ? <div className="moex-price"><span>{formatPrice(row.priceE4, unit.code)} · с Мосбиржи, {formatDayMonth(priceDay, today)}</span></div>
+        : find}
+      <StockPrice row={row} disabled={disabled} onChange={onChange} onCurrency={onCurrency} onUnlink={() => select(null)}/>
+      <p className={warning ? 'place-hint stock-value moex-warning' : 'place-hint stock-value'} role="status" aria-label="Стоимость акции">
+        {warning || children}
+      </p>
+      <div className="moex-actions">
+        {lost && find}
+        <button type="button" className="danger-link" disabled={disabled} onClick={onRemove}>Убрать акцию</button>
+      </div>
+    </div>
+    {searching && <MoexSearch workspaceId={workspaceId} online={online} busy={linking} problem={problem}
+      clearProblem={() => setProblem('')} onSelect={select} close={() => { setSearching(false); setProblem('') }}/>}
+  </div>
+}
+
+function MoexSearch({ workspaceId, online, busy, problem, clearProblem, onSelect, close }: {
+  workspaceId: string; online: boolean; busy: boolean; problem: string
+  clearProblem: () => void; onSelect: (match: MoexMatch) => void; close: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const [matches, setMatches] = useState<MoexMatch[]>([])
+  const [message, setMessage] = useState('')
+  const q = query.trim()
+  useEffect(() => {
+    setMatches([])
+    if (!online || q.length < 2) { setMessage(''); return }
+    setMessage('Ищем…')
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        const { securities } = await searchMoex(workspaceId, q, controller.signal)
+        if (controller.signal.aborted) return
+        setMatches(securities)
+        setMessage(securities.length ? '' : 'Ничего не нашли')
+      } catch (reason) {
+        if (!controller.signal.aborted) setMessage(errorText(reason, unavailable))
+      }
+    }, 300)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [workspaceId, online, q])
+  return <div className="moex-search">
+    <div className="moex-query">
+      <input autoFocus type="search" aria-label="Поиск на Мосбирже" placeholder="Название или код" autoComplete="off"
+        maxLength={80} value={query} disabled={!online || busy} onChange={(event) => { clearProblem(); setQuery(event.target.value) }}
+        onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault() }}/>
+      <button type="button" className="text-button moex-link" disabled={busy} onClick={close}>Назад</button>
+    </div>
+    <div className="moex-results" aria-live="polite">
+      {online ? message : 'Нет сети'}
+      {online && matches.map((match) => <button key={match.secid} type="button" className="text-button" disabled={busy}
+        onClick={() => onSelect(match)}>{match.shortname} · {match.secid}</button>)}
+    </div>
+    <p className="place-hint moex-warning" role="status" aria-label="Выбор бумаги">{busy ? 'Ищем…' : problem}</p>
   </div>
 }
 
 // Невидимая сетка с такими же цифрами и полями всегда в две колонки.
 // Её ширина не зависит от переноса, поэтому на границе нет переключений туда-обратно.
-function StockPrice({ row, disabled, onChange, onCurrency }: {
+function StockPrice({ row, disabled, onChange, onCurrency, onUnlink }: {
+  onUnlink: () => void
   row: InlineStock; disabled: boolean; onChange: (patch: StockEdit) => void; onCurrency: () => void
 }) {
   const { original, shares, price, quantityUnit, priceUnit } = row
@@ -1048,9 +1178,11 @@ function StockPrice({ row, disabled, onChange, onCurrency }: {
     </div>
     <GlideSlot className={stacked ? 'stock-price stacked' : 'stock-price'} view={stacked ? 'stacked' : 'pair'}>
       <AmountField inline label="Сколько штук" description="штук" value={shares} currency={quantityUnit} disabled={disabled} onChange={(shares) => onChange({ shares })}/>
-      <span aria-hidden="true">×</span>
-      <AmountField inline label="Цена за штуку" value={price} currency={priceUnit} disabled={disabled} onChange={(price) => onChange({ price })}
-        onCurrency={original ? undefined : onCurrency}/>
+      <span aria-hidden="true">{!row.moex && '×'}</span>
+      {row.moex
+        ? <button type="button" className="text-button moex-link" disabled={disabled} onClick={onUnlink}>Отвязать</button>
+        : <AmountField inline label="Цена за штуку" value={price} currency={priceUnit} disabled={disabled} onChange={(price) => onChange({ price })}
+            onCurrency={original ? undefined : onCurrency}/>}
     </GlideSlot>
   </div>
 }

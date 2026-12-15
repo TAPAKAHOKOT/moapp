@@ -5,7 +5,7 @@ import { dropMemberSettings, queueAccountSettings, queueMemberSettings, queuedAc
 import type { SettingsPatch } from './settings'
 import type {
   AccountSettings, AnalyticsData, AuthenticatedSession, BalanceData, BybitCardStatus, BybitRegion, CardTransaction, Category, DeviceLinkMetadata, DeviceLinkPreview, DeviceSession, Expense, InvitationMetadata,
-  InvitationPreview, MemberSettings, Participant, Place, PlaceAmount, PlaceData, PlacePosition, PositionDay, RecoveryPrepareResponse, RecoveryPreview, SessionState, SyncResult, UserProfile, WorkspaceBootstrap,
+  InvitationPreview, MemberSettings, Participant, MoexPaper, Place, PlaceAmount, PlaceData, PlacePosition, PositionDay, RecoveryPrepareResponse, RecoveryPreview, SessionState, SyncResult, UserProfile, WorkspaceBootstrap,
   Tag, ExpenseSplitPart, Goal, Income, IncomeCategory, RecordKind, TbankStatementResult, WorkspaceMod, WorkspaceOutboxItem, WorkspaceSummary,
 } from './types'
 
@@ -461,7 +461,27 @@ const placePath = (workspaceId: string, placeId = '', suffix = '') => workspaceP
  * создание: с номером отправки.
  */
 type PriceInput = { shares: string; price: string }
-export type NewPosition = PriceInput & { id: string; name: string; currency: string }
+export type NewPosition = PriceInput & { id: string; name: string; currency: string; moex?: MoexPaper }
+
+export type MoexMatch = MoexPaper & { shortname: string; isin: string | null }
+export type SavedPosition = { position: PlacePosition; day: PositionDay }
+
+export function searchMoex(workspaceId: string, query: string, signal: AbortSignal) {
+  return directRequest<{ securities: MoexMatch[] }>(workspacePath(workspaceId, `/moex/search?q=${encodeURIComponent(query)}`), { signal })
+}
+
+export function previewMoex(workspaceId: string, paper: MoexPaper, currency: string, signal: AbortSignal) {
+  const query = new URLSearchParams({ ...paper, currency })
+  return directRequest<{ priceE4: number; priceDay: string }>(workspacePath(workspaceId, `/moex/quote?${query}`), { signal })
+}
+
+export function saveMoex(workspaceId: string, id: string, paper: MoexPaper | { refresh: true } | null, signal: AbortSignal) {
+  assertMutationsAllowed()
+  const url = workspacePath(workspaceId, `/positions/${encodeURIComponent(id)}/moex`)
+  return directChange(workspaceId, signal, () => directRequest<SavedPosition>(url, {
+    method: paper ? 'POST' : 'DELETE', body: JSON.stringify(paper ? { ...paper, tz: appTimeZone() } : {}), signal,
+  })).then((answer) => answer.value)
+}
 type SavedPlace = { place: Place; amount: PlaceAmount | null } & Pick<PlaceData, 'positions' | 'positionDays'>
 export type CreatedPlace = SavedPlace & { conflict: boolean }
 type NewPlace = { id: string; name: string; currency: string; day: string } & (
@@ -494,7 +514,7 @@ export function putPlaceAmount(workspaceId: string, placeId: string, day: string
   assertMutationsAllowed()
   return directChange(workspaceId, signal, () => directRequest<PlaceAmount>(placePath(workspaceId, placeId, `/amounts/${encodeURIComponent(day)}`), { method: 'PUT', body: JSON.stringify({ amountMinor }), signal }, waitMs))
 }
-// Цена и количество уезжают парой только для изменённых строк. Новую отличает валюта.
+// Для привязанной акции отправляем только количество. Новую строку отличает валюта.
 export type PositionChange = NewPosition | { id: string; removed: true }
   | ({ id: string; name?: string; version?: number } & Partial<PriceInput>)
 export type SavedStocks = { place: Place; positions: PlacePosition[]; positionDays: PositionDay[] }

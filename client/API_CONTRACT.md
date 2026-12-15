@@ -665,6 +665,7 @@ type PlacePosition = {
   placeId: string
   name: string
   currency: string // immutable ISO 4217 price currency
+  moex: { secid: string; board: string; lost: boolean } | null
   sortOrder: number
   version: number
   createdAt: string
@@ -672,7 +673,7 @@ type PlacePosition = {
   archivedAt: string | null
   archivedDay: string | null
 }
-type PositionDay = { positionId: string; day: string; sharesE6: number; priceE4: number }
+type PositionDay = { positionId: string; day: string; sharesE6: number; priceE4: number; priceDay?: string }
 ```
 
 Paths below are relative to `/api/workspaces/:workspaceId`. Quantity and price are decimal strings in
@@ -688,6 +689,19 @@ POST for a new wallet. «Сохранить» sends one PUT for an existing wall
 - `PATCH /positions/:positionId` with `{version,name}` → updated position or 409 with `details.current`.
 - `PUT /positions/:positionId/days/:day` with `{shares,price}` → saved day, replacing any entry for that day.
 - `DELETE /positions/:positionId` with `{tz}` → archived position. A repeat returns the same position.
+
+The expanded position editor calls workspace routes on the same server. Older caches treat missing
+`moex` as null. The price caption uses `priceDay` (falling back to `day`), including offline.
+
+- `GET /moex/search?q=…` returns `{securities: [{secid,board,shortname,isin}]}` after two characters
+  and a 300 ms pause. The list contains up to 20 traded shares or funds.
+- `POST /positions/:positionId/moex` with `{secid,board,tz}` links immediately. Opening a linked row
+  sends `{refresh:true,tz}`. `DELETE /positions/:positionId/moex` with `{}` restores manual pricing.
+  Each returns `{position,day}`. Lost securities keep their latest price until replaced or unlinked.
+- For new rows, `GET /moex/quote?secid=…&board=…&currency=…` previews `{priceE4,priceDay}`.
+  The wallet POST/PUT includes `moex: {secid,board}` in each such row. The server sets the actual price.
+- A linked position accepts quantity edits without a price. Both PUT paths reject a different price
+  (`MOEX_PRICE`). Show the server's error for `MOEX_CURRENCY`, `MOEX_LOST` and `MOEX_UNAVAILABLE`.
 
 For each day from creation through the day before removal, use the latest quantity and price on or before
 that day. Position prices and subtotals use the position currency. Group integer products at scale 10 by

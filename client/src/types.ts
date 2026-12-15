@@ -376,7 +376,9 @@ export type Place = {
   archivedAt: string | null
 }
 
+export type MoexPaper = { secid: string; board: string }
 export type PlacePosition = {
+  moex?: (MoexPaper & { lost: boolean }) | null
   id: string
   placeId: string
   name: string
@@ -390,6 +392,7 @@ export type PlacePosition = {
 }
 
 export type PositionDay = {
+  priceDay?: string
   positionId: string
   day: string
   sharesE6: number
