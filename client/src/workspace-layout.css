@@ -1908,6 +1908,12 @@ button.settings-row:disabled .settings-row-value {
   font-weight: 600;
 }
 
+.connection-summary {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .list-sheet .management-row button {
   min-height: 40px;
 }

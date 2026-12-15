@@ -64,6 +64,12 @@ export function AccessLinkSheet({ link, onClose, onRevoke }: { link: { title: st
   </section>{confirmation}</div>
 }
 
+function connectionSummary({ canWrite, workspaceNames }: OAuthConnection) {
+  const access = canWrite ? 'смотреть и менять' : 'смотреть'
+  if (!workspaceNames) return access // Снимок телефона до появления выбора пространств.
+  return workspaceNames.length ? `${workspaceNames.join(', ')} · ${access}` : 'нет доступных пространств'
+}
+
 export type AccessSheet = 'members' | 'devices' | 'connections' | 'workspace-name' | 'display-name' | 'currency' | 'goal' | null
 
 // Две группы строк — «Пространство» и «Профиль»; списки участников, устройств и подключений живут в шитах, на первом уровне только счётчик.
@@ -320,7 +326,10 @@ export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(
     </ListSheet>}
     {sheet === 'connections' && <ListSheet title="Подключения" dismissible={!busy} onClose={() => setSheet(null)}>
       {connections.map((connection) => <div className="management-row" key={connection.id}>
-        <span><bdi>{connection.name}</bdi> · {connection.domain ?? 'домен неизвестен'}<small>{connection.canWrite ? 'смотреть и менять' : 'смотреть'}</small></span>
+        <span>
+          <bdi>{connection.name}</bdi> · {connection.domain ?? 'домен неизвестен'}
+          <small className="connection-summary">{connectionSummary(connection)}</small>
+        </span>
         <button type="button" disabled={!online || busy} onClick={() => void disconnect(connection)}>{busyAction === `oauth-${connection.id}` ? 'Отключаем…' : 'Отключить'}</button>
       </div>)}
     </ListSheet>}

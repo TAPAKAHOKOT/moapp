@@ -71,7 +71,11 @@ async function connect(page, theme, shot) {
   assert.deepEqual(await appearance(page), appAppearance)
   assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), theme === 'dark')
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width)
-  assert.ok(await page.locator('.spaces bdi').count())
+  const spaces = page.getByRole('group', { name: 'Пространства' }).getByRole('checkbox')
+  const hint = page.getByText('Выберите хотя бы одно пространство', { exact: true })
+  const count = await spaces.count()
+  assert.ok(count > 0)
+  for (let i = 0; i < count; i++) assert.ok(await spaces.nth(i).isChecked())
   const read = page.getByRole('radio', { name: 'Только смотреть', exact: true })
   const write = page.getByRole('radio', { name: 'Смотреть и менять', exact: true })
   const mark = (access) => page.locator(`input[value="${access}"] + .select-option svg`)
@@ -81,6 +85,7 @@ async function connect(page, theme, shot) {
   assert.ok(await read.isChecked())
   assert.ok(!await write.isChecked())
   assert.ok(await mark('read').isVisible() && !await mark('write').isVisible())
+  assert.ok(await approve.isEnabled() && await hint.isHidden())
   const initial = await buttons()
   for (const box of initial) assert.ok(box && box.y + box.height <= viewport.height && box.height >= 44)
   assert.ok(initial[1].y >= initial[0].y + initial[0].height)
@@ -93,6 +98,20 @@ async function connect(page, theme, shot) {
   await read.check()
   assert.deepEqual(await buttons(), initial)
   await write.check()
+
+  for (let i = 0; i < count; i++) {
+    const space = spaces.nth(i)
+    await space.uncheck()
+    assert.ok(!await space.isChecked())
+    assert.equal(await approve.isEnabled(), i + 1 < count)
+    assert.deepEqual(await buttons(), initial)
+  }
+  assert.ok(await deny.isEnabled() && await hint.isVisible())
+  await shot('no-spaces')
+  await page.locator(`input[name="workspace_id"][value="${workspaceId}"]`).check()
+  assert.ok(await mark(workspaceId).isVisible())
+  assert.ok(await approve.isEnabled() && await hint.isHidden())
+  assert.deepEqual(await buttons(), initial)
 
   // Браузер сам отправляет форму и следует за 302. При блокировке CSP запроса к callback не будет.
   // В WebKit переход по редиректу может миновать route, поэтому ждём сам запрос навигации.
@@ -151,7 +170,9 @@ for (const theme of ['light', 'dark']) {
     }
     const { call, revoke, checkRevoked } = await connect(page, theme, shot)
     cleanup.push(revoke)
-    const { currency } = (await call('list_workspaces')).workspaces.find((item) => item.id === workspaceId)
+    const { workspaces } = await call('list_workspaces')
+    assert.deepEqual(workspaces.map((item) => item.id), [workspaceId])
+    const { currency, name: workspaceName } = workspaces[0]
     const { tz, date } = await page.evaluate(() => {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
       const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date())
@@ -217,11 +238,12 @@ for (const theme of ['light', 'dark']) {
     await sheet.waitFor()
     // При подтверждении список остаётся в DOM, но на время скрыт от поиска по роли.
     const connections = settings.locator('.list-sheet .management-row')
+    const summary = `${workspaceName} · смотреть и менять`
     const ours = connections.filter({ hasText: 'ChatGPT · callback.invalid' })
-      .filter({ has: page.getByText('смотреть и менять', { exact: true }) })
+      .filter({ has: page.getByText(summary, { exact: true }) })
     await ours.waitFor()
     const count = await connections.count()
-    assert.equal(await ours.locator('small').innerText(), 'смотреть и менять')
+    assert.equal(await ours.locator('small').innerText(), summary)
     await ours.scrollIntoViewIfNeeded()
     await shot('connections')
     await ours.getByRole('button', { name: 'Отключить', exact: true }).click()

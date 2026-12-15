@@ -2998,8 +2998,8 @@ describe('mods in the app', () => {
 describe('OAuth connections in settings', () => {
   afterEach(() => { workspaceApi.allowWorkspaceMutations(); workspaceApi.setSessionContext(null) })
   const connections = [
-    { id: 'one', name: 'Тест', domain: 'example.invalid', canWrite: false },
-    { id: 'two', name: 'Тест', domain: 'another.invalid', canWrite: true },
+    { id: 'one', name: 'Тест', domain: 'example.invalid', canWrite: false, workspaceNames: ['Дом', 'Отпуск'] },
+    { id: 'two', name: 'Тест', domain: 'another.invalid', canWrite: true, workspaceNames: ['Отпуск'] },
   ]
 
   it('shows the profile count on the first render and keeps the row when devices arrive', async () => {
@@ -3054,7 +3054,7 @@ describe('OAuth connections in settings', () => {
     expect(disconnect).toHaveBeenCalledWith('one')
     expect(screen.getByRole('dialog', { name: 'Подключения' })).toBe(sheet)
     expect(within(sheet).getByText(/another\.invalid$/)).toBeTruthy()
-    expect(within(sheet).getByText('смотреть и менять', { selector: 'small' })).toBeTruthy()
+    expect(within(sheet).getByText('Отпуск · смотреть и менять', { selector: 'small' })).toBeTruthy()
     fireEvent.click(within(sheet).getByRole('button', { name: 'Закрыть' }))
     expect(screen.getByRole('button', { name: /^Подключения\s*1$/ })).toBe(row)
     expect(workspaceOffline.cacheProfile).toHaveBeenLastCalledWith('user-a', expect.objectContaining({ connections: second }))
@@ -3102,12 +3102,18 @@ describe('OAuth connections in settings', () => {
   })
 
   it('opens the cached connections sheet offline with revocation disabled', () => {
-    render(<SettingsView user={{ ...authSession(true), connections: [{ ...connections[0]!, domain: null }] }} workspace={appWorkspace} workspaceId={appWorkspace.id}
+    const cached = [
+      { id: 'old', name: 'Тест', domain: null, canWrite: false },
+      { ...connections[1]!, workspaceNames: [] },
+    ]
+    render(<SettingsView user={{ ...authSession(true), connections: cached }} workspace={appWorkspace} workspaceId={appWorkspace.id}
       bootstrap={expenseBootstrap()} setBootstrap={vi.fn()} pendingCount={0} refreshPending={vi.fn()} onLogout={vi.fn()} onSession={vi.fn()} online={false}/>)
     fireEvent.click(screen.getByRole('button', { name: /^Подключения/ }))
     const sheet = screen.getByRole('dialog', { name: 'Подключения' })
     expect(within(sheet).getByText(/домен неизвестен/)).toBeTruthy()
-    expect(within(sheet).getByRole('button', { name: 'Отключить' }).hasAttribute('disabled')).toBe(true)
+    expect(within(sheet).getByText('смотреть', { selector: 'small' })).toBeTruthy()
+    expect(within(sheet).getByText('нет доступных пространств')).toBeTruthy()
+    for (const button of within(sheet).getAllByRole('button', { name: 'Отключить' })) expect(button.hasAttribute('disabled')).toBe(true)
   })
 
   it('confirms the selected connection and closes the sheet after removing the last one', async () => {
@@ -3128,7 +3134,7 @@ describe('OAuth connections in settings', () => {
       const connection = connections[index]!
       const access = connection.canWrite ? 'смотреть и менять' : 'смотреть'
       expect(row.querySelector('span')?.textContent).toContain(`${connection.name} · ${connection.domain}`)
-      expect(row.querySelector('small')?.textContent).toBe(access)
+      expect(row.querySelector('small')?.textContent).toBe(`${connection.workspaceNames.join(', ')} · ${access}`)
     }
     fireEvent.click(within(rows[1]!).getByRole('button', { name: 'Отключить' }))
     const question = screen.getByRole('alertdialog', { name: 'Отключить приложение?' })
