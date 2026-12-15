@@ -1,7 +1,8 @@
 // Локальные ответы ISS для стенда. Коды настоящие, имена и цены выдуманы.
+// Начальные цены из demo/10-stocks.mjs сохраняют сумму всех шести кошельков.
 const papers = [
-  { name: 'Акция A', secid: 'SBER', board: 'TQBR', group: 'stock_shares', currency: 'SUR', price: 1840.35 },
-  { name: 'Фонд C', secid: 'TMOS', board: 'TQBR', group: 'stock_ppif', currency: 'SUR', price: 27.10 },
+  { name: 'Акция A', secid: 'SBER', board: 'TQBR', group: 'stock_shares', currency: 'SUR', price: 1802 },
+  { name: 'Фонд C', secid: 'TMOS', board: 'TQBR', group: 'stock_ppif', currency: 'SUR', price: 27 },
   { name: 'Акция D', secid: 'SBERP', board: 'TQBR', group: 'stock_shares', currency: 'SUR', price: 43.25 },
 ]
 
@@ -23,10 +24,17 @@ export function moexFixture(input) {
       data: matches.map((p) => [p.secid, p.name, null, 1, p.board]),
     } })
   }
+  if (pathname.endsWith('/boards/TQBR/securities.json')) {
+    return Response.json({ securities: {
+      columns: ['SECID', 'IS_TRADED'], data: papers.map((item) => [item.secid, 1]),
+    } })
+  }
   const paper = papers.find((p) => pathname.endsWith(`/boards/${p.board}/securities/${p.secid}.json`))
   if (pathname.startsWith('/iss/history/')) {
-    const day = searchParams.get('from')
-    const data = paper && day && ![0, 6].includes(new Date(day).getUTCDay()) ? [[day, paper.price, paper.price]] : []
+    const from = searchParams.get('from')
+    const till = searchParams.get('till')
+    const day = [0, 6].includes(new Date(till).getUTCDay()) ? previous(till) : till
+    const data = paper && day >= from ? [[day, paper.price, paper.price]] : []
     return Response.json({
       history: { columns: ['TRADEDATE', 'CLOSE', 'LEGALCLOSEPRICE'], data },
       'history.cursor': { columns: ['INDEX', 'TOTAL', 'PAGESIZE'], data: [[0, data.length, 100]] },
@@ -37,7 +45,9 @@ export function moexFixture(input) {
   return Response.json({
     securities: { columns: ['SECID', 'PREVPRICE', 'PREVDATE', 'CURRENCYID', 'LOTSIZE'],
       data: paper ? [[paper.secid, paper.price, previous(today), paper.currency, 10]] : [] },
-    marketdata: { columns: ['SECID', 'LAST', 'MARKETPRICE', 'UPDATETIME', 'SYSTIME'],
-      data: paper ? [[paper.secid, live ? paper.price : null, null, '16:00:00', today + ' 16:15:00']] : [] },
+    // В выходной LAST остаётся заполненным, хотя за сегодня нет сделок.
+    marketdata: { columns: ['SECID', 'LAST', 'MARKETPRICE', 'NUMTRADES', 'VALTODAY', 'TIME', 'SYSTIME'],
+      data: paper ? [[paper.secid, paper.price, null, live ? 1 : 0, live ? paper.price : 0,
+        live ? '00:00:00' : '16:00:00', today + ' 16:15:00']] : [] },
   })
 }

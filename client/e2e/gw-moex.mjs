@@ -22,9 +22,7 @@ assert.ok(broker, 'Нужен демо-«Брокер». Запустите stan
 const positions = data.positions.filter((item) => item.placeId === broker.id && !item.archivedAt)
 assert.deepEqual(positions.map((item) => [item.name, item.moex?.secid ?? null]),
   [['Акция A', 'SBER'], ['Акция B', null], ['Фонд C', 'TMOS']])
-const second = data.places.find((item) => item.name === 'Второй брокер')
-const euro = data.positions.find((item) => item.placeId === second?.id && item.name === 'Акция D' && !item.archivedAt)
-assert.ok(euro && !euro.moex && euro.currency === 'EUR', 'Нужна ручная Акция D в евро из demo')
+const euro = { name: 'Акция D', currency: 'EUR', shares: 15, price: 4.5 }
 const days = (snapshot, id) => snapshot.positionDays.filter((item) => item.positionId === id).sort((a, b) => a.day.localeCompare(b.day))
 const today = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 const date = (day) => new Date(day).toLocaleDateString('ru-RU', {
@@ -166,14 +164,15 @@ async function run(theme, as, initial) {
   }
 }
 
-// После отвязки валюта остаётся рублёвой. Каждую тему начинаем с копии ручных акций B и D.
+// В общем демо шесть кошельков. Для каждой темы заводим временный кошелёк с ручной ценой в евро.
+const manual = positions[1]
+const { sharesE6, priceE4 } = days(data, manual.id).at(-1)
 for (const [index, theme] of ['light', 'dark'].entries()) {
-  const copies = [positions[1], euro].map(({ name, id, currency }) => {
-    const { sharesE6, priceE4 } = days(data, id).at(-1)
-    return { id: randomUUID(), name, currency, shares: sharesE6 / 1e6, price: priceE4 / 1e4 }
-  })
   const initial = await api(port, 'POST', `${home}/places`, {
-    name: 'Портфель', kind: 'shares', day: euro.createdDay, positions: copies,
+    name: 'Второй брокер', kind: 'shares', day: manual.createdDay, positions: [
+      { id: randomUUID(), name: manual.name, currency: manual.currency, shares: sharesE6 / 1e6, price: priceE4 / 1e4 },
+      { id: randomUUID(), ...euro },
+    ],
   })
   try {
     await run(theme, stand.set.profile.members[index].key, initial)
