@@ -7,7 +7,7 @@ import type { AccountSettings, BlockLayout, Category, Currency, Expense, Income,
 import { appTimeZone, cachedDateTimeFormat, localDateKey, monthDateRange, shiftDateKey, weekdayFromDateKey, workspaceCurrency } from '../utils'
 import { HISTORY_PERIOD_LABELS, combinedHistoryTotals, defaultHistoryPreferences, expenseTagNames, filterHistoryExpenses, historyTotals, parseHistoryPreferences } from '../history'
 import type { HistoryPeriod, HistoryPreferences } from '../history'
-import { CardMark, CategoryMark, ChevronIcon, EditBlock, GlideSlot, HOLD_MS, KindSwitch, LockIcon, MultiSelect, SearchIcon, Toast, TrashIcon, prefersReducedMotion, tap, trackEasing, useDialog, useDragOrder, useFlip, useHold, useOverflowHint, useToast } from '../ui'
+import { CardMark, CategoryMark, ChevronIcon, EditBlock, GlideSlot, HOLD_MS, KindSwitch, LockIcon, MultiSelect, SearchIcon, Toast, TrashIcon, animateFrames, prefersReducedMotion, tap, trackEasing, useDialog, useDragOrder, useFlip, useHold, useOverflowHint, useToast } from '../ui'
 import { formatAnalyticsAmount, formatDateRange, formatHistoryDate, money, pluralRu } from '../format'
 import type { Bootstrap } from '../format'
 import { sortTags } from '../tags'
@@ -93,15 +93,7 @@ export const ROW_DRAG_START = 8
 /** Касание подсвечивает строку, когда палец постоял на месте столько миллисекунд: у пролистывания плашка не мигает. */
 export const ROW_PRESS_DELAY_MS = 100
 
-/** Отпущенная строка едет на место 220 мс (переход transform у .history-swipe), и конец пути приходит событием
- *  transitionend. Если события так и не было, строка через секунду точно на месте и перестаёт быть «живой». */
-export const ROW_SETTLE_LIMIT_MS = 1000
-
-// Строка стоит на месте, когда у слоя нет сдвига: `none` в браузере, пустая строка там, где стилей не считают (jsdom).
-const atRest = (node: Element) => {
-  const transform = getComputedStyle(node).transform
-  return !transform || transform === 'none' || /^matrix\(1, 0, 0, 1, 0, 0\)$/.test(transform)
-}
+const ROW_SETTLE_MS = 220
 
 // Строка истории: тап открывает запись, долгое нажатие включает выбор нескольких, свайп влево открывает удаление.
 // Заголовок — всегда категория; второй строкой — то, что человек написал сам, и теги текстом: «Maxi · #вдвоём».
@@ -109,7 +101,7 @@ const atRest = (node: Element) => {
 // решает, что палец листает список, и свайп по строке до него не доходил. Мышь остаётся на pointer-событиях.
 // Нарисованных строк сотни, и они остаются в дереве, пока открыто пространство. Мемоизация с колбэками,
 // принимающими запись, даёт перерисовку только тех строк, чьё состояние (выбор, открытый свайп) действительно изменилось.
-type RowGesture = { x: number; y: number; touchId: number | null; dragging: boolean; longPress: ReturnType<typeof setTimeout> | undefined }
+type RowGesture = { base: number; x: number; y: number; touchId: number | null; dragging: boolean; longPress: ReturnType<typeof setTimeout> | undefined }
 
 type RowPress = { x: number; y: number; touchId: number | null; timer: ReturnType<typeof setTimeout> | undefined }
 
@@ -135,30 +127,36 @@ export const HistoryRow = memo(function HistoryRow({ expense, category, tags, cu
   const suppressClick = useRef(false)
   const [dragOffset, setDragOffset] = useState<number | null>(null)
   const swipeDisabled = disabled || selecting
-  const translate = dragOffset ?? (open ? -ROW_ACTION_WIDTH : 0)
-  // Кнопка «Удалить», слой и обрезка нужны только «живой» строке: открытой, той, которую тянут, и отпущенной, пока она
-  // едет на место. Без них сотни неподвижных строк обходятся Safari заметно дешевле.
-  // Закрытие начинается, когда строку отпустили сдвинутой (тап по открытой, протяжка обратно, открылась другая), и
-  // кончается, когда слой строки доехал до нуля. Сдвинута ли она была, помнит прошлый рендер: палец и открытие меняют
-  // состояние в разных местах, а у строки, отпущенной на нуле (тянули вправо), ехать нечему — она сразу неподвижна.
+  const layer = useRef<HTMLDivElement>(null)
+  const offset = useRef(0)
+  const cancelSlide = useRef<(() => void) | null>(null)
+  // Слой, обрезка и «Удалить» нужны до последнего кадра закрытия. Остальные строки стоят без них.
   const held = open || dragOffset !== null
-  const shifted = translate !== 0
   const [closing, setClosing] = useState(false)
-  const [last, setLast] = useState({ held, shifted })
-  if (last.held !== held || last.shifted !== shifted) {
-    setLast({ held, shifted })
-    setClosing(!held && last.held && last.shifted)
-  }
-  useEffect(() => {
-    if (!closing) return
-    const timer = setTimeout(() => setClosing(false), ROW_SETTLE_LIMIT_MS)
-    return () => clearTimeout(timer)
-  }, [closing])
-  // Конец пути — только у сдвига самого слоя и только на нуле. Переходы потомков (фон строки, галочка) всплывают сюда же,
-  // а переход открытия, кончившийся в кадр начала закрытия, приходит, пока слой ещё сдвинут.
-  const settled = (event: React.TransitionEvent) => {
-    if (event.target === event.currentTarget && event.propertyName === 'transform' && atRest(event.currentTarget)) setClosing(false)
-  }
+  useLayoutEffect(() => {
+    const node = layer.current
+    if (!node) return
+    const place = (x: number) => {
+      offset.current = x
+      node.style.transform = x ? `translateX(${x}px)` : ''
+    }
+    const from = offset.current
+    const to = dragOffset ?? (open ? -ROW_ACTION_WIDTH : 0)
+    if (dragOffset !== null || from === to || prefersReducedMotion()) {
+      if (from !== to) place(to)
+      if (closing) setClosing(false)
+      return
+    }
+    setClosing(!open)
+    cancelSlide.current = animateFrames(ROW_SETTLE_MS, (progress) => {
+      place(progress < 1 ? from + (to - from) * trackEasing(progress) : to)
+      if (progress === 1) {
+        cancelSlide.current = null
+        if (!open) setClosing(false)
+      }
+    })
+    return () => { cancelSlide.current?.(); cancelSlide.current = null }
+  }, [open, dragOffset])
   useEffect(() => () => clearTimeout(gesture.current?.longPress), [])
   // Плашка нажатия. Под пальцем, листающим список, CSS :active мигал на каждой строке, поэтому касание зажигает её классом,
   // только когда палец постоял на месте ROW_PRESS_DELAY_MS, а гасит сдвиг дальше порога, подъём пальца или отмена касания.
@@ -189,7 +187,13 @@ export const HistoryRow = memo(function HistoryRow({ expense, category, tags, cu
     if (disabled) return
     clearTimeout(gesture.current?.longPress)
     suppressClick.current = false
-    gesture.current = { x, y, touchId, dragging: false, longPress: selecting || open ? undefined : setTimeout(() => {
+    // Схватили в пути: до порога жеста строка ждёт именно там, где её видели.
+    if (cancelSlide.current) {
+      cancelSlide.current()
+      cancelSlide.current = null
+      setDragOffset(offset.current)
+    }
+    gesture.current = { x, y, touchId, base: offset.current, dragging: false, longPress: selecting || open ? undefined : setTimeout(() => {
       // Долгое нажатие без движения — вход в выбор нескольких записей.
       const state = gesture.current
       if (!state || state.dragging) return
@@ -205,15 +209,14 @@ export const HistoryRow = memo(function HistoryRow({ expense, category, tags, cu
     const dx = x - state.x
     const dy = y - state.y
     if (!state.dragging) {
-      if (Math.abs(dy) > ROW_DRAG_START && Math.abs(dy) > Math.abs(dx)) { clearTimeout(state.longPress); gesture.current = null; return false }
+      if (Math.abs(dy) > ROW_DRAG_START && Math.abs(dy) > Math.abs(dx)) { finish(false); return false }
       if (Math.abs(dx) < ROW_DRAG_START || Math.abs(dx) < Math.abs(dy) * 1.5) return false
       clearTimeout(state.longPress)
-      if (swipeDisabled && !open) { gesture.current = null; return false }
+      if (swipeDisabled && !open) { finish(false); return false }
       state.dragging = true
       suppressClick.current = true
     }
-    const base = open ? -ROW_ACTION_WIDTH : 0
-    setDragOffset(Math.max(-ROW_ACTION_WIDTH * 1.15, Math.min(0, base + dx)))
+    setDragOffset(Math.max(-ROW_ACTION_WIDTH * 1.15, Math.min(0, state.base + dx)))
     return true
   }
   const finish = (commit: boolean, x?: number) => {
@@ -221,15 +224,15 @@ export const HistoryRow = memo(function HistoryRow({ expense, category, tags, cu
     gesture.current = null
     if (!state) return
     clearTimeout(state.longPress)
-    if (!state.dragging) return
     setDragOffset(null)
-    if (!commit || x === undefined) return
-    const dx = x - state.x + (open ? -ROW_ACTION_WIDTH : 0)
+    if (!state.dragging || !commit || x === undefined) return
+    const dx = x - state.x + state.base
     onOpen(dx < -ROW_ACTION_WIDTH / 2 ? expense.id : null)
   }
   const pointerDown = (event: React.PointerEvent) => {
     if (event.pointerType === 'touch' && usesNativeTouch()) return
     if (event.button !== 0) return
+    if (event.pointerType === 'touch' && gesture.current) { unpress(); finish(false); return }
     if (event.pointerType === 'touch') pressAt(event.clientX, event.clientY, null)
     begin(event.clientX, event.clientY, null)
   }
@@ -252,14 +255,23 @@ export const HistoryRow = memo(function HistoryRow({ expense, category, tags, cu
     if (!node || !usesNativeTouch()) return
     const find = (touches: TouchList, id: number | null | undefined) => id === null || id === undefined ? undefined : Array.from(touches).find((item) => item.identifier === id)
     const tracked = (touches: TouchList) => find(touches, gesture.current?.touchId)
+    // Второй палец может коснуться другой строки или вовсе не попасть в список.
+    const touchCancel = () => {
+      document.removeEventListener('touchstart', anotherFinger, true)
+      touch.current.unpress()
+      touch.current.finish(false)
+    }
+    const anotherFinger = (event: TouchEvent) => { if (event.touches.length > 1) touchCancel() }
     const touchStart = (event: TouchEvent) => {
-      if (event.touches.length !== 1) { clearTimeout(gesture.current?.longPress); gesture.current = null; touch.current.unpress(); return }
+      if (event.touches.length !== 1) { touchCancel(); return }
+      document.addEventListener('touchstart', anotherFinger, { capture: true, passive: true })
       const point = event.touches[0]
       if (!point) return
       touch.current.pressAt(point.clientX, point.clientY, point.identifier)
       touch.current.begin(point.clientX, point.clientY, point.identifier)
     }
     const touchMove = (event: TouchEvent) => {
+      if (event.touches.length !== 1) { touchCancel(); return }
       // Плашка следит за пальцем и тогда, когда строка его уже отпустила листать список.
       const pressing = find(event.touches, press.current?.touchId)
       if (pressing) touch.current.pressMove(pressing.clientX, pressing.clientY)
@@ -267,16 +279,17 @@ export const HistoryRow = memo(function HistoryRow({ expense, category, tags, cu
       if (point && touch.current.move(point.clientX, point.clientY)) event.preventDefault()
     }
     const touchEnd = (event: TouchEvent) => {
+      document.removeEventListener('touchstart', anotherFinger, true)
       touch.current.unpress()
       const point = tracked(event.changedTouches)
       if (point) touch.current.finish(true, point.clientX)
     }
-    const touchCancel = () => { touch.current.unpress(); touch.current.finish(false) }
     node.addEventListener('touchstart', touchStart, { passive: true })
     node.addEventListener('touchmove', touchMove, { passive: false })
     node.addEventListener('touchend', touchEnd, { passive: true })
     node.addEventListener('touchcancel', touchCancel, { passive: true })
     return () => {
+      document.removeEventListener('touchstart', anotherFinger, true)
       node.removeEventListener('touchstart', touchStart)
       node.removeEventListener('touchmove', touchMove)
       node.removeEventListener('touchend', touchEnd)
@@ -298,7 +311,7 @@ export const HistoryRow = memo(function HistoryRow({ expense, category, tags, cu
   const details = [expense.note, tagList.map((tag) => `#${tag.name}`).join(' ')].filter(Boolean).join(' · ')
   // У строки отменённого платежа слои прежние: её полупрозрачная метка категории без своего слоя рисуется чуть иначе.
   return <div ref={root} data-id={expense.id} className={`history-expense${checked ? ' selected' : ''}${open ? ' open' : ''}${dragOffset !== null ? ' dragging' : ''}${closing ? ' closing' : ''}${pressed ? ' pressed' : ''}${expense.voidedAt ? ' voided' : ''}`} inert={inert} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd}>
-    <div className="history-swipe" style={{ transform: translate ? `translateX(${translate}px)` : undefined, transition: dragOffset === null ? undefined : 'none', willChange: dragOffset === null ? undefined : 'transform' }} onTransitionEnd={settled}>
+    <div ref={layer} className="history-swipe">
       <label className="expense-check" aria-label={`Выбрать ${income ? 'доход' : 'расход'} ${categoryName}`}><input type="checkbox" tabIndex={selecting ? 0 : -1} checked={checked} onChange={() => onToggle(expense.id)}/><span/></label>
       <button type="button" className={`history-row${expense.voidedAt ? ' voided' : ''}`} aria-pressed={selecting ? checked : undefined} onClick={click}><CategoryMark category={category}/><span><b>{categoryName}</b>{details && <small>{details}</small>}</span><strong className={income ? 'income' : undefined}>{income ? '+' : ''}{money(expense.amountMinor,expense.currency,currencies)}</strong>{expense.voidedAt && <em className="voided-badge" aria-label="Платёж не прошёл, не учитывается">{expense.voidReason?.kind === 'reversed' ? 'Возврат' : 'Не прошёл'}</em>}</button>
     </div>

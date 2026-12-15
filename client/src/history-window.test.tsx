@@ -2,7 +2,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { useState } from 'react'
-import { HISTORY_FIRST_ROWS, HISTORY_MORE_ROWS, HistoryView, LIGHT_FADE_MS, LIGHT_HOLD_MS, LIGHT_REACH, LIST_FADE_MS, LONG_PRESS_MS, ROW_MOTION_MS, ROW_PRESS_DELAY_MS, ROW_SETTLE_LIMIT_MS } from './screens/History'
+import { HISTORY_FIRST_ROWS, HISTORY_MORE_ROWS, HistoryView, LIGHT_FADE_MS, LIGHT_HOLD_MS, LIGHT_REACH, LIST_FADE_MS, LONG_PRESS_MS, ROW_MOTION_MS, ROW_PRESS_DELAY_MS } from './screens/History'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import * as workspaceApi from './workspace-api'
 import * as format from './format'
 import type { Expense, WorkspaceBootstrap } from './types'
@@ -239,11 +242,19 @@ describe('history rows at rest', () => {
     fireEvent.pointerUp(row, { pointerType: 'mouse', clientX: 150, clientY: 20 })
     fireEvent.click(row.querySelector('.history-row')!)
   }
-  // Конец пути строки: переход transform у самого .history-swipe.
-  const slidEnd = (row: Element) => fireEvent.transitionEnd(row.querySelector('.history-swipe')!, { propertyName: 'transform' })
+  const later = (time: number) => act(() => vi.advanceTimersByTime(time))
+  const shift = (row: Element) => parseFloat(row.querySelector<HTMLElement>('.history-swipe')!.style.transform.slice('translateX('.length)) || 0
   const deleteOf = (row: Element) => row.querySelector('.history-swipe-delete')
   const deletes = (container: HTMLElement) => container.querySelectorAll('.history-swipe-delete')
   const is = (row: Element, name: string) => row.classList.contains(name)
+
+  it('не передаёт сдвиг карточек и строк CSS-переходам', () => {
+    const root = dirname(fileURLToPath(import.meta.url))
+    const styles = readFileSync(resolve(root, 'styles.css'), 'utf8')
+    const layout = readFileSync(resolve(root, 'workspace-layout.css'), 'utf8')
+    expect(styles + layout).not.toMatch(/transition(?:-property)?\s*:[^;{}]*\b(?:transform|translate|all)\b/)
+    expect(styles).not.toMatch(/\.keypad button:active\s*\{[^}]*scale\(/)
+  })
 
   it('draws resting rows without the delete button and with their plain class', () => {
     const { container } = render(<HistoryView {...props} bootstrap={bootstrapWith(5)}/>)
@@ -254,6 +265,7 @@ describe('history rows at rest', () => {
   })
 
   it('keeps the delete button under a row that is dragged, open and sliding back after a tap', () => {
+    vi.useFakeTimers()
     const { container } = render(<HistoryView {...props} bootstrap={bootstrapWith(5)}/>)
     const [row, other] = container.querySelectorAll('.history-expense')
 
@@ -266,46 +278,50 @@ describe('history rows at rest', () => {
     expect(is(row!, 'open')).toBe(true)
     expect(screen.getByRole('button', { name: 'Удалить' })).toBe(deleteOf(row!))
     // Строка доехала до открытого положения — это не конец закрытия, кнопка на месте.
-    slidEnd(row!)
+    later(260)
     expect(deleteOf(row!)).not.toBeNull()
 
     tapRow(row!)
     expect(is(row!, 'closing')).toBe(true)
     expect(is(row!, 'open')).toBe(false)
     expect(deleteOf(row!)).not.toBeNull()
-    // Переходы потомков (фон строки, галочка) всплывают сюда же, но концом пути не считаются.
-    fireEvent.transitionEnd(row!.querySelector('.history-row')!, { propertyName: 'background-color' })
-    fireEvent.transitionEnd(row!.querySelector('.history-row')!, { propertyName: 'transform' })
+    later(64)
+    expect(shift(row!)).toBeGreaterThan(-84)
+    expect(shift(row!)).toBeLessThan(0)
     expect(deleteOf(row!)).not.toBeNull()
-    slidEnd(row!)
+    later(260)
     expect(deleteOf(row!)).toBeNull()
     expect(row!.className).toBe('history-expense')
     expect(other!.className).toBe('history-expense')
     expect(deletes(container)).toHaveLength(0)
   })
 
-  it('keeps the button while a row dragged back slides home, even when its opening slide ends late', () => {
+  it('перехватывает строку в пути и отсчитывает жест от видимого сдвига', () => {
+    vi.useFakeTimers()
     const { container } = render(<HistoryView {...props} bootstrap={bootstrapWith(5)}/>)
-    const [row] = container.querySelectorAll('.history-expense')
-    drag(row!, 300, 200)
-    expect(is(row!, 'open')).toBe(true)
-
-    // Протяжка открытой строки обратно дальше половины кнопки: строка доезжает до места сама.
-    drag(row!, 180, 240)
-    expect(is(row!, 'closing')).toBe(true)
-    expect(is(row!, 'open')).toBe(false)
-    const swipe = row!.querySelector<HTMLElement>('.history-swipe')!
-    // Переход открытия кончился в тот же кадр, когда началось закрытие: строка ещё сдвинута, путь не пройден.
-    swipe.style.transform = 'translateX(-40px)'
-    slidEnd(row!)
-    expect(deleteOf(row!)).not.toBeNull()
-    swipe.style.transform = ''
-    slidEnd(row!)
-    expect(deleteOf(row!)).toBeNull()
-    expect(row!.className).toBe('history-expense')
+    const row = container.querySelector('.history-expense')!
+    drag(row, 300, 250)
+    later(48)
+    const shown = shift(row)
+    expect(shown).toBeLessThan(-50)
+    expect(shown).toBeGreaterThan(-84)
+    const point = { pointerType: 'mouse', button: 0, clientX: 180, clientY: 20 }
+    fireEvent.pointerDown(row, point)
+    later(300)
+    expect(shift(row)).toBe(shown)
+    const end = { ...point, clientX: 180 - shown - 40 }
+    fireEvent.pointerMove(row, end)
+    expect(shift(row)).toBeCloseTo(-40)
+    fireEvent.pointerUp(row, end)
+    expect(is(row, 'closing')).toBe(true)
+    expect(deleteOf(row)).not.toBeNull()
+    later(260)
+    expect(shift(row)).toBe(0)
+    expect(deleteOf(row)).toBeNull()
   })
 
   it('lets the open row slide home with its button when another row opens', () => {
+    vi.useFakeTimers()
     const { container } = render(<HistoryView {...props} bootstrap={bootstrapWith(5)}/>)
     const [first, second] = container.querySelectorAll('.history-expense')
     drag(first!, 300, 200)
@@ -314,7 +330,7 @@ describe('history rows at rest', () => {
     expect(is(first!, 'closing')).toBe(true)
     expect(is(first!, 'open')).toBe(false)
     expect(deleteOf(first!)).not.toBeNull()
-    slidEnd(first!)
+    later(260)
     expect(deleteOf(first!)).toBeNull()
     expect(deletes(container)).toHaveLength(1)
   })
@@ -331,17 +347,15 @@ describe('history rows at rest', () => {
     expect(deleteOf(row!)).toBeNull()
   })
 
-  it('lets a row go once it has surely arrived, even if the end of its slide was never reported', () => {
-    vi.useFakeTimers()
+  it('при сокращённом движении ставит строку сразу', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
     const { container } = render(<HistoryView {...props} bootstrap={bootstrapWith(5)}/>)
-    const [row] = container.querySelectorAll('.history-expense')
-    drag(row!, 300, 200)
-    tapRow(row!)
-    act(() => vi.advanceTimersByTime(ROW_SETTLE_LIMIT_MS - 1))
-    expect(deleteOf(row!)).not.toBeNull()
-    act(() => vi.advanceTimersByTime(1))
-    expect(deleteOf(row!)).toBeNull()
-    expect(row!.className).toBe('history-expense')
+    const row = container.querySelector('.history-expense')!
+    drag(row, 300, 246)
+    expect(shift(row)).toBe(-84)
+    tapRow(row)
+    expect(shift(row)).toBe(0)
+    expect(deleteOf(row)).toBeNull()
   })
 
   it('keeps the old layers for a row whose payment did not go through', () => {
@@ -397,6 +411,21 @@ describe('history row press', () => {
     const view = render(<HistoryView {...props} edit={edit} bootstrap={bootstrapWith(5)}/>)
     return { ...view, row: view.container.querySelector('.history-expense')!, edit }
   }
+
+  it.each(['отмена', 'второй палец на строке', 'второй палец вне строки'])('%s завершает свайп', (reason) => {
+    const { row, edit } = onPhone()
+    touch(row, 'touchstart', 250)
+    touch(row, 'touchmove', 195)
+    expect(row.classList.contains('dragging')).toBe(true)
+    if (reason === 'отмена') touch(row, 'touchcancel')
+    else fireEvent.touchStart(reason === 'второй палец на строке' ? row : document.body, { touches: [{ identifier: 1 }, { identifier: 2 }] })
+    touch(row, 'touchend', 195)
+    later(260)
+    expect(row.className).toBe('history-expense')
+    expect(row.querySelector<HTMLElement>('.history-swipe')!.style.transform).toBe('')
+    expect(row.querySelector('.history-swipe-delete')).toBeNull()
+    expect(edit).not.toHaveBeenCalled()
+  })
 
   it('lights a touched row only once the finger has stayed still for a moment', () => {
     const { row } = onPhone()

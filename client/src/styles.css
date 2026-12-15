@@ -2271,7 +2271,6 @@ button.tag-chip:disabled {
   grid-template-columns: auto minmax(0,1fr);
   align-items: stretch;
   background: var(--paper);
-  transition: transform .22s cubic-bezier(.25,.8,.3,1);
 }
 
 /* Слой, обрезка и кнопка «Удалить» под строкой — только у открытой, у той, что тянут, и у отпущенной, пока она едет на
