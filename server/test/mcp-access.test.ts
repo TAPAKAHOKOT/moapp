@@ -94,7 +94,8 @@ test("MCP checks every advertised scope before argument parsing and never trusts
       assert.ok(challenge.includes(`scope="${scope}"`));
     }
   }
-  assert.equal((await invoke(old, "get_expense_history", { workspaceId, text: "test" })).json().result.isError, true);
+  assert.deepEqual((await invoke(old, "get_expense_history", { workspaceId, text: "test" })).json().result.structuredContent.expenses, []);
+  assert.equal((await invoke(read, "get_expense_history", { workspaceId, unknown: true })).json().result.isError, true);
   for (const name of ["get_settings", "list_members", "get_bybit_keys", "import_csv", "delete_workspace", "constructor"]) {
     assert.equal((await invoke(write, name, { workspaceId })).json().result.isError, true);
   }

@@ -87,7 +87,17 @@ function history({ app, workspace }: Context, kind: "expenses" | "incomes", args
 
 const expenseDescription = "Read expenses newest first, with inclusive calendar dates. Pass nextCursor as cursor to continue.";
 export const legacyHistory = tool("get_expense_history", "read", expenseDescription, spending,
-  (ctx, args) => history(ctx, "expenses", args, true));
+  (ctx, args) => history(ctx, "expenses", args, true), z.object({
+    workspace: z.object({ id: z.string(), name: z.string() }),
+    from: z.string().nullable(),
+    to: z.string().nullable(),
+    expenses: z.array(z.object({
+      id: z.string(), occurredAt: z.string(), date: z.string(), amountMinor: z.number().int(),
+      amount: z.string(), currency: z.string(), categoryId: z.string(), category: z.string(),
+      tagIds: z.array(z.string()), tags: z.array(z.string()), note: z.string().nullable()
+    })),
+    nextCursor: z.string().nullable()
+  }));
 
 const note = z.string().max(500).nullable().optional();
 const tagIds = z.array(key).optional();

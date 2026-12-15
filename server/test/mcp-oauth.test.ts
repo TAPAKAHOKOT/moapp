@@ -147,12 +147,18 @@ test("MCP exposes paginated read-only history and rechecks workspace membership"
   assert.deepEqual(tools.json().result.tools.map((tool: { name: string }) => tool.name), ["list_workspaces", "get_expense_history"]);
   assert.deepEqual(tools.json().result.tools[0]._meta.securitySchemes, [{ type: "oauth2", scopes: ["history:read"] }]);
 
+  const output = tools.json().result.tools[1].outputSchema;
+  assert.deepEqual(output.required, ["workspace", "from", "to", "expenses", "nextCursor"]);
+  assert.deepEqual(output.properties.expenses.items.required, [
+    "id", "occurredAt", "date", "amountMinor", "amount", "currency", "categoryId", "category", "tagIds", "tags", "note"
+  ]);
   const workspaces = await mcpRequest(app, accessToken, 3, "tools/call", { name: "list_workspaces", arguments: {} });
   assert.equal(workspaces.statusCode, 200, workspaces.body);
   assert.deepEqual(workspaces.json().result.structuredContent.workspaces, [{ id: owner.workspaceId, name: "Дом", role: "owner" }]);
 
   const history = await mcpRequest(app, accessToken, 4, "tools/call", { name: "get_expense_history", arguments: {
     workspaceId: owner.workspaceId,
+    text: "not a matching note", tz: "UTC", includeVoided: true, extra: "ignored",
     from: "2026-08-30",
     to: "2026-08-30",
     currency: "EUR",

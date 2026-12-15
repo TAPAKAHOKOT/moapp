@@ -97,11 +97,13 @@ export function requestError(error: { code: string; message: string }, current?:
 }
 
 export function tool<T extends z.ZodRawShape>(name: string, access: Access, description: string, shape: T,
-  handle: (context: Context, args: z.output<z.ZodObject<T>>) => Data | Promise<Data>) {
-  const schema = z.strictObject(shape);
-  const input = z.strictObject({ workspaceId: uuid.describe("Workspace ID from list_workspaces"), ...shape });
+  handle: (context: Context, args: z.output<z.ZodObject<T>>) => Data | Promise<Data>,
+  legacyOutput?: z.ZodObject) {
+  const schema = legacyOutput ? z.object(shape).strip() : z.strictObject(shape);
+  const input = schema.extend({ workspaceId: uuid.describe("Workspace ID from list_workspaces") });
   return {
-    name, access, description, inputSchema: z.toJSONSchema(input, { io: "input" }),
+    name, access, description, inputSchema: z.toJSONSchema(input, { io: "input", ...(legacyOutput && { target: "draft-7" }) }),
+    outputSchema: legacyOutput && z.toJSONSchema(legacyOutput, { io: "output", target: "draft-7" }),
     async call(app: FastifyInstance, userId: string, args: Data) {
       const { workspaceId, ...fields } = args;
       if (typeof workspaceId !== "string" || !uuid.safeParse(workspaceId).success) throw new ToolError("Use a workspaceId from list_workspaces.");

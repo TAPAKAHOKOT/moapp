@@ -5,6 +5,7 @@ import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { activeOAuthToken, HISTORY_SCOPE, mcpResource, protectedResourceMetadataUrl, READ_SCOPE, WRITE_SCOPE } from "./oauth.js";
+import { z } from "zod";
 import { listWorkspaceSummaries } from "./users.js";
 import { legacyHistory, records } from "./mcp/records.js";
 import { walletTools } from "./mcp/wallets.js";
@@ -15,9 +16,12 @@ function workspaceList(legacy: boolean) {
   return {
     name: "list_workspaces", access: "read" as const,
     description: "Call this first to list the connected user's current Moapp workspaces.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: { type: "object", properties: {}, ...(!legacy && { additionalProperties: false }) },
+    outputSchema: legacy ? z.toJSONSchema(z.object({
+      workspaces: z.array(z.object({ id: z.string(), name: z.string(), role: z.enum(["owner", "member"]) }))
+    }), { io: "output", target: "draft-7" }) : undefined,
     call(app: FastifyInstance, userId: string, args: Data) {
-      if (Object.keys(args).length) throw new ToolError("list_workspaces takes no arguments.");
+      if (!legacy && Object.keys(args).length) throw new ToolError("list_workspaces takes no arguments.");
       return {
         workspaces: listWorkspaceSummaries(app.db, userId).map(({ id, name, role, currency }) =>
           legacy ? { id, name, role } : { id, name, role, currency })
@@ -48,12 +52,12 @@ function createMcpServer(app: FastifyInstance, userId: string, scopes: string[])
   });
   // Уровень Server позволяет вернуть securitySchemes и в корне описания, и в _meta.
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: Array.from(tools.values(), ({ name, access, description, inputSchema }) => {
+    tools: Array.from(tools.values(), ({ name, access, description, inputSchema, outputSchema }) => {
       const read = access === "read";
       const scope = historyOnly ? HISTORY_SCOPE : read ? READ_SCOPE : WRITE_SCOPE;
       const securitySchemes = [{ type: "oauth2", scopes: [scope] }];
       return {
-        name, description, inputSchema, securitySchemes, _meta: { securitySchemes },
+        name, description, inputSchema, outputSchema, securitySchemes, _meta: { securitySchemes },
         annotations: { readOnlyHint: read, destructiveHint: access === "destructive", idempotentHint: read, openWorldHint: name === "search_moex" }
       };
     })
