@@ -399,12 +399,14 @@ export type HistoryOlder = { count: number; since: string; busy: boolean; load: 
 // строки рисуются порциями: сначала столько, сколько хватит на несколько экранов, остальные — когда до конца
 // нарисованного останется пара экранов. Итоги, поиск и фильтры по-прежнему считаются по всем записям.
 export const HISTORY_FIRST_ROWS = 36
+// Синхронизировать с min-height правила .history-row в ../styles.css (строка 1189).
+const HISTORY_MIN_ROW_HEIGHT = 62
 
 // При смене фильтра страница остаётся на месте. Закрываем видимую часть и ещё два экрана до порога
-// IntersectionObserver даже для самых коротких строк (.history-row в styles.css), без учёта высоты дат.
+// IntersectionObserver даже для самых коротких строк, без учёта высоты дат.
 function initialRows(slot: HTMLElement | null | undefined) {
   if (!slot) return HISTORY_FIRST_ROWS
-  return Math.max(HISTORY_FIRST_ROWS, Math.ceil((slot.scrollTop + 3 * slot.clientHeight) / 62))
+  return Math.max(HISTORY_FIRST_ROWS, Math.ceil((slot.scrollTop + 3 * slot.clientHeight) / HISTORY_MIN_ROW_HEIGHT))
 }
 
 // Порция дорисовывается посреди флика одной задачей: новые строки раскладываются тут же (отступ под ними меряется в

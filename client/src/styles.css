@@ -1186,7 +1186,7 @@ p {
   position: relative;
   width: 100%;
   min-width: 0;
-  min-height: 62px;
+  min-height: 62px; /* См. HISTORY_MIN_ROW_HEIGHT в screens/History.tsx. */
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
