@@ -1,4 +1,4 @@
-// WebKit, 430×932. После up . --gw, с demo или без него.
+// WebKit, снимки 430×932, проверка краёв шторки 390×844. После up . --gw, с demo или без него.
 // node client/e2e/gw-goal.mjs --port=4603 --shots=<папка>
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -86,6 +86,19 @@ async function shot(page, theme, name) {
   await page.screenshot({ path: join(shots, `${theme}-${name}.png`), scale: 'css' })
 }
 
+async function checkEdges(dialog) {
+  await dialog.waitFor()
+  // Во время выезда useDialog сдвигает шторку вниз через translateY.
+  await dialog.page().waitForFunction(() => innerWidth === 390 && innerHeight === 844 &&
+    document.querySelector('.goal-backdrop > [aria-modal="true"]')?.style.transform === '')
+  const edges = await dialog.evaluate((form) => {
+    const { left, right, bottom } = form.getBoundingClientRect()
+    const style = getComputedStyle(form)
+    return { left, right, bottom, corners: [style.borderBottomLeftRadius, style.borderBottomRightRadius] }
+  })
+  assert.deepEqual(edges, { left: 0, right: 390, bottom: 844, corners: ['0px', '0px'] }, 'Шторка доходит до краёв экрана, нижние углы прямые')
+}
+
 // Оба телефона остаются в приложении. Возврат на передний план запрашивает новый bootstrap.
 async function foreground(page) {
   await page.evaluate(() => {
@@ -132,8 +145,14 @@ for (const theme of ['light', 'dark']) {
     await sheet(page).getByText(`Доходы есть только за ${space.month}.`, { exact: true }).waitFor()
     assert.ok(await save(page).isEnabled())
     await shot(page, theme, '2.2-none')
+    const original = page.viewportSize()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await checkEdges(sheet(page))
     await sheet(page).getByRole('button', { name: 'Закрыть' }).click()
-    await page.getByRole('alertdialog', { name: 'Выйти без сохранения?' }).getByRole('button', { name: 'Выйти' }).tap()
+    const exit = page.getByRole('alertdialog', { name: 'Выйти без сохранения?' })
+    await checkEdges(exit)
+    await exit.getByRole('button', { name: 'Выйти' }).tap()
+    await page.setViewportSize(original)
     await sheet(page).waitFor({ state: 'hidden' })
     await space.history()
     await foreground(page)
@@ -188,9 +207,12 @@ for (const theme of ['light', 'dark']) {
     // Убирает второй участник. Отмена ничего не меняет, подтверждение сохраняет прошлые ✓.
     await goTab(second, 'Настройки')
     await settings(second).tap()
+    await second.setViewportSize({ width: 390, height: 844 })
+    await checkEdges(sheet(second))
     const remove = sheet(second).getByRole('button', { name: 'Убрать цель' })
     const confirm = second.getByRole('alertdialog', { name: 'Убрать цель?' })
     await remove.tap()
+    await checkEdges(confirm)
     await confirm.getByRole('button', { name: 'Отмена' }).click()
     await remove.tap()
     await confirm.getByRole('button', { name: 'Убрать', exact: true }).click()

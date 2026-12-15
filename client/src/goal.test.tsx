@@ -35,6 +35,7 @@ const marks = () => within(screen.getByRole('group', { name: 'По месяца�
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 function analytics(bootstrap: WorkspaceBootstrap, month = '2027-01', small = false) {
@@ -186,6 +187,32 @@ describe('Общая шторка цели', () => {
       vi.unstubAllGlobals()
       vi.useRealTimers()
     }
+  })
+
+  it.each([
+    { view: 'первая цель', saved: false, categories: false, height: 720, withoutKeyboard: 420 },
+    { view: 'обязательные траты первой цели', saved: false, categories: true, height: 720, withoutKeyboard: 420 },
+    { view: 'планировщик', saved: true, categories: false, height: 862, withoutKeyboard: 862 },
+  ])('$view — при смене экрана учитывает уход клавиатуры ровно один раз', ({ saved, categories, height, withoutKeyboard }) => {
+    const viewport = Object.assign(new EventTarget(), { height: window.innerHeight, offsetTop: 0 })
+    vi.stubGlobal('visualViewport', viewport)
+    const resize = (keyboard: number) => {
+      viewport.height = window.innerHeight - keyboard
+      act(() => { viewport.dispatchEvent(new Event('resize')) })
+    }
+    render(<GoalSheet bootstrap={saved ? { ...data, goal } : data} setBootstrap={vi.fn()} today={today}
+      timeZone={timeZone} online onClose={vi.fn()}/>)
+    if (saved) fireEvent.click(button(/Каждый месяц/))
+    type('35000')
+    resize(300)
+    const form = screen.getByRole('dialog')
+    expect(form.style.getPropertyValue('--goal-keyboard')).toBe('300px')
+    vi.spyOn(form, 'offsetHeight', 'get').mockReturnValue(height)
+    fireEvent.click(button(categories ? /Обязательные траты/ : 'Закрыть'))
+    const next = categories ? screen.getByRole('dialog', { name: 'Обязательные траты' }) : screen.getByRole('alertdialog')
+    expect(next.style.height).toBe(`${height}px`)
+    resize(0)
+    expect(next.style.height).toBe(`${withoutKeyboard}px`)
   })
 
   it('Б4 — первая цель без сетки и вкладок, проверяет на каждом вводе и показывает ответ сервера', async () => {
