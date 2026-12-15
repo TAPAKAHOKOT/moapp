@@ -534,7 +534,6 @@ export function weekFromMonth(plan: MonthPlan) {
 
 export type WeekLine = NonNullable<ReturnType<typeof weekLine>>
 
-/** Сравнение начинается с 1-го даже в первую неделю, когда «тратили по» берётся за 28 дней. */
 export function splitFromMonth(plan: MonthPlan) {
   if (!plan || (!plan.closed && !plan.goal)) return null
   if (plan.missingMonth) return { kind: 'missing' } as const
@@ -546,12 +545,9 @@ export function splitFromMonth(plan: MonthPlan) {
   const line = weekFromMonth(plan)
   const weeks = line && line.kind !== 'income' && line.kind !== 'rates' ? line.weeks
     : monthWeeks(daily, closed ? lastDay : elapsed, null, scale)
-  const throughYesterdayMinor = spentMinor - daily[elapsed]!
-  const allowedMinor = closed || monthlyMinor === null ? null : monthlyMinor * elapsed / lastDay
   return {
-    kind: 'split', closed, day, scale, obligatoryCount, paidMinor, obligatoryMinor, spentMinor, monthlyMinor, partial,
-    allowedMinor, differenceMinor: allowedMinor === null ? null : throughYesterdayMinor - allowedMinor,
-    line, weeks,
+    kind: 'split', closed, day, scale, obligatoryCount, paidMinor, obligatoryMinor, spentMinor, monthlyMinor, partial, weeks,
+    incomeMonth: line?.kind === 'income' ? line.month : null,
   } as const
 }
 

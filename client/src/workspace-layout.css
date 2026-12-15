@@ -4939,12 +4939,6 @@ button.incomes-card {
   background: #7cb98b;
 }
 
-.split-card .split-note {
-  margin-top: 8px;
-  font-size: calc(12px * var(--text-scale));
-  line-height: 1.25;
-}
-
 .split-card .week-bars {
   margin-top: 4px;
 }

@@ -1,29 +1,12 @@
-import { balanceCaption } from '../balance'
+import { balanceCaption, monthOf } from '../balance'
 import type { BalancePeriod } from '../balance'
 import { formatCompactNumber, money } from '../format'
 import type { splitFromMonth } from '../money-math'
 import type { Currency } from '../types'
 import { ChevronIcon, GlideSlot } from '../ui'
-import { WeekBars, weekWording } from './Week'
+import { WeekBars } from './Week'
 
 type Split = ReturnType<typeof splitFromMonth>
-
-function weekText({ line, differenceMinor, day }: Extract<Split, { kind: 'split' }>, currencies: Currency[]) {
-  if (!line) return null
-  const { title, hint } = weekWording(line, currencies)
-  if (line.kind === 'income') return `${title} — тогда посчитаю`
-  if (line.kind === 'rates') return 'Нет курса'
-  const delta = Math.round(differenceMinor ?? 0)
-  const start = `К ${day}-му потратили на ${money(Math.abs(delta), line.currency, currencies, false)}`
-  const more = delta > 0 ? `${start} больше, чем можно было. ` : ''
-  if (line.kind === 'miss') return `${more}${title}. ${hint[0]!.toUpperCase()}${hint.slice(1)}.`
-  if (delta < 0) {
-    const less = `${start} меньше — дальше можно чуть больше`
-    return line.kind === 'week' ? `${less}, ${title}.` : `${less}. ${title}.`
-  }
-  if (line.kind === 'end') return `${more}${title}.`
-  return `${more}${more ? 'Поэтому дальше' : 'Дальше'} — ${title}.`
-}
 
 type SplitProps = {
   data: Split; small: boolean; period: BalancePeriod; today: string; currency: string; currencies: Currency[]
@@ -33,7 +16,7 @@ type SplitProps = {
 export function SplitCard(props: SplitProps) {
   const { data, small } = props
   if (small) return <Card {...props}/>
-  const view = data?.kind === 'split' ? data.line?.kind ?? 'past' : data?.kind ?? 'empty'
+  const view = data?.kind === 'split' && data.incomeMonth ? 'income' : data?.kind ?? 'empty'
   return <GlideSlot className="analytics-slot" view={view}><Card {...props}/></GlideSlot>
 }
 
@@ -59,15 +42,14 @@ function Card({ data, small, period, today, currency, currencies, onGoal, pendin
     </p>
   </div>
 
-  const { closed, paidMinor, obligatoryMinor, obligatoryCount, spentMinor, monthlyMinor, line, day, weeks, scale } = data
+  const { closed, paidMinor, obligatoryMinor, obligatoryCount, spentMinor, monthlyMinor, incomeMonth, day, weeks, scale } = data
   const amount = (minor: number) => money(Math.round(minor), currency, currencies, false).replace(/^-/, '−')
   const allowed = monthlyMinor === null ? '' : closed ? `можно было ${amount(monthlyMinor)}` : `можно ${amount(monthlyMinor)} за месяц`
-  const note = weekText(data, currencies)
   if (small) return <div className={className}>
     {heading}
     <p>остальные</p>
     <p className="pace-value small">{spentMinor / scale >= 1_000_000 ? formatCompactNumber(spentMinor / scale) : amount(spentMinor)}</p>
-    <p className="mini-empty">{allowed || note || caption.toLowerCase()}</p>
+    <p className="mini-empty">{closed || !allowed ? caption.toLowerCase() : allowed}</p>
   </div>
 
   return <div className={className}>
@@ -85,7 +67,7 @@ function Card({ data, small, period, today, currency, currencies, onGoal, pendin
         <b>{amount(spentMinor)}</b>
       </div>
     </div>
-    {note && <p className={line?.kind === 'miss' ? 'split-note balance-minus' : 'split-note'}>{note}</p>}
+    {incomeMonth && <p className="balance-empty">Запишите доход {monthOf(incomeMonth)} — тогда посчитаю</p>}
     <WeekBars weeks={weeks} day={closed ? undefined : day} amount={amount}/>
   </div>
 }

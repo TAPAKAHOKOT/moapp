@@ -49,18 +49,15 @@ describe(name, () => {
     expect(text()).toBe(`${name}остальные60 000можно 101 300 за месяц`)
   })
 
-  it('без сети сразу показывает новую трату в обоих графиках и оставляет сравнение по вчера', () => {
+  it('ставит график сразу под суммами и без сети показывает сегодняшнюю трату в обоих графиках', () => {
     const { rerender } = render(<AnalyticsView {...props}/>)
-    expect(text()).toContain('За февраль, по 15-е')
-    expect(text()).toContain('Обязательные68 700Остальные')
-    expect(text()).toContain('Остальные · можно 101 300 за месяц60 000')
-    const comparison = 'К 15-му потратили на 9 350 больше, чем можно было. Поэтому дальше — по '
-    expect(text()).toContain(comparison + '20 650 в неделю.')
+    const rows = `${name}За февраль, по 15-еОбязательные68 700Остальные · можно 101 300 за месяц`
+    expect(text()).toBe(rows + '60 000' + weeks())
     expect(weeks()).toBe('30 4001–729 6008–14можно 20 65015–21 · этаможно 20 65022–28')
     const extra = { ...record(today, 'products', 5_000), pending: true }
     const updated = { ...data, expenses: [...expenses, extra] }
     rerender(<AnalyticsView {...props} theme="dark" bootstrap={updated}/>)
-    expect(text()).toContain(comparison + '18 150 в неделю.')
+    expect(text()).toBe(rows + '65 000' + weeks())
     expect(weeks()).toContain('5 000можно ещё 18 15015–21 · эта')
     const chart = weeks()
     const line = weekLine(updated, currency, today, timeZone)
@@ -82,6 +79,8 @@ describe(name, () => {
     expect(weeks()).toContain('29–31')
     view.rerender(<AnalyticsView {...props} period="range" range={{ from: '2026-12-22', to: '2027-01-01' }}/>)
     expect(text()).toBe(january)
+    view.rerender(<AnalyticsView {...props} period="range" range={{ from: '2026-12-22', to: '2027-01-01' }} blocks={{ ...blocks, small: ['split'] }}/>)
+    expect(text()).toBe(`${name}остальные155 300за январь`)
     view.rerender(<AnalyticsView {...props} period="week" today="2027-01-04"/>)
     tap('Предыдущая неделя')
     expect(text()).toContain('За январь, по 4-е')
@@ -116,58 +115,53 @@ describe(name, () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('показывает сумму без подписи об оплате, без отметок — все траты в остальных, без дохода — только факт', () => {
+  it('учитывает ожидаемый доход, без отметок относит все траты к остальным', () => {
     const early = { ...data, incomes: incomes.filter((item) => item.occurredAt < '2027-02') }
     const view = render(<AnalyticsView {...props} today="2027-02-01" bootstrap={early}/>)
     expect(text()).toContain('Обязательные68 700Остальные')
     expect(text()).toContain('можно 101 300 за месяц')
-    expect(text()).not.toContain('на 0')
+    expect(text()).not.toMatch(/потратили|дальше|в неделю|Запишите/i)
     view.rerender(<AnalyticsView {...props} today="2027-02-02" bootstrap={early}/>)
-    expect(text()).toContain('К 2-му потратили на 617,86 меньше — дальше можно чуть больше, по 25 500 в неделю.')
+    expect(weeks()).toContain('можно 25 5008–14')
+    expect(text()).not.toMatch(/потратили|дальше|в неделю|Запишите/i)
     view.rerender(<AnalyticsView {...props} bootstrap={{ ...data, categories: categories.map((item) => ({ ...item, obligatory: false })) }}/>)
     expect(text()).toContain('Обязательные · не отмеченыОстальные · можно 170 000 за месяц128 700')
-    view.rerender(<AnalyticsView {...props} bootstrap={{ ...data, incomes: [] }}/>)
+  })
+
+  it('без записанного и ожидаемого дохода просит записать его только в большой карточке', () => {
+    const bootstrap = { ...data, incomes: [] }
+    const view = render(<AnalyticsView {...props} bootstrap={bootstrap}/>)
     expect(text()).toContain('Остальные60 000Запишите доход февраля — тогда посчитаю')
     expect(text()).not.toContain('можно')
     expect(weeks()).toContain('30 4001–7')
+    view.rerender(<AnalyticsView {...props} bootstrap={bootstrap} blocks={{ ...blocks, small: ['split'] }}/>)
+    expect(text()).toBe(`${name}остальные60 000за февраль, по 15-е`)
   })
 
   it('показывает точную оценку коммуналки до первой траты и сразу заменяет её фактом без сети', () => {
     const view = render(<AnalyticsView {...props} bootstrap={{ ...data, expenses: variableUtilities }}/>)
     expect(text()).toContain('Обязательные69 050,50Остальные · можно 100 949,50 за месяц')
-    expect(text()).toContain('на 9 525,25 больше, чем можно было. Поэтому дальше — по 20 450 в неделю.')
+    expect(weeks()).toContain('можно 20 45022–28')
     const payment = { ...record(today, 'utilities', 2_000), pending: true }
     view.rerender(<AnalyticsView {...props} bootstrap={{ ...data, expenses: [...variableUtilities, payment] }}/>)
     expect(text()).toContain('Обязательные58 700Остальные · можно 111 300 за месяц')
-    expect(text()).toContain('на 4 350 больше, чем можно было. Поэтому дальше — по 25 650 в неделю.')
+    expect(weeks()).toContain('можно 25 65022–28')
   })
 
-  it('округляет разницу до минимальной единицы валюты перед показом целой суммы', () => {
-    const extra = { ...record(today, 'freelance', 7_398), amountMinor: 7_398_01 }
-    render(<AnalyticsView {...props} bootstrap={{ ...data, incomes: [...incomes, extra] }}/>)
-    // 60 000 − 108 698,01 / 2 = 5 650,995.
-    expect(text()).toContain('на 5 651 больше, чем можно было')
-  })
-
-  it('сохраняет сравнение по вчера и показывает сегодняшние 45 000 в неделе без «можно ещё»', () => {
+  it('показывает сегодняшние 45 000 в неделе без «можно ещё» и предупреждения о цели', () => {
     const extra = [record('2027-02-16', 'products', 6_800), record('2027-02-18', 'products', 45_000)]
     render(<AnalyticsView {...props} today="2027-02-18" bootstrap={{ ...data, expenses: [...expenses, ...extra] }}/>)
-    expect(text()).toContain('К 18-му потратили на 5 296,43 больше, чем можно было.')
-    expect(text()).toContain('Цель февраля не выйдет. Чтобы не уйти в минус — по 18 750 в неделю.')
+    expect(text()).not.toMatch(/потратили|не выйдет|минус|в неделю|дальше/i)
     expect(weeks()).toContain('51 80015–21 · эта')
     expect(weeks()).not.toContain('можно')
   })
 
-  it.each([
-    [32_450, 'До конца февраля можно 8 850'],
-    [50_000, 'Цель февраля не выйдет. Чтобы не уйти в минус — до конца 31 300'],
-    [81_300, 'Цель февраля не выйдет. На остальное до конца февраля — 0'],
-    [89_300, 'Цель февраля не выйдет. Месяц уже в минус на 8 000'],
-  ] as const)('с покупкой на %i повторяет подсказку на конец месяца', (amount, note) => {
+  it.each([32_450, 50_000, 81_300, 89_300])('с покупкой на %i не повторяет подсказку на конец месяца', (amount) => {
     const spent = [...expenses, record('2027-02-25', 'products', amount)]
     render(<AnalyticsView {...props} today="2027-02-26" bootstrap={{ ...data, expenses: spent }}/>)
-    expect(text()).toContain(note)
+    expect(text()).not.toMatch(/до конца|не выйдет|минус|потратили|дальше/i)
     if (amount > 41_300) expect(weeks()).not.toContain('можно')
+    else expect(weeks()).toContain('можно ещё 8 850')
   })
 
   it('пересчитывает свою цель и траты по курсам дня, отличает отсутствие курса от отсутствия записей', () => {

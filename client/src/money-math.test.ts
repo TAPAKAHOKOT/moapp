@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sharedMonth, currentMonth, splitFromMonth, tempo, weekLine, monthWeeks, averageSpending, forOtherSpending, obligatoryPlan, roundHundreds, spendingByCategory, checkGoal, expectedIncomes, goalEstimate, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, monthsList, recurringIncomes, sharedGoalFor, yearSavings } from './money-math'
+import { sharedMonth, currentMonth, splitFromMonth, tempo, weekFromMonth, weekLine, monthWeeks, averageSpending, forOtherSpending, obligatoryPlan, roundHundreds, spendingByCategory, checkGoal, expectedIncomes, goalEstimate, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, monthsList, recurringIncomes, sharedGoalFor, yearSavings } from './money-math'
 import { categories, currency, expenses, goal, incomeCategories, incomes, now, record, timeZone, variableUtilities } from './test/fixtures/february-2027'
 import { fallbackBalance, yearPeriod } from './balance'
 import { localDateKey } from './utils'
@@ -428,14 +428,18 @@ describe('Обязательные траты', () => {
     const plan = (extra: typeof expenses) => currentMonth({ ...source, categories, expenses: [...variableUtilities, ...extra] }, currency, today, timeZone)
     const before = plan([])
     expect(tempo(before)).toMatchObject({ obligatoryMinor: 69_050_50, forecastMinor: 189_050_50, savedMinor: 20_949_50 })
+    expect(weekFromMonth(before)).toMatchObject({ remainingMinor: 40_949_50, limitMinor: 20_450_00 })
     expect(splitFromMonth(before)).toMatchObject({
-      monthlyMinor: 100_949_50, differenceMinor: 9_525_25, line: { remainingMinor: 40_949_50, limitMinor: 20_450_00 },
+      monthlyMinor: 100_949_50, weeks: [{}, {}, { availableMinor: 20_450_00 }, { availableMinor: 20_450_00 }],
     })
     const first = record('2027-02-10', 'utilities', 2_000)
     expect(tempo(plan([first]))).toMatchObject({ obligatoryMinor: 58_700_00, forecastMinor: 178_700_00 })
     const after = plan([first, record(today, 'utilities', 8_000)])
     expect(tempo(after)).toMatchObject({ obligatoryMinor: 66_700_00, forecastMinor: 186_700_00 })
-    expect(splitFromMonth(after)).toMatchObject({ monthlyMinor: 103_300_00, line: { limitMinor: 21_650_00 } })
+    expect(weekFromMonth(after)).toMatchObject({ limitMinor: 21_650_00 })
+    expect(splitFromMonth(after)).toMatchObject({
+      monthlyMinor: 103_300_00, weeks: [{}, {}, { availableMinor: 21_650_00 }, { availableMinor: 21_650_00 }],
+    })
   })
 })
 
