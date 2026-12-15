@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { createSession, sessionCookieName } from "../src/auth.js";
 import { localDateKey } from "../src/calendar.js";
-import { refreshMoexPrices } from "../src/moex-scheduler.js";
+import { refreshMoexPrices, startMoexScheduler } from "../src/moex-scheduler.js";
 import { registerTenantDomainRoutes } from "../src/tenant-domain.js";
 import { createUser } from "../src/users.js";
 import { buildTestApp, coverRates } from "./test-app.js";
@@ -42,7 +42,7 @@ async function fixture(t: TestContext) {
     assert.equal(answer.json().positions[0].moex, null);
     return { place, id, path: `/positions/${id}/moex` };
   };
-  const state = { mode: "ok", history: [] as unknown[][], historyCalls: [] as number[] };
+  const state = { mode: "ok", previous: shift(-2), history: [] as unknown[][], historyCalls: [] as number[] };
   const fetch = t.mock.method(globalThis, "fetch", async (url: string) => {
     assert.ok(url.startsWith(app.config.moexIssUrl + "/"), url);
     if (state.mode === "down") throw new Error("offline");
@@ -58,7 +58,7 @@ async function fixture(t: TestContext) {
     const code = path.split("/").at(-1)!.split(".")[0];
     return Response.json({
       securities: { columns: ["SECID", "PREVPRICE", "PREVDATE", "CURRENCYID", "LOTSIZE"],
-        data: state.mode === "lost" ? [] : [[code, 12, shift(-2), code === "AAPL" ? "USD" : "SUR", 10]] },
+        data: state.mode === "lost" ? [] : [[code, 12, state.previous, code === "AAPL" ? "USD" : "SUR", 10]] },
       marketdata: { columns: ["SECID", "LAST", "MARKETPRICE", "UPDATETIME", "SYSTIME"],
         data: [[code, state.mode === "weekend" ? null : 12.34, null, "12:00:00", today + " 12:15:00"]] }
     });
@@ -133,7 +133,7 @@ test("preview and new rows use the server quote inside one wallet save, with the
   const preview = await api("GET", "/moex/quote?secid=SBER&board=TQBR&currency=RUB");
   assert.deepEqual(preview.json(), { priceE4: 120000, priceDay: shift(-2) });
   const place = randomUUID(), id = randomUUID();
-  const first = { id, name: "А", currency: "RUB", shares: 3, price: 999, moex: paper };
+  const first = { id, name: "А", currency: "RUB", shares: "10000.000001", price: 999, moex: paper };
   const create = { id: place, day: today, kind: "shares", name: "Брокер", positions: [first] };
   const added = await api("POST", "/places", create);
   assert.equal(added.statusCode, 201, added.body);
@@ -143,7 +143,7 @@ test("preview and new rows use the server quote inside one wallet save, with the
   const second = { ...first, id: randomUUID(), moex: { ...paper, secid: "TMOS" } };
   const put = (currency: string) => api("PUT", `/places/${place}`, { day: today, positions: [{ id, shares: 4 }, { ...second, currency }] });
   assert.equal((await put("USD")).json().error.code, "MOEX_CURRENCY");
-  assert.equal(days(id)[0]!.shares_e6, 3000000);
+  assert.equal(days(id)[0]!.shares_e6, 10_000_000_001);
   assert.equal((await put("RUB")).statusCode, 200);
   assert.equal(days(second.id)[0]!.price_e4, 120000);
   assert.equal(days(id)[0]!.moex_price_day, shift(-2));
@@ -167,7 +167,7 @@ test("one close per board and code across workspaces, paced, archived entries sk
   state.history = [[today, 13, 14]];
   await refreshMoexPrices(app, today);
   assert.equal(state.historyCalls.length, 2);
-  assert.ok(state.historyCalls[1]! - state.historyCalls[0]! >= 999);
+  assert.ok(state.historyCalls[1]! - state.historyCalls[0]! >= 1_000);
   assert.equal(days(a.id).at(-1)!.price_e4, 140000);
   assert.equal(days(a.id).at(-1)!.shares_e6, 3000000);
   assert.equal(days(b.id, other).at(-1)!.shares_e6, 5000000);
@@ -187,4 +187,42 @@ test("one close per board and code across workspaces, paced, archived entries sk
   await refreshMoexPrices(app, shift(1));
   assert.equal(days(a.id).at(-1)!.price_e4, 150000);
   assert.equal(days(a.id).length, 3);
+});
+
+test("opening on a day without trades never backfills PREVDATE, and live trading resumes with the same quantity", async (t) => {
+  const { api, wallet, state, days } = await fixture(t);
+  const { id, path } = await wallet();
+  // Время сессии настоящее. Для цены известны и дата выдачи, и более ранняя дата торгов.
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(shift(-3) + "T10:00Z") });
+  state.mode = "weekend";
+  state.previous = shift(-4);
+  const link = await api("POST", path, paper);
+  assert.equal(link.statusCode, 200);
+  const before = days(id);
+  t.mock.timers.setTime(Date.parse(today + "T10:00Z"));
+  state.previous = shift(-2);
+  const weekend = await api("POST", path, { refresh: true });
+  assert.equal(weekend.statusCode, 200);
+  assert.deepEqual(days(id), before);
+  t.mock.timers.tick(901_000);
+  state.mode = "ok";
+  const live = await api("POST", path, { refresh: true });
+  assert.equal(live.json().day.priceDay, today);
+  assert.equal(live.json().day.sharesE6, 3000000);
+  assert.equal(days(id).length, before.length + 1);
+});
+
+test("scheduler uses 19:15 Moscow time and stops with the app", async (t) => {
+  const { app, api, wallet, state } = await fixture(t);
+  const { path } = await wallet();
+  await api("POST", path, paper);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: new Date(today + "T16:14:59Z") });
+  const stop = startMoexScheduler(app);
+  t.mock.timers.tick(999);
+  assert.equal(state.historyCalls.length, 0);
+  t.mock.timers.tick(1);
+  assert.equal(state.historyCalls.length, 1);
+  stop();
+  t.mock.timers.tick(86_400_000);
+  assert.equal(state.historyCalls.length, 1);
 });

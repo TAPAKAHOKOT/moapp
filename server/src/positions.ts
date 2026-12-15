@@ -148,7 +148,6 @@ export async function newPositionQuotes(app: FastifyInstance, items: unknown[], 
   return { quotes };
 }
 
-
 // В PUT кошелька передают только затронутые строки. Проверяем весь список до первой
 // записи, внутри той же транзакции, что и название кошелька.
 export function preparePositionChanges(app: FastifyInstance, workspaceId: string, placeId: string,
@@ -286,13 +285,18 @@ export async function registerPositionRoutes(app: FastifyInstance): Promise<void
       const result = checkQuote(quote, current.currency);
       if ("status" in result) return result;
       const price = result.quote;
-      const row = setLink(workspaceId, positionId, paper);
-      // PREVDATE может быть до привязки. Предыдущие дни не переписываем.
-      const today = localDateKey(new Date(), requestTimeZone(body.tz));
+      const binding = !same || !!current.moex_lost;
+      const row = binding ? setLink(workspaceId, positionId, paper) : current;
+      const now = new Date();
       let day = dayJson(last);
-      if (!same || current.moex_lost) {
+      if (binding) {
+        // PREVDATE может быть до привязки. Предыдущие дни не переписываем.
+        const today = localDateKey(now, requestTimeZone(body.tz));
         day = writeDay(app, workspaceId, positionId, today < last.day ? last.day : today, { shares: last.shares_e6, ...price });
-      } else if (price.priceDay >= last.day && !(last.moex_closed && price.priceDay === last.moex_price_day)) {
+      } else if (price.priceDay === localDateKey(now, "Europe/Moscow") && price.priceDay >= last.day &&
+          !(last.moex_closed && price.priceDay === last.moex_price_day) &&
+          (price.priceDay !== last.moex_price_day || price.price !== last.price_e4)) {
+        // В выходной не переносим PREVPRICE задним числом. Закрытие важнее LAST.
         day = writeDay(app, workspaceId, positionId, price.priceDay, { shares: last.shares_e6, ...price });
       }
       return { status: 200, body: { position: positionJson(row), day } };
@@ -305,7 +309,6 @@ export async function registerPositionRoutes(app: FastifyInstance): Promise<void
     const row = setLink(workspaceId, current.id, null);
     return { status: 200, body: { position: positionJson(row), day: dayJson(latestDay(app, workspaceId, row.id)) } };
   }));
-
 
   app.post(`${root}/places/:placeId/positions`, options, change((workspaceId, { placeId }, body) => {
     const item = positionInput(body.id === undefined ? { ...body, id: randomUUID() } : body);

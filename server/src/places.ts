@@ -183,7 +183,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     const day = body.day === undefined ? localDateKey(now, requestTimeZone(body.tz)) : body.day;
     if (!isPlaceDay(day, now)) return reply.code(400).send(jsonError("VALIDATION", "day must be a calendar date that is not in the future"));
     const holdings = (place: PlaceRow) => place.kind === "shares" ? bootstrapPositions(app, workspaceId, day, place.id) : {};
-    const prices = await newPositionQuotes(app, positions, day, now);
+    const prices = await newPositionQuotes(app, body.positions ?? [], day, now);
     if ("status" in prices) return reply.code(prices.status).send(prices.body);
     const catalogue = scale === COIN_SCALE ? coinCatalogue(app) : undefined;
     if (catalogue?.loading) await catalogue.loading;

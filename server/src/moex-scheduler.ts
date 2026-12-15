@@ -13,7 +13,7 @@ export async function refreshMoexPrices(app: FastifyInstance, day: string, signa
     ORDER BY board,secid`).all() as Paper[];
   let written = 0;
   for (const [index, paper] of papers.entries()) {
-    if (index) await pause(1_000, undefined, { signal });
+    if (index) await pause(1_010, undefined, { signal });
     if (signal?.aborted) return;
     try {
       const price = await moexClosingPrice(app, paper, day);

@@ -27,6 +27,7 @@ function getIss(url: URL, signal: AbortSignal): Promise<unknown> {
   }
   agent ??= new https.Agent({ ca: [
     ...(tls.getCACertificates?.("default") ?? tls.rootCertificates),
+    ...(tls.getCACertificates?.("system") ?? []),
     readFileSync(new URL("../certs/russian-trusted-root-ca.pem", import.meta.url), "utf8")
   ] });
   return new Promise((resolve, reject) => {
