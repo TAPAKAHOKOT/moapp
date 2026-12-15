@@ -66,6 +66,51 @@ describe('Строка недели на «Расходе»', () => {
     expect(week()).toBeTruthy()
   })
 
+  it('пересчитывает место цифр по области ввода при повороте и перестановке, без замера при смене вида', () => {
+    let size = { width: 375, height: 521 }
+    let measure = vi.fn()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: () => void) {}
+      observe(node: HTMLElement) {
+        if (!node.classList.contains('entry-view')) return
+        Object.defineProperties(node, {
+          clientWidth: { configurable: true, get: () => size.width },
+          clientHeight: { configurable: true, get: () => size.height },
+        })
+        measure = vi.fn(this.callback)
+        measure()
+      }
+      disconnect() {}
+    })
+    const view = (layout: BlockLayout) => <EntryView userId="member" workspaceId={workspace.id} workspace={workspace}
+      bootstrap={data} active today={today} timeZone={timeZone} blocks={layout} setBootstrap={vi.fn()} currentId={null}
+      setCurrentId={vi.fn()} refreshPending={vi.fn()} onDraftDirtyChange={vi.fn()}/>
+    const { rerender } = render(view(all))
+    const region = screen.getByRole('region', { name: 'Ввод суммы' })
+    const pad = screen.getByLabelText('Клавиатура суммы')
+    const original = region.style.cssText
+    expect(region.dataset.density).toBe('tight')
+    const firstMeasure = measure
+    fireEvent.click(screen.getByRole('radio', { name: 'Доход' }))
+    fireEvent.click(button('1'))
+    expect(screen.getByLabelText('Клавиатура суммы')).toBe(pad)
+    expect(region.style.cssText).toBe(original)
+    expect(measure).toBe(firstMeasure)
+    expect(measure).toHaveBeenCalledTimes(1)
+    size = { width: 667, height: 229 }
+    act(() => { measure() })
+    expect(region.hasAttribute('data-side')).toBe(true)
+    const rotated = region.style.cssText
+    fireEvent.click(screen.getByRole('radio', { name: 'Расход' }))
+    expect(region.style.cssText).toBe(rotated)
+    size = { width: 375, height: 521 }
+    act(() => { measure() })
+    expect(region.style.cssText).toBe(original)
+    rerender(view({ shown: ['tiles', 'keypad', 'note'], hidden: ['week', 'today', 'usual', 'tags'] }))
+    expect(region.style.cssText).not.toBe(original)
+    expect(screen.getByLabelText('Клавиатура суммы')).toBe(pad)
+  })
+
   it('подписывает неделю в валюте пространства, когда вводим в другой валюте', () => {
     const currencies = [...data.currencies, { code: 'EUR', decimals: 2, name: 'Евро', symbol: '€' }]
     render(<Entry bootstrap={{ ...data, currencies, settings: { lastCurrency: 'EUR' } }}/>)

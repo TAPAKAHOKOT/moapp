@@ -11,6 +11,7 @@ import { CategoryMark, ChevronIcon, CurrencySheet, EditBlock, GlideSlot, GridIco
 import type { Notify } from '../ui'
 import { amountSize, formatAnalyticsAmount, formatEntryDate, formatShortWeekday, inputFromExpense, money, pluralRu } from '../format'
 import { historyTotals } from '../history'
+import { entryGeometry, entryLayouts, type EntryUnit } from '../entry-layout'
 import { sharedMonth, weekLine } from '../money-math'
 import { WeekButton, WeekSheet } from './Week'
 import { CalendarGrid } from './History'
@@ -149,9 +150,9 @@ function previousMonthInput(value: string, firstDay = Number(value.slice(8, 10))
   return { firstDay, date: previous.from.slice(0, 8) + String(day).padStart(2, '0') + value.slice(10) }
 }
 
-export const Keypad = memo(function Keypad({ onKey, inert = false }: { onKey: (key: string) => void; inert?: boolean }) {
+export const Keypad = memo(function Keypad({ onKey }: { onKey: (key: string) => void }) {
   const press = (key: string) => { tap(); onKey(key) }
-  return <div className="keypad" aria-label="Клавиатура суммы" inert={inert}>{['1','2','3','4','5','6','7','8','9',',','0','⌫'].map((key) => <button
+  return <div className="keypad" aria-label="Клавиатура суммы">{['1','2','3','4','5','6','7','8','9',',','0','⌫'].map((key) => <button
     key={key}
     type="button"
     className={key === ',' || key === '⌫' ? 'keypad-aux' : undefined}
@@ -209,26 +210,40 @@ export function CategoryTiles<T extends TileCategory>({ main, additional, select
 
 const noop = () => {}
 
-/*
- * Блоки «Расхода» стоят в порядке человека. Заметка и теги рядом — один ряд, как раньше; порознь — каждый своим рядом.
- * У соседней записи отличаются только плитки, заметка и теги, поэтому слой превью при свайпе накрывает часть экрана
- * от первого такого блока до «Сохранить» (`tail`), а то, что стоит выше и не меняется (`head`), рисуется один раз. При
- * обычном порядке это та же раскладка, что до блоков: клавиатура отдельно, плитки, ряд и «Сохранить» под превью.
- */
-export type EntryUnit = { key: string; ids: string[] }
-
-const VARYING = new Set(['tiles', 'note', 'tags'])
-
-export function entryUnits(ids: string[]): { head: EntryUnit[]; tail: EntryUnit[] } {
-  const units: EntryUnit[] = []
-  const extra = (id?: string) => id === 'note' || id === 'tags'
-  for (const id of ids) {
-    const last = units.at(-1)
-    if (extra(id) && last?.ids.length === 1 && extra(last.ids[0])) { last.ids.push(id); last.key = 'extras'; continue }
-    units.push({ key: extra(id) ? `extras-${id}` : id, ids: [id] })
-  }
-  const first = units.findIndex((unit) => unit.ids.some((id) => VARYING.has(id)))
-  return first < 0 ? { head: units, tail: [] } : { head: units.slice(0, first), tail: units.slice(first) }
+// Обе раскладки считаем вместе. Набор цифр и смена вида не требуют
+// ни нового замера, ни второго экземпляра клавиатуры.
+function useEntryLayout(ref: React.RefObject<HTMLElement | null>, editing: boolean, order: string,
+  incomeChips: boolean, expenseTiles: number, incomeTiles: number) {
+  const layouts = useMemo(() => entryLayouts(order.split(','), incomeChips), [order, incomeChips])
+  useLayoutEffect(() => {
+    const entry = ref.current
+    if (!entry) return
+    if (editing) {
+      delete entry.dataset.density
+      entry.removeAttribute('data-side')
+      entry.removeAttribute('data-short-pad')
+      return
+    }
+    const resize = () => {
+      const box = entryGeometry(entry.clientWidth, entry.clientHeight, layouts, expenseTiles, incomeTiles)
+      entry.dataset.density = box.density
+      entry.toggleAttribute('data-side', box.side)
+      entry.toggleAttribute('data-short-pad', box.shortPad)
+      entry.style.setProperty('--tile-columns', String(box.columns))
+      for (const key of ['head', 'save', 'keypad', 'above', 'below', 'gap', 'padding', 'tile', 'extra'] as const) {
+        entry.style.setProperty(`--entry-${key}`, `${box[key]}px`)
+      }
+    }
+    resize()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', resize)
+      return () => window.removeEventListener('resize', resize)
+    }
+    const observer = new ResizeObserver(resize)
+    observer.observe(entry)
+    return () => observer.disconnect()
+  }, [ref, editing, layouts, expenseTiles, incomeTiles])
+  return layouts
 }
 
 // «Сегодня» — сколько потрачено за сегодня, в валюте итогов, как в истории. Считает экран — один раз на изменение
@@ -304,15 +319,12 @@ export function UsualChips({ items, categories, tags, currencies, usualCurrency,
   }) : <span className="usual-empty">Здесь появятся траты, которые повторяются</span>}</div>
 }
 
-export function EntryLowerPreview({ units, main, additional, tags, tagOrder, state, renderFixed = () => null, withTags = true }: { units: EntryUnit[]; main: TileCategory[]; additional: TileCategory[]; tags: Tag[]; tagOrder?: ScreenOrder; state: LowerPreviewState; renderFixed?: (key: string) => React.ReactNode; withTags?: boolean }) {
-  return <>
-    {units.map((unit) => unit.key === 'keypad' ? <Keypad key="keypad" onKey={noop} inert/>
-      : unit.key === 'tiles' ? <CategoryTiles key="tiles" main={main} additional={additional} selectedId={state.categoryId} inert/>
-      : !unit.key.startsWith('extras') ? <div key={unit.key}>{renderFixed(unit.key)}</div>
-      : !withTags && !unit.ids.includes('note') ? null
-      : <ExtrasRow key={unit.key} tags={tags} order={tagOrder} showNote={unit.ids.includes('note')} showTags={withTags && unit.ids.includes('tags')} tagsFirst={unit.ids[0] === 'tags'} selected={state.tagIds} note={state.note} inert onChange={noop} onNote={noop}/>)}
-    <div className="entry-save"><button type="button" className={state.record === 'income' ? 'primary income' : 'primary'} tabIndex={-1} disabled={!state.canSave}>{state.saveLabel}</button>{state.editing && <button type="button" className="sheet-cancel ghost" tabIndex={-1} disabled aria-hidden>Отменить</button>}</div>
-  </>
+// В превью нужны только группы, в которых меняются плитки, заметка или теги.
+function EntryRows({ rows, render, preview }: {
+  rows: EntryUnit[]; render: (unit: EntryUnit) => React.ReactNode; preview?: boolean
+}) {
+  const visible = !preview || rows.some(({ key }) => key === 'tiles' || key.startsWith('extras'))
+  return <div className="entry-rows">{visible && rows.map(render)}</div>
 }
 
 // Связь браузера: новые теги создаются только онлайн. «Расход» не перерисовывается вместе с приложением, поэтому
@@ -429,6 +441,11 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     node.style.opacity = String(lastFade.current)
     const scroll = previewScroll.current ?? lowerLiveRef.current?.querySelector('.tag-strip')?.scrollLeft ?? 0
     previewScroll.current = null
+    const liveRows = lowerLiveRef.current?.querySelectorAll('.entry-rows')
+    node.querySelectorAll<HTMLElement>('.entry-rows').forEach((row, index) => {
+      const top = liveRows?.[index]?.scrollTop ?? 0
+      if (row.scrollTop !== top) row.scrollTop = top
+    })
     const strip = node.querySelector('.tag-strip')
     if (strip && strip.scrollLeft !== scroll) strip.scrollLeft = scroll
   }, [swipePreview])
@@ -1230,31 +1247,14 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   const usualSpending = useMemo(() => showsUsual ? usualExpenses(bootstrap.expenses, bootstrap.categories, bootstrap.tags ?? []) : NO_USUAL, [showsUsual, bootstrap.expenses, bootstrap.categories, bootstrap.tags])
   const usualEarning = useMemo(() => income ? usualIncomes(incomes, incomeCategories) : NO_USUAL, [income, incomes, incomeCategories])
   // «＋» запоминает место на всех пространствах. Пока цели нет, сама строка места не занимает.
-  const ids = entryBlocks.shown.map((block) => block.id).filter((id) => id !== 'week' || week)
-  // Клавиатуру «Расхода» раскладывает сам экран. Запоминаем её высоту для «Дохода»,
-  // в том числе при открытии записи из истории. При смене раскладки клавиатура
-  // может переехать в нижнюю часть экрана и стать другим элементом.
-  const layout = ids.join()
-  useLayoutEffect(() => {
-    const entry = entryRef.current
-    if (!entry) return
-    if (income) {
-      const reset = () => entry.style.removeProperty('--expense-keypad')
-      window.addEventListener('resize', reset)
-      return () => window.removeEventListener('resize', reset)
-    }
-    const pad = entry.querySelector('.keypad:not([inert])')
-    if (!pad || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => {
-      const height = pad.getBoundingClientRect().height
-      if (height) entry.style.setProperty('--expense-keypad', `0 1 ${height}px`)
-    })
-    observer.observe(pad)
-    return () => observer.disconnect()
-  }, [income, editing, layout])
-  const { head, tail } = entryUnits(income
-    ? [...(usualEarning.length ? ['usual'] : []), ...ids.filter((id) => id !== 'today' && id !== 'usual' && id !== 'tags')]
-    : ids)
+  const order = entryBlocks.shown.map((block) => block.id).filter((id) => id !== 'week' || hasWeek).join()
+  const incomeChips = useMemo(() => {
+    const open = new Set(incomeCategories.filter((category) => !category.archivedAt).map((category) => category.id))
+    return activeIncomes.some((item) => open.has(item.categoryId))
+  }, [activeIncomes, incomeCategories])
+  const layouts = useEntryLayout(entryRef, editing, order, incomeChips,
+    expenseTiles.shown.length + Number(!!expenseTiles.more.length), incomeTiles.shown.length + Number(!!incomeTiles.more.length))
+  const { before, after } = income ? layouts.income : layouts.expense
   const usualItems = income ? usualEarning : usualSpending
   const online = useSyncExternalStore(subscribeOnline, readOnline)
   const pickUsual = (item: UsualExpense) => {
@@ -1274,14 +1274,18 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     : id === 'today' ? todaySpent && <TodayLine total={todaySpent}/>
     : id === 'usual' ? <UsualChips items={usualItems} categories={income ? incomeCategories : bootstrap.categories} tags={income ? NO_TAGS : tags} currencies={bootstrap.currencies} usualCurrency={defaultCurrency()} inert={!live} onPick={live ? pickUsual : undefined} income={income}/>
     : null
-  const liveUnit = (unit: EntryUnit) => unit.key === 'keypad' ? <Keypad key="keypad" onKey={key}/>
-    : unit.key === 'week' || unit.key === 'today' || unit.key === 'usual' ? <div key={unit.key}>{fixedBlock(unit.key)}</div>
+  const liveUnit = (unit: EntryUnit) => unit.key === 'week' || unit.key === 'today' || unit.key === 'usual' ? <div key={unit.key}>{fixedBlock(unit.key)}</div>
     : unit.key === 'tiles' ? <CategoryTiles key="tiles" main={main} additional={additional} selectedId={selectedCategoryId} onPick={chooseCategory} onMore={() => setCategorySheet(true)}/>
     : <ExtrasRow key={unit.key} tags={tags} order={tagOrder} showNote={unit.ids.includes('note')} showTags={!income && unit.ids.includes('tags')} tagsFirst={unit.ids[0] === 'tags'} selected={form.tagIds} note={form.note} online={online} onChange={(tagIds) => setForm((value) => ({ ...value, tagIds }))} onNote={() => setNoteSheet(true)} onCreate={(name) => createTagOrReuse(workspaceId, name, TAG_COLORS[tags.length % TAG_COLORS.length] ?? null, publishTag)}/>
   // Превью нижней части рисует свою запись: улетающий доход — плитками доходов.
   const previewKind = swipePreview?.record ?? kind
   const previewTiles: { shown: TileCategory[]; more: TileCategory[] } = previewKind === 'income' ? incomeTiles : expenseTiles
-  return <section ref={sectionRef} className={`entry-view${hasWeek ? ' with-week' : ''}${current ? ' editing' : ''}${editing ? ' arranging' : ''}${income ? ' income' : ''}`} aria-label="Ввод суммы" onPointerDown={swipeStart} onPointerMove={swipeMove} onPointerUpCapture={swipeEnd} onPointerCancel={swipeCancel}>
+  const previewUnit = (unit: EntryUnit) => unit.key === 'tiles'
+    ? <CategoryTiles key="tiles" main={previewTiles.shown} additional={previewTiles.more} selectedId={swipePreview!.categoryId} inert/>
+    : unit.key.startsWith('extras')
+      ? <ExtrasRow key={unit.key} tags={tags} order={tagOrder} showNote={unit.ids.includes('note')} showTags={previewKind !== 'income' && unit.ids.includes('tags')} tagsFirst={unit.ids[0] === 'tags'} selected={swipePreview!.tagIds} note={swipePreview!.note} inert onChange={noop} onNote={noop}/>
+      : <div key={unit.key}>{fixedBlock(unit.key, false)}</div>
+  return <section ref={sectionRef} className={`entry-view${current ? ' editing' : ''}${editing ? ' arranging' : ''}${income ? ' income' : ''}`} aria-label="Ввод суммы" onPointerDown={swipeStart} onPointerMove={swipeMove} onPointerUpCapture={swipeEnd} onPointerCancel={swipeCancel}>
     <div className="swipe-area" inert={editing}>
       <div className="entry-track" ref={trackRef}>
         {olderFace && <div className="entry-card aside older" aria-hidden="true"><EntryCard face={olderFace}/></div>}
@@ -1299,13 +1303,20 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
             <TilesArrange layout={incomeTiles} onChange={(incomeCategoryOrder) => saveOrder({ incomeCategoryOrder })}/>
           </EditBlock></div>
         : <EntryArrange blocks={entryBlocks} onBlocks={(next) => onScreensChange({ entryBlocks: toBlockLayout(next) })} tiles={expenseTiles} tags={tags} tagOrder={tagOrder} onOrder={saveOrder} fixedBody={(id) => fixedBlock(id, false)}/>}{saveRow}</>
-      : <>
-        {head.map(liveUnit)}
-        <div className={`entry-lower${tail.some((unit) => unit.key === 'keypad') ? ' with-keypad' : ''}`}>
-          <div ref={lowerLiveRef} className="entry-lower-live">{tail.map(liveUnit)}{saveRow}</div>
-          {swipePreview && <div ref={lowerPreviewRef} className="entry-lower-preview" aria-hidden="true" inert><EntryLowerPreview units={tail} main={previewTiles.shown} additional={previewTiles.more} tags={tags} tagOrder={tagOrder} state={swipePreview} renderFixed={(id) => fixedBlock(id, false)} withTags={previewKind !== 'income'}/></div>}
+      : <div className="entry-lower">
+        <div ref={lowerLiveRef} className="entry-lower-live">
+          <EntryRows rows={before} render={liveUnit}/>
+          <Keypad onKey={key}/>
+          <EntryRows rows={after} render={liveUnit}/>
+          {saveRow}
         </div>
-      </>}
+        {swipePreview && <div ref={lowerPreviewRef} className="entry-lower-preview" aria-hidden="true" inert>
+          <EntryRows rows={before} render={previewUnit} preview/>
+          <div className="keypad-space"/>
+          <EntryRows rows={after} render={previewUnit} preview/>
+          <div className="entry-save"><button type="button" className={previewKind === 'income' ? 'primary income' : 'primary'} tabIndex={-1} disabled={!swipePreview.canSave}>{swipePreview.saveLabel}</button>{swipePreview.editing && <button type="button" className="sheet-cancel ghost" tabIndex={-1} disabled aria-hidden>Отменить</button>}</div>
+        </div>}
+      </div>}
     {weekOpen && week && week.kind !== 'income' && <WeekSheet line={week} selected={form.currency} currencies={bootstrap.currencies} onClose={() => setWeekOpen(false)}/>}
     {dateSheet && <DateSheet value={entryDate} onClose={() => setDateSheet(false)} onPick={(value) => { setForm({ ...form, occurredAt: value }); setDateSheet(false) }}/>}
     {categorySheet && <CategorySheet categories={additional} selectedId={selectedCategoryId ?? undefined} onClose={() => setCategorySheet(false)} onPick={chooseCategory}/>}

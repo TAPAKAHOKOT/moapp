@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as accessFlow from './access-flow'
 import App, { AnalyticsView, CardReviewView, CapabilityScreen, CreateWorkspaceSheet, EntryView, fallbackAnalytics, formatEntryDate, formatHistoryDate, HistoryView, pagerTabsAt, RecoverySave, SettingsView, useToast, WorkspaceSwitcher } from './App'
 import { splitDraft, SplitSheet } from './screens/Split'
-import { entryUnits, usualExpenses } from './screens/Entry'
+import { entryUnits } from './entry-layout'
+import { usualExpenses } from './screens/Entry'
 import { ModsView, readStatementFile, statementFeedback } from './screens/Mods'
 import { comparisonLabel, keepLeaving } from './screens/Analytics'
 import { CARD_MOTION_MS } from './ui'
@@ -2160,20 +2161,20 @@ describe('screens made of blocks', () => {
   it('stands «Расход» blocks in the person\'s order, with the note and tags sharing a row when they meet', () => {
     const bootstrap = expenseBootstrap({ tags: personalTags })
     const view = (shown: string[]) => <EntryView userId="user-a" workspaceId="workspace-a" workspace={bootstrap.workspace} bootstrap={bootstrap} setBootstrap={vi.fn()} currentId={null} setCurrentId={vi.fn()} refreshPending={vi.fn()} onDraftDirtyChange={vi.fn()} active blocks={{ shown, hidden: [] }}/>
-    const layout = (container: HTMLElement) => [...container.querySelectorAll('.entry-view > .keypad, .entry-lower-live > *')].map((node) => node.classList[0])
+    const layout = (container: HTMLElement) => [...container.querySelectorAll('.entry-lower-live > :not(.entry-rows), .entry-lower-live > .entry-rows > *')].map((node) => node.classList[0])
     const { container, rerender } = render(view(['keypad', 'tiles', 'note', 'tags']))
-    // Обычный порядок — прежняя раскладка: клавиатура отдельно, всё остальное под слоем превью.
+    // Ряды до и после клавиатуры меняются независимо.
     expect(layout(container)).toEqual(['keypad', 'categories', 'extras-row', 'entry-save'])
-    expect(container.querySelector('.entry-lower.with-keypad')).toBeNull()
+    const keypad = container.querySelector('.keypad')
 
     rerender(view(['tiles', 'keypad', 'tags', 'note']))
     expect(layout(container)).toEqual(['categories', 'keypad', 'extras-row', 'entry-save'])
-    expect(container.querySelector('.entry-lower.with-keypad')).not.toBeNull()
+    expect(container.querySelector('.keypad')).toBe(keypad)
     expect([...container.querySelector('.extras-row')!.children].map((node) => node.className.split(' ')[0])).toEqual(['tag-strip', 'tag-add'])
 
     rerender(view(['note', 'keypad', 'tiles', 'tags']))
     expect(layout(container)).toEqual(['extras-row', 'keypad', 'categories', 'extras-row', 'entry-save'])
-    expect(entryUnits(['keypad', 'tiles', 'note', 'tags'])).toEqual({ head: [{ key: 'keypad', ids: ['keypad'] }], tail: [{ key: 'tiles', ids: ['tiles'] }, { key: 'extras', ids: ['note', 'tags'] }] })
+    expect(entryUnits(['keypad', 'tiles', 'note', 'tags'])).toEqual({ before: [], after: [{ key: 'tiles', ids: ['tiles'] }, { key: 'extras', ids: ['note', 'tags'] }] })
   })
 
   it('puts the filters and the total in the person\'s order and moves them with ≡', () => {

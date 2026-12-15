@@ -61,7 +61,9 @@ async function geometry(page, { key, minKey }) {
       .filter((node) => !node.closest('.entry-lower-preview'))
       .map((node) => {
         const { top, bottom } = node.getBoundingClientRect()
-        return { name: node.classList[0], top, bottom }
+        const area = node.closest('.entry-rows')?.getBoundingClientRect()
+        const clip = (y) => area ? Math.min(area.bottom, Math.max(area.top, y)) : y
+        return { name: node.classList[0], top: clip(top), bottom: clip(bottom) }
       })
     return {
       width: innerWidth, height: innerHeight, rows,
@@ -92,7 +94,9 @@ async function compactLayouts(sasha, zhenya) {
   const sizes = [
     { width: 430, height: 739, minKey: 44 },
     { width: 414, height: 736, minKey: 44 },
-    { width: 375, height: 667, minKey: 36 },
+    { width: 375, height: 667, minKey: 44 },
+    { width: 320, height: 568, minKey: 44 },
+    { width: 667, height: 375, minKey: 44 },
     { ...sasha.viewportSize(), key: 52 },
   ]
   const shown = ['week', 'today', 'usual', 'tags', 'keypad', 'tiles', 'note']
@@ -100,7 +104,7 @@ async function compactLayouts(sasha, zhenya) {
   await zhenya.reload()
   // У Саши теги рядом с заметкой. У Жени ждём загрузки отдельного ряда над клавиатурой.
   await entry(sasha).locator('.extras-row:has(.extra-note) .tag-strip').waitFor()
-  await entry(zhenya).locator('.extras-row:has(.tag-strip) + .keypad').waitFor()
+  await entry(zhenya).locator('.entry-rows:first-child .extras-row .tag-strip').waitFor()
   for (const page of [sasha, zhenya]) {
     await line(page).waitFor()
     await entry(page).locator('.entry-today').waitFor()
@@ -108,7 +112,30 @@ async function compactLayouts(sasha, zhenya) {
     for (const { width, height, ...keys } of sizes) {
       await page.setViewportSize({ width, height })
       await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [width, height])
-      await geometry(page, keys)
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      if (width < height) await geometry(page, keys)
+      const positions = () => entry(page).evaluate((root) => {
+        const buttons = root.querySelectorAll('.keypad button, .entry-lower-live .entry-save .primary')
+        return [...buttons].map((button) => {
+          const { x, y, width, height } = button.getBoundingClientRect()
+          return { x, y, width, height }
+        })
+      })
+      const start = await positions()
+      assert.equal(start.length, 13)
+      assert.ok(start.every((box) => box.height >= 44), JSON.stringify(start))
+      if (height === 568) {
+        const scrolled = await entry(page).locator('.entry-lower-live .entry-rows').evaluateAll((rows) => {
+          for (const row of rows) row.scrollTop = row.scrollHeight
+          return rows.some((row) => row.scrollTop > 0)
+        })
+        assert.ok(scrolled, 'На самом низком экране прокручиваются дополнительные строки')
+        assert.deepEqual(await positions(), start)
+      }
+      await entry(page).getByRole('radio', { name: 'Доход' }).tap()
+      assert.deepEqual(await positions(), start, `Доход · ${width}×${height}`)
+      await entry(page).getByRole('radio', { name: 'Расход' }).tap()
+      assert.deepEqual(await positions(), start, `Расход · ${width}×${height}`)
     }
   }
 }

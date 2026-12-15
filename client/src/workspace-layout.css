@@ -920,48 +920,6 @@ textarea,
 }
 
 @media (max-width: 420px) and (max-height: 700px) {
-  /* 320 × 568 and similar compact phones: the category row stays above nav. */
-  .entry-view {
-    min-height: 431px;
-  }
-  /* Шапка карточки здесь в один ряд: «Новый» и корзина встают вровень с датой, а не поверх плашки валюты под ней. */
-  .entry-actions {
-    top: 6px;
-  }
-
-  .swipe-area {
-    flex: 0 1 105px;
-    min-height: 96px;
-  }
-
-  .topline {
-    min-height: 44px;
-    padding: 0 16px;
-    align-items: center;
-  }
-
-  .topline > div {
-    position: relative;
-    display: flex;
-    height: 44px;
-    align-items: flex-end;
-  }
-
-  .topline .eyebrow {
-    position: absolute;
-    top: 2px;
-    left: 0;
-    margin: 0;
-    font-size: 9px;
-    line-height: 10px;
-  }
-
-  .topline .date-chip {
-    min-height: 44px;
-    padding-top: 10px;
-    margin-block: 0;
-  }
-
   .amount-row {
     height: 61px;
     padding: 0 16px;
@@ -970,29 +928,6 @@ textarea,
   .amount-row button,
   .amount-row .review-currency {
     margin-top: 0;
-  }
-
-  .entry-delete {
-    top: 0;
-    right: 16px;
-  }
-
-  .keypad {
-    flex: 1 1 198px;
-    min-height: 168px;
-    max-height: 198px;
-    gap: 4px;
-    padding: 3px 12px;
-  }
-
-  .keypad button {
-    min-height: 0;
-    border-radius: var(--radius-control);
-    font-size: 24px;
-  }
-
-  .keypad .keypad-aux {
-    font-size: 19px;
   }
 
   .categories {
@@ -1037,46 +972,6 @@ textarea,
 }
 
 @media (max-height: 520px) and (orientation: landscape) {
-  .entry-view {
-    display: grid;
-    grid-template-columns: minmax(250px, .9fr) minmax(300px, 1.1fr);
-    grid-template-rows: minmax(105px, 1fr) auto auto;
-    min-height: 100%;
-  }
-
-  .entry-view .swipe-area {
-    grid-column: 1;
-    grid-row: 1;
-    min-height: 105px;
-  }
-
-  .entry-view .keypad {
-    grid-column: 2;
-    grid-row: 1 / 4;
-    min-height: 260px;
-    max-height: none;
-    padding-block: 5px;
-  }
-
-  .entry-view .categories {
-    grid-column: 1;
-    grid-row: 2;
-    padding-top: 3px;
-  }
-
-  .entry-view .main-categories button {
-    min-height: 52px;
-  }
-
-  .entry-view .entry-save {
-    grid-column: 1;
-  }
-
-  .entry-view .entry-save {
-    grid-row: 3;
-    padding-top: 4px;
-  }
-
   .sheet-backdrop {
     padding-top: max(2px, env(safe-area-inset-top));
   }
@@ -1308,17 +1203,6 @@ textarea,
 }
 
 @media (max-height: 600px) {
-  /* Совсем низкий экран (iPhone SE в браузере с панелями): всё ужимается ещё сильнее, но остаётся без прокрутки. */
-  .swipe-area {
-    min-height: 84px;
-  }
-
-  .keypad {
-    min-height: 130px;
-    gap: 4px;
-    padding: 3px 12px;
-  }
-
   .categories {
     padding-top: 6px;
   }
@@ -4898,24 +4782,6 @@ button.incomes-card {
   border-radius: var(--radius-icon);
 }
 
-/* Если выше клавиатуры стоят плитки или ряд тегов, клавиатура оказывается под слоем превью свайпа — и растёт там так же,
-   как на своём обычном месте. */
-.entry-lower.with-keypad {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-.entry-lower.with-keypad > .entry-lower-live {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-/* На невысоком экране у клавиатуры есть потолок; лишнее место уходит наверх, к сумме, как при обычном порядке. */
-.entry-lower.with-keypad > .entry-lower-live,
-.entry-lower.with-keypad > .entry-lower-preview {
-  justify-content: flex-end;
-}
-
 /* Неделя — две строки при любой подсказке. В настройке та же подпись без стрелки. */
 .entry-week {
   display: flex;
@@ -4983,104 +4849,6 @@ button.incomes-card {
 
 .arrange-week .edit-remove {
   left: -26px;
-}
-
-/* Четыре клавиши по 59 или 52 pt, три промежутка по 6 и два поля по 6.
-   Запас высоты остаётся у суммы, а на низком экране клавиатура может ужаться. */
-@media (min-height: 701px) {
-  .entry-view.with-week .topline {
-    padding-bottom: 1px;
-  }
-
-  .entry-view.with-week .categories {
-    padding-top: 10px;
-  }
-
-  .entry-view.with-week:not(.income) .keypad {
-    flex: 0 1 266px;
-  }
-
-  .entry-view.with-week:has(.entry-today):has(.entry-usual) .keypad {
-    flex-basis: 238px;
-  }
-}
-
-/* С неделей, «Сегодня» и «Как обычно» место нужно и для двух отдельных рядов тегов и заметки.
-   Сначала ужимаем отступы и сумму. Клавиатура занимает остаток в любом порядке блоков. */
-@media (orientation: portrait) and (max-height: 843px) {
-  .with-week:not(.arranging) .amount-row {
-    height: 62px;
-  }
-
-  .with-week:not(.arranging) .amount-value[data-size="normal"] {
-    font-size: 56px;
-  }
-
-  .with-week:not(.arranging) .amount-row button {
-    position: relative;
-    margin-top: 0;
-  }
-
-  .with-week:not(.arranging) .entry-week {
-    margin-bottom: 0;
-  }
-
-  .with-week:not(.arranging) .entry-today {
-    padding-block: 0 2px;
-  }
-
-  .with-week:not(.arranging, .income) .entry-usual {
-    padding-block: 0;
-  }
-
-  .with-week:not(.arranging) .extras-row {
-    padding-top: 3px;
-  }
-
-  .with-week:not(.arranging) .entry-save {
-    padding-block: 6px 0;
-  }
-}
-
-/* Четыре клавиши по 44 pt с полями и промежутками занимают 194 pt.
-   На самых низких экранах клавиатура может сжаться дальше, сумма не обрезается. */
-@media (orientation: portrait) and (max-height: 780px) {
-  .with-week:not(.arranging) .amount-row {
-    height: 52px;
-  }
-
-  .with-week:not(.arranging) .amount-value[data-size="normal"] {
-    font-size: 48px;
-  }
-
-  .with-week:not(.arranging) .keypad {
-    min-height: 150px;
-    gap: 4px;
-    padding-block: 3px;
-  }
-
-  .with-week:not(.arranging) .categories {
-    padding-top: 3px;
-  }
-
-  .with-week:not(.arranging) .main-categories button {
-    min-height: 48px;
-    gap: 4px;
-  }
-
-  .with-week:not(.arranging) .entry-save :is(.primary, .sheet-cancel) {
-    min-height: 44px;
-  }
-}
-
-@media (max-width: 420px) and (max-height: 700px) {
-  .with-week:not(.arranging) .topline {
-    padding-top: 0;
-  }
-
-  .with-week:not(.arranging) .swipe-area {
-    flex: 1 0 auto;
-  }
 }
 
 .week-value {
@@ -5590,21 +5358,240 @@ button.incomes-card {
   pointer-events: auto;
 }
 
-@media (max-width: 420px) and (max-height: 700px) {
-  /* Подпись и дата делят одну строку высотой 44 pt. До текста даты остаётся 24 pt. */
-  .entry-card .kind-switch button::after {
-    top: -5px;
-    height: 24px;
-  }
+/* Раскладка ввода. Высоты задаёт entryGeometry по области страницы без шапки и капсулы.
+   Клавиатура одна, превью свайпа закрывает только изменяемые ряды и «Сохранить». */
+.entry-view:not(.arranging) .swipe-area {
+  flex: 0 0 var(--entry-head);
+}
 
-  .entry-card:not(.aside) .kind-switch + .date-chip::after {
-    top: 17px;
-  }
+.entry-lower {
+  flex: 1 1 0;
+  min-height: 0;
+}
 
-  /* В правом нижнем углу области даты на узком экране приоритет у кнопки валюты. */
-  .entry-card .amount-row button {
-    position: relative;
-  }
+.entry-lower-live,
+.entry-lower-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--entry-above) var(--entry-keypad) var(--entry-below) var(--entry-save);
+  height: 100%;
+  background: transparent;
+}
+
+.entry-lower-preview > :is(.entry-rows:not(:empty), .entry-save) {
+  background: var(--paper);
+}
+
+.entry-rows {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+}
+
+.entry-rows > * {
+  flex: none;
+}
+
+.entry-rows:first-child > :first-child {
+  margin-top: auto;
+}
+
+/* Горизонтальные полосы не должны перехватывать вертикальную прокрутку рядов. */
+.entry-rows :is(.tag-strip, .entry-usual),
+.entry-rows :is(.tag-strip, .entry-usual) * {
+  touch-action: pan-x pan-y;
+}
+
+.entry-rows .entry-usual {
+  padding-block: 6px;
+}
+
+.entry-rows .entry-today {
+  min-height: 26px;
+  line-height: 18px;
+}
+
+.entry-rows .extras-row {
+  padding-top: calc(var(--entry-extra) - 30px);
+}
+
+.entry-rows .categories {
+  padding: 6px 16px 0;
+}
+
+.entry-rows .main-categories {
+  grid-template-columns: repeat(auto-fit, minmax(calc((100% + 6px) / var(--tile-columns) - 6px), 1fr));
+  gap: 6px;
+}
+
+.entry-rows .main-categories button {
+  min-width: 0;
+  min-height: var(--entry-tile);
+  padding-inline: 3px;
+  gap: 4px;
+}
+
+.entry-rows .main-categories button span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entry-lower .keypad {
+  min-height: 0;
+  max-height: none;
+  gap: var(--entry-gap);
+  padding-block: var(--entry-padding);
+}
+
+.entry-lower .keypad button {
+  min-height: 44px;
+}
+
+.entry-lower .entry-save {
+  min-height: 0;
+  padding-block: 2px;
+}
+
+.entry-lower .entry-save :is(.primary, .sheet-cancel) {
+  min-height: min(48px, calc(var(--entry-save) - 4px));
+}
+
+.entry-view:not(.arranging) .topline {
+  height: 80px;
+  padding-bottom: 0;
+}
+
+.entry-view:not(.arranging) .amount-row {
+  height: 94px;
+}
+
+.entry-view:not(.arranging, [data-density="full"]) .topline {
+  height: 70px;
+}
+
+.entry-view:not(.arranging, [data-density="full"]) .amount-row {
+  height: 62px;
+}
+
+.entry-view:not(.arranging, [data-density="full"]) .amount-value[data-size="normal"] {
+  font-size: 56px;
+}
+
+.entry-view:not(.arranging, [data-density="full"]) .amount-row button {
+  position: relative;
+  margin-top: 0;
+}
+
+.entry-view:not([data-density="full"]) .entry-rows .entry-week {
+  margin-bottom: 0;
+}
+
+.entry-view:not([data-density="full"]) .entry-rows .entry-today {
+  min-height: 20px;
+  padding-block: 0 2px;
+}
+
+/* Низкая страница сохраняет прежние зоны касания даты и переключателя. */
+.entry-view[data-density="tight"]:not(.arranging) .topline {
+  height: 44px;
+  padding-top: 0;
+}
+
+.entry-view[data-density="tight"] .topline > div {
+  position: relative;
+  display: flex;
+  height: 44px;
+  align-items: flex-end;
+}
+
+.entry-view[data-density="tight"] .topline .eyebrow {
+  position: absolute;
+  top: 2px;
+  left: 0;
+  margin: 0;
+  font-size: 10px;
+  line-height: 10px;
+}
+
+.entry-view[data-density="tight"] .date-chip {
+  margin-block: 0;
+  padding-top: 10px;
+}
+
+.entry-view[data-density="tight"] .kind-switch button::after {
+  top: -5px;
+  height: 24px;
+}
+
+.entry-view[data-density="tight"] .entry-card:not(.aside) .kind-switch + .date-chip::after {
+  top: 17px;
+}
+
+.entry-view[data-density="tight"] .entry-actions {
+  top: 0;
+}
+
+.entry-view[data-density="tight"]:not(.arranging) .amount-row {
+  height: 52px;
+}
+
+.entry-view[data-density="tight"]:not(.arranging) .amount-value[data-size="normal"] {
+  font-size: 48px;
+}
+
+.entry-view[data-density="tight"] .entry-save {
+  padding-block: 4px 0;
+}
+
+/* После поворота цифры занимают правую половину, слева остаются сумма, ряды и кнопка. */
+.entry-view[data-short-pad] .keypad {
+  grid-template-columns: repeat(4, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+}
+
+.entry-view[data-side] .swipe-area {
+  width: 50%;
+}
+
+.entry-view[data-side] .entry-actions {
+  right: calc(50% + 12px);
+}
+
+.entry-view[data-side] .entry-lower {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.entry-view[data-side] .entry-lower-live > * {
+  pointer-events: auto;
+}
+
+.entry-view[data-side] :is(.entry-lower-live, .entry-lower-preview) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: var(--entry-head) var(--entry-above) var(--entry-below) var(--entry-save);
+}
+
+.entry-view[data-side] :is(.keypad, .keypad-space) {
+  grid-column: 2;
+  grid-row: 1 / -1;
+}
+
+.entry-view[data-side] :is(.entry-lower-live, .entry-lower-preview) > :first-child {
+  grid-row: 2;
+}
+
+.entry-view[data-side] :is(.entry-lower-live, .entry-lower-preview) > :nth-child(3) {
+  grid-row: 3;
+}
+
+.entry-view[data-side] .entry-lower .entry-save {
+  grid-row: 4;
 }
 
 .history-toolbar > .kind-switch {
@@ -5613,19 +5600,6 @@ button.incomes-card {
 
 .kind-switch button:disabled {
   opacity: 1;
-}
-
-/* Под высоту «Расхода» подстраивается только «Доход». Пока замера нет,
-   ряд чипов берёт свои 44 pt из свободной полосы карточки.
-   При нехватке места клавиатура по-прежнему может сжиматься. */
-@media (min-height: 701px) {
-  .entry-view.income:has(.entry-usual) {
-    --income-keypad: 1 1 280px;
-  }
-
-  .entry-view.income .keypad {
-    flex: var(--expense-keypad, var(--income-keypad, 1 1 236px));
-  }
 }
 
 .entry-view.income .usual-chip {
