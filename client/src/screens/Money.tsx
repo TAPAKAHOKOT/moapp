@@ -280,12 +280,23 @@ function CoinChart({ place, bootstrap, currency, today }: { place: Place; bootst
   </div>
 }
 
-// Общее место для ошибки и сообщения о сети сохраняет положение полей и кнопок.
-function ProblemLine({ problem, online }: { problem: string | null; online: boolean }) {
-  return <div className="place-messages">
-    {problem && <p className="place-error" role="alert">{problem}</p>}
-    {!online && <p className="sheet-copy place-offline">Кошельки можно менять только при подключении к сети.</p>}
-  </div>
+// Подсказка по-прежнему задаёт высоту, даже если сама заняла несколько строк.
+// Ошибка временно видна на её месте. Кнопка повтора остаётся там же.
+function WalletHint({ problem, withChange, children }: {
+  problem: string | null; withChange?: boolean; children: React.ReactNode
+}) {
+  return <p className={withChange ? 'place-hint wallet with-change' : 'place-hint wallet'} role={problem ? undefined : 'status'}>
+    <span aria-hidden={problem ? true : undefined}>{children}</span>
+    {problem && <span className="place-error" role="alert">{problem}</span>}
+  </p>
+}
+
+// Без сети кнопка уже недоступна. На ней можно объяснить почему, не закрывая ошибку в подсказке.
+function PlaceSubmit({ online, disabled, label }: { online: boolean; disabled: boolean; label: string }) {
+  const noteId = useId()
+  return <button className="primary" disabled={disabled || !online} aria-label={label} aria-describedby={online ? undefined : noteId}>
+    {online ? label : <span id={noteId} className="sheet-copy place-offline">Кошельки можно менять только при подключении к сети.</span>}
+  </button>
 }
 
 const amountText = (amount: PlaceAmount | undefined) => (amount ? assetAmountInput(amount.amountMinor, amount.scale) : '')
@@ -383,7 +394,8 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
   const { placeAmounts, positions, positionDays, rates } = bootstrap
   const stocks = useMemo(() => place.kind === 'shares' ? stocksOnDay({ positions, positionDays, currency, rates }, place.id, today, unit.decimals) : null,
     [place.kind, place.id, positions, positionDays, today, unit.decimals, currency, rates])
-  const portfolio = useStockDrafts(bootstrap, currency, stocks?.rows)
+  const portfolio = useStockDrafts(bootstrap, currency, () => setProblem(null), stocks?.rows)
+  const notice = removed ? 'Кошелёк уже удалён.' : problem
   const history = useMemo(() => stocks ? [] : placeHistory(placeAmounts ?? [], place.id, today, { positions, positionDays }),
     [placeAmounts, positions, positionDays, place.id, today, stocks])
   // Удалённое место держит последнюю историю: шторка не прыгает, пока человек читает «Кошелёк уже удалён».
@@ -525,13 +537,13 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
   return <><PlaceEditor title={place.name} busy={busy} onClose={onClose} onSave={save}>
     {stocks ? <>
       {nameField}
-      <StockFields portfolio={portfolio} unit={unit} today={today} previousDay={stocks.previousDay} locked={locked} online={online}/>
+      <StockFields portfolio={portfolio} unit={unit} today={today} previousDay={stocks.previousDay} locked={locked} online={online} problem={notice}/>
     </> : <>
       <AmountField value={draft} currency={unit} focus disabled={locked}
         onChange={(value) => { setProblem(null); setAmountDraft(value) }}/>
-      <p className="place-hint wallet with-change" role="status">
+      <WalletHint withChange problem={notice}>
         {!removed && <DraftHint place={place} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>}
-      </p>
+      </WalletHint>
       {coin && <CoinChart place={place} bootstrap={bootstrap} currency={currency} today={today}/>}
       {shownHistory.length > 0 && <div className={coin ? 'place-history coin' : 'place-history'} role="group" aria-labelledby="place-history-title">
         <h3 id="place-history-title">Раньше</h3>
@@ -543,8 +555,7 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
       </div>}
       {nameField}
     </>}
-    <ProblemLine online={online} problem={removed ? 'Кошелёк уже удалён.' : problem}/>
-    <button className="primary" disabled={locked || !online || !valid}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
+    <PlaceSubmit online={online} disabled={locked || !valid} label={busy ? 'Сохраняем…' : 'Сохранить'}/>
     <button type="button" className="danger-link" disabled={locked || !online} onClick={() => void remove()}>Удалить кошелёк</button>
   </PlaceEditor>{portfolio.picker}{confirmation}</>
 }
@@ -601,7 +612,6 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
 }) {
   const id = useRef('')
   if (!id.current) id.current = crypto.randomUUID()
-  const portfolio = useStockDrafts(bootstrap, currency)
   // Попытки без ответа — каждая могла записать место.
   const attempts = useRef<Attempt[]>([])
   const [name, setName] = useState('')
@@ -624,6 +634,7 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
   const [currencyOpen, setCurrencyOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const portfolio = useStockDrafts(bootstrap, currency, () => setProblem(null))
   const own = useOwnSave(workspaceId)
   const listed = !coin || available.some((item) => item.code === code)
   const minor = shares ? 0 : listed ? draftMinor(draft, unit) : null
@@ -683,16 +694,15 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
       </div>
       {!shares && <CurrencyField label={unitLabel} unit={unit} open={currencyOpen} busy={busy} onOpen={() => setCurrencyOpen(true)}/>}
       {shares
-        ? <StockFields portfolio={portfolio} unit={unit} today={today} locked={busy} online={online}/>
+        ? <StockFields portfolio={portfolio} unit={unit} today={today} locked={busy} online={online} problem={problem}/>
         : <>
           <AmountField label={coin ? 'Сколько монет' : undefined} value={draft} currency={unit} disabled={busy}
             onChange={(value) => { setProblem(null); setFields({ ...fields, [type]: { unit, draft: value } }) }}/>
-          <p className="place-hint wallet" role="status">
+          <WalletHint problem={problem}>
             <DraftHint place={{ id: id.current, currency: code }} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>
-          </p>
+          </WalletHint>
         </>}
-      <ProblemLine online={online} problem={problem}/>
-      <button className="primary" disabled={busy || !online || !valid}>{busy ? 'Добавляем…' : 'Добавить'}</button>
+      <PlaceSubmit online={online} disabled={busy || !valid} label={busy ? 'Добавляем…' : 'Добавить'}/>
     </PlaceEditor>
     {shares && portfolio.picker}
     {currencyOpen && <CurrencySheet currencies={bootstrap.currencies} used={['RSD', 'EUR', 'RUB', 'USD']}
@@ -700,6 +710,7 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
         onSelect={(next) => {
           setCurrencyOpen(false)
           if (next === code) return
+          setProblem(null)
           const unit = currencyInfo(bootstrap, next, coin ? COIN_SCALE : undefined)
           setFields({ ...fields, [type]: { unit, draft: placeInput(draft, unit) ?? '' } })
         }}/>}
@@ -754,11 +765,14 @@ type StockEdit = {
 
 // Введённые строки остаются в шторке, в том числе пустые и дробные с запятой на конце.
 // Нетронутые поля берём из последнего ответа сервера, а на запись отправляем только изменения.
-function useStockDrafts(bootstrap: Bootstrap, currency: string, saved: StockRow[] = []) {
+function useStockDrafts(bootstrap: Bootstrap, currency: string, onEdit: () => void, saved: StockRow[] = []) {
   const [edits, setEdits] = useState<Record<string, StockEdit>>({})
   const [open, setOpen] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
-  const edit = (id: string, fields: StockEdit) => setEdits((all) => ({ ...all, [id]: { ...all[id], ...fields } }))
+  const edit = (id: string, fields: StockEdit) => {
+    onEdit()
+    setEdits((all) => ({ ...all, [id]: { ...all[id], ...fields } }))
+  }
   const originals = new Map(saved.map((row) => [row.position.id, row]))
   const ids = [...originals.keys(), ...Object.keys(edits).filter((id) => edits[id].currency && !originals.has(id))]
   const additions: NewPosition[] = []
@@ -814,8 +828,8 @@ function useStockDrafts(bootstrap: Bootstrap, currency: string, saved: StockRow[
 type Portfolio = ReturnType<typeof useStockDrafts>
 type InlineStock = Portfolio['rows'][number]
 
-function StockFields({ portfolio, unit, today, previousDay, locked, online }: {
-  portfolio: Portfolio; unit: Currency; today: string; previousDay?: string; locked: boolean; online: boolean
+function StockFields({ portfolio, unit, today, previousDay, locked, online, problem }: {
+  portfolio: Portfolio; unit: Currency; today: string; previousDay?: string; locked: boolean; online: boolean; problem: string | null
 }) {
   const { rows, open, setOpen, edit, add, rates } = portfolio
   const held = rows.flatMap((row) => !row.removed && row.current
@@ -838,9 +852,9 @@ function StockFields({ portfolio, unit, today, previousDay, locked, online }: {
       })}
     </div>}
     <button type="button" className="sheet-cancel add-position" disabled={locked || !online} onClick={add}>＋ Акция или фонд</button>
-    <p className={previousDay === undefined ? 'place-hint wallet' : 'place-hint wallet with-change'} role="status">
+    <WalletHint withChange={previousDay !== undefined} problem={problem}>
       {(rows.length > 0 || previousDay !== undefined) && <StockTotal unit={unit} today={today} stocks={{ ...totals, previousDay }}/>}
-    </p>
+    </WalletHint>
   </div>
 }
 

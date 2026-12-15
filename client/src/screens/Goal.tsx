@@ -255,7 +255,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
       onClose()
     } catch (error) {
       if (error instanceof WorkspaceApiError && error.code === 'SAVE_TIMEOUT') {
-        setProblem(error.message)
+        setProblem(saved ? error.message : 'Нет ответа. Попробуйте ещё раз.')
       } else if (error instanceof WorkspaceApiError && error.code === 'GOAL_MONTH_CLOSED') {
         const closed = (error.details as { month: string } | undefined)?.month ?? current.month
         const remaining = { ...draft }
@@ -264,8 +264,10 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
         if (selected === closed) setSelected(null)
         setProblem('Этот месяц уже закончился.')
       } else {
-        setProblem(action === 'remove' ? 'Не удалось убрать цель. Попробуйте ещё раз.'
-          : amountsChanged ? 'Не удалось сохранить цель. Попробуйте ещё раз.' : 'Не удалось сохранить обязательные траты. Попробуйте ещё раз.')
+        const message = action === 'remove' ? 'Не удалось убрать цель.'
+          : amountsChanged ? 'Не удалось сохранить цель.' : 'Не удалось сохранить обязательные траты.'
+        // До первой цели в шторке отведена одна строка, в сетке месяцев — две.
+        setProblem(saved ? message + ' Попробуйте ещё раз.' : message)
       }
       setBusy(false)
     }

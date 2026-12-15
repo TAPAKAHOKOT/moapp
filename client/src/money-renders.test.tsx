@@ -165,6 +165,18 @@ describe('the «Деньги» card', () => {
 })
 
 describe('the sheet of a place', () => {
+  // Стили vitest не грузит: правила читаем из файла.
+  const layoutCss = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'workspace-layout.css'), 'utf8')
+  const rule = (selector: string) => layoutCss.match(new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? ''
+
+  it('оставляет ошибку в подсказке кошелька или в прежней строке цели', () => {
+    expect(rule('.place-hint.wallet')).toContain('position: relative')
+    expect(rule('.place-hint.wallet > [aria-hidden="true"]')).toContain('visibility: hidden')
+    expect(rule('.place-hint.wallet .place-error')).toContain('position: absolute')
+    expect(rule('.goal-sheet .goal-actions .place-error')).toContain('height: 18px')
+    expect(rule('.goal-planner .goal-actions .place-error')).toContain('height: calc(34px * var(--text-scale))')
+  })
+
   it('opens on a tap with the amount in focus, the growth since last time and «Раньше»', async () => {
     render(<Harness initial={workspace()}/>)
     fireEvent.click(row('Т-Банк'))
@@ -214,8 +226,10 @@ describe('the sheet of a place', () => {
     render(<Harness initial={workspace()}/>)
     fireEvent.click(row('Т-Банк'))
     const sheet = screen.getByRole('dialog', { name: 'Т-Банк' })
-    const slot = sheet.querySelector('.place-messages')
-    expect(slot?.textContent).toBe('')
+    const hint = within(sheet).getByRole('status')
+    const submit = within(sheet).getByRole('button', { name: 'Сохранить' })
+    expect(submit.previousElementSibling?.tagName).toBe('LABEL')
+    expect(sheet.querySelector('.place-messages')).toBeNull()
     const field = within(sheet).getByLabelText('Сколько сейчас') as HTMLInputElement
     fireEvent.change(field, { target: { value: '52300' } })
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Карта' } })
@@ -226,13 +240,19 @@ describe('the sheet of a place', () => {
     await act(async () => vi.advanceTimersByTimeAsync(5000))
     expect(field.disabled).toBe(false)
     expect(plain(field.value)).toBe('52 300')
-    expect(slot).toBe(sheet.querySelector('.place-messages'))
-    expect(within(sheet).getByRole('alert').textContent).toContain('Нет ответа')
+    const warning = within(sheet).getByRole('alert')
+    expect(warning.textContent).toContain('Нет ответа')
+    expect(warning.parentElement).toBe(hint)
+    expect(submit.previousElementSibling?.tagName).toBe('LABEL')
     expect(send).toHaveBeenCalledTimes(2)
     expect(send.mock.calls[1]![1]?.signal?.aborted).toBe(true)
     await amount.resolve(Response.json({ placeId: 'tbank', day: today, amountMinor: 5_230_000, scale: 2 }))
     expect(within(sheet).getByRole('button', { name: 'Сохранить' })).toBeTruthy()
     expect(textOf(row('Карта'))).toContain('44 960')
+    fireEvent.change(field, { target: { value: '53000' } })
+    expect(within(sheet).queryByRole('alert')).toBeNull()
+    expect(within(sheet).getByRole('status')).toBe(hint)
+    expect(textOf(hint)).toContain('RSD')
   })
 
   it('saves the new amount on today, and the card shows it at once', async () => {
@@ -667,6 +687,10 @@ describe('the sheet of a place', () => {
     const alert = within(screen.getByRole('dialog', { name: 'Брокер' })).getByRole('alert')
     expect(alert.textContent).toBe('Нет сети — кошелёк не удалён. Удалить можно при подключении.')
     expect(alert.className).toBe('place-error')
+    expect(alert.closest('.place-hint')).toBeTruthy()
+    const save = screen.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    expect(save.querySelector('.place-offline')?.textContent).toContain('только при подключении')
     expect(row('Брокер')).toBeTruthy()
   })
 
@@ -699,9 +723,6 @@ describe('the sheet of a place', () => {
    * не поменять. Обычные пояснения шторок остаются серыми.
    */
   it('warns in the colour of waiting that a currency is out of the total and that places change only online; plain notes stay grey', () => {
-    // Стили vitest не грузит: правила читаем из файла.
-    const layoutCss = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'workspace-layout.css'), 'utf8')
-    const rule = (selector: string) => layoutCss.match(new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? ''
     expect(rule('.money-card .money-missing')).toContain('color: var(--pending)')
     expect(rule('.place-sheet .place-offline')).toContain('color: var(--pending)')
     expect(rule('.sheet-copy')).toContain('color: var(--muted)')
@@ -769,6 +790,7 @@ describe('a new place', () => {
     fireEvent.click(sheet.getByRole('button', { name: 'Добавить' }))
     await act(async () => vi.advanceTimersByTimeAsync(8000))
     expect(sheet.getByRole('alert').textContent).toContain('Нет ответа')
+    expect(sheet.getByRole('alert').parentElement).toBe(sheet.getByRole('button', { name: 'Добавить' }).previousElementSibling)
     expect(send).toHaveBeenCalledTimes(1)
     fireEvent.click(sheet.getByRole('button', { name: 'Добавить' }))
     expect(send.mock.calls[1]![1]?.body).toBe(send.mock.calls[0]![1]?.body)
@@ -1577,6 +1599,7 @@ describe('акции и фонды', () => {
     await press('Сохранить')
     await act(async () => vi.advanceTimersByTimeAsync(16_000))
     expect(textOf(screen.getByRole('alert'))).toContain('Нет ответа')
+    expect(screen.getByRole('alert').closest('.stock-fields .place-hint')).toBeTruthy()
     expect(stockName().value).toBe('Фонд')
     expect(input('Цена за штуку').value).toBe('500')
     expect(button('Сохранить').disabled).toBe(false)

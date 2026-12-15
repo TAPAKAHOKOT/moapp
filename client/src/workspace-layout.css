@@ -3309,6 +3309,8 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .goal-sheet .goal-actions .place-error {
+  height: 18px;
+  overflow-y: auto;
   margin: 0;
   text-align: center;
 }
@@ -3324,11 +3326,13 @@ button.settings-row:disabled .settings-row-value {
   padding-bottom: max(26px, env(safe-area-inset-bottom) - 8px);
 }
 
-.goal-sheet .goal-actions .place-error,
-.place-sheet .place-messages {
+.goal-sheet:not(.goal-planner) .goal-actions .place-error {
+  line-height: 18px;
+}
+
+.goal-planner .goal-actions .place-error {
   height: calc(34px * var(--text-scale));
   align-content: center;
-  overflow-y: auto;
 }
 
 .goal-planner .analytics-period {
@@ -4047,6 +4051,7 @@ button.incomes-card {
 /* Резервируем строку даже без суммы, у заведённого кошелька ещё одну под изменение с датой.
    Небольшой запас к line-height учитывает округление высоты строки в браузере. */
 .place-hint.wallet {
+  position: relative;
   min-height: 1.5em;
   white-space: pre-line;
   overflow-wrap: anywhere;
@@ -4137,10 +4142,26 @@ button.incomes-card {
   color: var(--pending);
 }
 
-.place-sheet .place-messages > p {
+.place-sheet .primary .place-offline {
+  display: block;
   margin: 0;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
+  line-height: 1.25;
+  font-weight: 500;
+}
+
+.place-hint.wallet > [aria-hidden="true"] {
+  visibility: hidden;
+}
+
+/* Под полем уже есть зазоры 6 и 12 px. Две строки ошибки помещаются даже
+   в новом кошельке. Длинный конфликт с чужим названием можно прокрутить. */
+.place-hint.wallet .place-error {
+  position: absolute;
+  inset: -.3em 0 -.7em;
+  margin: 0;
+  line-height: 1.25;
+  overflow-y: auto;
+  align-content: center;
 }
 
 /* Те же 13 px, что между полями .editor. Высоту каждой строки ведёт GlideSlot. */
