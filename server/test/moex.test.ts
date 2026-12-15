@@ -143,6 +143,20 @@ test("preview leaves the EUR position untouched, wallet save commits shares, cur
     { positionId: id, day: today, sharesE6: 5000000, currency: "RUB", priceE4: 135000 }]);
 });
 
+test("manual writes keep the currency in effect on the edited day after linking and unlinking", async (t) => {
+  const { wallet, api } = await fixture(t);
+  const { id, path } = await wallet(undefined, undefined, 3, "EUR");
+  const put = (day: string) => api("PUT", `/positions/${id}/days/${day}`, { shares: 2, price: "4.5" });
+  assert.equal((await put(today)).json().currency, "EUR");
+  assert.equal((await api("POST", path, paper)).json().day.currency, "RUB");
+  assert.equal((await api("DELETE", path, {})).statusCode, 200);
+  assert.equal((await put(shift(-3))).json().currency, "EUR");
+  assert.equal((await put(shift(-1))).json().currency, "EUR");
+  assert.equal((await put(today)).json().currency, "RUB");
+  const days = (await api("GET", "/bootstrap")).json().positionDays;
+  assert.deepEqual(days.map((day: { currency: string }) => day.currency), ["EUR", "EUR", "RUB"]);
+});
+
 test("network failure and missing security do not replace a manual price or another link", async (t) => {
   const { api, wallet, state, days } = await fixture(t);
   const { id, path } = await wallet();

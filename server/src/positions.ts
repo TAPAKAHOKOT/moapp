@@ -101,11 +101,17 @@ function latestDay(app: FastifyInstance, workspaceId: string, id: string) {
 
 export function writeDay(app: FastifyInstance, workspaceId: string, id: string, day: string, values: DayValues) {
   const { shares, price, priceDay, closed } = values;
+  // У ручной правки за прошлый день своя валюта, включая промежутки между записями.
+  // Для привязки и котировок берём валюту самой бумаги, даже при замене строки за сегодня.
   const row = app.db.prepare(`INSERT INTO position_days(workspace_id,position_id,day,shares_e6,price_e4,moex_price_day,moex_closed,price_currency)
-    SELECT workspace_id,id,?,?,?,?,?,currency FROM place_positions WHERE workspace_id=? AND id=?
+    SELECT p.workspace_id,p.id,?,?,?,?,?,COALESCE((
+      SELECT d.price_currency FROM position_days d
+      WHERE ? IS NULL AND d.workspace_id=p.workspace_id AND d.position_id=p.id AND d.day<=?
+      ORDER BY d.day DESC LIMIT 1
+    ),p.currency) FROM place_positions p WHERE p.workspace_id=? AND p.id=?
     ON CONFLICT(workspace_id,position_id,day) DO UPDATE SET shares_e6=excluded.shares_e6,
       price_e4=excluded.price_e4,price_currency=excluded.price_currency,moex_price_day=excluded.moex_price_day,moex_closed=excluded.moex_closed
-    RETURNING *`).get(day, shares, price, priceDay ?? null, priceDay ? Number(!!closed) : null, workspaceId, id) as DayRow;
+    RETURNING *`).get(day, shares, price, priceDay ?? null, priceDay ? Number(!!closed) : null, priceDay ?? null, day, workspaceId, id) as DayRow;
   return dayJson(row);
 }
 
