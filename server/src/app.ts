@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { AppConfig } from "./types.js";
 import { openDatabase, startBackupHeartbeat } from "./db.js";
+import { injectedPrincipal } from "./workspace-injection.js";
 import { registerAuth } from "./auth.js";
 import { registerCoreRoutes } from "./core.js";
 import { registerTenantDomainRoutes } from "./tenant-domain.js";
@@ -52,7 +53,11 @@ export async function buildApp(config: AppConfig, options: { logger?: boolean; s
     timeWindow: "1 minute",
     // Подгрузка частей интерфейса не должна расходовать запросы к API при возврате в приложение.
     // Все файлы сборки делят один лимит на IP. Берём зарегистрированный маршрут без параметров URL.
-    keyGenerator: (request) => request.routeOptions.url?.startsWith("/assets/") ? `assets:${request.ip}` : request.ip,
+    keyGenerator: (request) => {
+      const actor = injectedPrincipal(request);
+      if (actor) return `oauth:${actor.userId}`;
+      return request.routeOptions.url?.startsWith("/assets/") ? `assets:${request.ip}` : request.ip;
+    },
     errorResponseBuilder: () => ({ statusCode: 429, message: "Too many requests; try again later" })
   });
   app.addHook("onSend", async (request, reply, payload) => {

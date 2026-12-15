@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
+import { buildApp } from "../src/app.js";
+import { injectWorkspace } from "../src/workspace-injection.js";
 import { hashSecret } from "../src/auth.js";
 import { localDateKey } from "../src/calendar.js";
 import { registerCardQueueRoutes } from "../src/card-queue.js";
@@ -9,7 +11,7 @@ import { registerOAuthRoutes } from "../src/oauth.js";
 import { waitForRates } from "../src/rates.js";
 import { monthDateRange } from "../src/shared/dates.js";
 import { registerTenantDomainRoutes } from "../src/tenant-domain.js";
-import { buildTestApp, coverRates } from "./test-app.js";
+import { buildTestApp, coverRates, testConfig } from "./test-app.js";
 import { connect, createIdentity, mcpRequest } from "./mcp-helpers.js";
 
 const readTools = new Set([
@@ -304,4 +306,28 @@ test("wallet valuations request missing coin prices even on days already covered
   assert.equal(next.ratesPending, false);
   assert.equal(next.wallets[0].workspaceValue.amount, "2.50");
   assert.equal(prices.mock.callCount(), 1);
+});
+
+test("in-process identity is limited to MCP routes and gets a separate rate bucket per user", async (t) => {
+  const app = await buildApp(testConfig(), { scheduler: false, logger: false });
+  t.after(() => app.close());
+  const owner = await createIdentity(app, "Первый", "Общее");
+  const other = await createIdentity(app, "Второй", "Своё");
+  const actor = { workspaceId: owner.workspaceId, userId: owner.userId };
+  const tags = (who: typeof actor) => injectWorkspace(app, who, "GET", "tags");
+  const first = await tags(actor);
+  assert.equal(first.statusCode, 200);
+  assert.equal(Number(first.headers["x-ratelimit-remaining"]), 299);
+  assert.equal(Number((await tags(actor)).headers["x-ratelimit-remaining"]), 298);
+  assert.equal(Number((await tags({ workspaceId: other.workspaceId, userId: other.userId })).headers["x-ratelimit-remaining"]), 299);
+  for (const [method, path, payload] of [
+    ["GET", "members"], ["DELETE", "members/me"], ["GET", "invitations"], ["POST", "invitations", {}],
+    ["POST", "transfer-ownership", { userId: other.userId, version: 1 }],
+    ["GET", "mods"], ["PUT", "mods/bybit-card", {}], ["GET", "integrations/bybit-card"],
+    ["POST", "integrations/tbank/statement", { csv: "test" }], ["GET", "bootstrap"],
+    ["POST", "integrations/card-queue/transactions/test/split", {}]
+  ] as const) {
+    const denied = await injectWorkspace(app, actor, method, path, payload);
+    assert.equal(denied.statusCode, 401, path + " " + denied.body);
+  }
 });
