@@ -53,7 +53,7 @@ describe('Строка недели на «Расходе»', () => {
     const sheet = open()
     const text = plain(sheet)
     for (const part of ['по 20 650 в неделю', 'до 28 февраля, чтобы отложить 40 000. Тратили по 30 000.',
-      'Доход февраля · пришёл 5-го+210 000', 'Обязательные · 3 категории−68 700', 'Цель февраля−40 000',
+      'Пришло · 5-го+210 000', 'Обязательные · 3 категории−68 700', 'Цель февраля−40 000',
       'Остальные траты · с 1 февраля−60 000', 'На 14 дней41 300 RSD÷ 14 × 7 = 20 650 в неделю',
       'Остальные траты по неделям', '30 4001–7', '29 6008–14', 'можно 20 65015–21 · эта', 'можно 20 65022–28']) {
       expect(text).toContain(part)
@@ -91,7 +91,7 @@ describe('Строка недели на «Расходе»', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /Аренда/ }))
     expect(plain(screen.getByRole('button', { name: 'Неделя до цели', hidden: true }))).toContain('по 45 650 в неделю')
     await act(async () => { fireEvent.click(button('Сохранить')) })
-    expect(plain(week())).toContain('по 15 650 в неделю если придёт зарплата')
+    expect(plain(week())).toContain('по 15 650 в неделю если придёт доход')
     const text = plain(open())
     expect(text).toContain('Обязательные · 3 категории−68 700')
     expect(text).toContain('Цель февраля−50 000')
@@ -123,17 +123,35 @@ describe('Строка недели на «Расходе»', () => {
 
   it('учитывает 5-е включительно, просроченную зарплату, несколько источников и записанный доход', () => {
     const view = render(<Entry day="2027-02-02" bootstrap={early}/>)
-    expect(plain(week())).toContain('по 25 500 в неделю если зарплата придёт 5-го · тратили по 35 000')
-    expect(plain(open())).toContain('Доход февраля · ждём 5-го+210 000')
+    expect(plain(week())).toContain('по 25 500 в неделю если придёт доход · тратили по 35 000')
+    expect(plain(open())).toContain('Ждём · 5-го+210 000')
     fireEvent.click(button('Закрыть'))
     view.rerender(<Entry day="2027-02-05" bootstrap={early}/>)
-    expect(plain(week())).toContain('если зарплата придёт 5-го')
+    expect(plain(week())).toContain('если придёт доход')
     view.rerender(<Entry day="2027-02-06" bootstrap={early}/>)
-    expect(plain(week())).toContain('если придёт зарплата · тратили')
+    expect(plain(week())).toContain('если придёт доход · тратили')
     view.rerender(<Entry bootstrap={{ ...early, incomes: [...early.incomes, record('2026-12-10', 'freelance', 500)] }}/>)
     expect(plain(week())).toContain('если придут доходы · тратили')
     view.rerender(<Entry/>)
     expect(plain(week())).not.toContain('если')
+  })
+
+  it('разделяет уже пришедшее и ожидаемое, складывает их только в расчёте', () => {
+    const mixed = { ...early, incomes: [...early.incomes, record('2027-02-02', 'freelance', 500)] }
+    render(<Entry day="2027-02-02" bootstrap={mixed}/>)
+    const text = plain(open())
+    expect(text).toContain('Пришло · 2-го+500Ждём · 5-го+210 000')
+    expect(text).toContain('На 27 дней98 800 RSD')
+  })
+
+  it('до дня будущей записи не предлагает повторить её, в сам день учитывает один раз', () => {
+    const view = render(<Entry day="2027-02-02"/>)
+    expect(plain(week())).toContain('Доход записан на 5-е')
+    expect(plain(open())).not.toMatch(/Запишите|210 000/)
+    view.rerender(<Entry day="2027-02-05"/>)
+    const sheet = plain(screen.getByRole('dialog'))
+    expect(sheet).toContain('Пришло · 5-го+210 000')
+    expect(sheet).not.toMatch(/Ждём|записан/)
   })
 
   it.each([

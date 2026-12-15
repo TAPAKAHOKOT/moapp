@@ -158,6 +158,7 @@ async function calculation(page, theme) {
   await sheet.getByRole('heading', { name: 'Остальные траты по неделям' }).waitFor()
   const rows = sheet.locator('.balance-row:not(.net)')
   assert.equal(await rows.count(), 4)
+  assert.match(await rows.first().innerText(), /^(Пришло|Ждём)/)
   const [income, obligatory, goal, spent] = (await rows.locator('b').allTextContents()).map((value) => Number(value.replace(/\D/g, '')))
   assert.deepEqual([income, obligatory, goal], [210000, 68700, 40000], 'Нужны данные stand.mjs demo')
   const now = new Date()

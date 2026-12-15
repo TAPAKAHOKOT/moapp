@@ -491,7 +491,7 @@ describe('Неделя до цели', () => {
 
   it('сегодняшний доход заменяет ожидание, будущая запись отменяет ожидание, скрытая категория его не даёт', () => {
     const early = { ...source, incomes: recorded }
-    expect(weekLine(source, currency, '2027-02-02', timeZone)).toMatchObject({ kind: 'income' })
+    expect(weekLine(source, currency, '2027-02-02', timeZone)).toMatchObject({ kind: 'scheduled', scheduledDay: 5 })
     const partial = [...recorded, record('2027-02-02', 'salary', 100_000)]
     expect(weekLine({ ...source, incomes: partial }, currency, '2027-02-02', timeZone)).toMatchObject({ incomeMinor: 100_000_00, expectedDays: [] })
     const archived = incomeCategories.map((item) => ({ ...item, archivedAt: now.toISOString() }))

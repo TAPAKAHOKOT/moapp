@@ -288,7 +288,7 @@ function monthFacts(source: MonthRecords, currency: string, today: string, timeZ
 }
 
 function recordedIncome(incomeMinor: number | null) {
-  return incomeMinor === null ? null : { incomeMinor, expectedDays: [], receivedDay: undefined }
+  return incomeMinor === null ? null : { incomeMinor, receivedMinor: incomeMinor, expectedDays: [], receivedDay: undefined, scheduledDay: undefined }
 }
 
 function remoteFacts(to: string, split: BalanceSplit) {
@@ -396,23 +396,31 @@ function monthIncome(source: MonthRecords, currency: string, today: string, time
   const incomes = source.incomes ?? []
   const expected = expectedThisMonth(month, incomes, timeZone, source.incomeCategories)
   const received = new Set<number>()
-  let incomeMinor = 0
+  let receivedMinor = 0
+  let scheduledDay: number | undefined
   for (const item of incomes) {
     if (item.deletedAt) continue
     const date = localDateKey(item.occurredAt, timeZone)
-    if (!date.startsWith(month) || date > today) continue
+    if (!date.startsWith(month)) continue
+    const day = Number(date.slice(8))
+    // Запись уже заменила ожидание, но до её дня не нужны ни сумма, ни курс.
+    if (date > today) {
+      if (!scheduledDay || day < scheduledDay) scheduledDay = day
+      continue
+    }
     const amount = convert(item, date)
     if (amount === undefined) return null
-    incomeMinor += amount
-    received.add(Number(date.slice(8)))
+    receivedMinor += amount
+    received.add(day)
   }
+  let incomeMinor = receivedMinor
   for (const item of expected) {
     const amount = convert(item, today)
     if (amount === undefined) return null
     incomeMinor += amount
   }
   return {
-    incomeMinor, receivedDay: received.size === 1 ? [...received][0] : undefined,
+    incomeMinor, receivedMinor, scheduledDay, receivedDay: received.size === 1 ? [...received][0] : undefined,
     expectedDays: expected.map((item) => item.day),
   }
 }
@@ -515,19 +523,20 @@ export function weekFromMonth(plan: MonthPlan) {
   const { month, currency, goal, income, spending, obligatoryCount } = plan
   const missing = { kind: 'rates', month } as const
   if (!income) return missing
-  if (!income.incomeMinor) return { kind: 'income', month } as const
+  if (!income.incomeMinor) return income.scheduledDay
+    ? { kind: 'scheduled', month, scheduledDay: income.scheduledDay } as const
+    : { kind: 'income', month } as const
   if (goal.currency !== currency || !spending || spending.spentMinor === null) return missing
-  const { incomeMinor, receivedDay, expectedDays } = income
   const { obligatoryMinor, spentMinor, daily, day, days, lastDay, elapsed, scale, previousWeeklyMinor } = spending
-  const beforeGoalMinor = incomeMinor - obligatoryMinor - spentMinor
+  const beforeGoalMinor = income.incomeMinor - obligatoryMinor - spentMinor
   const remainingMinor = beforeGoalMinor - goal.amountMinor
   const kind = remainingMinor < 0 ? 'miss' : days < 7 ? 'end' : 'week'
   const available = kind === 'miss' ? beforeGoalMinor : remainingMinor
   const limitMinor = roundWeek(available > 0 && days >= 7 ? available * 7 / days : Math.abs(available), scale)
   return {
-    kind, month, day, days, lastDay, currency, incomeMinor, obligatoryMinor, obligatoryCount,
+    kind, month, day, days, lastDay, currency, ...income, obligatoryMinor, obligatoryCount,
     goalMinor: goal.amountMinor, spentMinor, remainingMinor, beforeGoalMinor, limitMinor,
-    previousWeeklyMinor, receivedDay, expectedDays,
+    previousWeeklyMinor,
     weeks: monthWeeks(daily, elapsed, remainingMinor, scale),
   } as const
 }
@@ -543,11 +552,12 @@ export function splitFromMonth(plan: MonthPlan) {
   const partial = plan.partialHistory
   const monthlyMinor = partial || !income ? null : forOtherSpending({ incomeMinor: income.incomeMinor, goal, currency }, obligatoryMinor)
   const line = weekFromMonth(plan)
-  const weeks = line && line.kind !== 'income' && line.kind !== 'rates' ? line.weeks
+  const weeks = line && 'weeks' in line ? line.weeks
     : monthWeeks(daily, closed ? lastDay : elapsed, null, scale)
   return {
     kind: 'split', closed, day, scale, obligatoryCount, paidMinor, obligatoryMinor, spentMinor, monthlyMinor, partial, weeks,
     incomeMonth: line?.kind === 'income' ? line.month : null,
+    scheduledDay: line?.kind === 'scheduled' ? line.scheduledDay : null,
   } as const
 }
 

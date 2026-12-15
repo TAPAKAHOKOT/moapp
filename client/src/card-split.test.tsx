@@ -128,6 +128,12 @@ describe(name, () => {
     expect(text()).toContain('Обязательные · не отмеченыОстальные · можно 170 000 за месяц128 700')
   })
 
+  it('до дня будущей записи не просит вносить её снова', () => {
+    render(<AnalyticsView {...props} today="2027-02-02" bootstrap={data}/>)
+    expect(text()).toContain('Доход записан на 5-е')
+    expect(text()).not.toMatch(/Запишите|можно/)
+  })
+
   it('без записанного и ожидаемого дохода просит записать его только в большой карточке', () => {
     const bootstrap = { ...data, incomes: [] }
     const view = render(<AnalyticsView {...props} bootstrap={bootstrap}/>)

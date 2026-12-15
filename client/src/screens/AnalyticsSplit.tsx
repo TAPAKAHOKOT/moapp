@@ -4,7 +4,7 @@ import { formatCompactNumber, money } from '../format'
 import type { splitFromMonth } from '../money-math'
 import type { Currency } from '../types'
 import { ChevronIcon, GlideSlot } from '../ui'
-import { WeekBars } from './Week'
+import { scheduledIncome, WeekBars } from './Week'
 
 type Split = ReturnType<typeof splitFromMonth>
 
@@ -16,7 +16,7 @@ type SplitProps = {
 export function SplitCard(props: SplitProps) {
   const { data, small } = props
   if (small) return <Card {...props}/>
-  const view = data?.kind === 'split' && data.incomeMonth ? 'income' : data?.kind ?? 'empty'
+  const view = data?.kind === 'split' && (data.incomeMonth || data.scheduledDay) ? 'income' : data?.kind ?? 'empty'
   return <GlideSlot className="analytics-slot" view={view}><Card {...props}/></GlideSlot>
 }
 
@@ -67,6 +67,7 @@ function Card({ data, small, period, today, currency, currencies, onGoal, pendin
         <b>{amount(spentMinor)}</b>
       </div>
     </div>
+    {data.scheduledDay && <p className="balance-empty">{scheduledIncome(data.scheduledDay)}</p>}
     {incomeMonth && <p className="balance-empty">Запишите доход {monthOf(incomeMonth)} — тогда посчитаю</p>}
     <WeekBars weeks={weeks} day={closed ? undefined : day} amount={amount}/>
   </div>
