@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { goTab, guard, pinLocalState, sleep } from './common.mjs'
 import { gwStand, openGwStand } from './gw-stand.mjs'
 import { api, parseArgs } from './perf/common.mjs'
-import { GW_WORKSPACE, TZ, gwMonths, gwWeeks } from './perf/gw-plan.mjs'
+import { GW_WORKSPACE, TZ, dateKey, gwMonths } from './perf/gw-plan.mjs'
 
 guard(240_000, 'gw-card-split')
 const { flags } = parseArgs(process.argv.slice(2))
@@ -30,7 +30,24 @@ const amount = (value) => plain(value.toLocaleString('ru-RU'))
 const now = new Date()
 const current = gwMonths(now).at(-1)
 const caption = `За ${now.toLocaleString('ru-RU', { month: 'long' })}, по ${current.elapsed + 1}-е`
-const spent = gwWeeks(now).reduce((sum, week) => sum + week.rest, 0)
+// Посев может быть старше сегодняшнего дня. В строках учитываем сегодня, в сравнении — только по вчера.
+const today = dateKey(now)
+const obligatory = new Set(original.categories.filter((item) => item.obligatory && !item.archivedAt).map((item) => item.id))
+let paidMinor = 0, spentMinor = 0, throughYesterdayMinor = 0
+for (const item of original.expenses) {
+  if (item.deletedAt || item.voidedAt) continue
+  const day = dateKey(new Date(item.occurredAt))
+  if (!day.startsWith(current.key) || day > today) continue
+  if (obligatory.has(item.categoryId)) paidMinor += item.amountMinor
+  else {
+    spentMinor += item.amountMinor
+    if (day < today) throughYesterdayMinor += item.amountMinor
+  }
+}
+const paid = paidMinor === 68_700_00 ? 'оплачено всё68 700' : `оплачено ${amount(paidMinor / 100)} из 68 700`
+const spent = spentMinor / 100
+const diff = Math.round(throughYesterdayMinor / 100 - 101_300 * current.elapsed / current.days)
+
 const plan = original.goal.plans.filter((item) => item.fromMonth <= current.key).at(-1)
 assert.equal(plan?.amountMinor, 40_000_00, 'Нужна цель stand.mjs demo')
 const restore = { tz: TZ, amountMinor: plan.amountMinor, months: original.goal.months
@@ -103,16 +120,14 @@ async function scenario(mode) {
     await card.getByText(caption, { exact: true }).waitFor()
     const rows = card.locator('.balance-row')
     assert.equal(await rows.count(), 2)
-    const paid = current.elapsed === 0 ? 'оплачено 50 000 из 68 700' : current.elapsed === 1 ? 'оплачено 62 000 из 68 700' : 'оплачено всё68 700'
     assert.equal(await text(rows.first()), 'Обязательные · ' + paid)
     assert.equal(await text(rows.last()), 'Остальные · можно 101 300 за месяц' + amount(spent))
     const phrase = await text(card.locator('.split-note'))
     assert.ok(phrase.includes(title), `«Расход» — ${title}, карточка — ${phrase}`)
     if (title.includes('не выйдет')) assert.ok(phrase.toLowerCase().includes(hint), `«Расход» — ${hint}, карточка — ${phrase}`)
-    if (current.elapsed) {
-      const diff = Math.round(spent - 101_300 * current.elapsed / current.days)
-      assert.ok(phrase.includes(`на ${amount(diff)} больше, чем можно было`), phrase)
-    }
+    if (diff > 0) assert.ok(phrase.includes(`на ${amount(diff)} больше, чем можно было`), phrase)
+    else if (diff < 0) assert.ok(phrase.includes(`на ${amount(-diff)} меньше — дальше можно чуть больше`), phrase)
+    else assert.doesNotMatch(phrase, /потратили на/)
     const bars = card.getByRole('group', { name: 'Остальные траты по неделям' })
     assert.equal(await bars.locator(':scope > div').count(), Math.ceil(current.days / 7))
     assert.ok((await text(bars)).includes('· эта'))
