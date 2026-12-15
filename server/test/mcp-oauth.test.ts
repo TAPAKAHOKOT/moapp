@@ -1,149 +1,15 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { afterEach, test } from "node:test";
 import type { FastifyInstance } from "fastify";
 import { hashSecret } from "../src/auth.js";
 import { registerMcpRoutes } from "../src/mcp.js";
 import { mcpResource, registerOAuthRoutes } from "../src/oauth.js";
+import { authorize, connect, createIdentity, exchangeCode, mcpRequest, registerClient, submitAuthorization } from "./mcp-helpers.js";
 import { buildTestApp } from "./test-app.js";
 
 const apps: FastifyInstance[] = [];
 afterEach(async () => Promise.all(apps.splice(0).map((app) => app.close())));
-
-type Identity = {
-  cookie: string;
-  userId: string;
-  sessionId: string;
-  workspaceId: string;
-};
-
-async function createIdentity(app: FastifyInstance, name: string, workspaceName: string): Promise<Identity> {
-  const identity = await app.inject({
-    method: "POST",
-    url: "/api/identity",
-    headers: { origin: app.config.appOrigin, "content-type": "application/json", "user-agent": "MCP test" },
-    payload: { displayName: name }
-  });
-  assert.equal(identity.statusCode, 201, identity.body);
-  const session = identity.json() as { user: { id: string }; currentSessionId: string };
-  const setCookie = identity.headers["set-cookie"];
-  const cookieHeader = (Array.isArray(setCookie) ? setCookie[0] : setCookie)?.split(";", 1)[0];
-  assert.ok(cookieHeader);
-  const workspaceId = randomUUID();
-  const workspace = await app.inject({
-    method: "POST",
-    url: "/api/workspaces",
-    headers: {
-      cookie: cookieHeader,
-      origin: app.config.appOrigin,
-      "content-type": "application/json",
-      "x-moapp-expected-user-id": session.user.id,
-      "x-moapp-expected-session-id": session.currentSessionId
-    },
-    payload: { id: workspaceId, name: workspaceName }
-  });
-  assert.equal(workspace.statusCode, 201, workspace.body);
-  return { cookie: cookieHeader, userId: session.user.id, sessionId: session.currentSessionId, workspaceId };
-}
-
-async function registerClient(app: FastifyInstance, redirectUri = "https://chatgpt.com/connector/oauth/test") {
-  const response = await app.inject({
-    method: "POST",
-    url: "/oauth/register",
-    headers: { "content-type": "application/json" },
-    payload: {
-      client_name: "ChatGPT test",
-      redirect_uris: [redirectUri],
-      token_endpoint_auth_method: "none",
-      grant_types: ["authorization_code", "refresh_token"],
-      response_types: ["code"]
-    }
-  });
-  assert.equal(response.statusCode, 201, response.body);
-  return { clientId: (response.json() as { client_id: string }).client_id, redirectUri };
-}
-
-async function submitAuthorization(
-  app: FastifyInstance,
-  identity: Identity,
-  client: { clientId: string; redirectUri: string },
-  origin: string | null = app.config.appOrigin
-) {
-  const verifier = "mcp-test-verifier-that-is-long-enough-for-pkce-1234567890";
-  const challenge = createHash("sha256").update(verifier).digest("base64url");
-  const fields = new URLSearchParams({
-    response_type: "code",
-    client_id: client.clientId,
-    redirect_uri: client.redirectUri,
-    scope: "history:read",
-    state: "state-1",
-    code_challenge: challenge,
-    code_challenge_method: "S256",
-    resource: mcpResource(app)
-  });
-  const consent = await app.inject({ method: "GET", url: `/oauth/authorize?${fields}`, headers: { cookie: identity.cookie } });
-  assert.equal(consent.statusCode, 200, consent.body);
-  assert.match(consent.body, /Разрешить доступ к истории/);
-  const csrfToken = /name="csrf_token" value="([A-Za-z0-9_.-]+)"/.exec(consent.body)?.[1];
-  assert.ok(csrfToken);
-  const approval = new URLSearchParams(fields);
-  approval.set("decision", "approve");
-  approval.set("csrf_token", csrfToken);
-  const headers: Record<string, string> = {
-    cookie: identity.cookie,
-    "content-type": "application/x-www-form-urlencoded"
-  };
-  if (origin !== null) headers.origin = origin;
-  const approved = await app.inject({
-    method: "POST",
-    url: "/oauth/authorize",
-    headers,
-    payload: approval.toString()
-  });
-  return { approved, verifier };
-}
-
-async function authorize(app: FastifyInstance, identity: Identity, client: { clientId: string; redirectUri: string }, origin?: string | null) {
-  const { approved, verifier } = await submitAuthorization(app, identity, client, origin === undefined ? app.config.appOrigin : origin);
-  assert.equal(approved.statusCode, 302, approved.body);
-  const callback = new URL(approved.headers.location!);
-  assert.equal(callback.searchParams.get("state"), "state-1");
-  assert.equal(callback.searchParams.get("iss"), app.config.appOrigin);
-  const code = callback.searchParams.get("code");
-  assert.ok(code);
-  return { code, verifier };
-}
-
-async function exchangeCode(app: FastifyInstance, client: { clientId: string; redirectUri: string }, code: string, verifier: string) {
-  const body = new URLSearchParams({
-    grant_type: "authorization_code",
-    client_id: client.clientId,
-    code,
-    redirect_uri: client.redirectUri,
-    code_verifier: verifier,
-    resource: mcpResource(app)
-  });
-  return app.inject({
-    method: "POST",
-    url: "/oauth/token",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    payload: body.toString()
-  });
-}
-
-async function mcpRequest(app: FastifyInstance, accessToken: string, id: number, method: string, params: Record<string, unknown>) {
-  return app.inject({
-    method: "POST",
-    url: "/mcp",
-    headers: {
-      authorization: `Bearer ${accessToken}`,
-      accept: "application/json, text/event-stream",
-      "content-type": "application/json",
-      "mcp-protocol-version": "2025-11-25"
-    },
-    payload: { jsonrpc: "2.0", id, method, params }
-  });
-}
 
 test("OAuth discovery, DCR and PKCE issue only hashed, refreshable credentials", async () => {
   const app = await buildTestApp({ plugins: [registerOAuthRoutes, registerMcpRoutes] });
@@ -153,6 +19,9 @@ test("OAuth discovery, DCR and PKCE issue only hashed, refreshable credentials",
   assert.deepEqual(metadata.json().code_challenge_methods_supported, ["S256"]);
   assert.deepEqual(metadata.json().token_endpoint_auth_methods_supported, ["none"]);
   const resource = await app.inject({ method: "GET", url: "/.well-known/oauth-protected-resource" });
+  const scopes = ["history:read", "moapp:read", "moapp:write"];
+  assert.deepEqual(metadata.json().scopes_supported, scopes);
+  assert.deepEqual(resource.json().scopes_supported, scopes);
   assert.equal(resource.json().resource, "http://moapp.test/mcp");
 
   const invalidClient = await app.inject({
@@ -200,6 +69,7 @@ test("OAuth discovery, DCR and PKCE issue only hashed, refreshable credentials",
     payload: new URLSearchParams({ grant_type: "refresh_token", client_id: client.clientId, refresh_token: tokens.refresh_token, resource: mcpResource(app) }).toString()
   });
   assert.equal(refreshed.statusCode, 200, refreshed.body);
+  assert.equal(refreshed.json().scope, "moapp:read");
   assert.notEqual(refreshed.json().access_token, tokens.access_token);
   const oldAccess = await app.inject({ method: "GET", url: "/mcp", headers: { authorization: `Bearer ${tokens.access_token}` } });
   assert.equal(oldAccess.statusCode, 401);
@@ -261,6 +131,8 @@ test("MCP exposes paginated read-only history and rechecks workspace membership"
   const tokenResponse = await exchangeCode(app, client, authorization.code, authorization.verifier);
   assert.equal(tokenResponse.statusCode, 200, tokenResponse.body);
   const accessToken = tokenResponse.json().access_token as string;
+  // Имитируем пару, выданную до появления нового согласия.
+  app.db.prepare("UPDATE oauth_tokens SET scope='history:read' WHERE access_token_hash=?").run(hashSecret(accessToken));
 
   const initialize = await mcpRequest(app, accessToken, 1, "initialize", {
     protocolVersion: "2025-11-25",
@@ -318,4 +190,33 @@ test("MCP exposes paginated read-only history and rechecks workspace membership"
   const afterRemoval = await mcpRequest(app, accessToken, 6, "tools/call", { name: "get_expense_history", arguments: { workspaceId: owner.workspaceId } });
   assert.equal(afterRemoval.json().result.isError, true);
   assert.equal(afterRemoval.json().result.content[0].text, "Workspace not found.");
+});
+
+test("consent alone selects the grant, refresh cannot widen it and legacy pairs stay legacy", async () => {
+  const app = await buildTestApp({ plugins: [registerOAuthRoutes, registerMcpRoutes] });
+  apps.push(app);
+  const owner = await createIdentity(app, "Профиль", "Общее");
+  const refresh = (pair: Awaited<ReturnType<typeof connect>>, scope?: string) => app.inject({
+    method: "POST", url: "/oauth/token",
+    payload: { grant_type: "refresh_token", client_id: pair.clientId, refresh_token: pair.refreshToken, scope }
+  });
+  const read = await connect(app, owner, "read", "moapp:read moapp:write");
+  assert.equal((await refresh(read, "moapp:read moapp:write")).json().error, "invalid_grant");
+  assert.equal((await refresh(read)).json().scope, "moapp:read");
+  for (const requested of [null, "history:read", "moapp:read", "moapp:write", "history:read moapp:read moapp:write"]) {
+    const write = await connect(app, owner, "write", requested);
+    assert.equal((await refresh(write)).json().scope, "moapp:read moapp:write");
+  }
+  const pair = await connect(app, owner, "read");
+  app.db.prepare("UPDATE oauth_tokens SET scope='history:read' WHERE access_token_hash=?").run(hashSecret(pair.accessToken));
+  assert.equal((await refresh(pair, "moapp:read")).json().error, "invalid_grant");
+  assert.equal((await refresh(pair)).json().scope, "history:read");
+  const client = await registerClient(app);
+  const denied = await submitAuthorization(app, owner, client, undefined, { decision: "deny", access: "write" });
+  assert.equal(new URL(denied.approved.headers.location!).searchParams.get("error"), "access_denied");
+  const invalid = await submitAuthorization(app, owner, client, undefined, { access: "admin" });
+  assert.equal(invalid.approved.statusCode, 400);
+  const query = new URLSearchParams({ client_id: client.clientId, redirect_uri: client.redirectUri, response_type: "code", scope: "unknown" });
+  const response = await app.inject({ url: `/oauth/authorize?${query}`, headers: { cookie: owner.cookie } });
+  assert.equal(new URL(response.headers.location!).searchParams.get("error"), "invalid_scope");
 });

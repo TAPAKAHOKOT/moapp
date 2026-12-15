@@ -4,7 +4,10 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { hashSecret } from "./auth.js";
 import { listWorkspaceSummaries } from "./users.js";
 
-const MCP_SCOPE = "history:read";
+export const HISTORY_SCOPE = "history:read";
+export const READ_SCOPE = "moapp:read";
+export const WRITE_SCOPE = "moapp:write";
+const MCP_SCOPES = [HISTORY_SCOPE, READ_SCOPE, WRITE_SCOPE];
 const AUTHORIZATION_CODE_TTL_MS = 5 * 60_000;
 const CONSENT_CSRF_TTL_MS = 10 * 60_000;
 const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
@@ -48,7 +51,7 @@ type AuthorizationInput = {
   responseType: "code";
   client: OAuthClientRow;
   redirectUri: string;
-  scope: typeof MCP_SCOPE;
+  scope: string;
   state?: string;
   codeChallenge: string;
   resource: string;
@@ -82,7 +85,15 @@ function htmlEscape(value: string): string {
 
 function page(title: string, content: string): string {
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${htmlEscape(title)} · Moapp</title><style>
-    :root{color-scheme:light dark;font-family:Inter,ui-sans-serif,system-ui,sans-serif;background:#f6f7f3;color:#20251f}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;box-sizing:border-box}.card{width:min(100%,460px);background:#fff;border:1px solid #dfe4dc;border-radius:24px;padding:28px;box-sizing:border-box;box-shadow:0 18px 50px #27312414}.brand{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;background:#758d69;color:#fff;font-size:24px;font-weight:800}h1{font-size:24px;margin:22px 0 10px}p,li{color:#626960;line-height:1.5;font-size:14px}ul{padding-left:20px}.actions{display:flex;gap:10px;margin-top:24px;flex-wrap:wrap}button,.button{appearance:none;border:0;border-radius:14px;padding:13px 18px;font:700 14px inherit;text-decoration:none;cursor:pointer;background:#758d69;color:#fff}.secondary{background:#eef1eb;color:#4e594a}.muted{font-size:12px}.error{color:#a13f37}@media(prefers-color-scheme:dark){:root{background:#181b18;color:#edf0e9}.card{background:#232722;border-color:#3a4039}.secondary{background:#2e352d;color:#dfe6dc}p,li{color:#a6aaa1}}
+    :root{color-scheme:light dark;font-family:Inter,ui-sans-serif,system-ui,sans-serif;background:#f6f7f3;color:#20251f}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;box-sizing:border-box}.card{width:min(100%,460px);background:#fff;border:1px solid #dfe4dc;border-radius:24px;padding:28px;box-sizing:border-box;box-shadow:0 18px 50px #27312414}.brand{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;background:#758d69;color:#fff;font-size:24px;font-weight:800}h1{font-size:24px;margin:22px 0 10px}p,li{color:#626960;line-height:1.5;font-size:14px}ul{padding-left:20px}.actions{display:flex;gap:10px;margin-top:24px;flex-wrap:wrap}button,.button{appearance:none;border:0;border-radius:14px;padding:13px 18px;font:inherit;font-size:14px;font-weight:700;min-height:46px;text-decoration:none;cursor:pointer;background:#758d69;color:#fff}.secondary{background:#eef1eb;color:#4e594a}.muted{font-size:12px}.error{color:#a13f37}@media(prefers-color-scheme:dark){:root{background:#181b18;color:#edf0e9}.card{background:#232722;border-color:#3a4039}.secondary{background:#2e352d;color:#dfe6dc}p,li{color:#a6aaa1}}
+    .card{overflow-wrap:anywhere;min-width:0}body{grid-template-columns:minmax(0,1fr)}
+    .choice{display:flex;align-items:flex-start;gap:12px;padding:14px;margin:10px 0;border:1px solid #dfe4dc;border-radius:16px;cursor:pointer}
+    .choice input{accent-color:#526e48;flex:none;width:20px;height:20px;margin:0}
+    .choice small{display:block;margin-top:5px;font-size:14px;line-height:1.45;color:#515b50}
+    .choice:has(:checked){border-color:#637f57;background:#f2f6ef;box-shadow:inset 0 0 0 1px #637f57}
+    .actions button{flex:1;padding:12px 8px}button[value=approve]{background:#526e48}
+    @media(max-width:480px){body{padding:14px}.card{padding:20px}h1{margin-top:16px;font-size:22px}}
+    @media(prefers-color-scheme:dark){.choice{border-color:#475044}.choice small{color:#c3c9c0}.choice:has(:checked){background:#303e2d;border-color:#a5c699}.choice input{accent-color:#a5c699}}
   </style></head><body><main class="card"><div class="brand">m</div>${content}</main></body></html>`;
 }
 
@@ -141,7 +152,10 @@ function authorizationInput(app: FastifyInstance, raw: Record<string, unknown>):
   });
   if (state !== undefined && state.length > 2048) return redirectError("invalid_request", "state is too long");
   if (raw.response_type !== "code") return redirectError("unsupported_response_type", "Only the authorization code flow is supported");
-  if (raw.scope !== MCP_SCOPE) return redirectError("invalid_scope", `The requested scope must be ${MCP_SCOPE}`);
+  const scope = raw.scope ?? "";
+  if (typeof scope !== "string" || scope.split(/\s+/).some((part) => part && !MCP_SCOPES.includes(part))) {
+    return redirectError("invalid_scope", "Unsupported Moapp scope");
+  }
   const codeChallenge = stringValue(raw.code_challenge);
   if (raw.code_challenge_method !== "S256" || !codeChallenge || !/^[A-Za-z0-9_-]{43}$/.test(codeChallenge)) {
     return redirectError("invalid_request", "S256 PKCE is required");
@@ -152,7 +166,7 @@ function authorizationInput(app: FastifyInstance, raw: Record<string, unknown>):
     responseType: "code",
     client,
     redirectUri,
-    scope: MCP_SCOPE,
+    scope,
     ...(state === undefined ? {} : { state }),
     codeChallenge,
     resource
@@ -186,6 +200,7 @@ function authorizationFields(input: AuthorizationInput, csrfToken: string): stri
 
 function consentCsrfMessage(input: AuthorizationInput, userId: string, sessionId: string, issuedAt: number): string {
   return JSON.stringify([
+    "moapp-access-v2",
     issuedAt,
     userId,
     sessionId,
@@ -316,13 +331,13 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none"],
-    scopes_supported: [MCP_SCOPE],
+    scopes_supported: MCP_SCOPES,
     authorization_response_iss_parameter_supported: true
   });
   const resourceMetadata = () => ({
     resource: mcpResource(app),
     authorization_servers: [app.config.appOrigin],
-    scopes_supported: [MCP_SCOPE],
+    scopes_supported: MCP_SCOPES,
     bearer_methods_supported: ["header"],
     resource_documentation: `${app.config.appOrigin}/#mcp`
   });
@@ -366,7 +381,7 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
       token_endpoint_auth_method: "none",
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
-      scope: MCP_SCOPE
+      scope: MCP_SCOPES.join(" ")
     });
   });
 
@@ -386,7 +401,28 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
     const profile = app.db.prepare("SELECT display_name FROM users WHERE id=?").get(request.auth.userId) as { display_name: string } | undefined;
     const workspaces = listWorkspaceSummaries(app.db, request.auth.userId);
     const csrfToken = consentCsrfToken(app, input, request.auth.userId, request.auth.sessionId);
-    return sendPage(reply, 200, "Разрешить доступ", `<h1>Разрешить доступ к истории?</h1><p><strong>${htmlEscape(input.client.client_name)}</strong> получит доступ к профилю ${htmlEscape(profile?.display_name ?? "Moapp")}.</p><ul><li>только чтение истории расходов;</li><li>все пространства, участником которых остаётся профиль;</li><li>без создания, изменения и удаления расходов.</li></ul><p class="muted">Получатель авторизации: ${htmlEscape(new URL(input.redirectUri).origin)}.<br>Сейчас доступно пространств: ${workspaces.length}${workspaces.length ? ` — ${workspaces.map((workspace) => htmlEscape(workspace.name)).join(", ")}` : ""}.</p><form method="post" action="/oauth/authorize">${authorizationFields(input, csrfToken)}<div class="actions"><button type="submit" name="decision" value="approve">Разрешить</button><button class="secondary" type="submit" name="decision" value="deny">Отмена</button></div></form>`);
+    const client = htmlEscape(input.client.client_name);
+    const spaces = workspaces.map(({ name }) => `<li>${htmlEscape(name)}</li>`).join("");
+    return sendPage(reply, 200, "Разрешить доступ", `
+      <h1 id="question">Что разрешить ${client}?</h1>
+      <form method="post" action="/oauth/authorize">
+        ${authorizationFields(input, csrfToken)}
+        <div role="radiogroup" aria-labelledby="question">
+          <label class="choice"><input type="radio" name="access" value="read" checked>
+            <span><strong>Только смотреть</strong><small>Траты, доходы, кошельки, акции, цели, категории, теги, аналитику и операции из «Не разобрано».</small></span>
+          </label>
+          <label class="choice"><input type="radio" name="access" value="write">
+            <span><strong>Смотреть и менять</strong><small>Всё то же, а ещё добавлять, править и удалять записи от вашего имени.</small></span>
+          </label>
+        </div>
+        <p>Доступ ко всем пространствам, в которых вы участвуете как <strong>${htmlEscape(profile?.display_name ?? "Moapp")}</strong>.</p>
+        ${spaces ? `<ul>${spaces}</ul>` : "<p>Пока нет пространств.</p>"}
+        <p class="muted">Чтобы изменить выбор, подключите ${client} заново.<br>Адрес подключения — ${htmlEscape(new URL(input.redirectUri).origin)}</p>
+        <div class="actions">
+          <button type="submit" name="decision" value="approve">Разрешить</button>
+          <button class="secondary" type="submit" name="decision" value="deny">Отказать</button>
+        </div>
+      </form>`);
   });
 
   app.post("/oauth/authorize", { preHandler: app.optionalAuth }, async (request, reply) => {
@@ -411,12 +447,15 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
       return redirectAuthorizationResult(app, reply, input.redirectUri, { error: "access_denied", state: input.state });
     }
     if (raw.decision !== "approve") return authorizationErrorPage(reply, "invalid_request", "Choose whether to allow access");
+    if (raw.access !== "read" && raw.access !== "write") return authorizationErrorPage(reply, "invalid_request", "Выберите, что разрешить");
+    // Запрошенный scope подписан как часть запроса. Права задаёт только выбор на новой форме.
+    const granted = raw.access === "write" ? `${READ_SCOPE} ${WRITE_SCOPE}` : READ_SCOPE;
     const code = randomBytes(32).toString("base64url");
     const now = new Date();
     app.db.prepare(`INSERT INTO oauth_authorization_codes
       (code_hash,client_id,user_id,redirect_uri,scope,code_challenge,resource,created_at,expires_at,consumed_at)
       VALUES (?,?,?,?,?,?,?,?,?,NULL)`)
-      .run(hashSecret(code), input.client.client_id, request.auth.userId, input.redirectUri, input.scope,
+      .run(hashSecret(code), input.client.client_id, request.auth.userId, input.redirectUri, granted,
         input.codeChallenge, input.resource, now.toISOString(), new Date(now.getTime() + AUTHORIZATION_CODE_TTL_MS).toISOString());
     return redirectAuthorizationResult(app, reply, input.redirectUri, { code, state: input.state });
   });
