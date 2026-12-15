@@ -285,7 +285,7 @@ textarea,
   overflow: hidden;
 }
 
-.bottom-sheet > :is(.sheet-handle, .sheet-title, .primary, .danger-link, .sheet-cancel, .search, .place-messages) {
+.bottom-sheet > :is(.sheet-handle, .sheet-title, .primary, .danger-link, .sheet-cancel, .search) {
   flex: none;
 }
 
@@ -4270,6 +4270,7 @@ button.incomes-card {
 /* Резервируем строку даже без суммы, у заведённого кошелька ещё одну под изменение с датой.
    Небольшой запас к line-height учитывает округление высоты строки в браузере. */
 .place-hint.wallet {
+  position: relative;
   min-height: 1.5em;
   white-space: pre-line;
   overflow-wrap: anywhere;
@@ -4354,20 +4355,18 @@ button.incomes-card {
   line-height: 1.4;
 }
 
-.place-sheet > .sheet-body > :last-child:is(label, .wallet, .stock-fields) {
-  margin-bottom: 0;
+.place-hint.wallet > [aria-hidden="true"] {
+  visibility: hidden;
 }
 
-/* Строка ответа остаётся у кнопки. Длинный конфликт названий можно прокрутить. */
-.place-messages {
-  height: 2.8em;
-  font-size: calc(12px * var(--text-scale));
-  line-height: 1.4;
-  align-content: center;
+/* С зазорами над и под подсказкой помещаются две строки даже в новом
+   кошельке. Длинный ответ можно прокрутить без сдвига полей и кнопки. */
+.place-hint.wallet > :is(.place-error, .place-offline) {
+  position: absolute;
+  inset: -.3em 0 -.7em;
+  line-height: 1.25;
   overflow-y: auto;
-  overflow-wrap: anywhere;
-  text-align: center;
-  margin-bottom: 4px;
+  align-content: center;
 }
 
 .place-sheet .place-offline {
@@ -4393,8 +4392,7 @@ button.incomes-card {
   display: flow-root;
 }
 
-.stock-group .place-history.stocks,
-.stock-fields .add-position {
+.stock-group .place-history.stocks {
   margin-bottom: 13px;
 }
 

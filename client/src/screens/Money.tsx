@@ -284,19 +284,23 @@ function CoinChart({ place, bootstrap, currency, today }: { place: Place; bootst
   </div>
 }
 
-function WalletHint({ withChange, children }: { withChange?: boolean; children: React.ReactNode }) {
-  return <p className={withChange ? 'place-hint wallet with-change' : 'place-hint wallet'} role="status">{children}</p>
+function useWalletMessage(problem: string | null, online: boolean) {
+  const id = useId()
+  const text = problem || (!online && 'Кошельки можно менять только при подключении к сети.')
+  return text ? { id, text, error: !!problem } : null
 }
 
-function PlaceSubmit({ online, disabled, label, problem }: { online: boolean; disabled: boolean; label: string; problem: string | null }) {
-  const noteId = useId()
-  const message = problem || (!online && 'Кошельки можно менять только при подключении к сети.')
-  return <>
-    <div id={noteId} className="place-messages">
-      {message && <span className={problem ? 'place-error' : 'place-offline'} role={problem ? 'alert' : undefined} aria-live={problem ? undefined : 'polite'}>{message}</span>}
-    </div>
-    <button className="primary" disabled={disabled || !online} aria-describedby={message ? noteId : undefined}>{label}</button>
-  </>
+type WalletMessage = ReturnType<typeof useWalletMessage>
+
+// Скрытая подсказка сохраняет высоту даже при переносе суммы или даты.
+function WalletHint({ message, withChange, children }: {
+  message: WalletMessage; withChange?: boolean; children: React.ReactNode
+}) {
+  return <p className={withChange ? 'place-hint wallet with-change' : 'place-hint wallet'} role={message ? undefined : 'status'}>
+    <span aria-hidden={message ? true : undefined}>{children}</span>
+    {message && <span id={message.id} className={message.error ? 'place-error' : 'place-offline'}
+      role={message.error ? 'alert' : undefined} aria-live={message.error ? undefined : 'polite'}>{message.text}</span>}
+  </p>
 }
 
 const amountText = (amount: PlaceAmount | undefined) => (amount ? assetAmountInput(amount.amountMinor, amount.scale) : '')
@@ -395,7 +399,7 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
   const stocks = useMemo(() => place.kind === 'shares' ? stocksOnDay({ positions, positionDays, currency, rates }, place.id, today, unit.decimals) : null,
     [place.kind, place.id, positions, positionDays, today, unit.decimals, currency, rates])
   const portfolio = useStockDrafts(bootstrap, currency, () => setProblem(null), stocks?.rows)
-  const notice = removed ? 'Кошелёк уже удалён.' : problem
+  const message = useWalletMessage(removed ? 'Кошелёк уже удалён.' : problem, online)
   const history = useMemo(() => stocks ? [] : placeHistory(placeAmounts ?? [], place.id, today, { positions, positionDays }),
     [placeAmounts, positions, positionDays, place.id, today, stocks])
   // Удалённое место держит последнюю историю: шторка не прыгает, пока человек читает «Кошелёк уже удалён».
@@ -539,15 +543,15 @@ function PlaceSheet({ row, removed, carry, workspaceId, bootstrap, currency, onl
   const nameField = <label>Название<input maxLength={80} aria-invalid={!trimmed} value={name} disabled={locked}
     onChange={(event) => { const value = event.target.value; setProblem(null); setNameEdit((edit) => ({ draft: value, from: edit ? edit.from : place.name, version: edit ? edit.version : place.version })) }}/></label>
   return <><PlaceEditor title={place.name} busy={busy} dirty={dirty} onClose={onClose} onSave={save}
-    submit={<PlaceSubmit problem={notice} online={online} disabled={locked || !valid} label={busy ? 'Сохраняем…' : 'Сохранить'}/>}
+    submit={<button className="primary" disabled={locked || !valid || !online} aria-describedby={message?.id}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>}
     removal={{ prompt, disabled: locked || !online, ask: remove }}>
     {stocks ? <>
       {nameField}
-      <StockFields portfolio={portfolio} unit={unit} today={today} previousDay={stocks.previousDay} locked={locked} online={online}/>
+      <StockFields message={message} portfolio={portfolio} unit={unit} today={today} previousDay={stocks.previousDay} locked={locked} online={online}/>
     </> : <>
       <AmountField value={draft} currency={unit} focus disabled={locked}
         onChange={(value) => { setProblem(null); setAmountDraft(value) }}/>
-      <WalletHint withChange>
+      <WalletHint message={message} withChange>
         {!removed && <DraftHint place={place} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>}
       </WalletHint>
       {coin && <CoinChart place={place} bootstrap={bootstrap} currency={currency} today={today}/>}
@@ -639,6 +643,7 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
   const [currencyOpen, setCurrencyOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const message = useWalletMessage(problem, online)
   const portfolio = useStockDrafts(bootstrap, currency, () => setProblem(null))
   const own = useOwnSave(workspaceId)
   const listed = !coin || available.some((item) => item.code === code)
@@ -694,7 +699,7 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
   }
   return <>
     <PlaceEditor title="Новый кошелёк" dirty={dirty} busy={busy} onClose={onClose} onSave={submit}
-      submit={<PlaceSubmit problem={problem} online={online} disabled={busy || !valid} label={busy ? 'Добавляем…' : 'Добавить'}/>}>
+      submit={<button className="primary" disabled={busy || !valid || !online} aria-describedby={message?.id}>{busy ? 'Добавляем…' : 'Добавить'}</button>}>
       <p className="sheet-copy">Карта, наличные, крипта, брокер. Кошелёк видят все участники.</p>
       <label>Название<input data-dialog-initial-focus maxLength={80} value={name} disabled={busy} onChange={(event) => { setProblem(null); setName(event.target.value) }}/></label>
       <div className="segmented" role="group" aria-label="Тип кошелька">
@@ -703,11 +708,11 @@ function NewPlaceSheet({ workspaceId, bootstrap, currency, online, today, checkD
       </div>
       {!shares && <CurrencyField label={unitLabel} unit={unit} open={currencyOpen} busy={busy} onOpen={() => setCurrencyOpen(true)}/>}
       {shares
-        ? <StockFields portfolio={portfolio} unit={unit} today={today} locked={busy} online={online}/>
+        ? <StockFields message={message} portfolio={portfolio} unit={unit} today={today} locked={busy} online={online}/>
         : <>
           <AmountField label={coin ? 'Сколько монет' : undefined} value={draft} currency={unit} disabled={busy}
             onChange={(value) => { setProblem(null); setFields({ ...fields, [type]: { unit, draft: value } }) }}/>
-          <WalletHint>
+          <WalletHint message={message}>
             <DraftHint place={{ id: id.current, currency: code }} minor={minor} decimals={unit.decimals} bootstrap={bootstrap} currency={currency} today={today}/>
           </WalletHint>
         </>}
@@ -869,8 +874,8 @@ function useStockDrafts(bootstrap: Bootstrap, currency: string, onEdit: () => vo
 type Portfolio = ReturnType<typeof useStockDrafts>
 type InlineStock = Portfolio['rows'][number]
 
-function StockFields({ portfolio, unit, today, previousDay, locked, online }: {
-  portfolio: Portfolio; unit: Currency; today: string; previousDay?: string; locked: boolean; online: boolean
+function StockFields({ message, portfolio, unit, today, previousDay, locked, online }: {
+  message: WalletMessage; portfolio: Portfolio; unit: Currency; today: string; previousDay?: string; locked: boolean; online: boolean
 }) {
   const { rows, open, setOpen, edit, add, rates } = portfolio
   const held = rows.flatMap((row) => !row.removed && row.current
@@ -895,7 +900,7 @@ function StockFields({ portfolio, unit, today, previousDay, locked, online }: {
       </div>
     </GlideSlot>
     <button type="button" className="sheet-cancel add-position" disabled={locked || !online} onClick={add}>＋ Акция или фонд</button>
-    <WalletHint withChange={previousDay !== undefined}>
+    <WalletHint message={message} withChange={previousDay !== undefined}>
       {(rows.length > 0 || previousDay !== undefined) && <StockTotal unit={unit} today={today} stocks={{ ...totals, previousDay }}/>}
     </WalletHint>
   </div>
