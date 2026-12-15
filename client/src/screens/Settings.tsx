@@ -64,9 +64,9 @@ export function AccessLinkSheet({ link, onClose, onRevoke }: { link: { title: st
   </section>{confirmation}</div>
 }
 
-export type AccessSheet = 'members' | 'devices' | 'workspace-name' | 'display-name' | 'currency' | 'goal' | null
+export type AccessSheet = 'members' | 'devices' | 'connections' | 'workspace-name' | 'display-name' | 'currency' | 'goal' | null
 
-// Две группы строк — «Пространство» и «Профиль»; списки участников и устройств живут в шитах, на первом уровне только счётчик.
+// Две группы строк — «Пространство» и «Профиль»; списки участников, устройств и подключений живут в шитах, на первом уровне только счётчик.
 // `children` дописываются в «Пространство», `profileRows` — в «Профиль».
 export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), user, workspace, bootstrap, setBootstrap, pendingCount, online, onSession, onNotice, onBusyChange, onLogoutEverywhere, onConnections, children, profileRows }: {
   user: AuthenticatedSession
@@ -88,8 +88,6 @@ export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(
   const [members, setMembers] = useState<import('../types').Participant[]>([])
   // В первом кадре виден снимок профиля. Все обновления списка тоже проходят через него.
   const connections = user.connections ?? []
-  const [expanded, setExpanded] = useState(false)
-  if (expanded && !connections.length) setExpanded(false)
   const [devices, setDevices] = useState<import('../types').DeviceSession[]>([])
   const [invitations, setInvitations] = useState<import('../types').InvitationMetadata[]>([])
   const [link, setLink] = useState<{ title: string; url: string; expiresAt?: string; hint?: string; revoke?: () => Promise<void> } | null>(null)
@@ -98,8 +96,16 @@ export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(
   const [loadError, setLoadError] = useState('')
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [sheet, setSheet] = useState<AccessSheet>(null)
-  const { confirm, confirmation } = useConfirm()
+  const { confirm, confirmation, dismiss } = useConfirm()
   const owner = workspace.role === 'owner'
+
+  // Последнее подключение могли отключить и с другого устройства, пока шторка была открыта.
+  useLayoutEffect(() => {
+    if (sheet === 'connections' && !connections.length) {
+      dismiss()
+      setSheet(null)
+    }
+  }, [sheet, connections.length, dismiss])
 
   useEffect(() => {
     onBusyChange(Boolean(busyAction))
@@ -264,14 +270,8 @@ export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(
       <SettingsRow label="Ваше имя" value={user.user.displayName} onClick={() => setSheet('display-name')} disabled={!online}/>
       <SettingsRow label="Ссылка доступа" value={busyAction === 'recovery' ? 'Готовим…' : user.user.recoveryConfigured ? 'сохранена' : 'не сохранена'} tone={user.user.recoveryConfigured ? undefined : 'warn'} onClick={() => void rotateRecovery()} disabled={!online || busy}/>
       <SettingsRow label="Другие устройства" value={loading ? '…' : otherDevices.length ? String(otherDevices.length) : 'нет'} onClick={() => setSheet('devices')}/>
-      <GlideSlot className="oauth-toggle" view={connections.length ? 'row' : null}>
-        <SettingsRow label="Подключения" value={String(connections.length)} expanded={expanded} onClick={() => setExpanded((value) => !value)}/>
-      </GlideSlot>
-      <GlideSlot className="oauth-list" view={expanded && connections.length ? String(connections.length) : null}>
-        {expanded && connections.map((connection) => <div key={connection.id} className="oauth-connection">
-          <span><bdi>{connection.name}</bdi> · {connection.domain ?? 'домен неизвестен'} · {connection.canWrite ? 'смотреть и менять' : 'смотреть'}</span>
-          <button type="button" disabled={!online || busy} onClick={() => void disconnect(connection)}>{busyAction === `oauth-${connection.id}` ? 'Отключаем…' : 'Отключить'}</button>
-        </div>)}
+      <GlideSlot className="connections-row" view={connections.length ? 'row' : null}>
+        <SettingsRow label="Подключения" value={String(connections.length)} onClick={() => setSheet('connections')}/>
       </GlideSlot>
       {profileRows}
     </div></div>
@@ -317,6 +317,12 @@ export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(
         setSheet(null)
         onLogoutEverywhere()
       }}>Выйти везде</button>}
+    </ListSheet>}
+    {sheet === 'connections' && <ListSheet title="Подключения" dismissible={!busy} onClose={() => setSheet(null)}>
+      {connections.map((connection) => <div className="management-row" key={connection.id}>
+        <span><bdi>{connection.name}</bdi> · {connection.domain ?? 'домен неизвестен'}<small>{connection.canWrite ? 'смотреть и менять' : 'смотреть'}</small></span>
+        <button type="button" disabled={!online || busy} onClick={() => void disconnect(connection)}>{busyAction === `oauth-${connection.id}` ? 'Отключаем…' : 'Отключить'}</button>
+      </div>)}
     </ListSheet>}
     {link && <AccessLinkSheet link={link} onClose={() => setLink(null)} onRevoke={(reason) => showError(reason, 'Не удалось отозвать ссылку')}/>}
     {recovery && <RecoverySave key={recovery.completionToken} prepared={recovery} mode={user.user.recoveryConfigured ? 'rotation' : 'initial'} close={() => setRecovery(null)} complete={completeRotation}/>}
