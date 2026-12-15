@@ -504,6 +504,43 @@ describe('Сетка месяцев', () => {
     expect(save().disabled).toBe(false)
   })
 
+  it('называет неверный месяц и возвращает к его полю из истории и обязательных трат', () => {
+    open()
+    fireEvent.click(march())
+    edit('0')
+    fireEvent.click(shared())
+    type('42')
+    fireEvent.click(button('Прошлые месяцы'))
+    const jump = () => fireEvent.click(button('Март · нужна целая сумма больше нуля'))
+    jump()
+    expect(value()).toBe('0')
+    expect(document.activeElement).toBe(screen.getByRole('textbox'))
+    fireEvent.click(button(/Обязательные траты/))
+    jump()
+    expect(march().getAttribute('aria-pressed')).toBe('true')
+    expect(save().disabled).toBe(true)
+    edit('12')
+    expect(save().disabled).toBe(false)
+    expect(plain(shared())).toContain('42')
+  })
+
+  it('при смене месяца неверный ввод в исчезнувшей плитке не блокирует остальные суммы', async () => {
+    const put = vi.spyOn(api, 'putGoal').mockResolvedValue(goal)
+    const form = (day: string) => <GoalSheet bootstrap={{ ...data, goal }} setBootstrap={vi.fn()} today={day}
+      timeZone={timeZone} online onClose={vi.fn()}/>
+    const view = render(form(today))
+    fireEvent.click(shared())
+    type('42')
+    fireEvent.click(button(/Февраль 2027/))
+    edit('0')
+    expect(save().disabled).toBe(true)
+    view.rerender(form('2027-03-01'))
+    expect(screen.getByRole('alert').textContent).toBe('Февраль уже закончился.')
+    expect(save().disabled).toBe(false)
+    await act(async () => { fireEvent.click(save()) })
+    expect(put).toHaveBeenCalledWith(workspace.id, { amountMinor: 4200 }, timeZone)
+  })
+
   it('при ошибке сохраняет весь ввод, после 409 исключает только закрытый месяц и позволяет сохранить остальное', async () => {
     const put = vi.spyOn(api, 'putGoal').mockRejectedValueOnce(new Error('offline'))
       .mockRejectedValueOnce(new api.WorkspaceApiError(409, 'GOAL_MONTH_CLOSED', 'closed', { month: '2027-02' }))
@@ -519,7 +556,8 @@ describe('Сетка месяцев', () => {
     expect(plain(await screen.findByRole('alert'))).toContain('Не удалось сохранить цель')
     expect(value('Только на февраль 2027')).toBe('25000')
     fireEvent.click(save())
-    await screen.findByText('Этот месяц уже закончился.')
+    fireEvent.click(await screen.findByText('Февраль уже закончился.'))
+    expect(button(/Февраль 2027/).getAttribute('aria-pressed')).toBe('true')
     expect(put.mock.calls[1]).toEqual(put.mock.calls[0])
     expect(plain(march())).toContain('55 000')
     expect(save().disabled).toBe(false)

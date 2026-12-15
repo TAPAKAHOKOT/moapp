@@ -118,16 +118,16 @@ function goalChanges(draft: Draft, scale: number) {
   for (const [key, value] of Object.entries(draft)) {
     if (value === undefined) continue
     const minor = value === null ? null : amountMinor(value, scale)
-    if (value !== null && minor === null) return null
     if (key === shared) {
-      if (minor === null) return null
+      if (minor === null) return { invalid: key, changes: null }
       changes.amountMinor = minor
     } else {
+      if (value !== null && minor === null) return { invalid: key, changes: null }
       changes.months ??= []
       changes.months.push({ month: key, amountMinor: minor })
     }
   }
-  return changes
+  return { invalid: null, changes }
 }
 
 export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, onClose }: GoalSheetProps) {
@@ -145,7 +145,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
   const [selected, setSelected] = useState<string | null>(null)
   const [history, setHistory] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState('')
+  const [problem, setProblem] = useState<string | { closed: string }>('')
   const [prompt, setPrompt] = useState<{ action: 'remove' | 'exit'; height: number } | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const grid = useRef<HTMLDivElement>(null)
@@ -165,7 +165,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
   const marksChanged = selection !== null && ordered.some((item) => selection.has(item.id) !== !!item.obligatory)
   const amountsChanged = Object.keys(draft).length > 0
   const dirty = amountsChanged || marksChanged
-  const changes = goalChanges(draft, scale)
+  const { changes, invalid } = goalChanges(draft, scale)
   if (changes && marksChanged) changes.obligatoryCategoryIds = marked.map((item) => item.id)
   const canSave = online && !busy && dirty && changes !== null
   const close = () => {
@@ -174,6 +174,18 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
     else if (dirty) ask('exit')
     else onClose()
   }
+  // Открытая шторка может пережить смену месяца. Неверную сумму сервер
+  // никогда не получит, а её плитки уже нет, чтобы исправить ввод.
+  useLayoutEffect(() => {
+    if (!invalid || invalid === shared || invalid >= current.month) return
+    setDraft((previous) => {
+      const next = { ...previous }
+      delete next[invalid]
+      return next
+    })
+    if (selected === invalid) setSelected(null)
+    setProblem({ closed: invalid })
+  }, [invalid, current.month, selected])
   const dialogRef = useDialog(close, !busy, prompt)
   useEffect(() => { if (!online && prompt?.action === 'remove') setPrompt(null) }, [online, prompt])
 
@@ -226,7 +238,11 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
 
   function select(key: string) {
     // На iOS переводим фокус в поле в самом обработчике касания.
-    flushSync(() => setSelected(key))
+    flushSync(() => {
+      setHistory(false)
+      setChoosing(false)
+      setSelected(key)
+    })
     input.current?.focus({ preventScroll: true })
     input.current?.select()
   }
@@ -265,7 +281,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
         delete remaining[closed]
         setDraft(remaining)
         if (selected === closed) setSelected(null)
-        setProblem('Этот месяц уже закончился.')
+        setProblem({ closed })
       } else {
         const message = action === 'remove' ? 'Не удалось убрать цель.'
           : amountsChanged ? 'Не удалось сохранить цель.' : 'Не удалось сохранить обязательные траты.'
@@ -279,15 +295,20 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
   const confirmation = prompt?.action === 'remove'
     ? { title: 'Убрать цель?', message: `Свои суммы с текущего месяца исчезнут. Отметки ✓ у прошлых месяцев останутся.${dirty ? ' Правки не сохранятся.' : ''}`, confirmLabel: 'Убрать', danger: true }
     : { title: 'Выйти без сохранения?', message: 'Правки не сохранятся.', confirmLabel: 'Выйти', danger: true }
-  const notice = problem || (!online ? (choosing ? 'Без сети категории не меняются' : 'Без сети цель не меняется.')
-    : !changes ? 'Укажите целую сумму больше нуля.'
+  const closed = typeof problem === 'string' || invalid ? null : problem.closed
+  const targetKey = closed ?? (online ? invalid : null)
+  const jump = targetKey && (targetKey === shared || upcoming.some((item) => item.month === targetKey))
+  const failure = typeof problem === 'string' ? problem : closed ? `${title(closed)} уже закончился.` : ''
+  const notice = failure || (!online ? (choosing ? 'Без сети категории не меняются' : 'Без сети цель не меняется.')
+    : invalid && invalid !== shared ? `${title(invalid)} · нужна целая сумма больше нуля`
+    : invalid ? 'Укажите целую сумму больше нуля.'
     : !choosing && editing && original && original.currency !== currency ? `Сейчас цель — ${display(original)}. Нет курса для пересчёта в ${currency}.` : '')
   const field = <label>{month ? `Только на ${monthName(month.month)} ${year(month.month)}` : 'Откладывать каждый месяц'}
     <span className="place-amount">
       <input ref={input} inputMode="numeric" autoComplete="off" placeholder="0" readOnly={!online} disabled={busy}
         autoFocus={!saved && online && !firstHeight} data-dialog-initial-focus={!saved && online && !firstHeight || undefined}
         onFocus={() => setFirstHeight(undefined)} value={formatted(value)}
-        aria-invalid={Boolean(value) && !amountMinor(value, scale)}
+        aria-invalid={invalid === (month?.month ?? shared) || (Boolean(value) && !amountMinor(value, scale))}
         onChange={(event) => edit(event.target.value.replace(/\s/g, '').replace(/^0+(?=\d+$)/, ''))}/>
       <small aria-hidden="true">{currency}</small>
     </span>
@@ -377,7 +398,9 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
             value={!marked.length ? 'не отмечены' : total === null ? '—' : approximate(total)}/>
         </div>}
         <div className="goal-actions">
-          <p className="place-error" role={notice ? 'alert' : undefined}>{notice}</p>
+          <p className="place-error" role={notice ? 'alert' : undefined}>{jump
+            ? <button type="button" className="goal-jump" onClick={() => select(targetKey)}>{notice}</button>
+            : notice}</p>
           <button className="primary" disabled={!canSave}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
           {saved && <div className="goal-remove">
             {!history && !choosing && <button type="button" className="danger-link" disabled={!online || busy} onClick={() => ask('remove')}>Убрать цель</button>}

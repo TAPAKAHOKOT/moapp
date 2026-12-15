@@ -231,7 +231,7 @@ for (const theme of ['light', 'dark']) {
     await selectMonth(page, 12, '40 000')
     await sameLayout(page, initial, 'Последний месяц без своей суммы')
     await input(page).fill('0')
-    await sheet(page).getByRole('alert').filter({ hasText: 'Укажите целую сумму больше нуля.' }).waitFor()
+    await sheet(page).getByRole('alert').filter({ hasText: '· нужна целая сумма больше нуля' }).waitFor()
     await sameLayout(page, initial, 'Ошибка при вводе')
     await input(page).fill('25000')
     await sameLayout(page, initial, 'Последний месяц со своей суммой')
