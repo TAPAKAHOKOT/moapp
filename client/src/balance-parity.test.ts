@@ -178,6 +178,35 @@ it('сверяет недели, оплаченные суммы и «можно
   }
 })
 
+it('сверяет факт ниже среднего и оценки по трём и двум месяцам из bootstrap и /analytics/balance', async () => {
+  const who = await member('Счета')
+  const { currency } = february
+  await who.call('PUT', '/goal', { amountMinor: 40_000_00, obligatoryCategoryIds: ['home', 'subscriptions', 'other'], tz: TZ })
+  const to = previous.to
+  const expense = (back: number, id: string, amount: number, dayOfMonth = 1) =>
+    who.write('expenses', amount * 100, currency, local(day(monthDateRange(to, -back), dayOfMonth)), id)
+  await who.write('incomes', 210_000_00, currency, local(previous.from), 'salary')
+  await expense(1, 'home', 50_000)
+  await expense(0, 'home', 40_000)
+  await expense(0, 'home', 5_000, 2)
+  await expense(7, 'subscriptions', 20_000) // четвёртый месяц с тратами не входит
+  await expense(5, 'subscriptions', 12_000)
+  await expense(3, 'subscriptions', 12_600)
+  await expense(1, 'subscriptions', 12_000)
+  await expense(1, 'subscriptions', 301, 2)
+  await expense(5, 'other', 6_100)
+  await expense(2, 'other', 6_400)
+  app.db.prepare('INSERT OR IGNORE INTO exchange_rate_coverage(from_date,to_date) VALUES (?,?)').run(monthDateRange(to, -13).from, today)
+  const data = await snapshot(who)
+  const { split } = await routeBalance(who, { ...balancePeriod(to, today), split: '1' }, currency)
+  expect(split).toBeDefined()
+  const phone = splitFromMonth(monthPlan(data, currency, today, TZ, to))
+  const remote = splitFromMonth(monthPlan({ ...data, expenses: [], incomes: [] }, currency, today, TZ, to, split))
+  // 45 000 факта + 12 350,50 и 6 300 по истории.
+  expect(phone).toMatchObject({ paidMinor: 45_000_00, obligatoryMinor: 63_650_50, monthlyMinor: 106_349_50 })
+  expect(remote).toEqual(phone)
+})
+
 describe('«Итог» on the phone and on the server', () => {
   let home: Member
   beforeAll(async () => {

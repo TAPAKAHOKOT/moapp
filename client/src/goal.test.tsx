@@ -7,7 +7,7 @@ import { AccessSettings } from './screens/Settings'
 import { GoalSheet } from './screens/Goal'
 import * as api from './workspace-api'
 import type { AuthenticatedSession, WorkspaceBootstrap } from './types'
-import { categories, currency, expenses, goal, incomeCategories, incomes, now, timeZone } from './test/fixtures/february-2027'
+import { categories, currency, expenses, goal, incomeCategories, incomes, now, record, timeZone, variableUtilities } from './test/fixtures/february-2027'
 
 vi.mock('./AnalyticsCharts', () => ({ default: () => null }))
 
@@ -551,6 +551,12 @@ describe('Обязательные траты', () => {
     expect(save().disabled).toBe(true)
     expect(option(/Аренда/).disabled).toBe(true)
     expect(within(sheet()).getByText('Без сети категории не меняются')).toBeTruthy()
+  })
+
+  it('в строке категории показывает взвешенное «≈», в сумме месяца учитывает уже записанную трату', () => {
+    open({ ...data, categories, goal, expenses: [...variableUtilities, record(today, 'utilities', 2_000)] })
+    expect(plain(option(/Коммуналка/))).toContain('≈ 12 400')
+    expect(summary()).toBe('≈ 58 700 в месяц. На остальное остаётся ≈ 111 300.')
   })
 
   it('Б4 — возвращается к первой сумме и сохраняет её вместе с отметками', async () => {

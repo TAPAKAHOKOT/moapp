@@ -165,12 +165,18 @@ describe(name, () => {
     expect(text()).not.toMatch(/Запишите|Цели ещё нет/)
   })
 
-  it('у границы истории без сети показывает факт и не угадывает «можно было» по неполной истории', () => {
+  it('у границы истории без сети использует факт, а для недостающей категории ждёт три месяца оплат', () => {
     const local = { ...data, expensesSince: '2027-01-01', olderExpenses: 10, expenses: expenses.filter((row) => row.occurredAt >= '2027-01') }
-    render(<AnalyticsView {...props} bootstrap={local}/>)
+    const view = render(<AnalyticsView {...props} bootstrap={local}/>)
     tap('Предыдущий месяц')
-    expect(text()).toContain('Обязательные68 700Остальные155 300')
+    expect(text()).toContain('Обязательные68 700Остальные · можно было 136 300155 300')
+    const unpaid = expenses.filter((row) => row.categoryId !== 'phone' || !row.occurredAt.startsWith('2027-01'))
+    const from = (expensesSince: string) => ({ ...local, expensesSince, expenses: unpaid.filter((row) => row.occurredAt >= expensesSince) })
+    view.rerender(<AnalyticsView {...props} bootstrap={from('2026-11-01')}/>)
+    expect(text()).toContain('Обязательные62 000Остальные155 300')
     expect(text()).not.toContain('можно было')
+    view.rerender(<AnalyticsView {...props} bootstrap={from('2026-10-01')}/>)
+    expect(text()).toContain('Обязательные62 000Остальные · можно было 136 300155 300')
   })
 
   it('догружает недостающий месяц при сети, без сети не выдаёт пропуски за нули', async () => {

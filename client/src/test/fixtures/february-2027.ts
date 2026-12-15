@@ -42,6 +42,13 @@ for (let index = 0; index <= saved.length; index++) {
   }
 }
 
+// Вариант для переменных счетов. Коммуналка за ноябрь, декабрь и январь — 12 000, 12 600 и 12 301.
+// За февраль ещё не платили. До первой траты оценка равна 12 350,50.
+export const variableUtilities = [
+  ...expenses.filter((item) => item.categoryId !== 'utilities' || !item.occurredAt.startsWith('2027-02')),
+  record('2026-12-04', 'utilities', 600), record('2027-01-04', 'utilities', 301),
+]
+
 export const goal = {
   plans: [{ fromMonth: '0000-01', amountMinor: 40_000_00, currency }],
   months: [

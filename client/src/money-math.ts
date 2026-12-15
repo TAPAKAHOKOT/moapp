@@ -327,30 +327,36 @@ export function spendingByCategory(source: MonthRecords, currency: string, today
   return readMonth(source, currency, today, timeZone).byCategory
 }
 
-/** Шесть последних месяцев с тратами, пропуски не считаем нулями. undefined — трат ещё не было. */
-export function averageSpending(month: string, history?: SpendingHistory) {
-  if (!history) return undefined
-  const recent = [...history.keys()].filter((key) => key < month).sort().slice(-6)
-  if (!recent.length) return undefined
-  let sum = 0
-  for (const key of recent) {
-    const amount = history.get(key)
-    if (amount == null) return null
-    sum += amount
-  }
-  return sum / recent.length
+const AVERAGE_MONTHS = 3
+function spendingMonths(month: string, history: SpendingHistory) {
+  return [...history.keys()].filter((key) => key < month).sort().slice(-AVERAGE_MONTHS)
 }
 
-/** O — большая из двух сумм по каждой отмеченной категории. До показа ничего не округляем. */
+/** От старого месяца к новому веса растут от 1 до 3. Месяцы без трат пропускаем. */
+export function averageSpending(month: string, history?: SpendingHistory) {
+  if (!history) return undefined
+  const recent = spendingMonths(month, history)
+  if (!recent.length) return undefined
+  let sum = 0, weights = 0
+  for (const [index, key] of recent.entries()) {
+    const amount = history.get(key)
+    if (amount == null) return null
+    const weight = index + 1
+    sum += amount * weight
+    weights += weight
+  }
+  return sum / weights
+}
+
+/** Первая трата месяца заменяет оценку своей категории. Ноль после пересчёта валюты тоже факт. */
 export function obligatoryPlan(month: string, spending: Map<string, SpendingHistory>, categories: Category[]) {
   let total = 0
   for (const category of categories) {
     if (!category.obligatory || category.archivedAt) continue
     const history = spending.get(category.id)
-    const average = averageSpending(month, history)
-    const spent = history?.get(month)
-    if (average === null || spent === null) return null
-    total += Math.max(average ?? 0, spent ?? 0)
+    const amount = history?.has(month) ? history.get(month) : averageSpending(month, history)
+    if (amount === null) return null
+    total += amount ?? 0
   }
   return total
 }
@@ -470,10 +476,13 @@ export function monthPlan(source: MonthSource, currency: string, today: string, 
   const obligatory = new Set(source.categories.filter((item) => item.obligatory && !item.archivedAt).map((item) => item.id))
   if (!closed && !goal && !obligatory.size) return null
   const facts = remote ? remoteFacts(to, remote) : readMonth(source, currency, to, timeZone, closed)
-  // У границы загрузки может не хватить одного из шести последних месяцев с оплатами.
+  // История нужна только категориям без трат в выбранном месяце.
   const first = closed && !remote && source.olderExpenses && source.expensesSince
   const partialHistory = Boolean(goal && first && monthDateRange(to, -12).from < first
-    && [...obligatory].some((id) => [...(facts.byCategory.get(id)?.keys() ?? [])].filter((key) => key < month).length < 6))
+    && [...obligatory].some((id) => {
+      const history = facts.byCategory.get(id)
+      return !history || (!history.has(month) && spendingMonths(month, history).length < AVERAGE_MONTHS)
+    }))
   return {
     month, currency, goal, closed, obligatoryCount: obligatory.size, partialHistory,
     missingMonth: Boolean(first && `${month}-01` < first),

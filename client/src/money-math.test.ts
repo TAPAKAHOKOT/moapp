@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { sharedMonth, currentMonth, splitFromMonth, tempo, weekLine, monthWeeks, averageSpending, forOtherSpending, obligatoryPlan, roundHundreds, spendingByCategory, checkGoal, expectedIncomes, goalEstimate, goalFor, goalMonths, goalReached, goalScore, goalShortfall, incomeBreakdown, incomeSourcesByMonth, monthsList, recurringIncomes, sharedGoalFor, yearSavings } from './money-math'
-import { categories, currency, expenses, goal, incomeCategories, incomes, now, record, timeZone } from './test/fixtures/february-2027'
+import { categories, currency, expenses, goal, incomeCategories, incomes, now, record, timeZone, variableUtilities } from './test/fixtures/february-2027'
 import { fallbackBalance, yearPeriod } from './balance'
 import { localDateKey } from './utils'
 
@@ -372,11 +372,11 @@ describe('Обязательные траты', () => {
     expect(forOtherSpending({ ...current, incomeMinor: 0 }, plan)).toBeNull()
   })
 
-  it('сначала складывает по месяцам, затем берёт последние шесть с тратами, округляет лишь подпись', () => {
+  it('сначала складывает по месяцам, затем взвешивает три последних с тратами и округляет лишь подпись', () => {
     const spending = history([
       record('2027-01-10', 'rent', 400), record('2027-01-15', 'rent', 653),
-      record('2026-02-02', 'rent', 50_000), // седьмой
-      ...['03', '05', '06', '08', '11'].map((m) => record(`2026-${m}-10`, 'rent', 1_050)),
+      record('2026-02-02', 'rent', 50_000), // четвёртый с конца
+      record('2026-11-10', 'rent', 1_150), record('2026-08-10', 'rent', 900),
       record('2027-02-01', 'rent', 900), record('2027-02-16', 'rent', 500),
       { ...record('2026-12-01', 'rent', 500), deletedAt: now.toISOString() },
       { ...record('2027-02-02', 'rent', 500), voidedAt: now.toISOString() },
@@ -385,16 +385,25 @@ describe('Обязательные траты', () => {
       record('2027-01-01', 'products', 4_500), // не отмечены
     ])
     const average = averageSpending(month, spending.get('rent'))!
-    expect(average).toBe(105_050)
+    expect(average).toBe((1_053_00 * 3 + 1_150_00 * 2 + 900_00) / 6)
     expect(roundHundreds(average, 100)).toBe(1_100_00)
     expect(roundHundreds(104_949, 100)).toBe(1_000_00)
     expect(roundHundreds(150, 1)).toBe(200)
     expect(averageSpending(month, spending.get('phone'))).toBeUndefined()
     expect(averageSpending(month, spending.get('utilities'))).toBeUndefined()
-    expect(obligatoryPlan(month, spending, categories)).toBe(105_050 + 275_00)
+    expect(obligatoryPlan(month, spending, categories)).toBe(900_00 + 275_00)
   })
 
-  it('берёт максимум отдельно по каждой категории, учитывает день по местному времени и курс каждой записи', () => {
+  it('для одного месяца берёт его сумму, для двух даёт больший вес последнему', () => {
+    const spending = history([record('2026-05-02', 'phone', 100), record('2027-01-01', 'phone', 200)])
+    expect(averageSpending('2027-01', spending.get('phone'))).toBe(100_00)
+    expect(averageSpending(month, spending.get('phone'))).toBe(500_00 / 3)
+    expect(obligatoryPlan(month, spending, categories)).toBe(500_00 / 3)
+    spending.get('phone')!.set(month, 0)
+    expect(obligatoryPlan(month, spending, categories)).toBe(0)
+  })
+
+  it('берёт факт вместо среднего отдельно по каждой категории, учитывает местный день и курс каждой записи', () => {
     const daily = { '2027-01-02': { EUR: 100 }, '2027-01-10': { EUR: 120 } }
     const items = [
       { ...record('2027-01-02', 'rent', 10), currency: 'EUR' },
@@ -406,11 +415,27 @@ describe('Обязательные траты', () => {
     const spending = spendingByCategory({ ...source, expenses: items, rates: { ...rates, daily } }, currency, today, timeZone)
     expect(averageSpending(month, spending.get('rent'))).toBe(2_200_00)
     expect(averageSpending(month, spending.get('phone'))).toBe(100_00)
-    expect(obligatoryPlan(month, spending, categories)).toBe(2_600_00)
+    expect(obligatoryPlan(month, spending, categories)).toBe(1_900_00)
     expect(obligatoryPlan(month, spending, [])).toBe(0)
-    expect(obligatoryPlan(month, history(items), categories)).toBeNull()
+    expect(obligatoryPlan(month, history(items), categories)).toBe(1_900_00)
+    expect(obligatoryPlan(month, history(items.slice(0, -1)), categories)).toBeNull()
+    expect(obligatoryPlan(month, history([...items, { ...record(today, 'phone', 10), currency: 'EUR' }]), categories)).toBeNull()
     const hidden = categories.map((item) => item.id === 'rent' ? { ...item, archivedAt: now.toISOString() } : item)
     expect(obligatoryPlan(month, history(items), hidden)).toBe(400_00)
+  })
+
+  it('неделя, «Темп» и карточка берут точную оценку до первой траты, потом сумму всех трат категории', () => {
+    const plan = (extra: typeof expenses) => currentMonth({ ...source, categories, expenses: [...variableUtilities, ...extra] }, currency, today, timeZone)
+    const before = plan([])
+    expect(tempo(before)).toMatchObject({ obligatoryMinor: 69_050_50, forecastMinor: 189_050_50, savedMinor: 20_949_50 })
+    expect(splitFromMonth(before)).toMatchObject({
+      monthlyMinor: 100_949_50, differenceMinor: 9_525_25, line: { remainingMinor: 40_949_50, limitMinor: 20_450_00 },
+    })
+    const first = record('2027-02-10', 'utilities', 2_000)
+    expect(tempo(plan([first]))).toMatchObject({ obligatoryMinor: 58_700_00, forecastMinor: 178_700_00 })
+    const after = plan([first, record(today, 'utilities', 8_000)])
+    expect(tempo(after)).toMatchObject({ obligatoryMinor: 66_700_00, forecastMinor: 186_700_00 })
+    expect(splitFromMonth(after)).toMatchObject({ monthlyMinor: 103_300_00, line: { limitMinor: 21_650_00 } })
   })
 })
 
