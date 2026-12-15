@@ -453,7 +453,8 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
         : authorizationErrorPage(reply, input.error, input.description);
     }
     const client = htmlEscape(input.client.client_name);
-    const domain = new URL(input.redirectUri).hostname;
+    const redirect = new URL(input.redirectUri);
+    const domain = redirect.hostname;
     const trusted = /(^|\.)(chatgpt\.com|openai\.com)$/.test(domain);
     const header = `<h1 id="question">Подключить <bdi>${client}</bdi></h1>
       <p class="domain"><bdi>${htmlEscape(domain)}</bdi></p>
@@ -470,6 +471,11 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
     const workspaces = listWorkspaceSummaries(app.db, request.auth.userId);
     const csrfToken = consentCsrfToken(app, input, request.auth.userId, request.auth.sessionId);
     const spaces = workspaces.map(({ name }) => `<bdi>${htmlEscape(name)}</bdi>`).join(", ");
+    // WebKit проверяет form-action и при переходе по 302. URL допускает в имени хоста
+    // символы вроде «*», «,» и «;», у которых в CSP есть собственный смысл.
+    if (request.method === "GET" && /^(?:[a-z0-9._-]+|\[[a-f0-9:]+\])$/i.test(domain)) {
+      request.oauthConsentOrigin = redirect.origin;
+    }
     return sendPage(reply, 200, "Разрешить доступ", `
       ${header}
       <form method="post" action="/oauth/authorize">

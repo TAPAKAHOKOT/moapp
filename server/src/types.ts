@@ -58,6 +58,7 @@ declare module "fastify" {
 
   interface FastifyRequest {
     auth?: AuthPrincipal;
+    oauthConsentOrigin?: string;
     workspaceAccess?: WorkspaceAccess;
   }
 }

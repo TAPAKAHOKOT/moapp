@@ -41,7 +41,7 @@ async function authorization() {
   const verifier = randomBytes(32).toString('base64url')
   const state = randomUUID()
   const fields = new URLSearchParams({
-    client_id, response_type: 'code', redirect_uri: redirect, resource, state,
+    client_id, response_type: 'code', redirect_uri: redirect, resource, state, scope: 'history:read', continue: '1',
     code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url'),
   })
   return { client_id, redirect, verifier, state, url: `${origin}/oauth/authorize?${fields}` }
@@ -94,19 +94,21 @@ async function connect(page, theme, shot) {
   assert.deepEqual(await buttons(), initial)
   await write.check()
 
-  // Настоящий POST браузера с кукой и подписанной формой. Перехватываем только переход
-  // по Location, чтобы код остался в тесте и браузер никуда его не отправил.
-  let response
-  await page.route(`${origin}/oauth/authorize`, async (route) => {
-    response = await route.fetch({ maxRedirects: 0 })
-    await route.fulfill({ status: 204 })
-  }, { times: 1 })
-  await Promise.all([
-    page.waitForResponse((reply) => reply.url() === `${origin}/oauth/authorize` && reply.request().method() === 'POST'),
+  // Браузер сам отправляет форму и следует за 302. При блокировке CSP запроса к callback не будет.
+  // В WebKit переход по редиректу может миновать route, поэтому ждём сам запрос навигации.
+  const callback = 'https://callback.invalid/**'
+  await page.route(callback, (route) => route.fulfill({ status: 204 }), { times: 1 })
+  const [navigation] = await Promise.all([
+    page.waitForRequest(callback),
     approve.click(),
   ])
-  assert.equal(response.status(), 302)
-  const url = new URL(response.headers().location)
+  assert.ok(navigation.isNavigationRequest())
+  assert.equal(navigation.method(), 'GET')
+  const submitted = navigation.redirectedFrom()
+  assert.equal(submitted?.method(), 'POST')
+  assert.equal(submitted.url(), `${origin}/oauth/authorize`)
+  assert.equal((await submitted.response()).status(), 302)
+  const url = new URL(navigation.url())
   assert.equal(url.origin + url.pathname, redirect)
   assert.equal(url.searchParams.get('state'), state)
   const code = url.searchParams.get('code')

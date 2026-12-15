@@ -3,12 +3,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import type { FastifyInstance } from "fastify";
+import { buildApp } from "../src/app.js";
 import { hashSecret } from "../src/auth.js";
 import { createWorkspace } from "../src/workspaces.js";
 import { registerMcpRoutes } from "../src/mcp.js";
 import { mcpResource, registerOAuthRoutes } from "../src/oauth.js";
 import { authorize, connect, createIdentity, exchangeCode, mcpRequest, registerClient, submitAuthorization } from "./mcp-helpers.js";
-import { buildTestApp } from "./test-app.js";
+import { buildTestApp, testConfig } from "./test-app.js";
 
 const apps: FastifyInstance[] = [];
 afterEach(async () => Promise.all(apps.splice(0).map((app) => app.close())));
@@ -76,6 +77,79 @@ test("OAuth discovery, DCR and PKCE issue only hashed, refreshable credentials",
   const oldAccess = await app.inject({ method: "GET", url: "/mcp", headers: { authorization: `Bearer ${tokens.access_token}` } });
   assert.equal(oldAccess.statusCode, 401);
   assert.match(String(oldAccess.headers["www-authenticate"]), /invalid_token/);
+});
+
+test("OAuth consent allows only the registered callback origin for the ChatGPT history request", async () => {
+  const app = await buildApp(testConfig(), { logger: false, scheduler: false });
+  apps.push(app);
+  const { cookie } = await createIdentity(app, "Профиль для проверки", "Дом");
+  const client = await registerClient(app, "https://chatgpt.com/connector_platform_oauth_redirect");
+  const verifier = "mcp-test-verifier-that-is-long-enough-for-pkce-1234567890";
+  const query = new URLSearchParams({
+    response_type: "code", client_id: client.clientId, redirect_uri: client.redirectUri,
+    scope: "history:read", continue: "1", state: "test-state", resource: mcpResource(app),
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256"
+  });
+  const url = `/oauth/authorize?${query}`;
+  const csp = "content-security-policy";
+  const baseline = (await app.inject({ url: "/api/health" })).headers[csp];
+  assert.match(baseline, /form-action 'self'$/);
+  const guest = await app.inject({ url });
+  assert.equal(guest.statusCode, 401);
+  assert.equal(guest.headers[csp], baseline);
+
+  const consent = await app.inject({ url, headers: { cookie } });
+  assert.equal(consent.statusCode, 200);
+  assert.equal(consent.headers[csp], `${baseline} https://chatgpt.com`);
+  const form = new URLSearchParams();
+  for (const [, name, value] of consent.body.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)) {
+    form.set(name, value);
+  }
+  assert.equal(form.get("scope"), "history:read");
+  assert.match(consent.body, /name="access" value="read" checked/);
+  form.set("access", "read");
+  form.set("decision", "approve");
+  const approved = await app.inject({
+    method: "POST", url: "/oauth/authorize",
+    headers: { cookie, origin: app.config.appOrigin, "content-type": "application/x-www-form-urlencoded" },
+    payload: form.toString()
+  });
+  assert.equal(approved.statusCode, 302);
+  assert.equal(approved.headers[csp], baseline);
+  const callback = new URL(approved.headers.location!);
+  assert.equal(callback.origin + callback.pathname, client.redirectUri);
+  assert.equal(callback.searchParams.get("state"), "test-state");
+  const code = callback.searchParams.get("code");
+  assert.ok(code);
+  const tokens = await exchangeCode(app, client, code, verifier);
+  assert.equal(tokens.statusCode, 200);
+  assert.equal(tokens.json().scope, "moapp:read");
+});
+
+test("OAuth form-action is scoped to one consent and excludes paths, query strings and CSP metacharacters", async () => {
+  const app = await buildApp(testConfig(), { logger: false, scheduler: false });
+  apps.push(app);
+  const { cookie } = await createIdentity(app, "Профиль для проверки", "Дом");
+  const csp = "content-security-policy";
+  const baseline = (await app.inject({ url: "/api/health" })).headers[csp];
+  const consent = (clientId: string, redirectUri: string) => {
+    const query = new URLSearchParams({
+      response_type: "code", client_id: clientId, redirect_uri: redirectUri, resource: mcpResource(app),
+      code_challenge: "a".repeat(43), code_challenge_method: "S256"
+    });
+    return app.inject({ url: `/oauth/authorize?${query}`, headers: { cookie } });
+  };
+  const client = await registerClient(app, "https://callback.invalid:8443/return?next=https://other.invalid");
+  const valid = await consent(client.clientId, client.redirectUri);
+  assert.equal(valid.statusCode, 200);
+  assert.equal(valid.headers[csp], `${baseline} https://callback.invalid:8443`);
+  const invalid = await consent(client.clientId, "https://other.invalid");
+  assert.equal(invalid.statusCode, 400);
+  assert.equal(invalid.headers[csp], baseline);
+  for (const host of ["*.invalid", "callback.invalid;other", "callback.invalid,other"]) {
+    const unsafe = await registerClient(app, `https://${host}/return`);
+    assert.equal((await consent(unsafe.clientId, unsafe.redirectUri)).headers[csp], baseline);
+  }
 });
 
 test("OAuth pages use the app theme and controls, and consent contains only the choice and its context", async () => {

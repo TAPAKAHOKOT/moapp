@@ -63,7 +63,8 @@ export async function buildApp(config: AppConfig, options: { logger?: boolean; s
   app.addHook("onSend", async (request, reply, payload) => {
     void reply.header("Referrer-Policy", "no-referrer");
     void reply.header("X-Content-Type-Options", "nosniff");
-    void reply.header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    const formAction = reply.statusCode === 200 && request.oauthConsentOrigin ? `'self' ${request.oauthConsentOrigin}` : "'self'";
+    void reply.header("Content-Security-Policy", `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action ${formAction}`);
     if (config.appOrigin.startsWith("https://")) void reply.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     if (request.url.startsWith("/api/") && request.url.split("?", 1)[0] !== "/api/health") {
       void reply.header("Cache-Control", "private, no-store");
