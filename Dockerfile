@@ -30,6 +30,7 @@ WORKDIR /app
 COPY --from=production-dependencies --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/client/dist ./client/dist
 COPY --from=build --chown=node:node /app/server/dist ./server/dist
+COPY --from=build --chown=node:node /app/server/certs ./server/certs
 COPY --chown=node:node package.json ./package.json
 COPY --chown=node:node client/package.json ./client/package.json
 COPY --chown=node:node server/package.json ./server/package.json

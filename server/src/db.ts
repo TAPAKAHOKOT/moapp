@@ -80,7 +80,7 @@ const incomeSeeds = [
   ["other", "Другое", 4, "#A8A8A8"]
 ] as const;
 
-const LATEST_SCHEMA_VERSION = 23;
+const LATEST_SCHEMA_VERSION = 24;
 
 type TableCount = {
   categories: number;
@@ -868,6 +868,13 @@ export function openDatabase(path: string): Database.Database {
         `);
         else if (version === 23) db.exec(`
           ALTER TABLE categories ADD COLUMN obligatory INTEGER NOT NULL DEFAULT 0 CHECK(obligatory IN (0,1));
+        `);
+        else if (version === 24) db.exec(`
+          ALTER TABLE place_positions ADD COLUMN moex_secid TEXT;
+          ALTER TABLE place_positions ADD COLUMN moex_board TEXT;
+          ALTER TABLE place_positions ADD COLUMN moex_lost INTEGER CHECK(moex_lost IN (0,1));
+          ALTER TABLE position_days ADD COLUMN moex_price_day TEXT;
+          ALTER TABLE position_days ADD COLUMN moex_closed INTEGER CHECK(moex_closed IN (0,1));
         `);
         db.prepare("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)").run(version, appliedAt);
       }

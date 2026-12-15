@@ -39,6 +39,7 @@ export type AppConfig = {
   appOrigin: string;
   access: AccessConfig;
   frankfurterUrl: string;
+  moexIssUrl: string;
   defaultAnalyticsCurrency: string;
   integrationEncryptionKey: string;
   bybitApiBaseUrl?: string;

@@ -32,6 +32,7 @@ export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
       manualRecoveryRateLimitPerHour: 3
     },
     // Вне тестов источника используем зеркало без каталога, чтобы bootstrap не ходил в сеть.
+    moexIssUrl: "https://moex.invalid/iss",
     frankfurterUrl: "https://example.invalid/v1",
     defaultAnalyticsCurrency: "RSD",
     integrationEncryptionKey: "a-test-integration-key-that-is-longer-than-thirty-two-characters",

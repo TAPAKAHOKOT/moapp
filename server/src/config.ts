@@ -66,6 +66,7 @@ export function configFromEnv(): AppConfig {
       recoveryPrepareRateLimitPerFifteenMinutes: positiveInteger("RECOVERY_PREPARE_RATE_LIMIT_PER_15_MINUTES", 5),
       manualRecoveryRateLimitPerHour: positiveInteger("MANUAL_RECOVERY_RATE_LIMIT_PER_HOUR", 3)
     },
+    moexIssUrl: (process.env.MOEX_ISS_URL ?? "https://iss.moex.com/iss").replace(/\/$/, ""),
     frankfurterUrl: (process.env.FRANKFURTER_URL ?? "https://api.frankfurter.dev/v2").replace(/\/$/, ""),
     defaultAnalyticsCurrency: (process.env.DEFAULT_ANALYTICS_CURRENCY ?? "RSD").toUpperCase(),
     integrationEncryptionKey,
