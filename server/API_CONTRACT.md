@@ -44,9 +44,11 @@ Amounts are positive safe integers in currency minor units. Currency codes are I
 Moapp exposes a stateless, JSON-response Streamable HTTP MCP endpoint at
 `POST /mcp`. `GET` and `DELETE /mcp` return `405` because the implementation
 does not keep MCP sessions or server-initiated streams. Every MCP request
-requires `Authorization: Bearer <access token>` and the `history:read` scope.
+requires `Authorization: Bearer <access token>`.
 Missing or invalid credentials return `401` with a `WWW-Authenticate` challenge
-pointing to protected-resource metadata.
+pointing to protected-resource metadata. Insufficient scope returns HTTP
+`403` with `error="insufficient_scope"`, the required scope and resource
+metadata in that header before any tool in the request runs.
 
 Discovery endpoints:
 
@@ -58,9 +60,13 @@ Discovery endpoints:
 - `POST /oauth/revoke` for access- or refresh-token revocation.
 
 The flow requires S256 PKCE, the exact resource `${APP_ORIGIN}/mcp`, an exact
-registered redirect URI, and the single `history:read` scope. Access tokens
-expire after one hour; refresh tokens expire after 30 days and rotate on every
-use. Authorization codes are single-use and expire after five minutes. Only
+registered redirect URI and a supported scope if requested. Both metadata
+documents advertise `history:read`, `moapp:read` and `moapp:write`. Regardless of
+the requested subset (including none), the user chooses `moapp:read` (default)
+or `moapp:read moapp:write` on the form. The token response reports that
+choice in `scope`. A refresh accepts an omitted or unchanged scope and retains
+the exact grant, including for legacy tokens. Access tokens expire after
+one hour. Refresh tokens expire after 30 days and rotate on every use. Authorization codes are single-use and expire after five minutes. Only
 SHA-256 hashes of codes and tokens are stored in SQLite. OAuth endpoints return
 `Cache-Control: no-store`.
 
@@ -74,19 +80,39 @@ OAuth client, redirect URI, resource, state, and PKCE challenge. A present
 foreign `Origin` is rejected; a missing or opaque `Origin` is accepted only
 with that valid form token for compatibility with sandboxed OAuth windows.
 
-Available read-only tools:
+`tools/list` publishes strict input schemas, `securitySchemes` (also in
+`_meta`) and annotations. New connections can discover both read and write
+tools. Each call requires its own scope.
 
-- `list_workspaces` returns the connected profile's current workspace IDs,
-  names, and roles;
-- `get_expense_history` accepts `workspaceId`, optional inclusive `from`/`to`
-  Belgrade calendar dates, `categoryId`, `tagId`, `currency`, `limit` (up to 200), and
-  an opaque pagination `cursor`. It returns exact minor-unit and decimal
-  amounts, category names, tag ids and names (`tagIds`, `tags`), notes, local dates, and `nextCursor`.
+- Legacy `history:read` lists and permits only the original `list_workspaces`
+  and `get_expense_history` with their original fields and filters.
+- `moapp:read` includes those tools, text search, local calendar dates,
+  `get_income_history`, `list_income_sources`, `list_categories`, `list_tags`,
+  `list_wallets` (including positions), `search_moex`, `get_goals`,
+  `get_analytics`, `convert_currency` and `list_card_queue`. History pages
+  use inclusive `from` and `to`, a limit up to 200 and an opaque `nextCursor`
+  passed back as `cursor`. Deleted entries are excluded. Voided expenses
+  require an explicit `includeVoided` on a new connection.
+- `moapp:write` permits creating, editing and deleting expenses, payments,
+  income categories, spending categories, tags, wallets and positions,
+  recording wallet values, linking and unlinking MOEX, setting obligatory
+  spending categories, changing goals and classifying or skipping pending
+  card transactions. Destructive operations carry `destructiveHint`.
 
-Tool calls recheck live membership before reading tenant data. Losing
-membership immediately removes access even while the OAuth token remains
-valid. Deleted expenses are never returned, and a foreign workspace is
-indistinguishable from a missing workspace. MCP exposes no write tools.
+Call `list_workspaces` first. Every other tool requires a live membership in
+`workspaceId`. Foreign and missing workspaces give the same error. The tools
+expose no membership management, credentials, integration settings, CSV
+upload, session management or personal settings. Changes go through the
+same workspace routes as in the app, including `/sync` for expenses and
+incomes. The server supplies the OAuth user internally. HTTP headers cannot
+supply this identity. Browser API responses are unchanged.
+
+Supply amounts as decimal strings in the record's currency. Responses pair
+`amountMinor` with `amount` and retain record versions. Dates use `YYYY-MM-DD`
+and optional IANA `tz` (default `Europe/Belgrade`). A supplied transaction
+date maps to local noon. Reuse the optional creation UUID `id` on retry.
+Write tools return the saved object. Tool errors set `isError` and can include
+the current record for a version conflict.
 
 ## Session response
 
@@ -671,7 +697,7 @@ nothing is deleted: every expense that operation produced — including the expe
 all of its parts when it was split — gets `voidedAt` and a `voidReason` describing the whole operation
 (`{provider:"bybit-card"|"tbank",kind:"declined"|"reversed",txnId,merchantName,amountMinor,currency}`),
 its version increments, and it is excluded from analytics, history totals and
-the MCP history while staying visible in the expense list.
+default MCP history while staying visible in the expense list.
 `POST /api/workspaces/:workspaceId/expenses/:id/include` with `{version}` clears
 that mark ("count it anyway"); `409 VERSION_CONFLICT` applies as for other
 expense mutations. Deleting the expense works as usual.

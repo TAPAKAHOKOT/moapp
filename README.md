@@ -60,16 +60,22 @@ rejected in production and accepts only a loopback HTTP origin.
 
 ## ChatGPT and MCP
 
-The production server exposes a read-only MCP endpoint at `${APP_ORIGIN}/mcp`.
-It lets ChatGPT list the connected profile's current workspaces and read
-filtered, paginated expense history. It cannot create, edit, or delete data.
+The MCP endpoint at `${APP_ORIGIN}/mcp` uses Moapp's OAuth 2.1 authorization
+code flow with dynamic client registration and S256 PKCE. It reuses the
+browser's Moapp profile. The consent screen lists the profile's workspaces
+and offers two choices.
 
-Authentication is a small OAuth 2.1 authorization-code flow built into Moapp:
-dynamic client registration, S256 PKCE, one-hour access tokens, rotating
-30-day refresh tokens, and the single `history:read` scope. OAuth tokens and
-codes are stored only as SHA-256 hashes. The consent page reuses the existing
-Moapp browser session, so no email/password provider or additional deployment
-configuration is required.
+- **Только смотреть** (default) grants `moapp:read` for expenses, incomes,
+  categories, tags, wallets, positions, goals, analytics, currency conversion
+  and pending card transactions.
+- **Смотреть и менять** adds `moapp:write` to manage records and review the
+  queue as the connected profile.
+
+Reconnect to change permissions. Existing `history:read` tokens keep their
+original access to the workspace list and expense history. Access tokens
+last one hour. Refresh tokens expire after 30 days and rotate on use
+with the original grant. SQLite stores only SHA-256 hashes of codes
+and tokens. See the [API contract](server/API_CONTRACT.md#oauth-21-and-mcp).
 
 To test it, deploy the app over HTTPS, enable developer mode in ChatGPT, and
 add `${APP_ORIGIN}/mcp` as the MCP server URL. Open Moapp in the same browser
@@ -92,7 +98,7 @@ Deployment files live in `infra`, with the production workflow in
 - Frankfurter v2 for daily and historical exchange rates.
 - SQLite as the primary database.
 - Cloudflare R2 as off-server backup storage.
-- Read-only MCP access with built-in OAuth 2.1 and live workspace membership checks.
+- MCP with optional write access, built-in OAuth 2.1 and live workspace membership checks.
 - Integrations are mods that any member adds to a workspace: read-only Bybit Card import with an explicit enable-time boundary, and T-Bank statement upload (CSV). Both feed one card review queue, and unreviewed operations stay there when a mod is removed.
 - Host Nginx terminates HTTPS and proxies to `127.0.0.1:8892`.
 
