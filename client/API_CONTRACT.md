@@ -81,8 +81,8 @@ The current client calls:
 - `GET /api/session` → `GuestSession | AuthenticatedSession`. The authenticated profile snapshot includes `connections: OAuthConnection[]`. Settings renders the row immediately for a nonempty list. Older snapshots without this field behave like an empty list.
 - `POST /api/identity` with `{displayName}` → `201 AuthenticatedSession`.
 - `PATCH /api/me` with `{displayName}` → `{user: UserProfile}`.
-- `GET /api/me/sessions` → `{sessions: DeviceSession[], connections: OAuthConnection[]}`. An older server may omit `connections`. This response only updates the device list in Settings.
-- `DELETE /api/me/connections/:connectionId` → `204` after revoking that connection, including its refresh token.
+- `GET /api/me/sessions` → `{sessions: DeviceSession[], connections: OAuthConnection[]}`. Settings updates the account snapshot whenever the response includes `connections`, including an empty list. Older servers may omit this field.
+- `DELETE /api/me/connections/:connectionId` → `204` after revoking that connection, including its refresh token. Settings then requests the current list again.
 - `DELETE /api/me/sessions` → `204` after global sign-out, including OAuth access. Completing recovery also revokes those grants.
 - `DELETE /api/me/sessions/:sessionId` → `204`; the current session must use logout.
 - `DELETE /api/session` → `204` and clears the server session cookie.

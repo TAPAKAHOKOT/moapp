@@ -11,7 +11,7 @@ import type { AppState, ReminderMemory } from './app-state'
 import { createIdentityWithProbe, createWorkspaceWithProbe } from './access-flow'
 import { completeRotationSafely } from './recovery-flow'
 import { monitorServiceWorkerUpdates } from './service-worker-update'
-import type { AccountSettings, BybitCardStatus, CapabilityIntent, Expense, RecordKind, RecoveryPrepareResponse, SessionState, ThemePreference, WorkspaceMod } from './types'
+import type { AccountSettings, BybitCardStatus, CapabilityIntent, Expense, OAuthConnection, RecordKind, RecoveryPrepareResponse, SessionState, ThemePreference, WorkspaceMod } from './types'
 import type { BlockScreen } from './screen-blocks'
 import { ArrangeIcon, ChevronIcon, Toast, prefersReducedMotion, tap, useConfirm, useInputModality, useOnlineStatus, useToast } from './ui'
 import type { Theme } from './ui'
@@ -521,14 +521,14 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   const settingsIdentityEpoch=identityEpoch.current
   // Ответ на действие, начатое в настройках до смены личности, отбрасывается: колбэк помнит эпоху и меняется только вместе с ней.
   const settingsSession=useCallback((next:SessionState)=>hydrate(next,false,settingsIdentityEpoch),[hydrate,settingsIdentityEpoch])
-  const forgetConnection=useCallback((id:string)=>{
+  const settingsSessionId=auth?.currentSessionId
+  const updateConnections=useCallback((connections:OAuthConnection[])=>{
     const current=stateRef.current.session
-    if(settingsIdentityEpoch!==identityEpoch.current||!current?.authenticated||!current.connections?.some((item)=>item.id===id))return
-    const connections=current.connections.filter((item)=>item.id!==id)
-    updateState((value)=>value.session?.authenticated&&value.session.currentSessionId===current.currentSessionId
+    if(settingsIdentityEpoch!==identityEpoch.current||!current?.authenticated||current.currentSessionId!==settingsSessionId)return
+    updateState((value)=>value.session?.authenticated&&value.session.currentSessionId===settingsSessionId
       ?{...value,session:{...value.session,connections}}:value)
     void cacheProfile(current.user.id,{...current,connections})
-  },[settingsIdentityEpoch,updateState])
+  },[settingsIdentityEpoch,settingsSessionId,updateState])
   const workspaceId=state.activeWorkspaceId
   const workspacesKey=auth?.workspaces.map((workspace)=>`${workspace.id}:${workspace.version}`).join('|')??''
   const mods=modsRuntime?.workspaceId===workspaceId?modsRuntime.mods:null
@@ -1048,7 +1048,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
       <div className="page-slot" inert={tab!=='entry'} aria-hidden={tab!=='entry'}>{mountedTabs.includes('entry')&&<EntryView userId={auth.user.id} workspaceId={workspaceId} workspace={workspace} bootstrap={sharedBootstrap} timeZone={timeZone} today={today} setBootstrap={setWorkspaceData} currentId={currentId} setCurrentId={setCurrentId} refreshPending={refreshPending} onDraftDirtyChange={setDraftDirty} onSaving={idle.holdUntil} onEditSaved={editSaved} onEditKept={editKept} onNotice={setNotice} active={tab==='entry'} newExpenseRequest={newExpenseRequest} expenseRequest={expenseRequest} incomeRequest={incomeRequest} onNewIncome={createNewIncome} blocks={auth.settings?.entryBlocks} editing={editingScreen==='entry'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
       <div className="page-slot" inert={tab!=='history'} aria-hidden={tab!=='history'}>{mountedTabs.includes('history')&&<HistoryView userId={auth.user.id} workspaceId={workspaceId} bootstrap={bootstrap} setBootstrap={setWorkspaceData} edit={editExpense} light={historyLight} createNew={createNewExpense} onNewIncome={createNewIncome} refreshPending={refreshPending} inbox={historyInbox} reminder={historyReminder} timeZone={timeZone} today={today} older={historyOlder} blocks={auth.settings?.historyBlocks} editing={editingScreen==='history'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
       <div className="page-slot" inert={tab!=='analytics'} aria-hidden={tab!=='analytics'}>{analyticsMounted&&<AnalyticsSlot paused={draftDirty} idle={idle} visible={tab==='analytics'||Boolean(pagerState.analyticsEdge)}><AnalyticsView userId={auth.user.id} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} theme={theme} accent={appearance.accent} online={serverAvailable} timeZone={timeZone} today={today} blocks={auth.settings?.analyticsBlocks} period={auth.settings?.analyticsPeriod} range={auth.settings?.analyticsRange} editing={editingScreen==='analytics'} onEditScreen={startEditing} onScreensChange={changeAccountSettings} onNewIncome={createNewIncome} checkDay={checkCalendar}/></AnalyticsSlot>}</div>
-      <div className="page-slot" inert={tab!=='settings'} aria-hidden={tab!=='settings'}>{mountedTabs.includes('settings')&&<SettingsView today={today} timeZone={timeZone} user={auth} workspace={workspace} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} pendingCount={stats.total} refreshPending={refreshPending} onLogout={logout} appearance={appearance} onAppearanceChange={changeAccountSettings} onEditScreen={startEditing} onSession={settingsSession} onDisconnected={forgetConnection} online={serverAvailable} mods={mods} onOpenMods={openMods} loadOlderExpenses={loadOlderExpenses}/>}</div>
+      <div className="page-slot" inert={tab!=='settings'} aria-hidden={tab!=='settings'}>{mountedTabs.includes('settings')&&<SettingsView today={today} timeZone={timeZone} user={auth} workspace={workspace} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} pendingCount={stats.total} refreshPending={refreshPending} onLogout={logout} appearance={appearance} onAppearanceChange={changeAccountSettings} onEditScreen={startEditing} onSession={settingsSession} onConnections={updateConnections} online={serverAvailable} mods={mods} onOpenMods={openMods} loadOlderExpenses={loadOlderExpenses}/>}</div>
     </main>
     <nav className="bottom-nav" ref={navRef} aria-label="Основная навигация"><span className="nav-lens" ref={navLens} aria-hidden="true"/>{navigationTabs.map((item)=><button type="button" key={item.id} aria-current={tab===item.id?'page':undefined} aria-label={item.id==='history'&&reviewCount?`История: ${reviewCount} операций с карты ждут разбора`:item.label} className={tab===item.id?'active':''} onClick={()=>{if(tab!==item.id)tap(4);else if(item.id==='entry'){if(currentId)setNewExpenseRequest((value)=>value+1);else setExpenseRequest((value)=>value+1)}setTab(item.id)}}><span><NavIcon tab={item.id}/>{item.id==='history'&&reviewCount>0&&<b className="nav-badge">{reviewCount>99?'99+':reviewCount}</b>}</span><small>{item.label}</small></button>)}</nav>
     {modsOpen&&<PageOverlay kind="mods" onClose={()=>setModsOpen(false)}><ModsView workspaceId={workspaceId} mods={mods} online={serverAvailable} onMods={updateMods} onBybitStatus={updateBybitStatus} onBybitSynced={reloadWorkspaceData} onStatementImported={(pendingCount)=>{updateQueueCount(pendingCount);reloadWorkspaceData()}} onOpenReview={openReview}/></PageOverlay>}

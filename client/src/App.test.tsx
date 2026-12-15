@@ -3005,7 +3005,7 @@ describe('OAuth connections in settings', () => {
   it('shows the profile count on the first render and keeps the row when devices arrive', async () => {
     vi.spyOn(workspaceApi, 'listMembers').mockResolvedValue({ members: [] })
     vi.spyOn(workspaceApi, 'listInvitations').mockResolvedValue({ invitations: [] })
-    vi.spyOn(workspaceApi, 'listSessions').mockResolvedValue({ sessions: [], connections: [] })
+    vi.spyOn(workspaceApi, 'listSessions').mockResolvedValue({ sessions: [], connections })
     let rowAtMount: HTMLElement | null = null
     render(<Profiler id="settings" onRender={(_, phase) => {
       if (phase === 'mount') rowAtMount = screen.queryByRole('button', { name: /^Подключения/ })
@@ -3020,14 +3020,63 @@ describe('OAuth connections in settings', () => {
     expect(screen.getByRole('button', { name: /^Подключения\s*2$/ })).toBe(row)
   })
 
-  it('keeps an empty profile free of a late row from the device response', async () => {
+  it('keeps the row absent when both the profile and the device response have no connections', async () => {
     await renderSignedInApp({ connections: [] })
-    vi.mocked(workspaceApi.listSessions).mockResolvedValue({ sessions: [], connections })
+    vi.mocked(workspaceApi.listSessions).mockResolvedValue({ sessions: [], connections: [] })
     fireEvent.click(await screen.findByRole('button', { name: 'Настройки' }))
     expect(screen.queryByRole('button', { name: /^Подключения/ })).toBeNull()
     await screen.findByRole('button', { name: /^Другие устройства\s*нет$/ })
     expect(screen.queryByRole('button', { name: /^Подключения/ })).toBeNull()
     expect(document.querySelector('.oauth-toggle')).toBeNull()
+  })
+
+  it('refreshes the account on return and keeps the second connection after disconnecting the first', async () => {
+    const first = connections.slice(0, 1)
+    const second = connections.slice(1)
+    await renderSignedInApp({ connections: first })
+    const list = vi.mocked(workspaceApi.listSessions).mockResolvedValue({ sessions: [], connections: first })
+    const disconnect = vi.spyOn(workspaceApi, 'disconnectOAuth').mockResolvedValue(undefined)
+    fireEvent.click(await screen.findByRole('button', { name: 'Настройки' }))
+    await screen.findByRole('button', { name: /^Другие устройства\s*нет$/ })
+    const row = screen.getByRole('button', { name: /^Подключения\s*1$/ })
+
+    // Новое согласие дали в другой вкладке. Меняется только ответ /api/me/sessions.
+    list.mockResolvedValue({ sessions: [], connections })
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(screen.getByRole('button', { name: /^Подключения\s*2$/ })).toBe(row)
+    expect(workspaceOffline.cacheProfile).toHaveBeenLastCalledWith('user-a', expect.objectContaining({ connections }))
+
+    fireEvent.click(row)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Отключить' })[0]!)
+    list.mockResolvedValue({ sessions: [], connections: second })
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Отключить' }))
+    expect(await screen.findByRole('button', { name: /^Подключения\s*1$/ })).toBe(row)
+    expect(disconnect).toHaveBeenCalledWith('one')
+    expect(screen.getByText(/another.invalid · смотреть и менять$/)).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Отключить' })).toHaveLength(1)
+    expect(workspaceOffline.cacheProfile).toHaveBeenLastCalledWith('user-a', expect.objectContaining({ connections: second }))
+  })
+
+  it('checks the server after revoking the only known grant and ignores a slower pre-revocation list', async () => {
+    const first = connections.slice(0, 1)
+    const second = connections.slice(1)
+    await renderSignedInApp({ connections: first })
+    let finishOldRequest!: () => void
+    vi.mocked(workspaceApi.listSessions).mockImplementationOnce(() => new Promise((resolve) => {
+      finishOldRequest = () => resolve({ sessions: [], connections: first })
+    })).mockResolvedValue({ sessions: [], connections: second })
+    vi.spyOn(workspaceApi, 'disconnectOAuth').mockResolvedValue(undefined)
+    fireEvent.click(await screen.findByRole('button', { name: 'Настройки' }))
+    const row = await screen.findByRole('button', { name: /^Подключения\s*1$/ })
+    fireEvent.click(row)
+    fireEvent.click(screen.getByRole('button', { name: 'Отключить' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Отключить' }))
+    const kept = await screen.findByText(/another.invalid · смотреть и менять$/)
+    await act(async () => { finishOldRequest() })
+    expect(screen.getByRole('button', { name: /^Подключения\s*1$/ })).toBe(row)
+    expect(kept.isConnected).toBe(true)
+    expect(screen.queryByText(/example.invalid · смотреть$/)).toBeNull()
+    expect(workspaceOffline.cacheProfile).toHaveBeenLastCalledWith('user-a', expect.objectContaining({ connections: second }))
   })
 
   it('animates the cached list in both directions even offline', async () => {
@@ -3061,7 +3110,11 @@ describe('OAuth connections in settings', () => {
 
   it('keeps connections inline and confirms only the selected grant before hiding the last row', async () => {
     await renderSignedInApp({ connections })
-    const disconnect = vi.spyOn(workspaceApi, 'disconnectOAuth').mockResolvedValue(undefined)
+    let live = connections
+    vi.mocked(workspaceApi.listSessions).mockImplementation(async () => ({ sessions: [], connections: live }))
+    const disconnect = vi.spyOn(workspaceApi, 'disconnectOAuth').mockImplementation(async (id) => {
+      live = live.filter((item) => item.id !== id)
+    })
     fireEvent.click(await screen.findByRole('button', { name: 'Настройки' }))
     const row = await screen.findByRole('button', { name: /Подключения/ })
     expect(row.getAttribute('aria-expanded')).toBe('false')

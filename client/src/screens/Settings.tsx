@@ -68,7 +68,7 @@ export type AccessSheet = 'members' | 'devices' | 'workspace-name' | 'display-na
 
 // Две группы строк — «Пространство» и «Профиль»; списки участников и устройств живут в шитах, на первом уровне только счётчик.
 // `children` дописываются в «Пространство», `profileRows` — в «Профиль».
-export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), user, workspace, bootstrap, setBootstrap, pendingCount, online, onSession, onNotice, onBusyChange, onLogoutEverywhere, onDisconnected, children, profileRows }: {
+export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), user, workspace, bootstrap, setBootstrap, pendingCount, online, onSession, onNotice, onBusyChange, onLogoutEverywhere, onConnections, children, profileRows }: {
   user: AuthenticatedSession
   workspace: WorkspaceSummary
   bootstrap: Bootstrap
@@ -79,14 +79,14 @@ export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(
   onNotice: (message: string, urgent?: boolean) => void
   onBusyChange: (busy: boolean) => void
   onLogoutEverywhere?: () => void
-  onDisconnected?: (id: string) => void
+  onConnections?: (connections: OAuthConnection[]) => void
   children?: React.ReactNode
   today?: string
   timeZone?: string
   profileRows?: React.ReactNode
 }) {
   const [members, setMembers] = useState<import('../types').Participant[]>([])
-  // Профиль уже на телефоне к первому кадру. Ответ со списком устройств не меняет высоту группы.
+  // В первом кадре виден снимок профиля. Все обновления списка тоже проходят через него.
   const connections = user.connections ?? []
   const [expanded, setExpanded] = useState(false)
   if (expanded && !connections.length) setExpanded(false)
@@ -110,6 +110,16 @@ export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(
     onNotice(reason instanceof ApiError || reason instanceof Error ? reason.message : fallback, true)
   }, [onNotice])
 
+  // Список подключений не зависит от загрузки участников и приглашений. Ответ на запрос,
+  // начатый до отключения, не должен вернуть в профиль уже отозванный доступ.
+  const sessionsRequest = useRef(0)
+  const readSessions = useCallback(async (signal?: AbortSignal) => {
+    const request = ++sessionsRequest.current
+    const result = await listSessions(signal)
+    if (!signal?.aborted && request === sessionsRequest.current && result.connections) onConnections?.(result.connections)
+    return result
+  }, [onConnections])
+
   const refresh = useCallback(async (signal?: AbortSignal) => {
     if (!online) {
       setLoading(false)
@@ -120,7 +130,7 @@ export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(
     try {
       const [people, sessions, links] = await Promise.all([
         listMembers(workspace.id, signal),
-        listSessions(signal),
+        readSessions(signal),
         workspace.role === 'owner' ? listInvitations(workspace.id, signal) : Promise.resolve({ invitations: [] }),
       ])
       if (signal?.aborted) return
@@ -130,12 +140,12 @@ export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(
       if (signal?.aborted) return
       setLoading(false); setLoadError(reason instanceof ApiError || reason instanceof Error ? reason.message : 'Не удалось загрузить список.')
     }
-  }, [online, workspace.id, workspace.role])
+  }, [online, workspace.id, workspace.role, readSessions])
 
   useEffect(() => {
     let controller = new AbortController()
     void refresh(controller.signal)
-    // Пока вкладка была в фоне, могли измениться участники и устройства.
+    // Пока вкладка была в фоне, могли измениться участники, устройства и подключения.
     const resume = () => {
       if (document.visibilityState !== 'visible') return
       controller.abort()
@@ -210,7 +220,9 @@ export function AccessSettings({ timeZone = appTimeZone(), today = localDateKey(
       catch (error) {
         if (!(error instanceof ApiError && error.status === 404)) throw error
       }
-      onDisconnected?.(connection.id)
+      // Пока было открыто подтверждение, у человека могло появиться ещё одно подключение.
+      const updated = await readSessions().catch(() => undefined)
+      if (!updated?.connections) throw new Error('Приложение отключено. Не удалось обновить список подключений.')
     }, 'Не удалось отключить приложение', 'Приложение отключено')
   }
 
@@ -362,7 +374,7 @@ export type SettingsSheet = 'categories' | 'tags' | 'appearance' | 'screens' | n
 // строка = одно понятие, всё, что требует экрана, открывается шитом.
 // Вкладка живёт, пока открыто пространство, поэтому мемоизирована: перерисовывается от своих данных и колбэков
 // (родитель отдаёт их стабильными), а не от каждого рендера приложения.
-export const SettingsView = memo(function SettingsView({ timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), user, workspace, workspaceId, bootstrap, setBootstrap, pendingCount, refreshPending, onLogout, appearance=DEFAULT_APPEARANCE, onAppearanceChange=()=>{}, onEditScreen=()=>{}, onSession, onDisconnected, online, mods=null, onOpenMods=()=>{}, loadOlderExpenses }: { today?:string;timeZone?:string;user: AuthenticatedSession; workspace:WorkspaceSummary; workspaceId:string; bootstrap:Bootstrap; setBootstrap:React.Dispatch<React.SetStateAction<Bootstrap>>; pendingCount:number; refreshPending:()=>void;onLogout:(everywhere?:boolean)=>void;appearance?:Appearance;onAppearanceChange?:(patch:Partial<Appearance>)=>void;onEditScreen?:(screen:BlockScreen)=>void;onSession:(session:SessionState)=>Promise<void>;onDisconnected?:(id:string)=>void;online:boolean;mods?:WorkspaceMod[]|null;onOpenMods?:()=>void;loadOlderExpenses?:()=>Promise<Expense[]> }) {
+export const SettingsView = memo(function SettingsView({ timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), user, workspace, workspaceId, bootstrap, setBootstrap, pendingCount, refreshPending, onLogout, appearance=DEFAULT_APPEARANCE, onAppearanceChange=()=>{}, onEditScreen=()=>{}, onSession, onConnections, online, mods=null, onOpenMods=()=>{}, loadOlderExpenses }: { today?:string;timeZone?:string;user: AuthenticatedSession; workspace:WorkspaceSummary; workspaceId:string; bootstrap:Bootstrap; setBootstrap:React.Dispatch<React.SetStateAction<Bootstrap>>; pendingCount:number; refreshPending:()=>void;onLogout:(everywhere?:boolean)=>void;appearance?:Appearance;onAppearanceChange?:(patch:Partial<Appearance>)=>void;onEditScreen?:(screen:BlockScreen)=>void;onSession:(session:SessionState)=>Promise<void>;onConnections?:(connections:OAuthConnection[])=>void;online:boolean;mods?:WorkspaceMod[]|null;onOpenMods?:()=>void;loadOlderExpenses?:()=>Promise<Expense[]> }) {
   const [sheet,setSheet]=useState<SettingsSheet>(null)
   const [categoryKind,setCategoryKind]=useState<RecordKind>('expense')
   const [accessBusy,setAccessBusy]=useState(false)
@@ -472,7 +484,7 @@ export const SettingsView = memo(function SettingsView({ timeZone = appTimeZone(
   })
   const countLabel=(count:number)=>count?`можно добавить ${count}`:'всё на месте'
   return <section className="page settings-page">
-    <AccessSettings today={today} timeZone={timeZone} user={user} workspace={workspace} bootstrap={bootstrap} setBootstrap={setBootstrap} pendingCount={pendingCount} online={online} onSession={onSession} onDisconnected={onDisconnected} onNotice={accessNotice} onBusyChange={setAccessBusy} onLogoutEverywhere={()=>onLogout(true)}
+    <AccessSettings today={today} timeZone={timeZone} user={user} workspace={workspace} bootstrap={bootstrap} setBootstrap={setBootstrap} pendingCount={pendingCount} online={online} onSession={onSession} onConnections={onConnections} onNotice={accessNotice} onBusyChange={setAccessBusy} onLogoutEverywhere={()=>onLogout(true)}
       profileRows={<>
         <SettingsRow label="Внешний вид" value={<AppearanceValue appearance={appearance}/>} onClick={()=>setSheet('appearance')}/>
         <SettingsRow label="Мои экраны" value={countLabel(screens.reduce((sum,row)=>sum+row.hidden,0))} onClick={()=>setSheet('screens')}/>
