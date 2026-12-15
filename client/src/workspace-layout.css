@@ -5496,10 +5496,12 @@ button.incomes-card {
   padding-block: 0 2px;
 }
 
-/* Низкая страница сохраняет прежние зоны касания даты и переключателя. */
+/* Зона переключателя начинается на 7 px выше подписи с её полями.
+   От края ленты оставляем 24 px переключателю, следующие 44 px — дате.
+   Отступ внутри общей шапки одинаков на пустой и сохранённой карточках. */
 .entry-view[data-density="tight"]:not(.arranging) .topline {
   height: 44px;
-  padding-top: 0;
+  padding-top: 7px;
 }
 
 .entry-view[data-density="tight"] .topline > div {
