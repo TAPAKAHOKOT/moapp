@@ -87,6 +87,7 @@ export type AuthenticatedSession = {
   serverTime: string;
   restrictedToRecovery: boolean;
   workspaces: WorkspaceSummary[];
+  connections: { id: string; name: string; domain: string | null; canWrite: boolean }[];
   legacyWorkspaceId: string | null;
   /** The person's own settings shared by all their workspaces (see settings.ts). */
   settings: Record<string, unknown>;

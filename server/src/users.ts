@@ -9,6 +9,7 @@ import type {
   UserRow,
   WorkspaceSummary
 } from "./types.js";
+import { listOAuthConnections } from "./oauth-connections.js";
 import { readUserSettings } from "./settings.js";
 import { hasHiddenCharacters } from "./validation.js";
 
@@ -86,6 +87,7 @@ export function authenticatedSession(
     serverTime,
     restrictedToRecovery: principal.sessionKind === "legacy_claim_pending",
     workspaces: principal.sessionKind === "normal" ? listWorkspaceSummaries(db, principal.userId) : [],
+    connections: principal.sessionKind === "normal" ? listOAuthConnections(db, principal.userId) : [],
     legacyWorkspaceId: legacy?.workspace_id ?? null,
     settings: readUserSettings(db, principal.userId)
   };

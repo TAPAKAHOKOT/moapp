@@ -4,7 +4,8 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { activeOAuthToken, HISTORY_SCOPE, mcpResource, protectedResourceMetadataUrl, READ_SCOPE, WRITE_SCOPE } from "./oauth.js";
+import { activeOAuthToken, mcpResource, protectedResourceMetadataUrl } from "./oauth.js";
+import { HISTORY_SCOPE, READ_SCOPE, WRITE_SCOPE } from "./oauth-connections.js";
 import { z } from "zod";
 import { listWorkspaceSummaries } from "./users.js";
 import { legacyHistory, records } from "./mcp/records.js";

@@ -9,7 +9,7 @@ import {
 } from "../auth.js";
 import { noStore, requireMutationOrigin } from "../tenant-domain-guard.js";
 import type { LegacyClaimRow, SessionRow, UserRow, WorkspaceRow } from "../types.js";
-import { revokeUserOAuth } from "../oauth.js";
+import { revokeUserOAuth } from "../oauth-connections.js";
 import { authenticatedSession } from "../users.js";
 import { jsonError } from "../validation.js";
 import { getWorkspaceSummary } from "../workspaces.js";

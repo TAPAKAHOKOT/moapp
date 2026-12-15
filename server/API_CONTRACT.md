@@ -156,11 +156,12 @@ type AuthenticatedSession = {
   serverTime: string
   restrictedToRecovery: boolean
   workspaces: WorkspaceSummary[]
+  connections: OAuthConnection[]
   legacyWorkspaceId: string | null
 }
 ```
 
-A restricted legacy-claim session has `restrictedToRecovery: true` and `workspaces: []`. It may use only session hydration/logout, retry the legacy claim, and the initial recovery rotation endpoints described below. A normal session may slide its expiry during hydration or protected requests.
+A normal session includes the person’s live OAuth connections in the same format as `GET /api/me/sessions`. A restricted legacy-claim session has `restrictedToRecovery: true`, `workspaces: []` and `connections: []`. It may use only session hydration/logout, retry the legacy claim, and the initial recovery rotation endpoints described below. A normal session may slide its expiry during hydration or protected requests.
 
 ## Identity and sessions
 

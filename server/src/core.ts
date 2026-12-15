@@ -6,7 +6,7 @@ import type { LegacyClaimRow, WorkspaceRow } from "./types.js";
 import { authenticatedSession, createUser, guestSession, getUserProfile, listDeviceSessions, listWorkspaceSummaries, normalizeDisplayName } from "./users.js";
 import { isUuid, jsonError, minorDigits, normalizeCurrencyCode } from "./validation.js";
 import { createWorkspace, getWorkspaceSummary, listParticipants, normalizeWorkspaceName, revokeWorkspaceInvitations } from "./workspaces.js";
-import { disconnectOAuth, listOAuthConnections } from "./oauth.js";
+import { disconnectOAuth, listOAuthConnections } from "./oauth-connections.js";
 import { forgetMemberInMods } from "./mods.js";
 
 const scrypt = promisify(scryptCallback);

@@ -48,7 +48,14 @@ test("a connection follows the selected redirect and rotation, only the current 
   }
   const read = await grant(0, "read");
   const write = await grant(1, "write");
+  const profile = async (who: Identity) => {
+    const response = await app.inject({ url: "/api/session", headers: { cookie: who.cookie } });
+    assert.equal(response.statusCode, 200);
+    return response.json().connections;
+  };
   const connections = await list();
+  assert.deepEqual(await profile(user), connections);
+  assert.deepEqual(await profile(other), []);
   assert.deepEqual(connections.map(({ id, ...info }) => info), [
     { domain: "chatgpt.com", name: "ChatGPT test", canWrite: false },
     { domain: "custom.invalid", name: "ChatGPT test", canWrite: true }
@@ -68,10 +75,12 @@ test("a connection follows the selected redirect and rotation, only the current 
   assert.equal((await remove(context(user))).statusCode, 204);
   await checkRevoked(clientId, rotated.access_token, rotated.refresh_token);
   assert.deepEqual(await list(), connections.slice(0, 1));
+  assert.deepEqual(await profile(user), connections.slice(0, 1));
   assert.equal((await mcpRequest(app, read.access_token, 1, "tools/list", {})).statusCode, 200);
   app.db.prepare("UPDATE oauth_tokens SET refresh_expires_at=?, access_expires_at=? WHERE user_id=?")
     .run(new Date(0).toISOString(), new Date(0).toISOString(), user.userId);
   assert.deepEqual(await list(), []);
+  assert.deepEqual(await profile(user), []);
 });
 
 for (const action of ["logout everywhere", "recovery"]) {
