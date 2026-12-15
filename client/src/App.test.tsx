@@ -2399,6 +2399,21 @@ describe('workspace onboarding controls', () => {
     page.remove()
   })
 
+  it('предлагает сохранить личную ссылку через системное меню и ждёт его ответа', async () => {
+    const share = vi.fn().mockRejectedValueOnce(new DOMException('', 'AbortError')).mockResolvedValue(undefined)
+    const complete = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { share })
+    try {
+      render(<RecoverySave prepared={prepared} complete={complete} close={vi.fn()}/>)
+      const save = screen.getByRole('button', { name: 'Сохранить через…' })
+      await act(async () => fireEvent.click(save))
+      expect(complete).not.toHaveBeenCalled()
+      await act(async () => fireEvent.click(save))
+      expect(share).toHaveBeenCalledWith({ title: 'Ссылка доступа moapp', url: prepared.recoveryUrl })
+      expect(complete).toHaveBeenCalledTimes(1)
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('confirms the link by itself once it is copied and hides «Позже» in blocking mode', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(window.navigator, 'clipboard', { configurable: true, value: { writeText } })

@@ -167,7 +167,7 @@ export function RecoverySave({ prepared, complete, close, allowLater = true, mod
     {feedback&&<p className="inline-feedback" role={feedbackError?'alert':'status'}>{feedback}</p>}
     {error&&<p className="form-error" role="alert">{error}</p>}
     {canShare
-      ? <><button type="button" className="primary" data-dialog-initial-focus disabled={busy} onClick={()=>void shareRecovery()}>{busy?'Подтверждаем…':'Поделиться'}</button><button type="button" className="sheet-cancel" disabled={busy} onClick={()=>void copyRecovery()}>Скопировать</button></>
+      ? <><button type="button" className="primary" data-dialog-initial-focus disabled={busy} onClick={()=>void shareRecovery()}>{busy?'Подтверждаем…':'Сохранить через…'}</button><button type="button" className="sheet-cancel" disabled={busy} onClick={()=>void copyRecovery()}>Скопировать</button></>
       : <button type="button" className="primary" data-dialog-initial-focus disabled={busy} onClick={()=>void copyRecovery()}>{busy?'Подтверждаем…':'Скопировать'}</button>}
     {error&&savedOnce&&<button type="button" className="sheet-cancel" disabled={busy} onClick={()=>void finish()}>Повторить</button>}
     {allowLater&&<button type="button" className="sheet-cancel" disabled={busy} onClick={close}>Позже</button>}
