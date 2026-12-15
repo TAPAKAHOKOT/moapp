@@ -6,6 +6,8 @@ import { AnalyticsView, EntryView, HistoryView, SettingsView } from './App'
 import { balanceCaption, balanceMonths, balancePeriod, fallbackBalance } from './balance'
 import { money } from './format'
 import * as february from './test/fixtures/february-2027'
+import { SyncIssuesSheet } from './screens/Access'
+import * as offline from './workspace-offline'
 import { DateSheet, usualIncomes } from './screens/Entry'
 import * as workspaceApi from './workspace-api'
 import type { AuthenticatedSession, BlockLayout, Expense, Income, IncomeCategory, WorkspaceBootstrap } from './types'
@@ -176,6 +178,69 @@ it('«Когда» сохраняет время и меняет дату тол
   expect(field.value).toBe('2027-03-04T10:20')
   press('Готово')
   expect(pick).toHaveBeenCalledExactlyOnceWith('2027-03-04T10:20')
+})
+
+describe('правка с двух телефонов', () => {
+  it.each(['expense', 'income'])('отправляет версию, показанную перед началом правки %s', async (kind) => {
+    const submit = vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(null)
+    const data = (version: number) => {
+      const fields = { version, note: `Пометка ${version}` }
+      return bootstrapWith(kind === 'expense' ? { expenses: [spent('item', 400, at, fields)] } : { incomes: [earned('item', 400, at, fields)] })
+    }
+    render(<EntryHarness initial={data(1)} openId="item"/>)
+    act(() => outside.setBootstrap(data(2)))
+    fireEvent.click(screen.getByRole('button', { name: '5' }))
+    act(() => outside.setBootstrap(data(3)))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Сохранить 45 RSD/ })) })
+    const [user, workspace, type, record] = submit.mock.calls[0]!
+    expect(workspaceApi.buildExpenseOperation(user, workspace, type, record, 'op', at).payload)
+      .toMatchObject({ version: 2, amountMinor: 4500, note: 'Пометка 2' })
+  })
+
+  it('после конфликта не выдаёт свою правку за новую версию с сервера', async () => {
+    const current = spent('item', 400, at, { version: 2, note: 'Общая покупка', updatedAt: '2026-08-02T10:00:00Z' })
+    const submit = vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValueOnce({ operationId: 'op', status: 'conflict', current }).mockResolvedValue(null)
+    render(<EntryHarness initial={bootstrapWith({ expenses: [spent('item', 400, at)] })} openId="item"/>)
+    const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+    click('5')
+    await act(async () => { click(/^Сохранить 45 RSD/) })
+    click('6')
+    await act(async () => { click(/^Сохранить 46 RSD/) })
+    expect(submit.mock.calls[1]![3]).toMatchObject({ version: 3, note: 'Общая покупка' })
+  })
+
+  it('не выдаёт продолженный ввод за правку чужой версии и после отмены берёт свежую', async () => {
+    const current = spent('item', 400, at, { version: 2, note: 'Общая покупка' })
+    let finish!: () => void
+    const submit = vi.spyOn(workspaceApi, 'submitExpenseOperation')
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        finish = () => resolve({ operationId: 'op', status: 'conflict', current })
+      })).mockResolvedValue(null)
+    render(<EntryHarness initial={bootstrapWith({ expenses: [spent('item', 400, at)] })} openId="item"/>)
+    const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+    click('5')
+    click(/^Сохранить 45 RSD/)
+    click('6')
+    await act(async () => finish())
+    expect(screen.getByRole('button', { name: 'Сохранить 456 RSD' })).toBeTruthy()
+    click('Отменить')
+    click('7')
+    await act(async () => { click(/^Сохранить 47 RSD/) })
+    expect(submit.mock.calls[1]![3]).toMatchObject({ version: 3, note: 'Общая покупка' })
+  })
+
+  it('сравнивает заметки и теги обеих версий в «Не отправлено»', async () => {
+    const bootstrap = bootstrapWith({ tags: ['дом', 'сад'].map((name, index) => ({
+      id: String(index), name, sortOrder: index, color: null, version: 1, createdAt: at, updatedAt: at,
+    })) })
+    const item = workspaceApi.buildExpenseOperation('u', 'w', 'updateExpense',
+      spent('item', 400, at, { note: 'На неделю', tagIds: ['0'], version: 2 }), 'op', at)
+    vi.spyOn(offline, 'readOutbox').mockResolvedValue([{ ...item, status: 'conflict',
+      current: spent('item', 400, at, { note: 'На лето', tagIds: ['1'], version: 2 }) }])
+    render(<SyncIssuesSheet userId="u" workspaceId="w" online bootstrap={bootstrap} onClose={vi.fn()} onRetry={vi.fn()} onDiscard={vi.fn()}/>)
+    expect(await screen.findByText(/На сервере сейчас.*На лето · #сад/)).toBeTruthy()
+    expect(screen.getByText(/На неделю · #дом/)).toBeTruthy()
+  })
 })
 
 describe('ввод прошлых доходов', () => {

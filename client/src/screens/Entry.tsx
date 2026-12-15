@@ -486,7 +486,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   // Валюту пустой карточки выбрали руками: она остаётся и при «Расход · Доход», даже если больше ничего не набрано.
   // Сбрасывается, когда на месте карточки встаёт новая пустая.
   const currencyChosen = useRef(false)
-  const synced = useRef<{ id: string; form: typeof EMPTY_FORM }>({ id: '', form: EMPTY_FORM })
+  const synced = useRef<{ id: string; form: typeof EMPTY_FORM; version?: number }>({ id: '', form: EMPTY_FORM })
   const formRef = useRef(form)
   formRef.current = form
   // Ответ сервера приходит, когда человек уже мог уйти к другой записи: сверяемся с тем, что открыто сейчас.
@@ -639,7 +639,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     const sameRecord = synced.current.id === (currentId || '')
     if (sameRecord && JSON.stringify(form) !== JSON.stringify(synced.current.form)) return
     if (!current && !formHasContent(draft.current)) currencyChosen.current = false
-    synced.current = { id: currentId || '', form: base }
+    synced.current = { id: currentId || '', form: base, version: current?.version }
     setForm(base)
   }, [currentId, current?.version]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -680,7 +680,11 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   // ещё не начали заполнять, правку — на экран несохранённой, чтобы не набирать заново.
   const submitExpense = () => {
     const submittedForm = { ...form, occurredAt: entryDate }
-    const submittedCurrent = current
+    // Версия принадлежит форме. Пока человек правит, в список уже могла прийти чужая заметка.
+    // buildExpenseOperation отправляет версию до нашей правки (record.version минус один).
+    const submittedBase = synced.current
+    const submittedCurrent = current && current.id === submittedBase.id && submittedBase.version !== undefined
+      ? { ...current, version: submittedBase.version } : current
     const submittedKind = kind
     if (!submittedForm.amount || Number(submittedForm.amount) <= 0) { notify('Сначала введите сумму'); return }
     if (!usableCategory(submittedForm.categoryId, submittedKind, submittedCurrent)) { notify('Выберите категорию'); return }
@@ -710,7 +714,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     // пока «Расход» не встал на новый расход.
     let returned: Promise<void> | null = null
     if (submittedCurrent) {
-      synced.current = { id: submittedCurrent.id, form: submittedForm }
+      synced.current = { id: submittedCurrent.id, form: submittedForm, version: record.version }
       returned = onEditSaved(submittedCurrent.id)
       if (!returned) notify('Изменения сохранены')
       insert()
@@ -774,7 +778,19 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     const answer = (result: Awaited<typeof sent>) => {
       const stored = storedRecord(result)
       // В обычном пути, как и прежде, сверяем отправленную версию в списке.
-      if (!confirmed && stored) reconcile(stored)
+      if (result?.status === 'conflict' && result.current) {
+        reconcile(result.current)
+        // Номер у чужой правки может совпасть с нашим предварительным. Тогда эффект по версии
+        // не сработает. Нетронутую с отправки форму обновляем, продолженную оставляем на её базе.
+        if (submittedCurrent && currentIdRef.current === record.id && synced.current.version === record.version
+          && recordsOf(latestData.current, submittedKind).some(sameVersion)) {
+          if (JSON.stringify(formRef.current) === JSON.stringify(submittedForm)) {
+            const fresh = inputFromExpense(result.current, bootstrap.currencies)
+            synced.current = { id: record.id, form: fresh, version: result.current.version }
+            setForm(fresh)
+          } else synced.current = submittedBase
+        }
+      } else if (!confirmed && stored) reconcile(stored)
       else if (!result) reconcile()
       if (result?.status === 'conflict') notifyLater('Изменение конфликтует с сервером. Откройте «Не отправлено» вверху.')
       refreshPending()
@@ -814,14 +830,13 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
         }
       } else if (alive.current && previousRecord && listed && sameVersion(listed)) {
         // Запись вернётся к прежней версии; правка остаётся в форме и снова видна как несохранённая.
-        const previousForm = inputFromExpense(previousRecord, bootstrap.currencies)
         if (currentIdRef.current === submittedCurrent.id) {
-          synced.current = { id: submittedCurrent.id, form: previousForm }
+          synced.current = submittedBase
           onEditKept(submittedCurrent.id)
         } else if (!currentIdRef.current && !formHasContent(formRef.current)) {
           // Карточку уже сменила пустая (правку сохранили из «Истории», и лента туда вернулась): правка возвращается в
           // неё, как отказанный новый расход, — если пустую ещё не начали заполнять.
-          synced.current = { id: submittedCurrent.id, form: previousForm }
+          synced.current = submittedBase
           setForm(submittedForm)
           setCurrentId(submittedCurrent.id)
         }
@@ -1213,7 +1228,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   const cancelEdit = () => {
     if (!current) return
     const original = inputFromExpense(current, bootstrap.currencies)
-    synced.current = { id: current.id, form: original }
+    synced.current = { id: current.id, form: original, version: current.version }
     setForm(original)
   }
   useEffect(() => { onDraftDirtyChange(dirty) }, [dirty, onDraftDirtyChange])

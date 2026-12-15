@@ -7,6 +7,7 @@ import { completeRecoverySafely, completeRotationSafely } from '../recovery-flow
 import type { AuthenticatedSession, CapabilityIntent, Expense, RecoveryPrepareResponse, SessionState, WorkspaceOutboxItem, WorkspaceSummary } from '../types'
 import { PINNED_CURRENCIES, currencyCatalogue, isoToLocalInput } from '../utils'
 import { ChevronIcon, CurrencySheet, copyText, useConfirm, useDialog, useOnlineStatus } from '../ui'
+import { expenseTagNames } from '../history'
 import { formatEntryDate, money } from '../format'
 import type { Bootstrap } from '../format'
 
@@ -21,7 +22,7 @@ export function outboxActionLabel(type: WorkspaceOutboxItem['type']) {
 
 export type IssueSummary = { amount: string | null; category: string; when: string; note: string }
 
-type RecordFields = Partial<Pick<Expense, 'amountMinor' | 'currency' | 'categoryId' | 'note' | 'occurredAt'>>
+type RecordFields = Partial<Pick<Expense, 'amountMinor' | 'currency' | 'categoryId' | 'note' | 'occurredAt' | 'tagIds'>>
 
 /** Сводка записи для очереди: категория ищется в своём списке — у доходов он отдельный. */
 export function describeExpenseLike(source: RecordFields, bootstrap: Bootstrap, income = false): IssueSummary {
@@ -30,7 +31,8 @@ export function describeExpenseLike(source: RecordFields, bootstrap: Bootstrap, 
     amount: source.amountMinor !== undefined && source.currency ? money(source.amountMinor, source.currency, bootstrap.currencies) : null,
     category: categories.find((category) => category.id === source.categoryId)?.name ?? 'Категория не найдена',
     when: source.occurredAt ? formatEntryDate(isoToLocalInput(source.occurredAt)) : '',
-    note: source.note ?? '',
+    note: [source.note, !income && Array.isArray(source.tagIds)
+      ? expenseTagNames(source, bootstrap.tags ?? []).map((name) => `#${name}`).join(' ') : ''].filter(Boolean).join(' · '),
   }
 }
 
@@ -97,7 +99,7 @@ export function SyncIssuesSheet({ userId, workspaceId, bootstrap, online, onClos
         <div className="sync-issue-head"><b>{outboxActionLabel(item.type)}</b><small>{new Date(item.createdAt).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'})}</small></div>
         {summary.amount&&<div className="sync-issue-expense"><strong>{summary.amount}</strong><span>{summary.category}{summary.when?` · ${summary.when}`:''}{summary.note?` · ${summary.note}`:''}</span></div>}
         <p className="sync-issue-reason">{describeOutboxIssue(item)}</p>
-        {server&&<p className="sync-issue-server">На сервере сейчас: {item.current?.deletedAt?(income?'доход удалён':'расход удалён'):`${server.amount ?? '—'} · ${server.category}${server.when?` · ${server.when}`:''}`}</p>}
+        {server&&<p className="sync-issue-server">На сервере сейчас: {item.current?.deletedAt?(income?'доход удалён':'расход удалён'):[server.amount ?? '—',server.category,server.when,server.note].filter(Boolean).join(' · ')}</p>}
         <div className="sync-issue-actions"><button type="button" className="primary" disabled={!online||busy!==null} onClick={()=>void retry(item)}>{itemBusy?'Отправляем…':retryLabel(item)}</button><button type="button" className="sheet-cancel" disabled={!online||busy!==null} onClick={()=>void discardOne(item)}>Отменить</button></div>
       </div>})}</div>
     {!loading&&!items.length&&!error&&<p className="management-state" role="status">Проблемных изменений уже нет.</p>}
