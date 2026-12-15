@@ -182,6 +182,7 @@ describe('the sheet of a place', () => {
     fireEvent.click(row('Т-Банк'))
     const sheet = screen.getByRole('dialog', { name: 'Т-Банк' })
     const field = within(sheet).getByLabelText('Сколько сейчас') as HTMLInputElement
+    expect(within(sheet).getByRole('textbox', { description: 'RUB' })).toBe(field)
     expect(plain(field.value)).toBe('44 960')
     await waitFor(() => expect(document.activeElement).toBe(field))
     // Пока сумма та же, что 6 февраля, сравнивать не с чем.
@@ -755,6 +756,7 @@ describe('a new place', () => {
     expect(textOf(within(sheet).getByLabelText('Валюта'))).toBe('RSD · сербский динар')
     fireEvent.click(within(sheet).getByLabelText('Валюта'))
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Валюта' })).getByRole('button', { name: /EUR/ }))
+    expect(within(sheet).getByRole('button', { name: 'Валюта', description: 'EUR · евро' })).toBeTruthy()
     expect(textOf(within(sheet).getByLabelText('Валюта'))).toBe('EUR · евро')
     expect(textOf(within(sheet).getByRole('status'))).toBe('')
     fireEvent.change(within(sheet).getByLabelText('Сколько сейчас'), { target: { value: '800' } })
@@ -1386,6 +1388,8 @@ describe('акции и фонды', () => {
     await press(/Брокер/)
     await press(/Акция A/)
     expect(editor().queryByText('Название')).toBeNull()
+    expect(editor().getByRole('textbox', { description: 'штук' })).toBe(input('Сколько штук'))
+    expect(editor().getByRole('textbox', { description: 'RUB' })).toBe(input('Цена за штуку'))
     expect(editor().getAllByRole('textbox')).toEqual([stockName(), input('Сколько штук'), input('Цена за штуку')])
     expect(editor().getAllByText('184 000 ₽')).toHaveLength(2)
     renameStock('Новая акция')

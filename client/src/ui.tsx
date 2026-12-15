@@ -507,10 +507,10 @@ export function tap(pattern: number | number[] = 8) {
 export const ChevronIcon = () => <svg className="chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6l5 5 5-5"/></svg>
 
 // Строка настроек: слева понятие, справа значение и стрелка. Всё, что требует экрана, открывается шитом.
-export function SettingsRow({ label, value, tone, disabled = false, onClick }: { label: React.ReactNode; value?: React.ReactNode; tone?: 'warn' | 'danger'; disabled?: boolean; onClick?: () => void }) {
+export function SettingsRow({ label, value, tone, disabled = false, onClick, ref }: { ref?: React.Ref<HTMLButtonElement>; label: React.ReactNode; value?: React.ReactNode; tone?: 'warn' | 'danger'; disabled?: boolean; onClick?: () => void }) {
   const className = `settings-row${tone ? ` ${tone}` : ''}`
   if (!onClick) return <div className={className}><span>{label}</span>{value !== undefined && <span className="settings-row-value"><span>{value}</span></span>}</div>
-  return <button type="button" className={className} disabled={disabled} onClick={() => { tap(4); onClick() }}><span>{label}</span><span className="settings-row-value">{value !== undefined && <span>{value}</span>}{tone !== 'danger' && <ChevronIcon/>}</span></button>
+  return <button type="button" ref={ref} className={className} disabled={disabled} onClick={() => { tap(4); onClick() }}><span>{label}</span><span className="settings-row-value">{value !== undefined && <span>{value}</span>}{tone !== 'danger' && <ChevronIcon/>}</span></button>
 }
 
 export const CheckIcon = () => <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>

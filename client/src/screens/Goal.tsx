@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { inMonth, monthName, shortMonth } from '../balance'
 import { money } from '../format'
@@ -147,6 +147,9 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | { closed: string }>('')
   const [prompt, setPrompt] = useState<{ action: 'remove' | 'exit'; height: number } | null>(null)
+  const unitId = useId()
+  const categoryButton = useRef<HTMLButtonElement>(null)
+  const back = useRef<HTMLButtonElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const grid = useRef<HTMLDivElement>(null)
   const keyboard = useGoalKeyboard()
@@ -224,7 +227,13 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
   function showCategories() {
     // У первой цели высота зависит от проверки под полем. Держим её до следующего ввода.
     if (!saved && dialogRef.current) setFirstHeight(dialogRef.current.offsetHeight - extraHeight)
-    setChoosing(true)
+    flushSync(() => setChoosing(true))
+    back.current?.focus({ preventScroll: true })
+  }
+
+  function returnToGoal() {
+    flushSync(() => setChoosing(false))
+    categoryButton.current?.focus({ preventScroll: true })
   }
 
   function toggle(id: string) {
@@ -303,14 +312,15 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
     : invalid && invalid !== shared ? `${title(invalid)} · нужна целая сумма больше нуля`
     : invalid ? 'Укажите целую сумму больше нуля.'
     : !choosing && editing && original && original.currency !== currency ? `Сейчас цель — ${display(original)}. Нет курса для пересчёта в ${currency}.` : '')
-  const field = <label>{month ? `Только на ${monthName(month.month)} ${year(month.month)}` : 'Откладывать каждый месяц'}
+  const fieldLabel = month ? `Только на ${monthName(month.month)} ${year(month.month)}` : 'Откладывать каждый месяц'
+  const field = <label>{fieldLabel}
     <span className="place-amount">
-      <input ref={input} inputMode="numeric" autoComplete="off" placeholder="0" readOnly={!online} disabled={busy}
+      <input ref={input} aria-label={fieldLabel} aria-describedby={unitId} inputMode="numeric" autoComplete="off" placeholder="0" readOnly={!online} disabled={busy}
         autoFocus={!saved && online && !firstHeight} data-dialog-initial-focus={!saved && online && !firstHeight || undefined}
         onFocus={() => setFirstHeight(undefined)} value={formatted(value)}
         aria-invalid={invalid === (month?.month ?? shared) || (Boolean(value) && !amountMinor(value, scale))}
         onChange={(event) => edit(event.target.value.replace(/\s/g, '').replace(/^0+(?=\d+$)/, ''))}/>
-      <small aria-hidden="true">{currency}</small>
+      <small id={unitId}>{currency}</small>
     </span>
   </label>
   const check = <GoalCheck bootstrap={bootstrap} today={today} timeZone={timeZone} months={months}
@@ -332,7 +342,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
       }}/> : <>
         <div className="sheet-handle"/>
         <div className="sheet-title">
-          {choosing && <button type="button" className="sheet-cancel" disabled={busy} onClick={() => setChoosing(false)}>
+          {choosing && <button type="button" className="sheet-cancel" disabled={busy} ref={back} onClick={returnToGoal}>
             <span aria-hidden="true">‹ </span>К цели
           </button>}
           <h2 id="goal-title">{choosing ? 'Обязательные траты' : 'Цель месяца'}</h2>
@@ -394,7 +404,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
           </div>
         </>}
         {!choosing && !history && <div className="settings-rows">
-          <SettingsRow label="Обязательные траты" disabled={busy} onClick={showCategories}
+          <SettingsRow ref={categoryButton} label="Обязательные траты" disabled={busy} onClick={showCategories}
             value={!marked.length ? 'не отмечены' : total === null ? '—' : approximate(total)}/>
         </div>}
         <div className="goal-actions">

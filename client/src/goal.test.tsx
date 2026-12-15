@@ -215,6 +215,16 @@ describe('Общая шторка цели', () => {
     expect(next.style.height).toBe(`${withoutKeyboard}px`)
   })
 
+  it.each([data, { ...data, goal }])('сохраняет фокус при выборе обязательных трат и озвучивает валюту', (source) => {
+    render(<GoalSheet bootstrap={source} setBootstrap={vi.fn()} today={today} timeZone={timeZone} online onClose={vi.fn()}/>)
+    if (source.goal) fireEvent.click(button(/Каждый месяц/))
+    expect(screen.getByRole('textbox', { description: 'RSD' })).toBe(input())
+    fireEvent.click(button(/Обязательные траты/))
+    expect(document.activeElement).toBe(button('К цели'))
+    fireEvent.click(button('К цели'))
+    expect(document.activeElement).toBe(button(/Обязательные траты/))
+  })
+
   it('Б4 — первая цель без сетки и вкладок, проверяет на каждом вводе и показывает ответ сервера', async () => {
     const put = vi.spyOn(api, 'putGoal').mockResolvedValue(goal)
     openSettings(data)

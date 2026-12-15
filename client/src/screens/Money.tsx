@@ -213,15 +213,17 @@ function placeInput(value: string, currency: Currency) {
   return currency.decimals === COIN_SCALE && Number(draft) > 10_000_000 ? null : draft
 }
 
-function AmountField({ label = 'Сколько сейчас', value, currency, focus = false, disabled, onChange, inline, onCurrency }: {
-  label?: string; value: string; currency: Currency; focus?: boolean; disabled: boolean; onChange: (value: string) => void
+function AmountField({ label = 'Сколько сейчас', value, currency, description = currency.code, focus = false, disabled, onChange, inline, onCurrency }: {
+  label?: string; value: string; currency: Currency; description?: string; focus?: boolean; disabled: boolean; onChange: (value: string) => void
   inline?: boolean; onCurrency?: () => void
 }) {
+  const unitId = useId()
   const field = <span className={currency.decimals === COIN_SCALE ? 'place-amount coin' : 'place-amount'}>
     <input
       inputMode="decimal"
       autoComplete="off"
       aria-label={label}
+      aria-describedby={unitId}
       placeholder="0"
       disabled={disabled}
       {...(focus ? { 'data-dialog-initial-focus': true } : {})}
@@ -231,8 +233,9 @@ function AmountField({ label = 'Сколько сейчас', value, currency, f
         if (next !== null) onChange(next)
       }}
     />
+    <span hidden id={unitId}>{description}</span>
     {onCurrency
-      ? <button className="stock-currency" type="button" aria-label="Валюта" aria-haspopup="dialog" disabled={disabled} onClick={onCurrency}>{currency.symbol}</button>
+      ? <button className="stock-currency" type="button" aria-label="Валюта" aria-describedby={unitId} aria-haspopup="dialog" disabled={disabled} onClick={onCurrency}>{currency.symbol}</button>
       : <small aria-hidden="true">{currency.symbol}</small>}
   </span>
   return inline ? field : <label>{label}{field}</label>
@@ -736,9 +739,10 @@ function PlaceEditor({ title, busy, onClose, onSave, children }: {
 function CurrencyField({ label, unit, open, busy, onOpen }: {
   label: string; unit: Currency; open: boolean; busy: boolean; onOpen?: () => void
 }) {
-  return <label>{label}<button type="button" className="select-trigger" aria-label={label} disabled={busy || !onOpen}
+  const unitId = useId()
+  return <label>{label}<button type="button" className="select-trigger" aria-label={label} aria-describedby={unitId} disabled={busy || !onOpen}
     aria-haspopup={onOpen ? 'dialog' : undefined} aria-expanded={onOpen && open} onClick={onOpen}>
-    <span>{unit.code}{unit.name ? ` · ${unit.name}` : ''}</span>{onOpen && <ChevronIcon/>}
+    <span id={unitId}>{unit.code}{unit.name ? ` · ${unit.name}` : ''}</span>{onOpen && <ChevronIcon/>}
   </button></label>
 }
 
@@ -886,7 +890,7 @@ function PositionRow({ row, expanded, locked, online, onToggle, onChange, onCurr
   return <div className="stock-editor" role="group" aria-label="Акция или фонд">
     <div className="place-history-row position">{header}</div>
     <div className="stock-price">
-      <AmountField inline label="Сколько штук" value={shares} currency={quantityUnit} disabled={disabled} onChange={(shares) => onChange({ shares })}/>
+      <AmountField inline label="Сколько штук" description="штук" value={shares} currency={quantityUnit} disabled={disabled} onChange={(shares) => onChange({ shares })}/>
       <span aria-hidden="true">×</span>
       <AmountField inline label="Цена за штуку" value={price} currency={priceUnit} disabled={disabled} onChange={(price) => onChange({ price })}
         onCurrency={original ? undefined : onCurrency}/>
