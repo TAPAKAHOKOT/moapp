@@ -478,12 +478,12 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   // Фильтры и «Итог» стоят над списком в порядке человека; суммы по дням живут у дат.
   const toolbarBlocks = historyBlocks.shown.filter((block) => !block.pinned)
   const toolbarDrag = useDragOrder({ items: toolbarBlocks, onReorder: (ids) => onScreensChange({ historyBlocks: toBlockLayout(reorderBlocks(historyBlocks, ids)) }) })
-  // Переключатель есть и до первого дохода. Без блока фильтров история показывает расходы.
+  // До первого дохода переключатель можно убрать вместе с фильтрами. Потом он нужен и без них.
   const allIncomes = bootstrap.incomes ?? NO_INCOMES
   const incomeCategories = bootstrap.incomeCategories ?? NO_INCOME_CATEGORIES
   const hasIncomes = useMemo(() => allIncomes.some((item) => !item.deletedAt), [allIncomes])
-  const knowsIncomes = hasIncomes || incomeCategories.some((category) => !category.archivedAt)
-  const kind = showFilters && knowsIncomes ? mode : 'expense'
+  const showKind = hasIncomes || (showFilters && incomeCategories.some((category) => !category.archivedAt))
+  const kind = showKind ? mode : 'expense'
   const showingIncomes = kind === 'income'
   const showingAll = kind === 'all'
   const ownFilters = showingAll ? allFilters : showingIncomes ? incomeFilters : expenseFilters
@@ -578,7 +578,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     })
     const grouped = expenses.reduce<Record<string, Expense[]>>((result, item) => { (result[localDateKey(item.occurredAt, timeZone)] ||= []).push(item); return result }, {})
     // Итог по показанным записям. В одной валюте — точная сумма; в нескольких — пересчёт в валюту аналитики и разбивка.
-    const totalsTarget = (filters.currencies.length === 1 ? filters.currencies[0] : null) || reportCurrency
+    const totalsTarget = (activeFilters.currencies.length === 1 ? activeFilters.currencies[0] : null) || reportCurrency
     const sumLabel = (items: Expense[]) => {
       if (showingAll) return combinedHistoryTotals(items, incomes, currencies, rates, totalsTarget)
       const totals = historyTotals(items, currencies, rates, totalsTarget)
@@ -595,7 +595,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     const groups = Object.entries(grouped).map(([date, items]) => ({ date, items, total: sumLabel(items).label }))
     const { label: totalLabel, parts: totalParts, missing } = sumLabel(expenses)
     return { categoryOf, incomes, activeExpenses, tagOptions, categoryOptions, currencyOptions, normalizedQuery, expenses, groups, missing, totalLabel, totalParts }
-  }, [allExpenses, allIncomes, showingIncomes, showingAll, categories, incomeCategories, currencies, rates, categoryOrder, incomeOrder, reportCurrency, tags, tagsById, activeFilters, filters.currencies, timeZone, today])
+  }, [allExpenses, allIncomes, showingIncomes, showingAll, categories, incomeCategories, currencies, rates, categoryOrder, incomeOrder, reportCurrency, tags, tagsById, activeFilters, timeZone, today])
   const { categoryOf, incomes, activeExpenses, tagOptions, categoryOptions, currencyOptions, normalizedQuery, expenses, groups, missing, totalLabel, totalParts } = derived
   // Выбранная запись могла пропасть из списка: её удалили на другом телефоне, или ушёл последний доход. Выбор её
   // отпускает, иначе полоса выбора считала бы строки, которых нет.
@@ -1008,7 +1008,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     ? (filters.from && filters.to ? formatDateRange(filters.from, filters.to) : 'Даты')
     : HISTORY_PERIOD_LABELS[filters.period]
   const countLabel = expenses.length !== activeExpenses.length ? `${expenses.length} из ${activeExpenses.length} записей` : `${expenses.length} ${pluralRu(expenses.length, ['запись', 'записи', 'записей'])}`
-  const kindSwitch = knowsIncomes && <KindSwitch history value={kind} onChange={switchKind}/>
+  const kindSwitch = showKind && <KindSwitch history value={kind} onChange={switchKind}/>
   // В пустом списке остаётся переключатель. Сохранённые фильтры показываем со «Сбросить».
   const bare = !activeExpenses.length && !hasIncomes && !filtersActive
   // Строка чипов и поиск — блок «Фильтры и поиск», сумма и число записей — блок «Итог». В режиме «Настройка экрана»
@@ -1031,17 +1031,19 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   </div>
   // Панель над списком: в настройке экрана — блоки в рамках, в выборе записей — полоса выбора, иначе — фильтры и итог, если
   // человек их оставил. Вход в выбор и выход из него панель проходит плавно, по высоте (GlideSlot).
-  const toolbarView = editing ? 'editing' : !activeExpenses.length && !hasIncomes && !(showFilters && knowsIncomes) ? null : selected.size > 0 ? 'select' : showFilters || showTotal ? 'rest' : null
+  const toolbarView = editing ? 'editing' : !activeExpenses.length && !showKind ? null : selected.size > 0 ? 'select' : showKind || showFilters || showTotal ? 'rest' : null
   return <section ref={sectionRef} className={`page history-page${editing ? ' arranging' : ''}`}>
     <GlideSlot view={toolbarView} glides={selectionGlides} className="history-toolbar-slot">{toolbarView !== null && (editing
       ? <div ref={toolbarDrag.listRef} className="history-toolbar">
+        {hasIncomes && <div inert>{kindSwitch}</div>}
         {toolbarDrag.shown.map((block) => <div key={block.id} data-drag-id={block.id} data-flip-id={block.id} className={`arrange-slot${toolbarDrag.lifted === block.id ? ' lifted' : ''}`}>
-          <EditBlock {...editBlock(block.id, true)} flipId={undefined} move={toolbarBlocks.length > 1 ? { ...toolbarDrag.handle(block.id), onKeyDown: (event) => toolbarDrag.keyMove(event, block.id) } : undefined}>{block.id === 'filters' ? <>{kindSwitch}{chips}{search}</> : totalLine}</EditBlock>
+          <EditBlock {...editBlock(block.id, true)} flipId={undefined} move={toolbarBlocks.length > 1 ? { ...toolbarDrag.handle(block.id), onKeyDown: (event) => toolbarDrag.keyMove(event, block.id) } : undefined}>{block.id === 'filters' ? <>{!hasIncomes && kindSwitch}{chips}{search}</> : totalLine}</EditBlock>
         </div>)}
         {historyBlocks.hidden.filter((block) => !block.pinned).map((block) => <EditBlock key={block.id} {...editBlock(block.id, true)}/>)}
       </div>
       : <div className="history-toolbar">
         {selected.size > 0 && <div className="history-selectbar" role="toolbar" aria-label={showingAll ? 'Выбранные записи' : showingIncomes ? 'Выбранные доходы' : 'Выбранные расходы'}><span>Выбрано {selected.size}</span><button type="button" className="danger-link" onClick={removeSelected} aria-label={`Удалить выбранные ${showingAll ? 'записи' : showingIncomes ? 'доходы' : 'расходы'}: ${selected.size}`}>Удалить</button><button type="button" className="text-button" onClick={() => setSelected(new Set())}>Отмена</button></div>}
+        {!showFilters && selected.size === 0 && kindSwitch}
         {toolbarBlocks.map((block) => block.id === 'filters'
           ? selected.size === 0 && <Fragment key="filters">{kindSwitch}{!bare && <>{chips}{search}</>}</Fragment>
           : !bare && <Fragment key="total">{totalLine}{showParts && totalParts && <p className="history-total-parts">{totalParts}{missing.length ? ` · нет курса: ${missing.join(', ')}` : ''}</p>}</Fragment>)}

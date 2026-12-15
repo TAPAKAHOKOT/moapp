@@ -675,6 +675,24 @@ describe('incomes in the history', () => {
     expect(screen.queryByRole('radio', { name: 'Доходы' })).toBeNull()
   })
 
+  it('даёт открыть доход даже без фильтров и итога, сохраняет вид списка и убирает поиск', () => {
+    const edit = vi.fn()
+    const bootstrap = bootstrapWith({ expenses: [spent('food', 400, at)], incomes: [earned('pay', 800, at)] })
+    const props = { ...historyProps, bootstrap, edit, setBootstrap: vi.fn() }
+    const view = render(<HistoryView {...props}/>)
+    fireEvent.click(screen.getByRole('radio', { name: 'Доходы' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Поиск' }))
+    fireEvent.change(screen.getByLabelText('Поиск по истории'), { target: { value: 'нет такого' } })
+    expect(screen.getByText('Ничего не найдено')).toBeTruthy()
+    view.rerender(<HistoryView {...props} blocks={{ shown: [], hidden: ['filters', 'total', 'day-totals'] }}/>)
+    expect(screen.queryByLabelText('Поиск по истории')).toBeNull()
+    expect(screen.getByRole('radio', { name: 'Доходы', checked: true })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Зарплата/ }))
+    expect(edit).toHaveBeenCalledWith('pay')
+    fireEvent.click(screen.getByRole('radio', { name: 'Все' }))
+    expect(view.container.querySelectorAll('.history-row')).toHaveLength(2)
+  })
+
   it('has no «Расходы · Доходы · Все» switch where the workspace knows no income categories, like an old copy of the data', () => {
     render(<HistoryView {...historyProps} bootstrap={bootstrapWith({ expenses: [spent('a', 1_000_00, new Date().toISOString())], incomeCategories: undefined, incomes: undefined })} setBootstrap={vi.fn()}/>)
     expect(screen.queryByRole('radio', { name: 'Доходы' })).toBeNull()
