@@ -19,7 +19,8 @@ export function CardReviewView({ workspaceId, categories, currencies, tags=[], c
   const [splitSheet,setSplitSheet]=useState(false)
   const [splitError,setSplitError]=useState('')
   const [selectedTagIds,setSelectedTagIds]=useState<string[]>([])
-  const [loading,setLoading]=useState(true)
+  const [loadState,setLoadState]=useState<'loading'|'failed'|'ready'>('loading')
+  const [attempt,setAttempt]=useState(0)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const {toast:notice,notify,dismiss}=useToast()
@@ -27,13 +28,23 @@ export function CardReviewView({ workspaceId, categories, currencies, tags=[], c
   const current=items[0]
   // Ряд категорий повторяет «Расход» этого человека: его плитки, остальные — в шите за «Ещё N».
   const {shown:main,more:additional}=categoryLayout(categories,categoryOrder)
-  useEffect(()=>{const controller=new AbortController();setLoading(true);listCardTransactions(workspaceId,controller.signal).then((result)=>{setItems(result.transactions);onStatus({pendingCount:result.pendingCount})}).catch((reason)=>{if(!controller.signal.aborted)setError(reason instanceof ApiError?reason.message:'Не удалось загрузить операции')}).finally(()=>{if(!controller.signal.aborted)setLoading(false)});return()=>controller.abort()},[workspaceId]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(()=>{
+    const controller=new AbortController()
+    setLoadState('loading')
+    listCardTransactions(workspaceId,controller.signal).then((result)=>{
+      if(controller.signal.aborted)return
+      setItems(result.transactions)
+      setLoadState('ready')
+      onStatus({pendingCount:result.pendingCount})
+    }).catch(()=>{if(!controller.signal.aborted)setLoadState('failed')})
+    return()=>controller.abort()
+  },[workspaceId,attempt]) // eslint-disable-line react-hooks/exhaustive-deps
   // A sync elsewhere (Settings, the server scheduler) can add or settle items while this view is mounted.
   // Re-read the queue when the tab is opened or the known count outgrows what is loaded, merging so the
   // item under review, the local order and the draft note survive; only the server's newest state wins per item.
   const refreshing=useRef(false)
   useEffect(()=>{
-    if(loading||busy||!online||!active||refreshing.current)return
+    if(loadState!=='ready'||busy||!online||!active||refreshing.current)return
     const controller=new AbortController();refreshing.current=true
     listCardTransactions(workspaceId,controller.signal).then((result)=>{
       if(controller.signal.aborted)return
@@ -117,7 +128,10 @@ export function CardReviewView({ workspaceId, categories, currencies, tags=[], c
   const save=current?saveButtonLabel({amount:String(current.amountMinor/10**(currencies.find((item)=>item.code===current.currency)?.decimals??2)),currency:current.currency,categoryId:selectedCategoryId,editing:false,dirty:true,currencies}):null
   return <><section className="page card-review-page" aria-labelledby="card-review-title">
     <h1 className="sr-only" id="card-review-title">Операции с карт</h1>
-    {loading?<p className="management-state" role="status">Загружаем операции…</p>:current?(()=>{const amountText=amountNumber(current.amountMinor,current.currency,currencies);return <>
+    {loadState==='failed'?<div className="review-done">
+      <h3 role="alert">Не удалось загрузить платежи</h3>
+      <button type="button" className="primary" disabled={!online} onClick={()=>setAttempt((value)=>value+1)}>Повторить</button>
+    </div>:loadState==='loading'?<p className="management-state" role="status">Загружаем операции…</p>:current?(()=>{const amountText=amountNumber(current.amountMinor,current.currency,currencies);return <>
       <header className="topline review-topline"><div><p className="eyebrow">В очереди · {items.length}</p><p className="review-date">{new Date(current.occurredAt).toLocaleString('ru-RU',{weekday:'short',day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'})}</p></div>{current.splitIndex&&current.splitCount?<span className="review-part">Часть {current.splitIndex} из {current.splitCount}</span>:null}</header>
       <div className="amount-row"><output className="amount-value" data-size={amountSize(amountText)} aria-label="Сумма">{amountText}</output><span className="review-currency">{current.currency}</span></div>
       <div className="review-scroll">
@@ -142,7 +156,7 @@ export function CardReviewView({ workspaceId, categories, currencies, tags=[], c
       {noteSheet&&<NoteSheet value={comment} onClose={()=>setNoteSheet(false)} onSave={(note)=>{setComment(note);setNoteSheet(false)}}/>}
       {splitSheet&&<SplitSheet totalMinor={current.amountMinor} currency={current.currency} currencies={currencies} busy={busy} error={splitError} onClose={()=>{setSplitSheet(false);setSplitError('')}} onSubmit={(amounts)=>void split(amounts)}/>}
     </>})():<div className="review-done"><span>✓</span><h3>Всё разобрано</h3><p>Новые операции появятся после обновления карты или новой выписки.</p></div>}
-    {!online&&<p className="management-state" role="status">Без сети можно только просматривать операции. Категория сохранится после подключения.</p>}
+    {!online&&<p className="management-state" role="status">Для сохранения нужна сеть</p>}
     {error&&<p className="form-error" role="alert">{error}</p>}
   </section>{notice&&<Toast toast={notice} onDismiss={dismiss}/>} {confirmation}</>
 }

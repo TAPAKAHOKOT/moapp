@@ -945,6 +945,21 @@ describe('offline analytics fallback', () => {
 })
 
 describe('card transaction review', () => {
+  it('показывает галочку только после успешного повтора и не обещает отправку без сети', async () => {
+    const load = vi.spyOn(workspaceApi, 'listCardTransactions').mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ transactions: [], pendingCount: 0 })
+    const props = { workspaceId: 'workspace-a', categories: [], currencies: [], onExpenses: vi.fn(), onExpensesUndo: vi.fn(), onStatus: vi.fn() }
+    const view = render(<CardReviewView {...props} online={false}/>)
+    expect((await screen.findByRole('alert')).textContent).toBe('Не удалось загрузить платежи')
+    expect(screen.queryByText('Всё разобрано')).toBeNull()
+    expect(screen.getByText('Для сохранения нужна сеть')).toBeTruthy()
+    view.rerender(<CardReviewView {...props} online/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+    expect(await screen.findByText('Всё разобрано')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
   it('undoes from a toast and restores the chosen category and comment', async () => {
     const transaction = {
       id: 'card-transaction-a', source: 'bybit-card' as const, txnId: 'bybit-a', orderNo: null, type: 'purchase' as const, settled: true,
