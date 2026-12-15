@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { balancePeriod, fallbackBalance, yearPeriod } from './balance'
-import { incomeSourcesByMonth, yearSavings } from './money-math'
+import { incomeSourcesByMonth, sharedMonth, yearSavings } from './money-math'
 import { moneyMonths } from './places'
 import * as february from './test/fixtures/february-2027'
 import type { BalancePeriod } from './balance'
@@ -149,7 +149,8 @@ it('сверяет год на телефоне и /analytics/balance по вс�
   const phone = phoneBalance(data, period, february.currency)
   const response = await routeBalance(who, period, february.currency)
   expect(response.months).toEqual(phone.months)
-  const year = yearSavings(phone, data, date)
+  const year = yearSavings({ currency: february.currency, timeZone: february.timeZone }, data, date, sharedMonth)
+  expect(yearSavings(phone, data, date)).toEqual(year)
   expect(yearSavings(response, data, date)).toEqual(year)
   expect(year).toMatchObject({ totalMinor: 421_000_00, averageMinor: 35_100_00, reached: 7, withGoal: 12 })
 })

@@ -2,16 +2,15 @@ import { useMemo } from 'react'
 import { ChartPoints } from '../ChartPoints'
 import { monthName, shortMonth } from '../balance'
 import { formatAnalyticsAmount, formatCompactNumber, money, pluralRu } from '../format'
-import { yearSavings } from '../money-math'
+import { sharedMonth, yearSavings } from '../money-math'
 import { GlideSlot } from '../ui'
 import type { BalanceData, Currency, WorkspaceBootstrap } from '../types'
 
-export function YearCard({ data, bootstrap, today, small }: {
-  data: BalanceData; bootstrap: WorkspaceBootstrap; today: string; small: boolean
+export function YearCard({ data, bootstrap, currency, timeZone, today, small }: {
+  data: BalanceData | null; bootstrap: WorkspaceBootstrap; currency: string; timeZone: string; today: string; small: boolean
 }) {
-  const { currency } = data
   const { months, totalMinor, averageMinor, scale, reached, withGoal, missing, onlyCurrent } = useMemo(
-    () => yearSavings(data, bootstrap, today), [data, bootstrap, today])
+    () => yearSavings(data ?? { currency, timeZone }, bootstrap, today, sharedMonth), [data, currency, timeZone, bootstrap, today])
   const count = months.length
   const duration = `${count} ${pluralRu(count, ['месяц', 'месяца', 'месяцев'])}`
   const short = !missing && count > 0 && count < 6
@@ -33,7 +32,7 @@ export function YearCard({ data, bootstrap, today, small }: {
           <p>Доход минус все траты{!short && ` · ${duration}`}</p>
           <p className="money-total">{value.replace(/^-/, '−')} <small>{currency}</small></p>
           <p className="money-change">в среднем {formatAnalyticsAmount(averageMinor / scale).replace(/^-/, '−')} в месяц{withGoal > 0 && <> · цель вышла в <b>{score}</b></>}</p>
-          <YearChart key={data.to} months={months} currency={currency} currencies={bootstrap.currencies}/>
+          <YearChart key={today.slice(0, 7)} months={months} currency={currency} currencies={bootstrap.currencies}/>
         </>}
     </GlideSlot>
   </div>

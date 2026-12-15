@@ -17,7 +17,7 @@ import { hideBlock, isShown, isSmall, readyBlocks, reorderBlocks, screenBlocks, 
 import type { BlockScreen, Blocks } from '../screen-blocks'
 import { CalendarSheet } from './History'
 import { ChartNumbers, useChartSelection } from '../ChartPoints'
-import { BalanceCard, useBalance } from './AnalyticsBalance'
+import { BalanceCard, useBalance, useBalanceReport, useQueuedChanges } from './AnalyticsBalance'
 import { balancePeriod, inMonth, monthOf, shortMonth, yearPeriod } from '../balance'
 import { changeTone, formatChange, formatCompactChange, formatDayMonth, moneyMonths } from '../places'
 import { currentMonth, goalMonths, sharedMonth, tempo, weekFromMonth } from '../money-math'
@@ -226,10 +226,11 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const needsRevision=needsBalance||yearShown
   const expenseRevision=useMemo(()=>needsRevision?expensesRevision(bootstrap.expenses):'',[needsRevision,bootstrap.expenses])
   const incomeRevision=useMemo(()=>needsRevision?expensesRevision(incomes):'',[needsRevision,incomes])
-  const balanceOptions={userId,workspaceId,online,source:balanceSource,target,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone}
+  const changes=useQueuedChanges(userId,workspaceId,needsRevision)
+  const balanceOptions={userId,workspaceId,online,source:balanceSource,target,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone,changes}
   const balance=useBalance({...balanceOptions,shown:needsBalance,withSources:incomesShown,period:balanceRange})
   const yearRange=useMemo(()=>yearPeriod(today),[today])
-  const year=useBalance({...balanceOptions,shown:yearShown,period:yearRange})
+  const year=useBalanceReport({...balanceOptions,shown:yearShown,period:yearRange})
   const [goalOpen,setGoalOpen]=useState(false)
   const hasIncomes=incomes.some((item)=>!item.deletedAt)
   const goals=useMemo(()=>balanceShown&&hasIncomes&&bootstrap.goal?.plans.length
@@ -325,7 +326,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     {period==='range'&&<div className="week-navigator"><button type="button" onClick={()=>shiftRange(-1)} aria-label={capitalize(daysAround('предыдущ',periodLength))}>‹</button><button type="button" className="range-dates" aria-haspopup="dialog" aria-label={`Даты: ${rangeLabel}. Выбрать другие`} onClick={()=>{tap(4);setRangeSheet(true)}}><b>{periodLength} {pluralRu(periodLength,['день','дня','дней'])}</b><span>{rangeLabel}<ChevronIcon/></span></button><button type="button" onClick={()=>shiftRange(1)} disabled={selectedRange.to>=today} aria-label={capitalize(daysAround('следующ',periodLength))}>›</button></div>}
     {statusLine&&<div className={`rate-caption${analyticsOffline?' cached':''}`} role="status">{statusLine}</div>}</div>
     {editing?<AnalyticsBlocksEditor blocks={analyticsBlocks} onChange={(next)=>onScreensChange({analyticsBlocks:toBlockLayout(next)})}/>:<div className="analytics-cards">{analyticsBlocks.shown.map((block)=>block.id==='balance'?balanceCard(isSmall(analyticsBlocks,'balance'))
-      :block.id==='year'?year&&<YearCard key="year" data={year.data} bootstrap={bootstrap} today={today} small={isSmall(analyticsBlocks,'year')}/>
+      :block.id==='year'?<YearCard key="year" data={year.data} bootstrap={bootstrap} currency={target} timeZone={timeZone} today={today} small={isSmall(analyticsBlocks,'year')}/>
       :block.id==='incomes'?balance&&<IncomesCard key="incomes" data={balance.data} source={balanceSource} timeZone={timeZone} today={today} small={isSmall(analyticsBlocks,'incomes')} onNewIncome={onNewIncome}/>
       :block.id==='money-months'?<MoneyMonthsCard key="money-months" bootstrap={bootstrap} today={today} small={isSmall(analyticsBlocks,block.id)} theme={theme} accent={accent}/>
       :block.id==='pace'&&pace?<MonthPace key="pace" pace={pace} small={isSmall(analyticsBlocks,'pace')} target={target} divisor={divisor} currencies={bootstrap.currencies}/>

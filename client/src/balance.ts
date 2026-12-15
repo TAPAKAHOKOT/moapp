@@ -72,6 +72,7 @@ export function phoneBalance(source: BalanceSource, target: string, period: Bala
   onExpense?: (expense: Expense, date: string, amount: number | undefined) => void) {
   const toMinor = balanceConverter(source, target)
   const incomplete = new Set<string>()
+  const incomeMonths = new Set<string>()
   const months = balanceMonths(period.seriesFrom, period.to)
   const series = new Map(months.map((month) => [month, { month, incomeMinor: 0, expenseMinor: 0 }]))
   const missing = new Set<string>()
@@ -101,8 +102,11 @@ export function phoneBalance(source: BalanceSource, target: string, period: Bala
     if (income.deletedAt) continue
     const date = localDateKey(income.occurredAt, timeZone)
     if (date < period.seriesFrom || date > period.to) continue
+    // Доход был и при пропуске курса или округлении до нуля.
+    const month = date.slice(0, 7)
+    incomeMonths.add(month)
     const amount = convert(income, date)
-    if (amount !== undefined) series.get(date.slice(0, 7))!.incomeMinor += amount
+    if (amount !== undefined) series.get(month)!.incomeMinor += amount
     if (date < period.from) continue
     incomeCount++
     const point = byCategory.get(income.categoryId) ?? { amountMinor: 0, count: 0 }
@@ -128,7 +132,7 @@ export function phoneBalance(source: BalanceSource, target: string, period: Bala
       return { categoryId, name: category?.name ?? '', color: category?.color ?? null, emoji: category?.emoji ?? null, ...point }
     }).sort((left, right) => right.amountMinor - left.amountMinor),
   }
-  return { data, incomplete }
+  return { data, incomplete, incomeMonths }
 }
 
 const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']

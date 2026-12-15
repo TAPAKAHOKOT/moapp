@@ -9,7 +9,7 @@ const beforePay = new Date('2027-02-02T09:40:00+01:00')
 const recorded = incomes.filter((item) => Date.parse(item.createdAt) <= beforePay.getTime())
 const salary = { categoryId: 'salary', amountMinor: 210_000_00, currency, day: 5 }
 
-it('делит проход по расходам между неделей, целью и темпом только для одного снимка, дня, пояса и валюты', () => {
+it('делит проход по расходам между неделей, целью, темпом и годом только для одного снимка, дня, пояса и валюты', () => {
   const today = localDateKey(now, timeZone)
   let reads = 0
   const rates = { base: 'RSD' as const, date: today, ratesToRsd: { RSD: 1 } }
@@ -19,6 +19,8 @@ it('делит проход по расходам между неделей, ц�
   })) }
   expect(weekLine(source, currency, today, timeZone, sharedMonth)).toEqual(weekLine(plain, currency, today, timeZone))
   expect(monthsList(source, currency, today, timeZone, sharedMonth)).toEqual(monthsList(plain, currency, today, timeZone))
+  expect(yearSavings({ currency, timeZone }, source, today, sharedMonth))
+    .toEqual(yearSavings(fallbackBalance(plain, currency, yearPeriod(today), timeZone), plain, today))
   expect(spendingByCategory(source, currency, today, timeZone, sharedMonth)).toEqual(spendingByCategory(plain, currency, today, timeZone))
   const changed = { goal: { plans: [{ fromMonth: month, amountMinor: 100, currency }] },
     categories: categories.map((item) => ({ ...item, obligatory: item.id === 'phone' })) }
@@ -121,6 +123,7 @@ describe('Отложено за год', () => {
     const tiny = { ...source, incomes: [record(date, 'salary', 0.01)], expenses: [record(date, 'products', 117)],
       rates: { ...source.rates, daily: { [date]: { RSD: 1, EUR: 117 } } } }
     const year = yearSavings(fallbackBalance(tiny, 'EUR', period, timeZone), tiny, today)
+    expect(yearSavings({ currency: 'EUR', timeZone }, tiny, today, sharedMonth)).toEqual(year)
     expect(year.months).toHaveLength(1)
     expect(year.totalMinor).toBe(-100)
   })

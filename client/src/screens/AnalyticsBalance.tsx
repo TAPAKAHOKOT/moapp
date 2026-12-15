@@ -36,9 +36,8 @@ const ratesNumber = (rates: RateSnapshot) => {
  * (повтор отказанной правки принят, изменение ушло), даже если записи и снимок на телефоне всё те же. Пока приложение
  * было в фоне, перемена могла пройти мимо этой вкладки (её сделала другая вкладка — известное ограничение): при
  * возврате на передний план очередь перечитывается, и перемену видно по ней самой.
- * Убранная с экрана карточка за очередью не следит. Всё, что она знала, перестаёт быть верным: очередь снова неизвестна,
- * а `version` растёт, и ответы сервера, полученные до этого, не берутся. Вернувшаяся карточка сначала читает очередь и
- * только потом спрашивает сервер.
+ * У «Итога», «Доходов» и «Отложено за год» одна очередь и одна проверка при подготовке вкладки. Если убраны все три
+ * карточки, очередь снова неизвестна. При возврате проверяем её до запроса и не берём ответы прежней версии.
  */
 export const QUEUE_RETRY_MS = { first: 1000, longest: 30_000 }
 
@@ -139,14 +138,25 @@ export function useQueuedChanges(userId: string, workspaceId: string, enabled: b
  * после неё: когда очередь опустела, итог спрашивается заново, даже если записи и снимок те же — повтор отказанной
  * правки уже принят, а снимок с ним ещё в пути.
  */
-export function useBalance({ userId, workspaceId, online, shown, withSources, source, target, period, revision, snapshot, timeZone }: {
+type BalanceOptions = {
   userId: string; workspaceId: string; online: boolean; shown: boolean; withSources?: boolean; source: BalanceSource; target: string
-  period: BalancePeriod; revision: string; snapshot: string; timeZone: string
-}): { data: BalanceData; local: boolean; failed: boolean; waits: boolean; queued: boolean; retry: () => void } | null {
+  period: BalancePeriod; revision: string; snapshot: string; timeZone: string; changes: ReturnType<typeof useQueuedChanges>
+}
+
+export function useBalance(options: BalanceOptions) {
+  const { source, target, shown, period: { from, to, seriesFrom }, timeZone, online } = options
+  const fallback = useMemo(() => shown ? fallbackBalance(source, target, { from, to, seriesFrom }, timeZone) : null, [shown, source, target, from, to, seriesFrom, timeZone])
+  const report = useBalanceReport(options)
+  if (!fallback) return null
+  return { ...report, data: report.data ?? fallback, local: !report.data,
+    waits: !report.data && online && fallback.missingCurrencies.length > 0 }
+}
+
+// У каждого периода свой кэш ответов. Год берёт местные суммы из общего расчёта месяца.
+export function useBalanceReport({ userId, workspaceId, online, shown, withSources, source, target, period, revision, snapshot, timeZone, changes }: BalanceOptions) {
   const { from, to, seriesFrom } = period
   const sources = withSources ? BALANCE_MONTHS : undefined
-  const fallback = useMemo(() => shown ? fallbackBalance(source, target, { from, to, seriesFrom }, timeZone) : null, [shown, source, target, from, to, seriesFrom, timeZone])
-  const { queued: queue, version: queueVersion } = useQueuedChanges(userId, workspaceId, shown)
+  const { queued: queue, version: queueVersion } = changes
   const settled = queue === false
   const key = `${userId}:${workspaceId}:${queueVersion}:${ratesNumber(source.rates)}:${snapshot}:${revision}:${from}:${to}:${seriesFrom}:${target}:${timeZone}:${sources ?? 0}`
   // Ответы сервера по ключу — только с последней перемены очереди: прежние не годятся ни для какого периода.
@@ -172,8 +182,8 @@ export function useBalance({ userId, workspaceId, online, shown, withSources, so
     return () => { clearTimeout(timer); controller.abort() }
   }, [workspaceId, shown, sources, online, settled, key, from, to, seriesFrom, target, attempt, queueVersion])
   const retry = useCallback(() => { setFailure(null); setAttempt((value) => value + 1) }, [])
-  if (online && settled && remote?.key === key) return { data: remote.data, local: false, failed: false, waits: false, queued: false, retry }
-  return fallback && { data: fallback, local: true, failed: online && settled && failure === key, waits: online && fallback.missingCurrencies.length > 0, queued: online && queue === true, retry }
+  const data = shown && online && settled && remote?.key === key ? remote.data : null
+  return { data, failed: !data && online && settled && failure === key, queued: online && queue === true, retry }
 }
 
 /**

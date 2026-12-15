@@ -331,7 +331,7 @@ describe('analytics recalculation', () => {
     expect(get).toHaveBeenCalledTimes(1)
   })
 
-  it('prepares the balance after a hidden queue change and does not repeat the check on the swipe', async () => {
+  it.each([false, true])('prepares the balance after a hidden queue change and does not repeat the check on the swipe (year: %s)', async (year) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     vi.stubGlobal('requestIdleCallback', undefined)
     vi.stubGlobal('indexedDB', {})
@@ -343,10 +343,13 @@ describe('analytics recalculation', () => {
     const latest = watched({ ...first, expenses: [spent('b', 200_000), ...first.expenses] })
     let data = first
     vi.spyOn(workspaceApi, 'getAnalytics').mockImplementation(async (_, from, to, currency) => fallbackAnalytics(data, currency, from, to, null))
-    const page = (visible: boolean) => <AnalyticsSlot idle={idle} visible={visible}><AnalyticsView {...props} bootstrap={data} online/></AnalyticsSlot>
+    const blocks = year ? { shown: ['balance', 'year'], hidden: [] } : undefined
+    const reports = year ? 2 : 1
+    const page = (visible: boolean) => <AnalyticsSlot idle={idle} visible={visible}><AnalyticsView {...props} bootstrap={data} online blocks={blocks}/></AnalyticsSlot>
     const { rerender } = render(page(false))
     await act(async () => {})
-    expect(balance).toHaveBeenCalledTimes(1)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(balance).toHaveBeenCalledTimes(reports)
     const notify = subscribe.mock.calls.at(-1)![0]
     read.mockClear()
     balance.mockClear()
@@ -361,13 +364,27 @@ describe('analytics recalculation', () => {
     expect(read).toHaveBeenCalledTimes(1)
     expect(balance).not.toHaveBeenCalled()
     await act(async () => release())
-    expect(balance).toHaveBeenCalledTimes(1)
+    expect(balance).toHaveBeenCalledTimes(reports)
     latest.reads.count = 0
     rerender(page(true))
     await act(async () => {})
     expect(latest.reads.count).toBe(0)
     expect(read).toHaveBeenCalledTimes(1)
-    expect(balance).toHaveBeenCalledTimes(1)
+    expect(balance).toHaveBeenCalledTimes(reports)
+  })
+
+  it('добавляет год к «Итогу» с целью без нового прохода по расходам', () => {
+    const at = '2027-01-20T12:00:00Z'
+    const { expenses, reads } = dated([spent('a', 100_000, 'products', [], at)])
+    const bootstrap = workspace(expenses, { incomes: [spent('pay', 500_000, 'salary', [], at)],
+      goal: { plans: [{ fromMonth: '0000-01', currency: 'RSD', amountMinor: 200_000 }], months: [] } })
+    const view = (shown: string[]) => <AnalyticsView {...props} today="2027-02-15" timeZone="Europe/Belgrade"
+      bootstrap={bootstrap} blocks={{ shown, hidden: [] }}/>
+    const { rerender } = render(view(['balance']))
+    reads.count = 0
+    rerender(view(['balance', 'year']))
+    expect(screen.getByRole('heading', { name: 'Отложено за 1 месяц' })).toBeTruthy()
+    expect(reads.count).toBe(0)
   })
 
   it('does not go over the expenses again when only personal settings change', () => {
