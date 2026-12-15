@@ -837,6 +837,22 @@ export function trackEasing(t: number) {
   return bezier(y1, y2, u)
 }
 
+// Отсчёт с первого кадра. Пропущенный кадр продвигает движение максимум на 40 мс,
+// а при 30 кадрах в секунду (энергосбережение на iPhone) скорость остаётся обычной.
+export function animateFrames(duration: number, draw: (progress: number) => void) {
+  let last: number | undefined
+  let elapsed = 0
+  const step = (now: number) => {
+    if (last !== undefined) elapsed += Math.min(now - last, 40)
+    last = now
+    const progress = Math.min(1, elapsed / duration)
+    if (progress < 1) frame = requestAnimationFrame(step)
+    draw(progress)
+  }
+  let frame = requestAnimationFrame(step)
+  return () => cancelAnimationFrame(frame)
+}
+
 const FLIP_MS = 240
 const flipEasing = (t: number) => 1 - (1 - t) ** 3
 

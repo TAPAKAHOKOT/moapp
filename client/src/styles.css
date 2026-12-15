@@ -218,11 +218,11 @@ p {
   font-size: calc(13px * var(--text-scale));
   font-weight: 700;
   white-space: nowrap;
-  transition: transform .12s ease,opacity .15s ease;
+  transition: opacity .15s ease;
 }
 
 .entry-new:active:not(:disabled) {
-  transform: scale(.96);
+  opacity: .7;
 }
 
 .icon-danger {
@@ -233,7 +233,7 @@ p {
   color: var(--danger);
   display: grid;
   place-items: center;
-  transition: opacity .18s,transform .18s;
+  transition: opacity .18s;
 }
 
 .icon-danger:active {
@@ -242,7 +242,6 @@ p {
 
 .icon-danger.off {
   opacity: 0;
-  transform: scale(.82);
   pointer-events: none;
 }
 
@@ -343,11 +342,9 @@ p {
   box-shadow: 0 1px 2px #2a281f0d;
   font-size: 28px;
   font-weight: 500;
-  transition: transform .13s,background .13s;
 }
 
 .keypad button:active {
-  transform: scale(.95);
   background: var(--soft);
   transition: none;
 }
@@ -413,7 +410,6 @@ p {
 
 .main-categories button:active,
 .category-grid button:active {
-  transform: scale(.96);
   border-color: #b5bbaa;
 }
 
@@ -2148,7 +2144,7 @@ button.tag-chip:disabled {
 .workspace-name-button,
 .select-option,
 .expense-check span {
-  transition: transform .12s ease,background-color .15s ease,border-color .15s ease,color .15s ease,opacity .15s ease,box-shadow .15s ease,filter .15s ease;
+  transition: background-color .15s ease,border-color .15s ease,color .15s ease,opacity .15s ease,box-shadow .15s ease,filter .15s ease;
 }
 
 .primary:active:not(:disabled),
@@ -2167,11 +2163,11 @@ button.tag-chip:disabled {
 .colors button:active,
 .amount-row button:active:not(:disabled),
 .workspace-name-button:active {
-  transform: scale(.97);
+  opacity: .8;
 }
 
 .bottom-nav button:active span {
-  transform: scale(.86);
+  opacity: .7;
 }
 
 .text-button:active:not(:disabled),
@@ -2363,7 +2359,7 @@ button.tag-chip:disabled {
 
 .main-categories button,
 .category-grid button {
-  transition: transform .16s,border-color .22s ease,background-color .22s ease,color .22s ease,opacity .22s ease,box-shadow .22s ease;
+  transition: border-color .22s ease,background-color .22s ease,color .22s ease,opacity .22s ease,box-shadow .22s ease;
 }
 
 .main-categories i,
@@ -2372,7 +2368,7 @@ button.tag-chip:disabled {
 }
 
 button.tag-chip {
-  transition: background-color .22s ease,border-color .22s ease,color .22s ease,transform .12s ease;
+  transition: background-color .22s ease,border-color .22s ease,color .22s ease;
 }
 
 .entry-view .tag-strip {
@@ -2587,7 +2583,7 @@ body:has(.app-shell) {
   }
 
   .week-navigator button:not(.range-dates):hover:not(:disabled) {
-    transform: scale(1.15);
+    color: var(--sage);
   }
 
 }

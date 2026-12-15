@@ -7,7 +7,7 @@ import { patchSettings } from '../settings'
 import type { SettingsPatch } from '../settings'
 import type { AccountSettings, BlockLayout, Category, Currency, Expense, Income, IncomeCategory, RateSnapshot, RecordKind, ScreenOrder, Tag, WorkspaceOutboxItem, WorkspaceSummary } from '../types'
 import { amountToMinor, appTimeZone, applyKeypad, cachedNumberFormat, formatAmountInput, isoToLocalInput, localDateKey, localInputToIso, monthDateRange, swipeDirection, workspaceCurrency } from '../utils'
-import { CategoryMark, ChevronIcon, CurrencySheet, EditBlock, GlideSlot, GridIcon, KeypadIcon, KindSwitch, MoreSheet, RemoveBadge, SignIcon, Toast, TrashIcon, prefersReducedMotion, tap, trackEasing, useConfirm, useDialog, useDragOrder, useFlip, useHold, useToast } from '../ui'
+import { CategoryMark, ChevronIcon, CurrencySheet, EditBlock, GlideSlot, GridIcon, KeypadIcon, KindSwitch, MoreSheet, RemoveBadge, SignIcon, Toast, TrashIcon, animateFrames, prefersReducedMotion, tap, trackEasing, useConfirm, useDialog, useDragOrder, useFlip, useHold, useToast } from '../ui'
 import type { Notify } from '../ui'
 import { amountSize, formatAnalyticsAmount, formatEntryDate, formatShortWeekday, inputFromExpense, money, pluralRu } from '../format'
 import { historyTotals } from '../history'
@@ -93,11 +93,8 @@ export function EntryCard({ face, onDate, onCurrency, onKind, limitHit = 0 }: { 
 // Блок действий над расходом («новый» и «удалить») проявляется и гаснет вместе с карточкой, а не скачком при подмене.
 export const ENTRY_ACTIONS_HIDDEN: React.CSSProperties = { opacity: 0, transform: 'scale(.82)' }
 
-export function styleEntryActions(node: HTMLElement | null, presence: number, duration: number) {
+function styleEntryActions(node: HTMLElement | null, presence: number) {
   if (!node) return
-  if (prefersReducedMotion()) duration = 0
-  const easing = 'cubic-bezier(.25,.8,.3,1)'
-  node.style.transition = duration ? `opacity ${duration}ms ${easing}, transform ${duration}ms ${easing}` : 'none'
   node.style.opacity = String(presence)
   node.style.transform = `scale(${0.82 + presence * 0.18})`
 }
@@ -179,9 +176,6 @@ export const SETTLE_MS = 80
 // Сколько едет карточка сохранённого нового расхода — как доводка свайпа на полный шаг.
 const FLIGHT_MS = 280
 const SAVED: Record<RecordKind, string> = { expense: 'Расход добавлен', income: 'Доход добавлен' }
-// Больше этого время полёта за один кадр не продвигается: задержанный кадр не перебрасывает карточку, а кадры по 33 мс
-// (iPhone в режиме энергосбережения рисует 30 кадров в секунду) идут с полной скоростью.
-const FLIGHT_FRAME_LIMIT_MS = 40
 
 // `editing` — у сохранённой записи под «Сохранить» стоит ещё «Отменить»; у новой его нет. `record` — расход или доход:
 // у дохода свои плитки и нет тегов, а превью улетающей записи лежит поверх новой карточки.
@@ -448,12 +442,9 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   const lastFade = useRef(0)
   // Превью непрозрачное и лежит поверх живого слоя: где содержимое совпадает, картинка не меняется вовсе,
   // а различия (выбранная категория, теги, заметка) проявляются пропорционально сдвигу.
-  const styleCrossfade = (fade: number, duration: number) => {
+  const styleCrossfade = (fade: number) => {
     lastFade.current = fade
-    const node = lowerPreviewRef.current
-    if (!node) return
-    node.style.transition = duration && !prefersReducedMotion() ? `opacity ${duration}ms cubic-bezier(.25,.8,.3,1)` : 'none'
-    node.style.opacity = String(fade)
+    if (lowerPreviewRef.current) lowerPreviewRef.current.style.opacity = String(fade)
   }
   // Ряд тегов в превью прокручен так же, как живой: порядок тегов один, и на первом кадре они не прыгают к началу ряда.
   // Сохранение запоминает прокрутку до того, как форма опустеет.
@@ -462,7 +453,6 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     // Слой мог смонтироваться уже после первого сдвига — догоняем текущее значение без перехода.
     const node = lowerPreviewRef.current
     if (!node || !swipePreview) return
-    node.style.transition = 'none'
     node.style.opacity = String(lastFade.current)
     const scroll = previewScroll.current ?? lowerLiveRef.current?.querySelector('.tag-strip')?.scrollLeft ?? 0
     previewScroll.current = null
@@ -474,17 +464,17 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     const strip = node.querySelector('.tag-strip')
     if (strip && strip.scrollLeft !== scroll) strip.scrollLeft = scroll
   }, [swipePreview])
-  // Единственное, что существует только у сохранённой записи, — кнопка удаления сверху; она проявляется одним движением.
-  const setActionsPresence = (presence: number, duration: number) => styleEntryActions(actionsRef.current, presence, duration)
+  const cancelActions = useRef<(() => void) | null>(null)
   const offset = useRef(0)
   const swapped = useRef(false)
   const committing = useRef(false)
   // Текущая анимация ленты (requestAnimationFrame): новый жест или подмена карточки её обрывают. Полёт сохранённой
   // карточки оборванным не остаётся: он сразу приземляется (`landing`), и запись попадает в список.
-  const trackFrame = useRef(0)
+  const cancelTrack = useRef<(() => void) | null>(null)
   const landing = useRef<(() => void) | null>(null)
   const stopTrack = () => {
-    if (trackFrame.current) { cancelAnimationFrame(trackFrame.current); trackFrame.current = 0 }
+    cancelTrack.current?.()
+    cancelTrack.current = null
     const land = landing.current
     if (land) { landing.current = null; land() }
   }
@@ -529,18 +519,23 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       stopTrack()
     }
     // При свайпе новое состояние уже достигнуто анимацией; при удалении и открытии из истории кнопка мягко гаснет или проявляется сама.
-    setActionsPresence(currentId ? 1 : 0, didSwap ? 0 : 180)
+    const actions = actionsRef.current
+    const from = Number(actions?.style.opacity ?? 0)
+    const to = currentId ? 1 : 0
+    if (didSwap || from === to || prefersReducedMotion()) styleEntryActions(actions, to)
+    else cancelActions.current = animateFrames(180, (progress) => styleEntryActions(actions, from + (to - from) * trackEasing(progress)))
     clearTimeout(previewTimer.current)
     if (didSwap) {
       // Живой слой получает новую запись следующим рендером; на этот кадр его переходы выключены, чтобы под превью
       // не тянулась анимация от старого состояния, иначе следующий быстрый свайп покажет её.
       const live = lowerLiveRef.current
       live?.classList.add('settling')
-      previewTimer.current = setTimeout(() => { styleCrossfade(0, 0); setSwipePreview(null); live?.classList.remove('settling') }, SETTLE_MS)
+      previewTimer.current = setTimeout(() => { styleCrossfade(0); setSwipePreview(null); live?.classList.remove('settling') }, SETTLE_MS)
     } else {
-      styleCrossfade(0, 0)
+      styleCrossfade(0)
       setSwipePreview(null)
     }
+    return () => cancelActions.current?.()
   }, [currentId])
 
   // Новый расход попадает в список, когда его карточка доехала: перерисовка остальных экранов под новую запись иначе
@@ -564,7 +559,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       committing.current = false
       live?.classList.remove('settling')
       if (node) placeTrack(node, 0)
-      styleCrossfade(0, 0)
+      styleCrossfade(0)
       setSwipePreview(null)
       setFlight(null)
       arrive()
@@ -579,22 +574,14 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     swipe.current = null
     live?.classList.add('settling')
     placeTrack(node, span)
-    styleCrossfade(1, 0)
-    let elapsed = 0
-    let last: number | null = null
-    const step = (now: number) => {
-      elapsed += last === null ? 0 : Math.min(now - last, FLIGHT_FRAME_LIMIT_MS)
-      last = now
-      const progress = Math.min(1, elapsed / FLIGHT_MS)
-      const eased = trackEasing(progress)
-      placeTrack(node, span * (1 - eased))
-      styleCrossfade(1 - eased, 0)
-      if (progress < 1) { trackFrame.current = requestAnimationFrame(step); return }
-      trackFrame.current = 0
-      land()
-    }
+    styleCrossfade(1)
     landing.current = land
-    trackFrame.current = requestAnimationFrame(step)
+    cancelTrack.current = animateFrames(FLIGHT_MS, (progress) => {
+      const remaining = 1 - trackEasing(progress)
+      placeTrack(node, span * remaining)
+      styleCrossfade(remaining)
+      if (progress === 1) { cancelTrack.current = null; land() }
+    })
   }, [flight]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Свёрнутое приложение кадров не рисует: полёт приземляется сразу, иначе запись ждала бы возвращения на экран.
@@ -912,33 +899,36 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     // Ширину читаем до записи стилей: чтение после записи заставляет браузер синхронно пересчитывать раскладку на каждом движении пальца.
     const span = node.clientWidth + CARD_GAP
     stopTrack()
-    if (!duration) { placeTrack(node, dx); if (onDone) setTimeout(onDone, 0) }
-    else {
-      const from = offset.current
-      let started: number | null = null
-      const step = (now: number) => {
-        if (started === null) started = now
-        const progress = Math.min(1, (now - started) / duration)
-        placeTrack(node, progress < 1 ? from + (dx - from) * trackEasing(progress) : dx)
-        if (progress < 1) { trackFrame.current = requestAnimationFrame(step); return }
-        trackFrame.current = 0
+    cancelActions.current?.()
+    clearTimeout(previewTimer.current)
+    lowerLiveRef.current?.classList.remove('settling')
+    // При откате направление и сосед определяются сдвигом под пальцем: конечная точка уже ноль.
+    const from = offset.current
+    const direction = swipeDirection(dx || from)
+    const preview = canMove(direction) && Boolean(dx || from)
+    const sourcePresence = current ? 1 : 0
+    const targetPresence = !preview ? sourcePresence : direction === 'older' || newerNeighbour ? 1 : 0
+    const target = preview && dx ? previewFor(direction) : null
+    if (target) setSwipePreview((previous) => previous?.key === target.key ? previous : target)
+    const draw = (position: number) => {
+      placeTrack(node, position)
+      const fraction = preview ? Math.min(Math.abs(position) / span, 1) : 0
+      styleEntryActions(actionsRef.current, sourcePresence + (targetPresence - sourcePresence) * fraction)
+      styleCrossfade(fraction)
+    }
+    if (!duration) {
+      draw(dx)
+      if (onDone) setTimeout(onDone, 0)
+      return
+    }
+    cancelTrack.current = animateFrames(duration, (progress) => {
+      draw(progress < 1 ? from + (dx - from) * trackEasing(progress) : dx)
+      if (progress === 1) {
+        cancelTrack.current = null
+        if (!dx) setSwipePreview(null)
         onDone?.()
       }
-      trackFrame.current = requestAnimationFrame(step)
-    }
-
-    const sourcePresence = current ? 1 : 0
-    const direction = dx ? swipeDirection(dx) : null
-    const targetPresence = !direction || !canMove(direction)
-      ? sourcePresence
-      : direction === 'older' || Boolean(newerNeighbour) ? 1 : 0
-    const progress = Math.min(Math.abs(dx) / span, 1)
-    setActionsPresence(sourcePresence + (targetPresence - sourcePresence) * progress, duration)
-    const previewDirection = direction && canMove(direction) ? direction : null
-    styleCrossfade(previewDirection ? progress : 0, duration)
-    // Превью остаётся смонтированным при откате в ноль: его прозрачность уже уходит в 0, а размонтирование оборвало бы переход.
-    const target = previewDirection ? previewFor(previewDirection) : null
-    if (target) setSwipePreview((previous) => previous?.key === target.key ? previous : target)
+    })
   }
 
   const move = async (direction: 'older' | 'newer') => {

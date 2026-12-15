@@ -618,7 +618,6 @@ textarea,
   width: 12px;
   height: 12px;
   color: var(--text-tertiary);
-  transition: transform 0.2s ease;
 }
 
 .legend-item.open .legend-row .chevron {
@@ -746,11 +745,11 @@ textarea,
   color: var(--ink);
   font-size: calc(12px * var(--text-scale));
   font-weight: 600;
-  transition: transform 0.12s ease, border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .period-sheet button:not(.icon-button):active {
-  transform: scale(0.97);
+  opacity: .8;
 }
 
 .period-sheet button.selected {
@@ -833,7 +832,7 @@ textarea,
 }
 
 .calendar-grid button:active {
-  transform: scale(0.94);
+  opacity: .8;
 }
 
 .entry-view .calendar-grid button {

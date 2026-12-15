@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as moneyMath from './money-math'
-import { EntryView } from './screens/Entry'
+import { CARD_GAP, EntryView } from './screens/Entry'
 import { ExtrasRow } from './tags'
 import type { BlockLayout, Expense, Tag, WorkspaceBootstrap } from './types'
 import { useOverflowHint } from './ui'
@@ -85,6 +85,39 @@ describe('«Сегодня» and «Как обычно» on «Расход»', (
     expect(preview?.textContent).toMatch(/^Сегодня\d/)
     expect(preview?.textContent).toBe(live?.textContent)
     expect(reads.occurredAt).toBeLessThan(5)
+  })
+
+  it.each([42, 100])('ведёт кнопки и превью в одном кадре с карточкой при сдвиге %i', (dx) => {
+    const frames = new Map<number, FrameRequestCallback>()
+    let id = 0
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++id, callback); return id })
+    vi.stubGlobal('cancelAnimationFrame', (key: number) => frames.delete(key))
+    const frame = (time: number) => act(() => { const next = [...frames.values()]; frames.clear(); next.forEach((draw) => draw(time)) })
+    const { container } = render(entry(bootstrapWith(countedExpenses(2, { occurredAt: 0, tagIds: 0 })), { shown: ['keypad', 'tiles', 'tags'], hidden: [] }))
+    const track = container.querySelector<HTMLElement>('.entry-track')!
+    Object.defineProperty(track, 'clientWidth', { value: 360 - CARD_GAP })
+    const section = screen.getByRole('region', { name: 'Ввод суммы' })
+    const point = { pointerType: 'mouse', button: 0, clientX: 100 + dx, clientY: 20 }
+    fireEvent.pointerDown(section, { ...point, clientX: 100 })
+    fireEvent.pointerMove(section, point)
+    fireEvent.pointerUp(section, point)
+    const actions = container.querySelector<HTMLElement>('.entry-actions')!
+    const preview = container.querySelector<HTMLElement>('.entry-lower-preview')!
+    const check = () => {
+      const x = parseFloat(track.style.transform.slice('translateX('.length))
+      expect(Number(actions.style.opacity)).toBeCloseTo(x / 360)
+      expect(parseFloat(actions.style.transform.slice('scale('.length))).toBeCloseTo(.82 + .18 * x / 360)
+      expect(Number(preview.style.opacity)).toBeCloseTo(x / 360)
+      expect(actions.style.transition + preview.style.transition).toBe('')
+      return x
+    }
+    expect(check()).toBe(dx)
+    frame(500)
+    expect(check()).toBe(dx)
+    frame(520)
+    const x = check()
+    expect(x).toBeGreaterThan(dx === 42 ? 0 : dx)
+    expect(x).toBeLessThan(dx === 42 ? dx : 360)
   })
 
   it('works out «Как обычно» only while the block is on the screen', () => {
