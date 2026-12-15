@@ -308,6 +308,19 @@ describe('Сетка месяцев', () => {
     expect(save().disabled).toBe(true)
   })
 
+  it('под «Сохранить» всегда есть место для удаления, но сама кнопка только на «Целях»', () => {
+    open()
+    const slot = save().nextElementSibling
+    expect(slot?.contains(button('Убрать цель'))).toBe(true)
+    fireEvent.click(button('Прошлые месяцы'))
+    expect(save().nextElementSibling).toBe(slot)
+    expect(slot?.childElementCount).toBe(0)
+    fireEvent.click(button('Цели'))
+    fireEvent.click(button(/Обязательные траты/))
+    expect(save().nextElementSibling?.className).toBe('goal-remove')
+    expect(screen.queryByRole('button', { name: 'Убрать цель' })).toBeNull()
+  })
+
   it('2 февраля до зарплаты показывает прочерк, без ожидаемых 145 000', () => {
     const early = { ...data, goal, incomes: incomes.filter((item) => item.occurredAt < '2027-02-01') }
     render(<GoalSheet bootstrap={early} setBootstrap={vi.fn()} today="2027-02-02" timeZone={timeZone} online onClose={vi.fn()}/>)

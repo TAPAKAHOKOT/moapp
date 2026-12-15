@@ -3314,6 +3314,10 @@ button.settings-row:disabled .settings-row-value {
   text-align: center;
 }
 
+.goal-remove {
+  min-height: 44px;
+}
+
 .goal-sheet .danger-link {
   font-size: calc(12px * var(--text-scale));
 }
@@ -3571,7 +3575,7 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .goal-planner.typing .settings-rows,
-.goal-planner.typing .danger-link {
+.goal-planner.typing .goal-remove {
   display: none;
 }
 

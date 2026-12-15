@@ -379,7 +379,9 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
         <div className="goal-actions">
           <p className="place-error" role={notice ? 'alert' : undefined}>{notice}</p>
           <button className="primary" disabled={!canSave}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
-          {saved && !history && !choosing && <button type="button" className="danger-link" disabled={!online || busy} onClick={() => ask('remove')}>Убрать цель</button>}
+          {saved && <div className="goal-remove">
+            {!history && !choosing && <button type="button" className="danger-link" disabled={!online || busy} onClick={() => ask('remove')}>Убрать цель</button>}
+          </div>}
         </div>
       </>}
     </form>

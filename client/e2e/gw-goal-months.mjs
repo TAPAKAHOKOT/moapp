@@ -150,11 +150,13 @@ async function selectMonth(page, offset, expected) {
 }
 
 async function checkHistory(page, height) {
+  const top = (await save(page).boundingBox()).y
   await sheet(page).getByRole('button', { name: 'Прошлые месяцы' }).tap()
   const table = sheet(page).getByRole('table')
   await table.waitFor()
   assert.equal(await table.getByRole('button').count(), 0)
   assert.equal(await input(page).count(), 0)
+  assert.ok(Math.abs((await save(page).boundingBox()).y - top) < 1, '«Сохранить» остаётся на месте')
   const rows = await table.getByRole('row').allInnerTexts()
   assert.equal(rows.length, 13)
   assert.match(plain(rows[1]), /21 000 40 000$/)
