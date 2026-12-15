@@ -141,6 +141,66 @@ describe('history window', () => {
     expect(container.querySelector('.history-total-line')?.textContent).toContain('400 записей')
   })
 
+  it('при смене фильтра и вида рисует короткое окно, но считает весь день и все подходящие записи', () => {
+    stubObserver()
+    vi.spyOn(workspaceApi, 'saveMemberSettings').mockImplementation(() => {})
+    const data = bootstrapWith(96)
+    const first = data.expenses[0]!
+    const category = data.categories[0]!
+    data.categories.push({ ...category, id: 'other', name: 'Другое' })
+    data.tags = [{ ...category, id: 'tag', name: 'Тег' }]
+    data.expenses = data.expenses.map((item, i) => ({
+      ...item, occurredAt: first.occurredAt, categoryId: i < 80 ? category.id : 'other', tagIds: i < 60 ? ['tag'] : [],
+    }))
+    data.incomeCategories = [{ ...category, name: 'Доход' }]
+    data.incomes = data.expenses.slice(0, 50).map((item) => ({ ...item, id: 'i' + item.id, tagIds: [] }))
+    const { container } = render(<HistoryView {...props} bootstrap={data}/>)
+    const sum = (count: number, currency = true) => format.money(
+      data.expenses.slice(0, count).reduce((total, item) => total + item.amountMinor, 0), 'RSD', data.currencies, currency,
+    )
+    const check = (count: string, total: string) => {
+      expect(rows(container)).toBe(36)
+      expect(container.querySelector('.history-total-line')?.textContent).toContain(count)
+      expect(container.querySelector('.history-total')?.textContent).toBe(total)
+      expect(container.querySelector('.history-date b')?.textContent).toBe(total)
+      reachRest()
+      expect(rows(container)).toBeGreaterThan(36)
+    }
+    const pick = (label: string, name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: label }))
+      fireEvent.click(screen.getByRole('option', { name }))
+      fireEvent.click(screen.getByRole('button', { name: 'Готово' }))
+    }
+    reachRest()
+    pick('Категория истории', 'Продукты')
+    check('80 из 96 записей', sum(80))
+    pick('Тег истории', 'Тег')
+    check('60 из 96 записей', sum(60))
+    fireEvent.click(screen.getByRole('button', { name: 'Сбросить' }))
+    check('96 записей', sum(96))
+    fireEvent.click(screen.getByRole('radio', { name: 'Доходы' }))
+    check('50 записей', '+' + sum(50))
+    fireEvent.click(screen.getByRole('radio', { name: 'Все' }))
+    check('146 записей', `+${sum(50, false)} · −${sum(96)}`)
+    fireEvent.click(screen.getByRole('radio', { name: 'Расходы' }))
+    check('96 записей', sum(96))
+  })
+
+  it('при смене фильтра сохраняет место и запас двух экранов даже у коротких строк', () => {
+    stubObserver()
+    const { container } = render(<div className="page-slot"><HistoryView {...props} bootstrap={bootstrapWith(400)}/></div>)
+    const slot = container.querySelector<HTMLElement>('.page-slot')!
+    Object.defineProperty(slot, 'clientHeight', { value: 850 })
+    reachRest()
+    reachRest()
+    slot.scrollTop = 2_800
+    fireEvent.click(screen.getByRole('button', { name: 'Поиск' }))
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'rsd' } })
+    expect(slot.scrollTop).toBe(2_800)
+    expect(rows(container) * ROW_STRIDE).toBeGreaterThanOrEqual(slot.scrollTop + slot.clientHeight * 3)
+    expect(rows(container)).toBeLessThan(96)
+  })
+
   it('fills the whole gap at once when the rest is reached by a jump of the scroll bar', () => {
     stubObserver()
     layRows()
@@ -225,7 +285,7 @@ describe('history window', () => {
     await leaveAt(1_400)
     expect(rows(container)).toBe(HISTORY_FIRST_ROWS + HISTORY_MORE_ROWS)
     await leaveAt(1_000)
-    expect(rows(container)).toBe(HISTORY_FIRST_ROWS)
+    expect(rows(container)).toBe(Math.ceil((1_000 + 659 * 3) / ROW_STRIDE))
   })
 })
 
@@ -1073,16 +1133,17 @@ describe('rows leaving and coming back', () => {
     stubObserver()
     measureRows()
     vi.useFakeTimers()
-    // По три записи в день; e117 перенесена в последний день, к e120, и стоит после неё — за краем первых строк.
+    // По три записи в день. Первую запись предпоследнего дня переносим за край окна, в последний день.
+    const moved = HISTORY_FIRST_ROWS - 3
     const bootstrap = bootstrapWith(HISTORY_FIRST_ROWS + 1)
     const last = bootstrap.expenses[HISTORY_FIRST_ROWS]!
-    bootstrap.expenses[117] = { ...bootstrap.expenses[117]!, occurredAt: new Date(Date.parse(last.occurredAt) - 1_800_000).toISOString() }
+    bootstrap.expenses[moved] = { ...bootstrap.expenses[moved]!, occurredAt: new Date(Date.parse(last.occurredAt) - 1_800_000).toISOString() }
     const { container } = render(<StatefulHistory initial={bootstrap}/>)
     const lastDay = container.querySelector('.history-list')!.lastElementChild!
     expect(contents(lastDay)).toEqual(['history-date', `e${HISTORY_FIRST_ROWS}`])
 
     openAndDelete(rowOf(container, `e${HISTORY_FIRST_ROWS}`)!)
-    expect(contents(lastDay)).toEqual(['history-date', 'ghost', 'e117'])
+    expect(contents(lastDay)).toEqual(['history-date', 'ghost', `e${moved}`])
     expect(container.querySelector('.history-list')!.lastElementChild).toBe(lastDay)
   })
 
@@ -1364,7 +1425,7 @@ describe('the row of a record edited from here', () => {
     expect(slot.scrollTop).toBe(200)
   })
 
-  it('draws the rows down to a record that moved past the drawn ones, then brings it into the middle and lights it', () => {
+  it.each([200, 299])('draws the rows down to position %i, then centers and lights the moved record', (index) => {
     vi.useFakeTimers()
     stubObserver()
     const rectOf = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 390, width: 390, x: 0, y: top, toJSON() {} }) as DOMRect
@@ -1376,18 +1437,18 @@ describe('the row of a record edited from here', () => {
     const bootstrap = bootstrapWith(300)
     const { container, rerender } = render(<div className="page-slot" style={{ paddingBottom: '100px' }}><HistoryView {...props} bootstrap={bootstrap}/></div>)
     expect(rows(container)).toBe(HISTORY_FIRST_ROWS)
-    // Свежей записи сменили дату на два месяца назад: теперь она двухсотая, ниже нарисованных строк.
-    rerender(<div className="page-slot" style={{ paddingBottom: '100px' }}><HistoryView {...props} bootstrap={movedPast(bootstrap, 200)} light={{ id: 'e0' }}/></div>)
-    expect(rows(container)).toBe(200 + HISTORY_MORE_ROWS)
+    // Нижний край прежней доступной области — трёхсотая запись, даже если первое окно стало короче.
+    rerender(<div className="page-slot" style={{ paddingBottom: '100px' }}><HistoryView {...props} bootstrap={movedPast(bootstrap, index)} light={{ id: 'e0' }}/></div>)
+    expect(rows(container)).toBe(Math.min(index + HISTORY_MORE_ROWS, 300))
     expect(rowOf(container, 'e0')!.dataset.lit).toBe('')
     expect(container.querySelector<HTMLElement>('.page-slot')!.scrollTop).toBe(5_025 - 450)
   })
 
   it('leaves a record that moved further than its reach unlit, without drawing the rows down to it', () => {
     stubObserver()
-    const bootstrap = bootstrapWith(HISTORY_FIRST_ROWS + LIGHT_REACH + 100)
+    const bootstrap = bootstrapWith(400)
     const { container, rerender } = render(<HistoryView {...props} bootstrap={bootstrap}/>)
-    rerender(<HistoryView {...props} bootstrap={movedPast(bootstrap, HISTORY_FIRST_ROWS + LIGHT_REACH)} light={{ id: 'e0' }}/>)
+    rerender(<HistoryView {...props} bootstrap={movedPast(bootstrap, 300)} light={{ id: 'e0' }}/>)
     expect(rows(container)).toBe(HISTORY_FIRST_ROWS)
     expect(container.querySelector('[data-lit]')).toBeNull()
   })

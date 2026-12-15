@@ -324,8 +324,9 @@ export const ROW_MOTION_MS = 220
 /** Подсветка правленой строки держится, пока «История» въезжает, и затем гаснет — за столько миллисекунд. */
 export const LIGHT_HOLD_MS = 450
 export const LIGHT_FADE_MS = 650
-/** Дальше этого числа строк за уже нарисованными правленую запись не ищут: дорисовка до неё (200 строк — около 70 мс на
- *  iPhone 13) задержала бы поездку ленты в «Историю». */
+// Для правки сверху сохраняем прежнюю дальность возврата (120 + 180), даже когда первый экран стал короче.
+// Глубже дорисовываем не более чем на LIGHT_REACH строк дальше окна, чтобы не задерживать переход.
+const LIGHT_FIRST = 300
 export const LIGHT_REACH = 180
 /** Список, сменённый фильтром, проявляется за столько миллисекунд от такой непрозрачности. */
 export const LIST_FADE_MS = 180
@@ -397,7 +398,15 @@ export type HistoryOlder = { count: number; since: string; busy: boolean; load: 
 // Год записей — это десятки тысяч элементов, и Safari платит за них при любой перестройке ленты вкладок. Поэтому
 // строки рисуются порциями: сначала столько, сколько хватит на несколько экранов, остальные — когда до конца
 // нарисованного останется пара экранов. Итоги, поиск и фильтры по-прежнему считаются по всем записям.
-export const HISTORY_FIRST_ROWS = 120
+export const HISTORY_FIRST_ROWS = 36
+
+// При смене фильтра страница остаётся на месте. Закрываем видимую часть и ещё два экрана до порога
+// IntersectionObserver даже для самых коротких строк (.history-row в styles.css), без учёта высоты дат.
+function initialRows(slot: HTMLElement | null | undefined) {
+  if (!slot) return HISTORY_FIRST_ROWS
+  return Math.max(HISTORY_FIRST_ROWS, Math.ceil((slot.scrollTop + 3 * slot.clientHeight) / 62))
+}
+
 // Порция дорисовывается посреди флика одной задачей: новые строки раскладываются тут же (отступ под ними меряется в
 // том же коммите), и на раскладку уходят две трети времени, на React — треть. 200 строк стоили в WebKit на Mac 40 мс
 // (на iPhone 13 около 70 мс — заметный рывок), 30 строк — около 11 мс (на iPhone около 19 мс, примерно кадр).
@@ -660,7 +669,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     return () => observer.disconnect()
   }, [shown])
   // С «Истории» ушли у самого начала — лишние строки снимаются, пока её не видно: при возвращении на вкладку стили
-  // страницы пересчитываются целиком, и сто двадцать строк обходятся в разы дешевле года. Лента вкладок в этот момент
+  // страницы пересчитываются целиком, и несколько экранов обходятся дешевле года. Лента вкладок в этот момент
   // ещё может ехать, поэтому строки снимаются, когда она постоит.
   useEffect(() => {
     const slot = pageRef.current?.closest<HTMLElement>('.page-slot')
@@ -668,7 +677,10 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     let timer: ReturnType<typeof setTimeout> | undefined
     const trim = () => {
       timer = undefined
-      if (slot.hasAttribute('inert') && slot.scrollTop <= slot.clientHeight * 2) setRowLimit(HISTORY_FIRST_ROWS)
+      if (slot.hasAttribute('inert') && slot.scrollTop <= slot.clientHeight * 2) {
+        const keep = initialRows(slot)
+        setRowLimit((limit) => Math.min(limit, keep))
+      }
     }
     const schedule = () => { clearTimeout(timer); timer = slot.hasAttribute('inert') ? setTimeout(trim, 600) : undefined }
     const postpone = () => { if (timer !== undefined) schedule() }
@@ -696,12 +708,13 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   // Список, сменённый фильтром, коротко проявляется, а не подменяется рывком (эффект ниже). Набор в поиске — без этого:
   // список мигал бы на каждую букву.
   const fadeList = useRef(false)
+  const resetRows = () => setRowLimit(initialRows(pageRef.current?.closest<HTMLElement>('.page-slot')))
   const updateFilters = (patch: Partial<HistoryPreferences>) => {
     if (Object.keys(patch).some((key) => key !== 'query')) fadeList.current = true
     const apply = patch.period ? setExpenseFilters : setFilters
     apply((current) => ({ ...current, ...patch }))
     setSelected(new Set())
-    setRowLimit(HISTORY_FIRST_ROWS)
+    resetRows()
   }
   const toggle = useCallback((id: string) => setSelected((current) => {
     const next = new Set(current)
@@ -722,7 +735,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     if (kind !== 'expense') setExpenseFilters((current) => ({ ...current, period: defaults.period, from: defaults.from, to: defaults.to }))
     setSelected(new Set())
     setSearchOpen(false)
-    setRowLimit(HISTORY_FIRST_ROWS)
+    resetRows()
   }
   // При смене вида выбор, открытая строка и дорисованные строки относятся к прежнему списку. Список мог вернуться к
   // расходам и сам — убрали блок фильтров: выбор, открытая строка и поиск сбрасываются так же, как при переключении вида,
@@ -731,15 +744,16 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   useEffect(() => {
     if (shownKind.current === kind) return
     shownKind.current = kind
-    if (kind === 'expense') setMode('expense')
+    if (kind !== mode) { setMode(kind); resetRows() }
     setSelected(new Set())
     setOpenRow(null)
     setShowParts(false)
     setSearchOpen(Boolean(filters.query))
-    setRowLimit(HISTORY_FIRST_ROWS)
-  }, [kind, filters.query])
+  }, [kind, mode, filters.query])
   const switchKind = (next: RecordKind | 'all') => {
     fadeList.current = true
+    // В том же рендере, что смена вида: прежнее окно может содержать сотни строк.
+    resetRows()
     setMode(next)
   }
 
@@ -923,8 +937,8 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   // Правленая запись, с которой вернулись из «Расхода», подсвечивается на миг: видно, что сохранилось и где оно теперь.
   // Переехала за край видимого (сменили дату) — страница встаёт так, чтобы строка была посередине, пока «История» ещё
   // за краем ленты и сдвига не видно. Переехала дальше нарисованных строк — они дорисовываются до неё в том же коммите,
-  // но не дальше LIGHT_REACH строк за ними: сотни строк разом задержали бы поездку ленты. Подсветка, что была уже при появлении
-  // «Истории» (сменили пространство и вернулись), старая: её не повторяют.
+  // в пределах дальности возврата. Подсветка, что была уже при появлении «Истории» (сменили пространство
+  // и вернулись), старая: её не повторяют.
   const lightAtMount = useRef(light)
   const lighting = useRef<{ id: string; stop?: () => void } | null>(null)
   const lightUp = () => {
@@ -938,7 +952,8 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
         if (at >= 0) { index += at; break }
         index += day.items.length
       }
-      if (windowed && index >= rowLimit && index < Math.min(expenses.length, rowLimit + LIGHT_REACH)) setRowLimit(index + HISTORY_MORE_ROWS)
+      const reach = Math.max(LIGHT_FIRST, rowLimit + LIGHT_REACH)
+      if (windowed && index >= rowLimit && index < Math.min(expenses.length, reach)) setRowLimit(index + HISTORY_MORE_ROWS)
       else lighting.current = null
       return
     }
