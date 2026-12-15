@@ -92,6 +92,8 @@ async function showGrid(page, amount) {
   assert.ok(await save(page).isDisabled())
   assert.ok(plain(await shared(page).innerText()).includes(amount))
   assert.equal(await input(page).count(), 0)
+  const tabs = await sheet(page).locator('.analytics-period button').evaluateAll((buttons) => buttons.map((button) => button.offsetHeight))
+  assert.deepEqual(tabs, [44, 44], 'Обе вкладки цели доступны по всей высоте полосы')
   const sizes = await grid(page).getByRole('button').evaluateAll((tiles) =>
     tiles.map((tile) => [tile.offsetTop, tile.offsetWidth, tile.offsetHeight]))
   assert.equal(sizes.length, 14)

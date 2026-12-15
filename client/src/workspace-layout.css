@@ -3412,7 +3412,23 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .goal-planner .analytics-period button {
-  min-height: 38px;
+  /* Три пикселя сверху и снизу входят в кнопку, сама капсула по-прежнему 38 px. */
+  min-height: 44px;
+  margin-block: -3px;
+  position: relative;
+  isolation: isolate;
+  background: transparent;
+  box-shadow: none;
+}
+
+.goal-planner .analytics-period button.selected::before {
+  content: "";
+  position: absolute;
+  inset: 3px 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--card);
+  box-shadow: 0 1px 3px #00000012;
 }
 
 .goal-spot {
