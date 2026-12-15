@@ -21,6 +21,7 @@ import { EntryView } from './screens/Entry'
 import { HistoryView } from './screens/History'
 import { AnalyticsView } from './screens/Analytics'
 import { AnalyticsSlot } from './analytics-visibility'
+import { afterQuiet, analyticsIdle } from './page-idle'
 import { SettingsView } from './screens/Settings'
 import { CardReviewView, ReviewOverlay } from './screens/Review'
 import { ModsOverlay, ModsView } from './screens/Mods'
@@ -832,33 +833,24 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   // не нарисовали: тогда на место возвращается та же запись.
   const editKept=useCallback((id:string)=>{if(blankEntryAfterSlide.current===id){blankEntryAfterSlide.current=null;setCurrentId(id)}},[])
   useLayoutEffect(()=>{blankEntryAfterSlide.current=null},[currentId])
-  // «История» встаёт заранее, пока телефоном не пользуются. Любое касание, движение пальца, клавиша или
-  // прокрутка откладывает установку; пока палец лежит на экране (долгое нажатие, медленная протяжка), пока приложение
-  // свёрнуто и пока набирают сумму — не ставим ничего: большая страница отняла бы кадры у жеста и у клавиатуры. Пауза
-  // отсчитывается заново, когда палец поднялся и когда приложение снова открыли. Рисуется страница в transition,
-  // касание посреди отрисовки её прерывает.
-  const idleWorkspaceId=state.phase==='workspace'&&state.activeWorkspaceId&&state.runtimes[state.activeWorkspaceId]?.bootstrap?state.activeWorkspaceId:null
-  const idleNext=idleWorkspaceId&&!mountedTabs.includes('history')?'history':undefined
+  // Подготовка вкладок прерывается вводом. «Аналитика» ждёт также ответа на сохранение
+  // и окончания полёта, даже когда «Расход» уже показывает чистую карточку.
+  const idleWorkspaceId=state.phase==='workspace'&&sharedBootstrap?workspaceId:null
+  const idle=useMemo(analyticsIdle,[workspaceId,auth?.user.id])
+  const historyMounted=mountedTabs.includes('history')
+  const analyticsMounted=mountedTabs.includes('analytics')
   useEffect(()=>{
-    if(!idleWorkspaceId||!idleNext||draftDirty)return
-    let timer=0
-    let touching=false
-    let pointing=false
-    const mount=()=>{
-      if(touching||pointing||document.hidden)return
-      startTransition(()=>setPagerState((previous)=>previous.workspaceId!==idleWorkspaceId||previous.mounted.includes(idleNext)?previous:{...previous,mounted:[...previous.mounted,idleNext]}))
-    }
-    const wait=()=>{window.clearTimeout(timer);timer=window.setTimeout(mount,IDLE_MOUNT_DELAY_MS)}
-    const touch=(event:Event)=>{touching=((event as TouchEvent).touches?.length??0)>0;wait()}
-    // На iPhone указатель гаснет (pointercancel), когда касание уходит в прокрутку, — палец тогда держат события касаний.
-    const point=(event:Event)=>{if(event.type==='pointerdown')pointing=true;else if(event.type!=='pointermove')pointing=false;wait()}
-    const visibility=()=>{if(document.hidden)window.clearTimeout(timer);else wait()}
-    const inputs:[string,(event:Event)=>void][]=[['touchstart',touch],['touchmove',touch],['touchend',touch],['touchcancel',touch],['pointerdown',point],['pointermove',point],['pointerup',point],['pointercancel',point],['keydown',wait],['wheel',wait],['scroll',wait]]
-    for(const [type,listener] of inputs)window.addEventListener(type,listener,{capture:true,passive:true})
-    document.addEventListener('visibilitychange',visibility)
-    wait()
-    return ()=>{window.clearTimeout(timer);for(const [type,listener] of inputs)window.removeEventListener(type,listener,{capture:true});document.removeEventListener('visibilitychange',visibility)}
-  },[idleWorkspaceId,idleNext,draftDirty])
+    if(!idleWorkspaceId||historyMounted||draftDirty)return
+    return afterQuiet(IDLE_MOUNT_DELAY_MS,()=>{
+      startTransition(()=>setPagerState((previous)=>previous.workspaceId!==idleWorkspaceId||previous.mounted.includes('history')?previous:{...previous,mounted:[...previous.mounted,'history']}))
+    })
+  },[idleWorkspaceId,historyMounted,draftDirty])
+  useEffect(()=>{
+    if(!idleWorkspaceId||analyticsMounted||draftDirty)return
+    return idle.schedule(()=>{
+      startTransition(()=>setPagerState((previous)=>previous.workspaceId!==idleWorkspaceId||previous.mounted.includes('analytics')?previous:{...previous,mounted:[...previous.mounted,'analytics']}))
+    })
+  },[idleWorkspaceId,analyticsMounted,draftDirty,idle])
   const switchWorkspace=async(id:string)=>{
     if(id!==stateRef.current.activeWorkspaceId&&!await confirmDraftDiscard())return
     if(id!==stateRef.current.activeWorkspaceId){updateState((value)=>setActiveWorkspace(value,id));setCurrentId(null);setDraftDirty(false);setReviewOpen(false);setModsOpen(false);setTab('entry')}
@@ -964,9 +956,9 @@ export default function App({ capability = null }: { capability?: CapabilityInte
       ?<><div className="screen-edit-title"><b>Настройка экрана</b><small>Видно только вам</small></div><button type="button" ref={editDoneRef} className="screen-edit-done" onClick={stopEditing}>Готово</button></>
       :<><button type="button" className="workspace-name-button" onClick={()=>setSwitchOpen(true)}><span>{workspace.name}</span><ChevronIcon/></button><div className="workspace-header-actions">{updateWaiting&&<button type="button" className="update-button" onClick={activateUpdate}>Обновить</button>}{syncPill}{arrangeable&&<button type="button" className="screen-edit-open" aria-label="Настроить экран" onClick={()=>{tap(4);startEditing(tab as BlockScreen)}}><ArrangeIcon/></button>}</div></>}</header>
     <main className="pager" ref={pager} onScroll={onPagerScroll} onPointerDown={()=>{stopPagerAnimation();pagerTarget.current=null}} onTouchStart={()=>{stopPagerAnimation();pagerTarget.current=null}}>
-      <div className="page-slot" inert={tab!=='entry'} aria-hidden={tab!=='entry'}>{mountedTabs.includes('entry')&&<EntryView userId={auth.user.id} workspaceId={workspaceId} workspace={workspace} bootstrap={sharedBootstrap} timeZone={timeZone} today={today} setBootstrap={setWorkspaceData} currentId={currentId} setCurrentId={setCurrentId} refreshPending={refreshPending} onDraftDirtyChange={setDraftDirty} onEditSaved={editSaved} onEditKept={editKept} onNotice={setNotice} active={tab==='entry'} newExpenseRequest={newExpenseRequest} expenseRequest={expenseRequest} incomeRequest={incomeRequest} onNewIncome={createNewIncome} blocks={auth.settings?.entryBlocks} editing={editingScreen==='entry'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
+      <div className="page-slot" inert={tab!=='entry'} aria-hidden={tab!=='entry'}>{mountedTabs.includes('entry')&&<EntryView userId={auth.user.id} workspaceId={workspaceId} workspace={workspace} bootstrap={sharedBootstrap} timeZone={timeZone} today={today} setBootstrap={setWorkspaceData} currentId={currentId} setCurrentId={setCurrentId} refreshPending={refreshPending} onDraftDirtyChange={setDraftDirty} onSaving={idle.holdUntil} onEditSaved={editSaved} onEditKept={editKept} onNotice={setNotice} active={tab==='entry'} newExpenseRequest={newExpenseRequest} expenseRequest={expenseRequest} incomeRequest={incomeRequest} onNewIncome={createNewIncome} blocks={auth.settings?.entryBlocks} editing={editingScreen==='entry'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
       <div className="page-slot" inert={tab!=='history'} aria-hidden={tab!=='history'}>{mountedTabs.includes('history')&&<HistoryView userId={auth.user.id} workspaceId={workspaceId} bootstrap={bootstrap} setBootstrap={setWorkspaceData} edit={editExpense} light={historyLight} createNew={createNewExpense} refreshPending={refreshPending} inbox={historyInbox} reminder={historyReminder} timeZone={timeZone} today={today} older={historyOlder} blocks={auth.settings?.historyBlocks} editing={editingScreen==='history'} onEditScreen={startEditing} onScreensChange={changeAccountSettings}/>}</div>
-      <div className="page-slot" inert={tab!=='analytics'} aria-hidden={tab!=='analytics'}>{mountedTabs.includes('analytics')&&<AnalyticsSlot visible={tab==='analytics'||Boolean(pagerState.analyticsEdge)}><AnalyticsView userId={auth.user.id} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} theme={theme} accent={appearance.accent} online={serverAvailable} timeZone={timeZone} today={today} blocks={auth.settings?.analyticsBlocks} period={auth.settings?.analyticsPeriod} range={auth.settings?.analyticsRange} editing={editingScreen==='analytics'} onEditScreen={startEditing} onScreensChange={changeAccountSettings} onNewIncome={createNewIncome} checkDay={checkCalendar}/></AnalyticsSlot>}</div>
+      <div className="page-slot" inert={tab!=='analytics'} aria-hidden={tab!=='analytics'}>{analyticsMounted&&<AnalyticsSlot paused={draftDirty} idle={idle} visible={tab==='analytics'||Boolean(pagerState.analyticsEdge)}><AnalyticsView userId={auth.user.id} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} theme={theme} accent={appearance.accent} online={serverAvailable} timeZone={timeZone} today={today} blocks={auth.settings?.analyticsBlocks} period={auth.settings?.analyticsPeriod} range={auth.settings?.analyticsRange} editing={editingScreen==='analytics'} onEditScreen={startEditing} onScreensChange={changeAccountSettings} onNewIncome={createNewIncome} checkDay={checkCalendar}/></AnalyticsSlot>}</div>
       <div className="page-slot" inert={tab!=='settings'} aria-hidden={tab!=='settings'}>{mountedTabs.includes('settings')&&<SettingsView today={today} timeZone={timeZone} user={auth} workspace={workspace} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} pendingCount={stats.total} refreshPending={refreshPending} onLogout={logout} appearance={appearance} onAppearanceChange={changeAccountSettings} onEditScreen={startEditing} onSession={settingsSession} online={serverAvailable} mods={mods} onOpenMods={openMods} loadOlderExpenses={loadOlderExpenses}/>}</div>
     </main>
     <nav className="bottom-nav" ref={navRef} aria-label="Основная навигация"><span className="nav-lens" ref={navLens} aria-hidden="true"/>{navigationTabs.map((item)=><button type="button" key={item.id} aria-current={tab===item.id?'page':undefined} aria-label={item.id==='history'&&reviewCount?`История: ${reviewCount} операций с карты ждут разбора`:item.label} className={tab===item.id?'active':''} onClick={()=>{if(tab!==item.id)tap(4);else if(item.id==='entry'){if(currentId)setNewExpenseRequest((value)=>value+1);else setExpenseRequest((value)=>value+1)}setTab(item.id)}}><span><NavIcon tab={item.id}/>{item.id==='history'&&reviewCount>0&&<b className="nav-badge">{reviewCount>99?'99+':reviewCount}</b>}</span><small>{item.label}</small></button>)}</nav>

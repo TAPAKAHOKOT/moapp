@@ -313,11 +313,12 @@ const subscribeOnline = (notify: () => void) => {
 }
 const readOnline = () => navigator.onLine
 
-export const EntryView = memo(function EntryView({ userId, workspaceId, workspace, bootstrap, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), setBootstrap, currentId, setCurrentId, refreshPending, onDraftDirtyChange, onEditSaved = () => null, onEditKept = () => {}, onNotice, active, newExpenseRequest = 0, expenseRequest = 0, incomeRequest = 0, onNewIncome, blocks, editing = false, onEditScreen = () => {}, onScreensChange = () => {} }: {
+export const EntryView = memo(function EntryView({ userId, workspaceId, workspace, bootstrap, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), setBootstrap, currentId, setCurrentId, refreshPending, onDraftDirtyChange, onSaving, onEditSaved = () => null, onEditKept = () => {}, onNotice, active, newExpenseRequest = 0, expenseRequest = 0, incomeRequest = 0, onNewIncome, blocks, editing = false, onEditScreen = () => {}, onScreensChange = () => {} }: {
   userId: string
   workspaceId: string
   workspace: WorkspaceSummary
   bootstrap: Bootstrap; setBootstrap: React.Dispatch<React.SetStateAction<Bootstrap>>; currentId: string | null; setCurrentId: (id: string | null) => void; refreshPending: () => void; onDraftDirtyChange: (dirty: boolean) => void; active: boolean
+  onSaving?: (done: Promise<void>) => void
   /** Правка сохранена. Обещание — приложение само уводит туда, откуда её открыли, и само говорит о сохранении; ответ
    *  сервера ложится в список, когда обещание исполнится (переход закончен). `null` — экран остаётся и говорит сам. */
   onEditSaved?: (id: string) => Promise<void> | null
@@ -738,7 +739,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       if (result?.status === 'conflict') notifyLater('Изменение конфликтует с сервером. Откройте «Не отправлено» вверху.')
       refreshPending()
     }
-    void onList.then(() => sent).then((result) => returned ? returned.then(() => answer(result)) : answer(result), (error: unknown) => {
+    const done = onList.then(() => sent).then((result) => returned ? returned.then(() => answer(result)) : answer(result), (error: unknown) => {
       // Изменение ждёт в очереди телефона (вход, обновление приложения) и уйдёт позже: запись остаётся, как сохранили, и
       // на возврате в «Историю» это, как и ответ, ложится в список, когда лента встала.
       if (changeStillQueued(error)) {
@@ -788,6 +789,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       notifyLater(error instanceof ApiError ? error.message : 'Не удалось сохранить', undefined, true)
       refreshPending()
     })
+    onSaving?.(done)
   }
 
   // Плитка категории только выбирает — и для нового расхода, и для правки. Сохраняет одна кнопка внизу.

@@ -3,6 +3,7 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import type { CanvasHTMLAttributes, ReactNode } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AnalyticsSlot } from './analytics-visibility'
+import { analyticsIdle } from './page-idle'
 import * as offline from './workspace-offline'
 import AnalyticsChart from './AnalyticsCharts'
 import { formatAnalyticsAmount } from './format'
@@ -241,14 +242,15 @@ describe('analytics total animation', () => {
 })
 
 describe('analytics recalculation', () => {
-  it('keeps hidden changes out of calculations, charts and requests until the page edge appears', async () => {
+  it('applies hidden changes on the first swipe frame if it comes before idle', async () => {
     const first = workspace([spent('a', 100_000)], { incomes: [spent('pay', 500_000)] })
     const get = vi.spyOn(workspaceApi, 'getAnalytics').mockImplementation(async (_, from, to, currency) => fallbackAnalytics(data, currency, from, to, null))
     const balance = vi.spyOn(workspaceApi, 'getBalance').mockRejectedValue(new Error('offline'))
     const read = vi.spyOn(offline, 'readOutbox').mockResolvedValue([])
     vi.stubGlobal('indexedDB', {})
     let data = first
-    const page = (visible: boolean) => <AnalyticsSlot visible={visible}><AnalyticsView {...props} bootstrap={data} online/></AnalyticsSlot>
+    const idle = analyticsIdle()
+    const page = (visible: boolean) => <AnalyticsSlot idle={idle} visible={visible}><AnalyticsView {...props} bootstrap={data} online/></AnalyticsSlot>
     const { rerender, container } = render(page(true))
     await act(async () => {})
     expect(get).toHaveBeenCalledTimes(2)

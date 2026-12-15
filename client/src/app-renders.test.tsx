@@ -216,7 +216,8 @@ describe('tabs put up ahead of time', () => {
     act(() => { document.body.dispatchEvent(event) })
   }
 
-  it('prepares only «История» at idle and opens «Аналитика» on the first pixel of a swipe', async () => {
+  it('prepares «Аналитика» and «История» before the first visit without requestIdleCallback', async () => {
+    vi.stubGlobal('requestIdleCallback', undefined)
     await renderApp()
     vi.useFakeTimers()
     // Последнее касание — отсюда отсчитывается пауза (часы теста подменены уже после первого рендера).
@@ -225,9 +226,16 @@ describe('tabs put up ahead of time', () => {
 
     await pause(1300)
     expect(historyMounted()).toBe(true)
-    expect(analyticsMounted()).toBe(false)
+    expect(analyticsMounted()).toBe(true)
+    analytics.renders = 0
+    const prepared = document.querySelector('.page.analytics')
+    fireEvent.click(screen.getByRole('button', { name: 'Аналитика' }))
+    expect(document.querySelector('.page.analytics')).toBe(prepared)
+    expect(analytics.renders).toBe(0)
+  })
 
-    await pause(3000)
+  it('opens «Аналитика» on the first pixel of a swipe before idle', async () => {
+    await renderApp()
     expect(analyticsMounted()).toBe(false)
     const pager = document.querySelector<HTMLElement>('.pager')!
     pager.scrollLeft = 391
@@ -236,14 +244,96 @@ describe('tabs put up ahead of time', () => {
     expect(screen.getByRole('button', { name: 'Расход' }).getAttribute('aria-current')).toBe('page')
   })
 
+  it('waits for the save, cancels idle preparation during the next amount and catches up only once', async () => {
+    await renderApp()
+    vi.useFakeTimers()
+    const callbacks = new Map<number, () => void>()
+    let next = 0
+    vi.stubGlobal('requestIdleCallback', (callback: () => void) => { callbacks.set(++next, callback); return next })
+    vi.stubGlobal('cancelIdleCallback', (id: number) => { callbacks.delete(id) })
+    const flush = async () => {
+      expect(callbacks.size).toBe(1)
+      const [callback] = callbacks.values()
+      callbacks.clear()
+      await act(async () => callback!())
+    }
+    tap()
+    await pause(1500)
+    expect(analyticsMounted()).toBe(false)
+    await flush()
+    expect(analyticsMounted()).toBe(true)
+    analytics.renders = 0
+
+    let release!: () => void
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(null)
+      .mockImplementationOnce(() => new Promise((resolve) => { release = () => resolve(null) }))
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+    click('7')
+    click('Продукты')
+    click('Сохранить 7 RSD')
+    // Движение отключено, карточка на месте. Отправка ещё не закончилась.
+    await pause(2500)
+    expect(callbacks.size).toBe(0)
+    await act(async () => release())
+    await pause(1100)
+    expect(callbacks.size).toBe(1)
+
+    click('5')
+    expect(callbacks.size).toBe(0)
+    await pause(3000)
+    expect(callbacks.size).toBe(0)
+    expect(analytics.renders).toBe(0)
+    click('Продукты')
+    click('Сохранить 5 RSD')
+    await act(async () => {})
+    await pause(1100)
+    expect(analytics.renders).toBe(0)
+    await flush()
+    expect(analytics.renders).toBe(1)
+    const pager = document.querySelector<HTMLElement>('.pager')!
+    pager.scrollLeft = 391
+    fireEvent.scroll(pager)
+    await pause(1500)
+    expect(callbacks.size).toBe(0)
+    expect(analytics.renders).toBe(1)
+  })
+
+  it('waits for the last animation frame even if the response is immediate', async () => {
+    await renderApp()
+    vi.useFakeTimers()
+    vi.stubGlobal('requestIdleCallback', undefined)
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    const frames = new Map<number, FrameRequestCallback>()
+    let id = 0
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++id, callback); return id })
+    vi.stubGlobal('cancelAnimationFrame', (key: number) => { frames.delete(key) })
+    vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(null)
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+    click('7')
+    click('Продукты')
+    click('Сохранить 7 RSD')
+    await pause(2000)
+    expect(analyticsMounted()).toBe(false)
+    for (let time = 0; time < 400; time += 16) {
+      const current = [...frames.values()]
+      frames.clear()
+      await act(async () => { for (const frame of current) frame(time) })
+    }
+    await pause(1100)
+    expect(analyticsMounted()).toBe(true)
+  })
+
   it('puts it off with every touch', async () => {
     await renderApp()
     vi.useFakeTimers()
     tap()
-    await pause(1000)
+    await pause(800)
     tap()
     // От первого касания прошло больше паузы, но второе отложило установку.
-    await pause(1100)
+    await pause(900)
+    expect(analyticsMounted()).toBe(false)
+    await pause(200)
+    expect(analyticsMounted()).toBe(true)
     expect(historyMounted()).toBe(false)
     await pause(200)
     expect(historyMounted()).toBe(true)
@@ -257,10 +347,9 @@ describe('tabs put up ahead of time', () => {
     await pause(3000)
     expect(historyMounted()).toBe(false)
     fireEvent.pointerUp(pager)
-    await pause(1100)
+    await pause(400)
     expect(historyMounted()).toBe(false)
-    await pause(200)
-    expect(historyMounted()).toBe(true)
+    expect(analyticsMounted()).toBe(false)
 
     // Медленная протяжка: касание ушло в прокрутку, указатель погас, а палец всё ещё на экране.
     fingers('touchstart', 1)
@@ -271,14 +360,15 @@ describe('tabs put up ahead of time', () => {
     expect(analyticsMounted()).toBe(false)
     fingers('touchend', 0)
     await pause(1300)
-    expect(analyticsMounted()).toBe(false)
+    expect(historyMounted()).toBe(true)
+    expect(analyticsMounted()).toBe(true)
   })
 
   it('puts nothing up while the app is in the background, and counts the pause anew once it is back', async () => {
     await renderApp()
     vi.useFakeTimers()
     tap()
-    await pause(1000)
+    await pause(800)
     onTestFinished(() => { Reflect.deleteProperty(document, 'hidden'); Reflect.deleteProperty(document, 'visibilityState') })
     const shown = (visible: boolean) => {
       Object.defineProperty(document, 'hidden', { configurable: true, value: !visible })
@@ -290,8 +380,12 @@ describe('tabs put up ahead of time', () => {
     fireEvent.scroll(window)
     await pause(5000)
     expect(historyMounted()).toBe(false)
+    expect(analyticsMounted()).toBe(false)
     shown(true)
-    await pause(1100)
+    await pause(900)
+    expect(analyticsMounted()).toBe(false)
+    await pause(200)
+    expect(analyticsMounted()).toBe(true)
     expect(historyMounted()).toBe(false)
     await pause(200)
     expect(historyMounted()).toBe(true)
@@ -322,7 +416,7 @@ describe('a filter tap on «История»', () => {
     expect(analytics.renders).toBe(0)
     expect(settingsRenders).not.toHaveBeenCalled()
 
-    // Новую трату «Аналитика» получит только на первом кадре свайпа, даже после прогрева.
+    // До простоя новую трату подхватит первый кадр свайпа.
     vi.spyOn(workspaceApi, 'submitExpenseOperation').mockResolvedValue(null)
     await tap('Расход')
     fireEvent.click(screen.getByRole('button', { name: '7' }))
