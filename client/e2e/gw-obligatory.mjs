@@ -30,7 +30,7 @@ const sheet = (page) => page.getByRole('dialog', { name: 'Обязательны
 const option = (page, name) => sheet(page).getByRole('checkbox', { name: new RegExp('^' + name) })
 const save = (page) => sheet(page).getByRole('button', { name: 'Сохранить' })
 const back = (page) => sheet(page).getByRole('button', { name: 'К цели', exact: true })
-const summary = (page) => sheet(page).getByText('≈ 68 700 в месяц. На остальное остаётся ≈ 101 300.', { exact: true })
+const summary = (page) => sheet(page).getByText('≈ 68 700 в месяц. На остальное за весь месяц ≈ 101 300.', { exact: true })
 
 async function open(as, theme) {
   const phone = await openGwStand({ stand, as, theme, engine: 'webkit', setup: async (context) => {

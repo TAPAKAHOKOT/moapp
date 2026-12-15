@@ -346,7 +346,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
             {!categories.length && <p className="sheet-copy">Категорий пока нет.</p>}
           </div>
           <p className="place-hint" aria-live="polite">{total === null ? 'Не хватает курсов для расчёта.' : <><b>{approximate(total)}</b> в месяц.
-            {remaining !== null && <> На остальное остаётся <b>{approximate(remaining)}</b>.</>}</>}</p>
+            {remaining !== null && <> На остальное за весь месяц <b>{approximate(remaining)}</b>.</>}</>}</p>
         </> : !saved ? <div className="sheet-body">{field}{check}</div> : history ? <GoalHistory months={months} currencies={currencies}/> : <div className="sheet-body goal-plan">
           <div className="goal-spot">
             {editing ? field : <>
