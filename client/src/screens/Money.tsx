@@ -876,21 +876,23 @@ function StockFields({ portfolio, unit, today, previousDay, locked, online }: {
     ? [{ position: { currency: row.unit.code }, current: row.current, previous: row.original?.previous }] : [])
   const totals = stockTotals(held, today, unit.decimals, { currency: unit.code, rates })
   return <div className="stock-fields">
-    {rows.length > 0 && <div className="place-history stocks">
-      {rows.map((row) => {
-        const expanded = open === row.id
-        const view = row.removed ? 'removed' : expanded ? 'editor' : 'summary'
-        return <GlideSlot key={row.id} className="stock-slot" view={view} appear={!row.original}>
-          {row.removed
-            ? <div className="stock-removed"><span>{row.name.trim() || 'Акция'} убрана · </span>
-              <button type="button" className="text-button" disabled={locked || !online} onClick={() => edit(row.id, { removed: false })}>Вернуть</button>
-            </div>
-            : <PositionRow row={row} expanded={expanded} locked={locked} online={online} onToggle={() => setOpen(expanded ? null : row.id)}
-                onCurrency={portfolio.pick} onChange={(patch) => edit(row.id, patch)}
-                onRemove={() => { edit(row.id, { removed: true }); setOpen(null) }}/>}
-        </GlideSlot>
-      })}
-    </div>}
+    <GlideSlot className="stock-group" view={rows.length ? 'stocks' : null}>
+      <div className="place-history stocks">
+        {rows.map((row, index) => {
+          const expanded = open === row.id
+          const view = row.removed ? 'removed' : expanded ? 'editor' : 'summary'
+          return <GlideSlot key={row.id} className="stock-slot" view={view} appear={index > 0 && !row.original}>
+            {row.removed
+              ? <div className="stock-removed"><span>{row.name.trim() || 'Акция'} убрана · </span>
+                <button type="button" className="text-button" disabled={locked || !online} onClick={() => edit(row.id, { removed: false })}>Вернуть</button>
+              </div>
+              : <PositionRow row={row} expanded={expanded} locked={locked} online={online} onToggle={() => setOpen(expanded ? null : row.id)}
+                  onCurrency={portfolio.pick} onChange={(patch) => edit(row.id, patch)}
+                  onRemove={() => { edit(row.id, { removed: true }); setOpen(null) }}/>}
+          </GlideSlot>
+        })}
+      </div>
+    </GlideSlot>
     <button type="button" className="sheet-cancel add-position" disabled={locked || !online} onClick={add}>＋ Акция или фонд</button>
     <WalletHint withChange={previousDay !== undefined}>
       {(rows.length > 0 || previousDay !== undefined) && <StockTotal unit={unit} today={today} stocks={{ ...totals, previousDay }}/>}

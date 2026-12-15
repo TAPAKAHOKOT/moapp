@@ -4281,7 +4281,6 @@ button.incomes-card {
 .stock-fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 13px;
   margin-block: 13px;
 }
 
@@ -4289,6 +4288,17 @@ button.incomes-card {
 .stock-fields .place-history,
 .stock-fields .sheet-cancel {
   margin: 0;
+}
+
+/* Внешний слот захватывает рамку, её поля и расстояние до «＋».
+   При первой акции меняется только его высота. */
+.stock-group {
+  display: flow-root;
+}
+
+.stock-group .place-history.stocks,
+.stock-fields .add-position {
+  margin-bottom: 13px;
 }
 
 .place-history.stocks {

@@ -1634,6 +1634,26 @@ describe('акции и фонды', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('первая акция раскрывается вместе с рамкой, следующая в том же списке', async () => {
+    render(<Harness initial={workspace()}/>)
+    await press('Добавить кошелёк')
+    await press('Акции')
+    expect(document.querySelector('.stock-group')).toBeNull()
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    vi.stubGlobal('requestAnimationFrame', () => 1)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, 300, this.matches('.stock-group') ? 227 : 200)
+    })
+    await press('＋ Акция или фонд')
+    const group = document.querySelector<HTMLElement>('.stock-group')
+    expect(group?.style.height).toBe('0px')
+    expect(group?.querySelector<HTMLElement>('.stock-slot')?.style.height).toBe('')
+    expect(group?.querySelector('.stocks > .stock-slot input.stock-name')).toBe(stockName())
+    expect(group?.nextElementSibling).toBe(button('＋ Акция или фонд'))
+    await press('＋ Акция или фонд')
+    expect(group?.querySelectorAll('.stock-slot')).toHaveLength(2)
+  })
+
   it('помечает удаление, возвращает введённое и хранит строки при переключении типа до закрытия', async () => {
     const send = vi.fn()
     vi.stubGlobal('fetch', send)
