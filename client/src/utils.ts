@@ -65,6 +65,15 @@ export function swipeDirection(dx: number) {
   return dx > 0 ? 'older' as const : 'newer' as const
 }
 
+// В поле суммы допускаются только цифры и один разделитель: клавиатура телефона предлагает и минус, и пробелы.
+export function sanitizeAmount(value: string, decimals: number) {
+  const cleaned = value.replace(/[^\d.,]/g, '').replace(',', '.')
+  const [whole = '', ...rest] = cleaned.split('.')
+  const head = whole.slice(0, 12)
+  if (!rest.length || !decimals) return head
+  return `${head}.${rest.join('').slice(0, decimals)}`
+}
+
 export function amountToMinor(value: string, currency: string, currencies: Currency[]) {
   const decimals = validDecimals(currencies.find((item) => item.code === currency)?.decimals ?? 2)
   if (!value) return 0

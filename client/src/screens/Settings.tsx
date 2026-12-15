@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { QRCodeSVG } from 'qrcode.react'
+import { LinkQr } from '../optional-views'
 import { WorkspaceApiError as ApiError, changeWorkspaceCurrency, createCategory, createDeviceLink, createIncomeCategory, createInvitation, createTag, deleteTag, getSession, leaveWorkspace, listInvitations, listMembers, listSessions, prepareInitialOrManualRecovery, removeMember, renameWorkspace, revokeInvitation, revokeSession, saveMemberSettings, transferOwnership, updateCategory, updateIncomeCategory, updateProfile, updateTag } from '../workspace-api'
 import { clearWorkspaceOfflineData } from '../workspace-offline'
 import { patchSettings } from '../settings'
@@ -53,7 +53,7 @@ export function AccessLinkSheet({ link, onClose, onRevoke }: { link: { title: st
   return <div className="sheet-backdrop" onMouseDown={onClose}><section ref={dialogRef} className="bottom-sheet access-sheet" role="dialog" aria-modal="true" aria-labelledby="access-link-title" onMouseDown={(event) => event.stopPropagation()}>
     <div className="sheet-handle"/><div className="sheet-title"><h2 id="access-link-title">{link.title}</h2><button type="button" className="icon-button" data-dialog-initial-focus onClick={onClose} aria-label="Закрыть">×</button></div>
     {link.hint && <p className="sheet-copy">{link.hint}</p>}
-    <div className="qr"><QRCodeSVG value={link.url} size={160}/></div>
+    <LinkQr value={link.url} size={160}/>
     {link.expiresAt && <p className="sheet-copy centered">{formatLinkLifetime(link.expiresAt)}</p>}
     {feedbackError && <code className="access-link">{link.url}</code>}
     {feedback && <p className="inline-feedback" role={feedbackError ? 'alert' : 'status'}>{feedback}</p>}

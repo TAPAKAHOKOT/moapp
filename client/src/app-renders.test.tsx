@@ -34,6 +34,11 @@ vi.mock('./screens/Entry', async (importOriginal) => {
   return { ...original, EntryView }
 })
 
+const loaded = vi.hoisted(() => new Set<string>())
+vi.mock('./screens/Mods', () => { loaded.add('mods'); return { ModsView: () => null } })
+vi.mock('./screens/Review', () => { loaded.add('review'); return { CardReviewView: () => null } })
+vi.mock('qrcode.react', () => { loaded.add('qr'); return { QRCodeSVG: () => null } })
+
 const workspace = { id: 'workspace-a', name: 'Дом', role: 'owner' as const, version: 1, joinedAt: '2026-08-01T00:00:00.000Z' }
 const session: AuthenticatedSession = { authenticated: true, user: { id: 'user-a', displayName: 'Аня', recoveryConfigured: true, recoveryGeneration: 1 }, currentSessionId: 'session-a', currentSessionExpiresAt: '2030-01-01T00:00:00.000Z', serverTime: '2026-08-10T14:00:00.000Z', restrictedToRecovery: false, workspaces: [workspace], legacyWorkspaceId: null, settings: {} }
 const bootstrap: WorkspaceBootstrap = {
@@ -100,6 +105,14 @@ async function tap(name: string) {
 }
 
 const TABS = ['История', 'Аналитика', 'Настройки', 'Расход']
+
+it('загружает моды, разбор карты и QR только при входе в настройки', async () => {
+  await renderApp()
+  expect(screen.getByRole('button', { name: '7' })).not.toBeNull()
+  expect(loaded.size).toBe(0)
+  await tap('Настройки')
+  await waitFor(() => expect(loaded).toEqual(new Set(['mods', 'review', 'qr'])))
+})
 
 describe('renders on a tab switch', () => {
   it('renders the app once per tap, and the pager settling on that tab adds nothing', async () => {

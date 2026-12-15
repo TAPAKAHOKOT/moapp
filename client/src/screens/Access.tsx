@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { QRCodeSVG } from 'qrcode.react'
+import { LinkQr } from '../optional-views'
 import { WorkspaceApiError as ApiError, allowWorkspaceMutations, describeOutboxIssue, isIncomeOperation, isLinkInvalid, legacyClaim, prepareInitialOrManualRecovery, prepareRecovery, previewDeviceLink, previewInvitation, previewRecovery } from '../workspace-api'
 import { readOutbox } from '../workspace-offline'
 import { AccessFlowError, acceptDeviceWithProbe, acceptInvitationWithProbe, createIdentityWithProbe, generateAttemptToken } from '../access-flow'
@@ -176,7 +176,7 @@ export function RecoverySave({ prepared, complete, close, allowLater = true, mod
       : 'Старая ссылка сразу перестанет работать. Любой, у кого есть новая, получит полный доступ.'
   return <div className="sheet-backdrop" onMouseDown={()=>{if(allowLater&&!busy)close()}}><section ref={dialogRef} className="bottom-sheet access-sheet" role="dialog" aria-modal="true" aria-labelledby="recovery-save-title" onMouseDown={(event)=>event.stopPropagation()}>
     <div className="sheet-handle"/><h2 id="recovery-save-title">Сохраните ссылку доступа</h2><p className="sheet-copy">{warning}</p>
-    <div className="qr"><QRCodeSVG value={prepared.recoveryUrl} size={150}/></div>
+    <LinkQr value={prepared.recoveryUrl} size={150}/>
     {(feedbackError||error)&&<code className="access-link">{prepared.recoveryUrl}</code>}
     {feedback&&<p className="inline-feedback" role={feedbackError?'alert':'status'}>{feedback}</p>}
     {error&&<p className="form-error" role="alert">{error}</p>}

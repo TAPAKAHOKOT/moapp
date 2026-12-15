@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as accessFlow from './access-flow'
-import App, { AnalyticsView, CardReviewView, CapabilityScreen, CreateWorkspaceSheet, EntryView, fallbackAnalytics, formatEntryDate, formatHistoryDate, HistoryView, pagerTabsAt, RecoverySave, SettingsView, useToast, WorkspaceSwitcher } from './App'
+import App, { AnalyticsView, CapabilityScreen, CreateWorkspaceSheet, EntryView, fallbackAnalytics, formatEntryDate, formatHistoryDate, HistoryView, pagerTabsAt, RecoverySave, SettingsView, useToast, WorkspaceSwitcher } from './App'
+import { CardReviewView } from './screens/Review'
 import { splitDraft, SplitSheet } from './screens/Split'
 import { entryUnits } from './entry-layout'
 import { usualExpenses } from './screens/Entry'
@@ -2920,7 +2921,7 @@ describe('mods in the app', () => {
     fireEvent.click(row)
 
     const page = await screen.findByRole('dialog', { name: 'Моды' })
-    expect(within(page).getByRole('button', { name: /Выписка Т‑Банка/ })).not.toBeNull()
+    expect(await within(page).findByRole('button', { name: /Выписка Т‑Банка/ })).not.toBeNull()
     expect(within(page).getByRole('button', { name: 'Добавить мод' })).not.toBeNull()
     fireEvent.click(within(page).getByRole('button', { name: 'Закрыть' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Моды' })).toBeNull())

@@ -4,9 +4,8 @@ import { positionMinor, stockTotals, stocksOnDay, type StockRow } from '../money
 import type { Currency, Place, PlaceAmount, PlacePosition } from '../types'
 import { WorkspaceApiError as ApiError, type CreatedPlace, createPlace, deletePlace, forgetPlace, getSessionContext, isObjectNotFound, isPlaceGone, isSameSession, putPlaceAmount, updatePlace } from '../workspace-api'
 import { DIRECT_SAVE_MS, saveTimeout, saveStocks, type NewPosition, type PositionChange, type SavedStocks } from '../workspace-api'
-import { PINNED_CURRENCIES, amountToMinor, cachedNumberFormat, formatAmountInput, localDateKey, workspaceCurrency } from '../utils'
+import { PINNED_CURRENCIES, amountToMinor, cachedNumberFormat, formatAmountInput, localDateKey, sanitizeAmount, workspaceCurrency } from '../utils'
 import { ChevronIcon, ConfirmSheetContent, CurrencySheet, GlideSlot, keepLeaving, tap, useConfirm, useDialog } from '../ui'
-import { sanitizeAmount } from './Split'
 import {
   COIN_SCALE, PLACE_COINS, coinHistory, currencyInWords, formatPrice, formatPriceChange,
   changeTone, formatChange, formatCompactChange, formatDayMonth, formatDaysAgo, formatMoneyCompact, formatPlaceChange, formatPlaceDelta, formatPlaceMoney,

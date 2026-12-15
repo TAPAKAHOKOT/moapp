@@ -23,8 +23,7 @@ import { AnalyticsView } from './screens/Analytics'
 import { AnalyticsSlot } from './analytics-visibility'
 import { afterQuiet, analyticsIdle } from './page-idle'
 import { SettingsView } from './screens/Settings'
-import { CardReviewView, ReviewOverlay } from './screens/Review'
-import { ModsOverlay, ModsView } from './screens/Mods'
+import { CardReviewView, ModsView, PageOverlay, preloadSettingsViews } from './optional-views'
 import { CapabilityScreen, CreateWorkspaceSheet, LegacyClaimFlow, RecoverySave, RestrictedRecovery, SyncIssuesSheet, WorkspaceSwitcher } from './screens/Access'
 
 export type Tab = 'entry' | 'history' | 'analytics' | 'settings'
@@ -244,6 +243,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   const pagerStateRef=useRef(pagerState); pagerStateRef.current=pagerState
   const tab=pagerState.workspaceId===state.activeWorkspaceId?pagerState.tab:'entry'
   const mountedTabs=pagerState.workspaceId===state.activeWorkspaceId?pagerState.mounted:['entry']
+  useEffect(()=>{if(tab==='settings')preloadSettingsViews()},[tab])
   const navigationTabs=tabs
   const setTab=useCallback((next:Tab)=>{
     const workspaceId=stateRef.current.activeWorkspaceId
@@ -962,8 +962,8 @@ export default function App({ capability = null }: { capability?: CapabilityInte
       <div className="page-slot" inert={tab!=='settings'} aria-hidden={tab!=='settings'}>{mountedTabs.includes('settings')&&<SettingsView today={today} timeZone={timeZone} user={auth} workspace={workspace} workspaceId={workspaceId} bootstrap={sharedBootstrap} setBootstrap={setWorkspaceData} pendingCount={stats.total} refreshPending={refreshPending} onLogout={logout} appearance={appearance} onAppearanceChange={changeAccountSettings} onEditScreen={startEditing} onSession={settingsSession} online={serverAvailable} mods={mods} onOpenMods={openMods} loadOlderExpenses={loadOlderExpenses}/>}</div>
     </main>
     <nav className="bottom-nav" ref={navRef} aria-label="Основная навигация"><span className="nav-lens" ref={navLens} aria-hidden="true"/>{navigationTabs.map((item)=><button type="button" key={item.id} aria-current={tab===item.id?'page':undefined} aria-label={item.id==='history'&&reviewCount?`История: ${reviewCount} операций с карты ждут разбора`:item.label} className={tab===item.id?'active':''} onClick={()=>{if(tab!==item.id)tap(4);else if(item.id==='entry'){if(currentId)setNewExpenseRequest((value)=>value+1);else setExpenseRequest((value)=>value+1)}setTab(item.id)}}><span><NavIcon tab={item.id}/>{item.id==='history'&&reviewCount>0&&<b className="nav-badge">{reviewCount>99?'99+':reviewCount}</b>}</span><small>{item.label}</small></button>)}</nav>
-    {modsOpen&&<ModsOverlay onClose={()=>setModsOpen(false)}><ModsView workspaceId={workspaceId} mods={mods} online={serverAvailable} onMods={updateMods} onBybitStatus={updateBybitStatus} onBybitSynced={reloadWorkspaceData} onStatementImported={(pendingCount)=>{updateQueueCount(pendingCount);reloadWorkspaceData()}} onOpenReview={openReview}/></ModsOverlay>}
-    {reviewOpen&&<ReviewOverlay onClose={()=>setReviewOpen(false)}><CardReviewView workspaceId={workspaceId} categories={bootstrap.categories} currencies={bootstrap.currencies} tags={bootstrap.tags??[]} categoryOrder={bootstrap.settings?.categoryOrder} tagOrder={bootstrap.settings?.tagOrder} onTag={(tag)=>setWorkspaceData((data)=>({...data,tags:[tag,...(data.tags??[]).filter((item)=>item.id!==tag.id)]}))} online={serverAvailable} onStatus={({pendingCount})=>updateQueueCount(pendingCount)} pendingCount={reviewCount} active onExpenses={(expenses)=>setWorkspaceData((data)=>({...data,expenses:[...expenses,...data.expenses.filter((item)=>!expenses.some((created)=>created.id===item.id))]}))} onExpensesUndo={(expenseIds)=>setWorkspaceData((data)=>({...data,expenses:data.expenses.filter((item)=>!expenseIds.includes(item.id))}))}/></ReviewOverlay>}
+    {modsOpen&&<PageOverlay kind="mods" onClose={()=>setModsOpen(false)}><ModsView workspaceId={workspaceId} mods={mods} online={serverAvailable} onMods={updateMods} onBybitStatus={updateBybitStatus} onBybitSynced={reloadWorkspaceData} onStatementImported={(pendingCount)=>{updateQueueCount(pendingCount);reloadWorkspaceData()}} onOpenReview={openReview}/></PageOverlay>}
+    {reviewOpen&&<PageOverlay kind="review" onClose={()=>setReviewOpen(false)}><CardReviewView workspaceId={workspaceId} categories={bootstrap.categories} currencies={bootstrap.currencies} tags={bootstrap.tags??[]} categoryOrder={bootstrap.settings?.categoryOrder} tagOrder={bootstrap.settings?.tagOrder} onTag={(tag)=>setWorkspaceData((data)=>({...data,tags:[tag,...(data.tags??[]).filter((item)=>item.id!==tag.id)]}))} online={serverAvailable} onStatus={({pendingCount})=>updateQueueCount(pendingCount)} pendingCount={reviewCount} active onExpenses={(expenses)=>setWorkspaceData((data)=>({...data,expenses:[...expenses,...data.expenses.filter((item)=>!expenses.some((created)=>created.id===item.id))]}))} onExpensesUndo={(expenseIds)=>setWorkspaceData((data)=>({...data,expenses:data.expenses.filter((item)=>!expenseIds.includes(item.id))}))}/></PageOverlay>}
     {switchOpen&&<WorkspaceSwitcher items={auth.workspaces} active={workspaceId} runtimes={state.runtimes} online={serverAvailable} onSelect={(id)=>void switchWorkspace(id)} onCreate={()=>void openCreate()}/>} {createOpen&&<CreateWorkspaceSheet existing initialCurrency={workspaceCurrency(bootstrap)} onClose={()=>setCreateOpen(false)} onCreate={create}/>} {issuesOpen&&<SyncIssuesSheet userId={auth.user.id} workspaceId={workspaceId} bootstrap={bootstrap} online={serverAvailable} onClose={()=>setIssuesOpen(false)} onRetry={retryIssue} onDiscard={discardIssues}/>} {initialRecovery&&<RecoverySave key={initialRecovery.completionToken} prepared={initialRecovery} mode="initial" close={()=>setInitialRecovery(null)} complete={async()=>{
       const outcome=await completeRotationSafely({prepared:initialRecovery,targetUserId:auth.user.id})
       if(outcome.status!=='completed')throw new Error(outcome.status==='rotation-stale'?'Параллельно была сохранена другая ссылка доступа.':'Не удалось подтвердить ссылку. Повторите из настроек.')
@@ -981,7 +981,6 @@ export { EntryView } from './screens/Entry'
 export { HistoryView } from './screens/History'
 export { AnalyticsView, fallbackAnalytics } from './screens/Analytics'
 export { SettingsView, exportHistoryCsv } from './screens/Settings'
-export { CardReviewView } from './screens/Review'
 export { CapabilityScreen, CreateWorkspaceSheet, RecoverySave, WorkspaceSwitcher } from './screens/Access'
 export { useToast } from './ui'
 export { amountSize, formatDateRange, formatEntryDate, formatHistoryDate, formatShortDate } from './format'

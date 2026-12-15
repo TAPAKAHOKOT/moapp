@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { Currency } from '../types'
 import { amountNumber, pluralRu } from '../format'
-import { amountToMinor, formatAmountInput } from '../utils'
+import { amountToMinor, formatAmountInput, sanitizeAmount } from '../utils'
 import { tap, useDialog } from '../ui'
 
 // Столько же частей принимает сервер (MAX_EXPENSE_PARTS): дальше это уже отдельные записи, а не деление платежа.
@@ -20,15 +20,6 @@ export function splitDraft(amounts: string[], totalMinor: number, currency: stri
   const remainder = totalMinor - assigned
   const valid = named.every((amount) => Number.isSafeInteger(amount) && amount > 0)
   return { parts: [...named, remainder], remainder, valid, canSave: valid && remainder > 0 }
-}
-
-// В поле суммы допускаются только цифры и один разделитель: клавиатура телефона предлагает и минус, и пробелы.
-export function sanitizeAmount(value: string, decimals: number) {
-  const cleaned = value.replace(/[^\d.,]/g, '').replace(',', '.')
-  const [whole = '', ...rest] = cleaned.split('.')
-  const head = whole.slice(0, 12)
-  if (!rest.length || !decimals) return head
-  return `${head}.${rest.join('').slice(0, decimals)}`
 }
 
 /*

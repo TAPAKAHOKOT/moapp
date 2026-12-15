@@ -89,7 +89,7 @@ async function phone(scheme, viewport, tag) {
   await sleep(300)
   // Моды — отдельная страница поверх вкладок: снимок списка и шторки первого мода (или каталога, если модов нет).
   await page.locator('.settings-row', { hasText: 'Моды' }).click()
-  await sleep(700)
+  await page.locator('.mods-page .mod-row, .mods-page .mods-add').first().waitFor()
   await page.screenshot({ path: `${dir}${tag}-${scheme}-mods.png` })
   const firstMod = page.locator('.mod-row').first()
   if (await firstMod.count()) await firstMod.click()

@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import { WorkspaceApiError as ApiError, addMod, connectBybitCard, removeMod, syncBybitCard, uploadTbankStatement } from '../workspace-api'
 import type { BybitCardState, BybitCardStatus, BybitRegion, ModId, TbankStatementResult, WorkspaceMod } from '../types'
-import { CardMark, ChevronIcon, ListSheet, Select, tap, useConfirm, useDialog } from '../ui'
+import { CardMark, ChevronIcon, ListSheet, Select, tap, useConfirm } from '../ui'
 import type { Confirm } from '../ui'
 import { formatRelativeTime } from '../format'
 
@@ -207,13 +207,4 @@ export function ModsView({ workspaceId, mods, online, onMods, onBybitStatus, onB
     {sheet==='bybit-card'&&<BybitSheet workspaceId={workspaceId} state={bybit?.state??null} online={online} onStatus={onBybitStatus} onSynced={onBybitSynced} onRemove={()=>remove('bybit-card')} onClose={()=>setSheet(null)}/>}
     {sheet==='tbank'&&<TbankSheet workspaceId={workspaceId} online={online} onImported={(result)=>onStatementImported(result.pendingCount)} onOpenReview={onOpenReview} onRemove={()=>remove('tbank')} onClose={()=>setSheet(null)}/>}
   </section>
-}
-
-/* Моды открываются отдельной страницей поверх вкладок, как разбор поверх истории. */
-export function ModsOverlay({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
-  const dialogRef = useDialog(onClose)
-  return <div ref={dialogRef as React.Ref<HTMLDivElement>} className="review-overlay mods-overlay" role="dialog" aria-modal="true" aria-labelledby="mods-overlay-title">
-    <header className="review-overlay-head"><button type="button" className="icon-button" data-dialog-initial-focus onClick={onClose} aria-label="Закрыть">×</button><h2 id="mods-overlay-title">Моды</h2><span/></header>
-    {children}
-  </div>
 }

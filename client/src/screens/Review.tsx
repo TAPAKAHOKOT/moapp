@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { WorkspaceApiError as ApiError, classifyCardTransaction, ignoreCardTransaction, listCardTransactions, recordedSplitParts, splitCardTransaction, undoCardTransaction, unsplitCardTransaction, type RecordedSplitPart } from '../workspace-api'
 import type { CardTransaction, Category, Currency, Expense, ScreenOrder, Tag } from '../types'
-import { CardMark, Toast, tap, useConfirm, useDialog, useToast } from '../ui'
+import { CardMark, Toast, tap, useConfirm, useToast } from '../ui'
 import { amountNumber, amountSize, pluralRu } from '../format'
 import { ExtrasRow, NoteSheet, TAG_COLORS, createTagOrReuse } from '../tags'
 import { CategorySheet, CategoryTiles, saveButtonLabel } from './Entry'
@@ -145,13 +145,4 @@ export function CardReviewView({ workspaceId, categories, currencies, tags=[], c
     {!online&&<p className="management-state" role="status">Без сети можно только просматривать операции. Категория сохранится после подключения.</p>}
     {error&&<p className="form-error" role="alert">{error}</p>}
   </section>{notice&&<Toast toast={notice} onDismiss={dismiss}/>} {confirmation}</>
-}
-
-// Очередь операций с карты открывается поверх истории и закрывается обратно в неё: это входящие, а не вкладка.
-export function ReviewOverlay({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
-  const dialogRef = useDialog(onClose)
-  return <div ref={dialogRef as React.Ref<HTMLDivElement>} className="review-overlay" role="dialog" aria-modal="true" aria-labelledby="review-overlay-title">
-    <header className="review-overlay-head"><button type="button" className="icon-button" data-dialog-initial-focus onClick={onClose} aria-label="Закрыть">×</button><h2 id="review-overlay-title">Операции с карты</h2><span/></header>
-    {children}
-  </div>
 }
