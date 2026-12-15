@@ -10,7 +10,7 @@ export function YearCard({ data, bootstrap, today, small }: {
   data: BalanceData; bootstrap: WorkspaceBootstrap; today: string; small: boolean
 }) {
   const { currency } = data
-  const { months, totalMinor, averageMinor, scale, reached, withGoal, missing } = useMemo(
+  const { months, totalMinor, averageMinor, scale, reached, withGoal, missing, onlyCurrent } = useMemo(
     () => yearSavings(data, bootstrap, today), [data, bootstrap, today])
   const count = months.length
   const duration = `${count} ${pluralRu(count, ['месяц', 'месяца', 'месяцев'])}`
@@ -24,10 +24,8 @@ export function YearCard({ data, bootstrap, today, small }: {
     <h2>{short ? `Отложено за ${duration}` : 'Отложено за год'}</h2>
     <GlideSlot className="analytics-slot" view={view}>
       {missing ? <p className="balance-note">{small ? 'Посчитано не всё' : `Не все суммы удалось перевести в ${currency}`}</p>
-        : !count ? <>
-          <p>Доходы — только за этот месяц</p>
-          <p className="balance-empty">Покажем, когда закончится первый месяц с доходом. Прошлые доходы можно внести на «Расходе».</p>
-        </> : small ? <>
+        : !count ? <EmptyYear onlyCurrent={onlyCurrent}/>
+        : small ? <>
           {!short && <p>{duration}</p>}
           <p className="money-total small">{value.replace(/^-/, '−')}</p>
           {withGoal > 0 && <p className="money-change">цель вышла в {score}</p>}
@@ -39,6 +37,13 @@ export function YearCard({ data, bootstrap, today, small }: {
         </>}
     </GlideSlot>
   </div>
+}
+
+function EmptyYear({ onlyCurrent }: { onlyCurrent: boolean }) {
+  const caption = 'Доходы — только за этот месяц'
+  const hint = 'Покажем, когда закончится первый месяц с доходом. Прошлые доходы можно внести на «Расходе».'
+  if (onlyCurrent) return <><p>{caption}</p><p className="balance-empty">{hint}</p></>
+  return <p className="year-empty" data-caption={caption} data-hint={hint}><span>Доходов ещё нет</span></p>
 }
 
 function YearChart({ months, currency, currencies }: {

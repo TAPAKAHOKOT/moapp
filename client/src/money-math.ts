@@ -182,6 +182,7 @@ export function yearSavings(data: BalanceData, source: GoalHistory, today: strin
   const totalMinor = months.reduce((sum, item) => sum + item.leftMinor, 0)
   return {
     months, totalMinor, scale, missing,
+    onlyCurrent: !months.length && recordedMonths(source.incomes, timeZone).has(today.slice(0, 7)),
     averageMinor: months.length ? roundHundreds(totalMinor / months.length, scale) : 0,
     withGoal: months.filter((item) => item.goal).length,
     reached: months.filter((item) => item.reached).length,

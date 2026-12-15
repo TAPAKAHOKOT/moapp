@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fallbackBalance, yearPeriod } from './balance'
 import { AnalyticsView } from './screens/Analytics'
-import { categories, currency, expenses, goal, incomeCategories, incomes, now, timeZone } from './test/fixtures/february-2027'
+import { categories, currency, expenses, goal, incomeCategories, incomes, now, record, timeZone } from './test/fixtures/february-2027'
 import type { WorkspaceBootstrap } from './types'
 import { localDateKey } from './utils'
 import * as api from './workspace-api'
@@ -80,6 +80,25 @@ describe('Карточка «Отложено за год»', () => {
       rerender(<AnalyticsView {...props} bootstrap={data} blocks={{ ...blocks, small: ['year'] }}/>)
       expect(plain(card())).not.toMatch(/цель|✓/)
     })
+
+  it.each([
+    ['нет записей', []],
+    ['все доходы старше года', [record('2026-01-31', 'salary', 300)]],
+    ['доход этого месяца удалён', [{ ...record('2027-02-01', 'salary', 300), deletedAt: now.toISOString() }]],
+  ] as const)('в обоих размерах только заголовок и «Доходов ещё нет», если %s', (_, rows) => {
+    const data = { ...bootstrap, incomes: [...rows] }
+    const { rerender } = render(<AnalyticsView {...props} bootstrap={data}/>)
+    expect(plain(card())).toBe('Отложено за годДоходов ещё нет')
+    expect(within(card()).queryByRole('group')).toBeNull()
+    rerender(<AnalyticsView {...props} bootstrap={data} blocks={{ ...blocks, small: ['year'] }}/>)
+    expect(plain(card())).toBe('Отложено за годДоходов ещё нет')
+  })
+
+  it('определяет первый месяц с доходом по времени телефона', () => {
+    const first = { ...record('2027-02-01', 'salary', 300), occurredAt: '2027-01-31T23:30:00Z' }
+    render(<AnalyticsView {...props} bootstrap={{ ...bootstrap, incomes: [first] }}/>)
+    expect(within(card()).getByText('Доходы — только за этот месяц')).toBeTruthy()
+  })
 
   it('показывает пустой вид до закрытия первого месяца с доходом', () => {
     const current = incomes.filter((item) => item.occurredAt.startsWith('2027-02'))

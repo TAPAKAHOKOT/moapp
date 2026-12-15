@@ -181,7 +181,21 @@ async function scenario(theme) {
     await card.getByText('Доходы — только за этот месяц').waitFor()
     assert.equal(await text(card), title + 'Доходы — только за этот месяцПокажем, когда закончится первый месяц с доходом. Прошлые доходы можно внести на «Расходе».')
     assert.equal(await card.getByRole('button').count(), 0)
-    assert.equal((await shot('6.6')).width, 398)
+    const empty = await shot('6.6')
+    assert.equal(empty.width, 398)
+
+    // На этой же дате убираем первый доход только из ответа телефону. Закрытые месяцы и так пусты.
+    await page.route((url) => url.pathname === home + '/bootstrap', async (route) => {
+      const response = await route.fetch()
+      await route.fulfill({ response, json: { ...await response.json(), incomes: [] } })
+    })
+    await page.reload()
+    await goTab(page, 'Аналитика')
+    await card.getByText('Доходов ещё нет', { exact: true }).waitFor()
+    assert.equal(await text(card), title + 'Доходов ещё нет')
+    assert.equal(await card.getByRole('group').count(), 0)
+    assert.equal((await card.boundingBox()).height, empty.height, 'без доходов высота та же, что в 6.6')
+
     await checkGoalStep(context, series[1], bars)
     assert.deepEqual(errors, [], 'ошибки страницы')
   } finally {

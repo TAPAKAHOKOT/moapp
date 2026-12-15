@@ -3821,7 +3821,8 @@ button.incomes-card {
 
 .incomes-card .balance-empty,
 .money-months-card .balance-empty,
-.year-card .balance-empty {
+.year-card .balance-empty,
+.year-empty::after {
   margin-top: 8px;
   font-size: calc(12px * var(--text-scale));
   line-height: 1.45;
@@ -3867,6 +3868,32 @@ button.incomes-card {
 .incomes-card p b,
 .year-card p b {
   color: var(--ink);
+}
+
+/* Обе пустые карточки занимают высоту 6.6 с учётом переносов при этой ширине и размере текста. */
+.year-empty {
+  position: relative;
+}
+
+.year-empty::before,
+.year-empty::after {
+  display: block;
+  visibility: hidden;
+}
+
+.year-empty::before {
+  content: attr(data-caption);
+}
+
+.year-empty::after {
+  content: attr(data-hint);
+}
+
+.year-empty span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
 }
 
 /* «Отложено за год»: от нуля вверх 78 px, вниз 14 px. Пунктир доходит до края соседнего месяца. */
