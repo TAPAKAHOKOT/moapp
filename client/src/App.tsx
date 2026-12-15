@@ -148,6 +148,12 @@ function SwipeDebug() {
   return <pre className="swipe-debug" aria-hidden="true">{lines.join('\n')}</pre>
 }
 
+// При масштабе Safari ширина ленты дробная. Умножение округлённого clientWidth на номер
+// вкладки сдвигает её привязку на целый пиксель и больше.
+function pagerWidth(node: HTMLElement) {
+  return node.getBoundingClientRect().width || node.clientWidth
+}
+
 export function pagerTabsAt(scrollLeft: number, clientWidth: number, items=tabs): Tab[] {
   if (clientWidth <= 0) return ['entry']
   const position = Math.max(0, Math.min(items.length - 1, scrollLeft / clientWidth))
@@ -460,7 +466,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
       setPagerState({workspaceId,tab:'entry',mounted:['entry']})
       return
     }
-    const left=Math.max(0,navigationTabs.findIndex((item)=>item.id===tab))*node.clientWidth
+    const left=Math.max(0,navigationTabs.findIndex((item)=>item.id===tab))*pagerWidth(node)
     if(Math.abs(node.scrollLeft-left)<1&&pagerAnimation.current===null)return
     // Тап по вкладке едет так же плавно, как свайп между страницами. Пока лента в пути, обработчик скролла
     // не должен переключать вкладку на промежуточную, иначе анимация развернётся обратно.
@@ -934,20 +940,23 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   }
   // Промежуточная позиция и отскок за крайнюю страницу не дают права переключать inert.
   const snapped=(node:HTMLElement)=>{
-    const width=node.clientWidth,left=node.scrollLeft
+    const width=pagerWidth(node),left=node.scrollLeft
     const index=Math.round(left/width)
     return width>0&&index>=0&&index<navigationTabs.length&&Math.abs(left-index*width)<1
   }
   const finishSwipe=()=>{
     const node=pager.current
     if(!swipe.current.pending||swipe.current.touching||pagerTarget.current!==null||pagerAnimation.current!==null||!node||!snapped(node))return
-    cancelPagerSettle()
     settlePager()
   }
   const watchSwipe=(node:HTMLElement)=>{
     cancelPagerSettle()
     swipe.current.pending=true
-    if(swipe.current.touching||node.onscrollend!==undefined||!snapped(node))return
+    if(swipe.current.touching)return
+    // Если привязка неточна или scrollend потерялся, после 90 мс тишины выбираем ближайшую
+    // страницу. Следующий scroll и подтверждённая остановка отменяют эту проверку.
+    armPagerSettle()
+    if(node.onscrollend!==undefined||!snapped(node))return
     // В старом Safari ждём два кадра на одной координате. Новый scroll начинает отсчёт заново.
     const left=node.scrollLeft
     let frames=0
@@ -964,8 +973,6 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     swipe.current.touching=false
     if(!swipe.current.pending)return
     watchSwipe(event.currentTarget)
-    // Если палец остановил ленту точно у страницы, после отпускания может не быть ни scroll, ни scrollend.
-    if(event.currentTarget.onscrollend!==undefined&&snapped(event.currentTarget))pagerTimer.current=setTimeout(finishSwipe,90)
   }
   // Для программного пути остаётся таймер: scrollend может прийти на каждом шаге анимации либо не прийти вовсе.
   const settlePager=()=>{
@@ -973,12 +980,13 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     if(!node?.clientWidth||pagerAnimation.current!==null)return
     // Палец прервал программную поездку до первого scroll. Не выбираем страницу под пальцем.
     if(pagerTarget.current===null&&swipe.current.touching){swipe.current.pending=true;return}
+    cancelPagerSettle()
     if(pagerTarget.current!==null){
       // Safari может остановить плавную прокрутку между точками привязки, особенно при быстрых тапах по вкладкам — дожимаем без анимации.
       if(Math.abs(node.scrollLeft-pagerTarget.current)>1)node.scrollLeft=pagerTarget.current
       pagerTarget.current=null
     }
-    const item=navigationTabs[Math.max(0,Math.min(navigationTabs.length-1,Math.round(node.scrollLeft/node.clientWidth)))]
+    const item=navigationTabs[Math.max(0,Math.min(navigationTabs.length-1,Math.round(node.scrollLeft/pagerWidth(node))))]
     // Лента доехала до уже выставленной вкладки (после нажатия так всегда) — повторный setTab только разбудил бы приложение.
     const shown=pagerStateRef.current
     if(item&&(shown.analyticsEdge||!(shown.workspaceId===stateRef.current.activeWorkspaceId&&shown.tab===item.id)))setTab(item.id)

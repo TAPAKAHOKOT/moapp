@@ -165,7 +165,10 @@ describe('renders on a tab switch', () => {
     scroll(250)
     fireEvent.touchEnd(pager)
     end()
-    act(() => vi.advanceTimersByTime(150))
+    // За 150 мс инерции лента ещё сдвинулась. От последнего scroll нет 90 мс тишины.
+    act(() => vi.advanceTimersByTime(75))
+    scroll(320)
+    act(() => vi.advanceTimersByTime(75))
     active(0)
     scroll(389)
     end()
@@ -176,6 +179,55 @@ describe('renders on a tab switch', () => {
     active(0)
     end()
     active(1)
+  })
+
+  it.each([true, false])('при дробной ширине сразу открывает нужную страницу для касаний (scrollend: %s)', async (native) => {
+    await renderApp()
+    vi.useFakeTimers()
+    const pager = document.querySelector<HTMLElement>('.pager')!
+    Object.defineProperty(pager, 'clientWidth', { value: 433 })
+    Object.defineProperty(pager, 'onscrollend', { value: native ? null : undefined })
+    vi.spyOn(pager, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 433.33, 844))
+
+    // WebKit при масштабе 90 % округляет координату страницы и ширину ленты независимо.
+    for (const [index, left] of [[1, 433], [2, 867], [3, 1300]] as const) {
+      fireEvent.touchStart(pager, { touches: [{ identifier: 1 }] })
+      pager.scrollLeft = left
+      fireEvent.scroll(pager)
+      fireEvent.touchEnd(pager)
+      if (native) fireEvent(pager, new Event('scrollend'))
+      else act(() => vi.advanceTimersByTime(32))
+      expect(document.querySelectorAll('.bottom-nav button')[index]?.getAttribute('aria-current')).toBe('page')
+      for (const [i, slot] of [...pager.children].entries()) {
+        expect(slot.hasAttribute('inert')).toBe(i !== index)
+        expect(slot.getAttribute('aria-hidden')).toBe(String(i !== index))
+      }
+      // После смены вкладки не должно быть обратного сдвига к округлённой ширине.
+      expect(pager.scrollLeft).toBe(left)
+    }
+  })
+
+  it.each([true, false])('после тишины снимает inert, даже если привязка неточна (scrollend: %s)', async (native) => {
+    await renderApp()
+    vi.useFakeTimers()
+    const pager = document.querySelector<HTMLElement>('.pager')!
+    Object.defineProperty(pager, 'onscrollend', { value: native ? null : undefined })
+    const scroll = (left: number) => { pager.scrollLeft = left; fireEvent.scroll(pager) }
+    const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms))
+    fireEvent.touchStart(pager, { touches: [{ identifier: 1 }] })
+    scroll(382)
+    wait(150)
+    expect(pager.children[0]!.hasAttribute('inert')).toBe(false)
+    fireEvent.touchEnd(pager)
+    if (native) fireEvent(pager, new Event('scrollend'))
+    wait(60)
+    scroll(387)
+    wait(89)
+    expect(pager.children[0]!.hasAttribute('inert')).toBe(false)
+    wait(1)
+    expect(pager.children[1]!.hasAttribute('inert')).toBe(false)
+    expect(pager.children[1]!.getAttribute('aria-hidden')).toBe('false')
+    expect(document.querySelector('.bottom-nav [aria-current]')?.textContent).toBe('История')
   })
 
   it('без scrollend ждёт два неподвижных кадра после отпускания, отменяет их при движении и тапе по меню', async () => {
