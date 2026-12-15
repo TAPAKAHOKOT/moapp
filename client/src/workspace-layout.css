@@ -2737,7 +2737,7 @@ button.settings-row:disabled .settings-row-value {
   min-width: 0;
 }
 
-/* Сам круг «−» маленький, а нажимается область 36 px вокруг него. */
+/* Сам круг «−» маленький, а нажимается область 44 px вокруг него. */
 .edit-remove {
   position: absolute;
   z-index: 3;
@@ -2745,8 +2745,8 @@ button.settings-row:disabled .settings-row-value {
   left: -22px;
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 0;
   background: none;
@@ -2862,7 +2862,7 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .history-date .edit-block .edit-remove {
-  left: -30px;
+  left: -34px;
 }
 
 /* Карточки аналитики — сетка в две колонки: большая карточка во всю ширину, маленькая в полширины, две в ряд. */
@@ -4732,8 +4732,8 @@ button.incomes-card {
 }
 
 .edit-card-list .edit-remove {
-  top: -22px;
-  left: -18px;
+  top: -26px;
+  left: -22px;
 }
 
 .block-icon {
@@ -4834,20 +4834,6 @@ button.incomes-card {
 
 .entry-arrange .edit-slot[data-flip-id="week"] {
   min-height: 44px;
-}
-
-.arrange-week :is(.edit-move, .edit-remove) {
-  width: 44px;
-  height: 44px;
-  top: -30px;
-}
-
-.arrange-week .edit-move {
-  right: -26px;
-}
-
-.arrange-week .edit-remove {
-  left: -26px;
 }
 
 .week-value {
@@ -5061,8 +5047,8 @@ button.incomes-card {
   right: -22px;
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   color: var(--ink);
   cursor: grab;
   touch-action: none;
@@ -5183,12 +5169,12 @@ button.incomes-card {
 }
 
 .main-categories button.edit-remove {
-  top: -14px;
-  left: -14px;
+  top: -18px;
+  left: -18px;
   display: grid;
-  width: 36px;
+  width: 44px;
   min-width: 0;
-  height: 36px;
+  height: 44px;
   min-height: 0;
   padding: 0;
   border: 0;
@@ -5211,9 +5197,9 @@ button.incomes-card {
 /* Теги в настройке переносятся на новые строки; тег тащат целиком, «−» внутри тега уносит его за «Ещё». */
 .tag-strip.arranging {
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 14px 8px;
   margin: 0;
-  padding: 0;
+  padding: 7px 0;
   overflow: visible;
   position: relative;
   touch-action: auto;
@@ -5238,7 +5224,9 @@ button.incomes-card {
 }
 
 .tag-strip.arranging .tag-grab {
-  min-height: 28px;
+  min-width: 44px;
+  min-height: 44px;
+  margin-block: -8px;
   padding: 0 4px 0 11px;
   border: 0;
   background: none;
@@ -5259,12 +5247,13 @@ button.incomes-card {
 .tag-strip.arranging .tag-remove {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  margin: -8px -5px -8px 0;
   padding: 0;
   border: 0;
-  border-radius: 50%;
-  background: var(--soft);
+  background: radial-gradient(circle, var(--soft) 11px, transparent 11px);
   color: var(--muted);
   touch-action: manipulation;
 }

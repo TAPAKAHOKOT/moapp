@@ -2,6 +2,9 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { useDragOrder, useFlip } from './ui'
 
 // Раскладка без браузера: у каждого элемента со своим data-drag-id — выдуманная рамка по вертикали.
@@ -19,7 +22,7 @@ function List({ onReorder, shown = true }: { onReorder: (ids: string[]) => void;
 }
 
 describe('dragging to reorder', () => {
-  afterEach(() => { cleanup(); vi.restoreAllMocks() })
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
   const layout = () => vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     const [top, bottom] = rects[(this as HTMLElement).dataset?.dragId ?? ''] ?? [0, 0]
@@ -30,6 +33,7 @@ describe('dragging to reorder', () => {
   const lift = (id: string) => fireEvent.pointerUp(screen.getByRole('button', { name: `Перетащить ${id}` }), { clientX: 10, pointerId: 1 })
 
   it('counts only its own rows, not the draggable items inside a row', () => {
+    vi.useFakeTimers()
     layout()
     const reorder = vi.fn()
     render(<List onReorder={reorder}/>)
@@ -38,13 +42,59 @@ describe('dragging to reorder', () => {
     // Во время жеста порядок в DOM прежний: сдвигаются только рамки.
     expect([...document.querySelectorAll(':scope [data-testid]')].map((node) => node.getAttribute('data-testid'))).toEqual(['row-a', 'row-b', 'row-c'])
     expect(screen.getByTestId('row-a').className).toBe('lifted')
+    expect(screen.getByTestId('row-a').style.transform).toBe('translate(0px, 140px)')
+    const second = screen.getByRole('button', { name: 'Перетащить c' })
+    fireEvent.pointerDown(second, { button: 0, clientX: 10, clientY: 170, pointerId: 2 })
+    fireEvent.pointerMove(second, { clientX: 10, clientY: 20, pointerId: 2 })
+    fireEvent.pointerUp(second, { pointerId: 2 })
+    expect(screen.getByTestId('row-a').style.transform).toBe('translate(0px, 140px)')
+    expect(reorder).not.toHaveBeenCalled()
+    const neighbour = screen.getByTestId('row-b')
+    expect(neighbour.style.transform).toBe('translate(0px, 0px)')
+    act(() => vi.advanceTimersByTime(64))
+    const y = parseFloat(neighbour.style.transform.split(',')[1]!)
+    expect(y).toBeGreaterThan(-50)
+    expect(y).toBeLessThan(0)
+    moveTo('a', 155)
+    act(() => vi.advanceTimersByTime(96))
     expect(screen.getByTestId('row-b').style.transform).toBe('translate(0px, -50px)')
     lift('a')
     expect(reorder).toHaveBeenCalledWith(['b', 'a', 'c'])
     expect(screen.getByTestId('row-a').style.transform).toBe('')
   })
 
+  it('меняет направление от текущего кадра и прекращает доводку при отпускании', () => {
+    vi.useFakeTimers()
+    layout()
+    const reorder = vi.fn()
+    render(<List onReorder={reorder}/>)
+    press('a', 10)
+    moveTo('a', 120)
+    act(() => vi.advanceTimersByTime(48))
+    const y = () => parseFloat(screen.getByTestId('row-b').style.transform.split(',')[1]!)
+    const mid = y()
+    moveTo('a', 60)
+    expect(y()).toBe(mid)
+    act(() => vi.advanceTimersByTime(48))
+    expect(y()).toBeGreaterThan(mid)
+    expect(y()).toBeLessThan(0)
+    lift('a')
+    act(() => vi.advanceTimersByTime(300))
+    expect(screen.getByTestId('row-b').style.transform).toBe('')
+    expect(reorder).not.toHaveBeenCalled()
+  })
+
+  it('сохраняет 44 × 44 для ручек и удаления', () => {
+    const layoutCss = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'workspace-layout.css'), 'utf8')
+    for (const selector of ['.edit-remove', '.edit-move', '.drag-handle', '.main-categories button.edit-remove', '.tag-strip.arranging .tag-remove', '.tag-strip.arranging .tag-grab']) {
+      const rule = layoutCss.split(`\n${selector} {`)[1]!.split('}')[0]
+      expect(rule).toContain('width: 44px')
+      expect(rule).toContain('height: 44px')
+    }
+  })
+
   it('forgets a drag that was cut off when the list went away, and a plain tap saves nothing', () => {
+    vi.useFakeTimers()
     layout()
     const reorder = vi.fn()
     const { rerender } = render(<List onReorder={reorder}/>)
@@ -69,7 +119,7 @@ function Spaced({ ids, axis, onReorder }: { ids: string[]; axis?: 'y' | 'grid'; 
 }
 
 describe('dragging keeps the real spacing between neighbours', () => {
-  afterEach(() => { cleanup(); vi.restoreAllMocks() })
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
   const layout = (boxes: Record<string, [number, number, number, number]>) => vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     const [left, top, width, height] = boxes[(this as HTMLElement).dataset?.dragId ?? ''] ?? [0, 0, 0, 0]
@@ -79,6 +129,7 @@ describe('dragging keeps the real spacing between neighbours', () => {
   const shift = (id: string) => screen.getByTestId(`slot-${id}`).style.transform
 
   it('moves a card in a column by its height plus the margin under it, and leaves the rest where they stood', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
     // Карточки по 64 px, между ними 16 px отступа.
     layout({ a: [0, 0, 300, 64], b: [0, 80, 300, 64], c: [0, 160, 300, 64], d: [0, 240, 300, 64] })
     const reorder = vi.fn()
@@ -97,11 +148,13 @@ describe('dragging keeps the real spacing between neighbours', () => {
   })
 
   it('keeps the gap within a row and between rows of a grid', () => {
+    vi.useFakeTimers()
     // Три плитки по 50 px через 10 px, вторая строка — на 12 px ниже первой.
     layout({ a: [0, 0, 50, 30], b: [60, 0, 50, 30], c: [120, 0, 50, 30], d: [0, 42, 50, 30] })
     render(<Spaced ids={['a', 'b', 'c', 'd']} axis="grid" onReorder={vi.fn()}/>)
     fireEvent.pointerDown(handle('d'), { button: 0, clientX: 25, clientY: 57, pointerId: 1 })
     fireEvent.pointerMove(handle('d'), { clientX: 10, clientY: 15, pointerId: 1 })
+    act(() => vi.advanceTimersByTime(160))
     // Последняя плитка поставлена первой: две сдвигаются вправо на 50 + 10 px, третья уходит в начало второй строки.
     expect(['a', 'b', 'c'].map(shift)).toEqual(['translate(60px, 0px)', 'translate(60px, 0px)', 'translate(-120px, 42px)'])
   })

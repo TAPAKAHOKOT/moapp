@@ -861,10 +861,12 @@ const flipEasing = (t: number) => 1 - (1 - t) ** 3
 // поэтому убранный блок уезжает к пунктиру, а возвращённый приезжает от него. Анимация покадровая и через свойство
 // translate, а не transition: на iPhone ускоренный CSS-переход терял содержимое слоя на первом кадре, а transform
 // занят перетаскиванием. Вложенные элементы (плитки в блоке «Плитки») меряются от своего блока, чтобы не ехать дважды.
-// Пока что-то поднято пальцем, позиции только запоминаются: блок, брошенный пальцем, доезжает от места, где его отпустили.
+// Во время жеста и поднятый блок, и соседей ведёт useDragOrder. При отпускании useFlip продолжает их путь.
 export const FLIP_SNAPSHOT = 'moapp:flip-snapshot'
 
 export function useFlip(rootRef: React.RefObject<HTMLElement | null>, enabled: boolean) {
+  // Даже при отмене или возврате на исходное место родителю нужен рендер для доводки.
+  const [, refresh] = useState(0)
   type Point = { x: number; y: number }
   const memory = useRef({ positions: new Map<string, Point>(), running: new Map<HTMLElement, { from: Point; started: number }>(), frame: 0 })
   const measure = (root: HTMLElement) => {
@@ -890,6 +892,7 @@ export function useFlip(rootRef: React.RefObject<HTMLElement | null>, enabled: b
       flip.running.clear()
       cancelAnimationFrame(flip.frame)
       flip.frame = 0
+      refresh((version) => version + 1)
     }
     root.addEventListener(FLIP_SNAPSHOT, snapshot)
     return () => root.removeEventListener(FLIP_SNAPSHOT, snapshot)
@@ -945,7 +948,33 @@ export function useFlip(rootRef: React.RefObject<HTMLElement | null>, enabled: b
 
 export type DragAxis = 'x' | 'y' | 'grid'
 
-type Slot = { id: string; rect: DOMRect }
+type Slot = {
+  id: string; rect: DOMRect
+  x: number; y: number
+  targetX?: number; targetY?: number
+  cancel?: () => void
+}
+
+// Рамки, по которым выбираем место, неподвижны. Рисуемый сдвиг хранится отдельно:
+// при смене направления сосед едет от последнего кадра, пока палец свободно движется дальше.
+function moveNeighbour(node: HTMLElement, slot: Slot, x: number, y: number, reduced: boolean) {
+  if (x === slot.targetX && y === slot.targetY) return
+  slot.cancel?.()
+  slot.targetX = x
+  slot.targetY = y
+  const fromX = slot.x, fromY = slot.y
+  const draw = (progress: number) => {
+    const eased = flipEasing(progress)
+    slot.x = progress === 1 ? x : fromX + (x - fromX) * eased
+    slot.y = progress === 1 ? y : fromY + (y - fromY) * eased
+    node.style.transform = `translate(${slot.x}px, ${slot.y}px)`
+  }
+  if (reduced || (x === fromX && y === fromY)) draw(1)
+  else {
+    draw(0)
+    slot.cancel = animateFrames(140, draw)
+  }
+}
 
 type Spacing = { after: number[]; row: number; column: number }
 
@@ -1000,7 +1029,7 @@ export function useDragOrder<T extends { id: string }>({ items, axis = 'y', disa
   const [drag, setDrag] = useState<{ id: string; index: number; x: number; y: number } | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   // Сам жест живёт в рефах: палец могут отпустить раньше, чем React перерисует поднятый элемент.
-  const pressed = useRef<{ id: string; x: number; y: number; grabX: number; grabY: number } | null>(null)
+  const pressed = useRef<{ id: string; pointerId: number; x: number; y: number; grabX: number; grabY: number } | null>(null)
   const lifting = useRef(false)
   const target = useRef<number | null>(null)
   const slots = useRef<Slot[]>([])
@@ -1012,20 +1041,28 @@ export function useDragOrder<T extends { id: string }>({ items, axis = 'y', disa
     const ids = slots.current.map((slot) => slot.id).filter((other) => other !== id)
     return [...ids.slice(0, index), id, ...ids.slice(index)]
   }
-  const clear = () => { for (const node of nodes()) node.style.transform = '' }
+  const stopNeighbours = () => {
+    for (const slot of slots.current) slot.cancel?.()
+    slots.current = []
+  }
+  useLayoutEffect(() => stopNeighbours, [])
+
   const reset = () => {
     pressed.current = null
     lifting.current = false
     target.current = null
-    clear()
+    stopNeighbours()
+    for (const node of nodes()) node.style.transform = ''
     setDrag(null)
   }
   useLayoutEffect(() => {
     const grab = pressed.current
     if (!drag || !grab || !slots.current.length) return
     const positions = flowPositions(orderAt(drag.id, drag.index), slots.current, axis, spacing.current)
+    const reduced = prefersReducedMotion()
+    const byId = new Map(nodes().map((node) => [node.dataset.dragId, node]))
     for (const slot of slots.current) {
-      const node = nodeOf(slot.id)
+      const node = byId.get(slot.id)
       if (!node) continue
       if (slot.id === drag.id) {
         const dx = axis === 'y' ? 0 : drag.x - slot.rect.left - grab.grabX
@@ -1033,7 +1070,7 @@ export function useDragOrder<T extends { id: string }>({ items, axis = 'y', disa
         node.style.transform = `translate(${dx}px, ${dy}px)`
       } else {
         const to = positions.get(slot.id)!
-        node.style.transform = `translate(${to.x - slot.rect.left}px, ${to.y - slot.rect.top}px)`
+        moveNeighbour(node, slot, to.x - slot.rect.left, to.y - slot.rect.top, reduced)
       }
     }
   }, [drag])
@@ -1054,37 +1091,46 @@ export function useDragOrder<T extends { id: string }>({ items, axis = 'y', disa
     return index
   }
   const start = (event: React.PointerEvent<HTMLElement>, id: string) => {
-    if (disabled || event.button !== 0) return
+    if (disabled || event.button !== 0 || pressed.current) return
     const node = nodeOf(id)
     if (!node) return
     event.currentTarget.setPointerCapture?.(event.pointerId)
     lifting.current = false
     target.current = null
     const rect = node.getBoundingClientRect()
-    pressed.current = { id, x: event.clientX, y: event.clientY, grabX: event.clientX - rect.left, grabY: event.clientY - rect.top }
+    pressed.current = { id, pointerId: event.pointerId, x: event.clientX, y: event.clientY, grabX: event.clientX - rect.left, grabY: event.clientY - rect.top }
   }
   const move = (event: React.PointerEvent) => {
     const grab = pressed.current
-    if (!grab) return
+    if (!grab || event.pointerId !== grab.pointerId) return
     if (!lifting.current) {
       if (Math.hypot(event.clientX - grab.x, event.clientY - grab.y) < 4) return
       lifting.current = true
-      slots.current = nodes().map((node) => ({ id: node.dataset.dragId!, rect: node.getBoundingClientRect() }))
+      const rows = nodes()
+      // Новый захват во время предыдущего FLIP. Снимаем его translate до расчёта мест,
+      // сохраняя видимое положение соседей и точку захвата под пальцем.
+      const visual = rows.some((node) => node.style.translate) ? rows.map((node) => node.getBoundingClientRect()) : null
+      if (visual) listRef.current?.dispatchEvent(new Event(FLIP_SNAPSHOT, { bubbles: true }))
+      slots.current = rows.map((node, index) => {
+        const rect = node.getBoundingClientRect()
+        const before = visual?.[index] ?? rect
+        return { id: node.dataset.dragId!, rect, x: before.left - rect.left, y: before.top - rect.top }
+      })
       spacing.current = spacingOf(slots.current, axis)
     }
     const index = indexAt(grab.id, event.clientX, event.clientY)
     target.current = index
     setDrag({ id: grab.id, index, x: event.clientX, y: event.clientY })
   }
-  const end = (commit: boolean) => {
+  const end = (event: React.PointerEvent) => {
     const grab = pressed.current
     const lifted = lifting.current
     const index = target.current
-    if (!grab) return
+    if (!grab || event.pointerId !== grab.pointerId) return
     const next = lifted && index !== null ? orderAt(grab.id, index) : null
-    if (commit && next) listRef.current?.dispatchEvent(new Event(FLIP_SNAPSHOT, { bubbles: true }))
+    if (next) listRef.current?.dispatchEvent(new Event(FLIP_SNAPSHOT, { bubbles: true }))
     reset()
-    if (commit && next && next.some((id, at) => id !== items[at]?.id)) onReorder(next)
+    if (event.type === 'pointerup' && next && next.some((id, at) => id !== items[at]?.id)) onReorder(next)
   }
   const keyMove = (event: React.KeyboardEvent, id: string) => {
     const back = axis === 'y' ? event.key === 'ArrowUp' : event.key === 'ArrowUp' || event.key === 'ArrowLeft'
@@ -1098,7 +1144,7 @@ export function useDragOrder<T extends { id: string }>({ items, axis = 'y', disa
     ;[ids[index], ids[to]] = [ids[to]!, ids[index]!]
     onReorder(ids)
   }
-  const handle = (id: string) => ({ onPointerDown: (event: React.PointerEvent<HTMLElement>) => start(event, id), onPointerMove: move, onPointerUp: () => end(true), onPointerCancel: () => end(false) })
+  const handle = (id: string) => ({ onPointerDown: (event: React.PointerEvent<HTMLElement>) => start(event, id), onPointerMove: move, onPointerUp: end, onPointerCancel: end })
   return { shown: items, listRef, lifted: drag?.id ?? null, handle, keyMove }
 }
 
