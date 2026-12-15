@@ -29,6 +29,17 @@ it.each(['expense', 'income'])('расширяет касание чипа до 
   expect(hit.style.inset).toBe('-7px 0')
 })
 
+it('нижний край «Как обычно» остаётся над прозрачным полем следующего ряда тегов', () => {
+  document.body.innerHTML = `
+    <div class="entry-rows">
+      <div><div class="entry-usual"><button class="usual-chip"></button></div></div>
+      <div class="extras-row"><div class="tag-strip"></div></div>
+    </div>`
+  const usual = css('.entry-usual')
+  expect(usual.position).toBe('relative')
+  expect(Number(usual.zIndex)).toBeGreaterThan(parseInt(css('.extras-row').zIndex, 10) || 0)
+})
+
 it('отдаёт поля вкладкам цели', () => {
   document.body.innerHTML = `
     <div class="goal-planner"><div class="analytics-period"><button class="selected"></button></div></div>`

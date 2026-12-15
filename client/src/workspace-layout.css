@@ -5534,6 +5534,10 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .entry-rows .entry-usual {
+  /* У нижнего края WebKit захватывает и прозрачное поле следующего .extras-row.
+     Выше него должна быть вся прокручиваемая полоса вместе с чипами. */
+  position: relative;
+  z-index: 1;
   padding-block: 6px;
 }
 
