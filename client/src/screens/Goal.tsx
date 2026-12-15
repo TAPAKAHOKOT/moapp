@@ -150,6 +150,10 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
   const input = useRef<HTMLInputElement>(null)
   const grid = useRef<HTMLDivElement>(null)
   const keyboard = useGoalKeyboard()
+  // Первая шторка растёт на высоту клавиатуры, в планировщике на столько же сжимается сетка.
+  // Для переходов запоминаем высоту без этой прибавки, даже если клавиатура ещё уходит.
+  const extraHeight = saved ? 0 : keyboard
+  const fixedHeight = prompt?.height ?? (saved ? undefined : firstHeight)
   // Отмеченные при открытии идут первыми. Во время выбора строки не переставляем.
   const ordered = useMemo(() => inOrder(categoryLayout(bootstrap.categories, bootstrap.settings?.categoryOrder))
     .sort((a, b) => Number(!!b.obligatory) - Number(!!a.obligatory)), [bootstrap.categories, bootstrap.settings?.categoryOrder])
@@ -175,8 +179,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
 
   function ask(action: 'remove' | 'exit') {
     const form = dialogRef.current
-    // При уходе клавиатуры сетка возвращает себе её высоту. Подтверждение следует за ней.
-    if (form) setPrompt({ action, height: form.offsetHeight + (saved ? keyboard : 0) })
+    if (form) setPrompt({ action, height: form.offsetHeight - extraHeight })
   }
 
   const display = (amount: Amount) => amount ? money(amount.amountMinor, amount.currency, currencies, amount.currency !== currency) : '—'
@@ -208,7 +211,7 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
 
   function showCategories() {
     // У первой цели высота зависит от проверки под полем. Держим её до следующего ввода.
-    if (!saved) setFirstHeight(dialogRef.current?.offsetHeight)
+    if (!saved && dialogRef.current) setFirstHeight(dialogRef.current.offsetHeight - extraHeight)
     setChoosing(true)
   }
 
@@ -292,10 +295,10 @@ export function GoalSheet({ bootstrap, setBootstrap, online, today, timeZone, on
   const check = <GoalCheck bootstrap={bootstrap} today={today} timeZone={timeZone} months={months}
     amountMinor={amountMinor(common, scale)} compact={Boolean(saved)}/>
 
-  return <div className="sheet-backdrop goal-backdrop" style={{ '--goal-keyboard': `${keyboard}px` } as React.CSSProperties} onMouseDown={close}>
+  return <div className="sheet-backdrop goal-backdrop" onMouseDown={close}>
     <form ref={dialogRef as React.Ref<HTMLFormElement>} aria-modal="true" role={prompt ? 'alertdialog' : 'dialog'}
       aria-labelledby={prompt ? 'confirm-title' : 'goal-title'} aria-describedby={prompt ? 'confirm-message' : undefined}
-      style={prompt ? { height: prompt.height - (saved ? keyboard : 0) } : !saved ? { height: firstHeight } : undefined}
+      style={{ '--goal-keyboard': `${keyboard}px`, height: fixedHeight === undefined ? undefined : fixedHeight + extraHeight } as React.CSSProperties}
       className={prompt ? 'bottom-sheet confirm-sheet' : `bottom-sheet editor place-sheet goal-sheet${saved ? ' goal-planner' : ''}${keyboard ? ' typing' : ''}`}
       onMouseDown={(event) => event.stopPropagation()}
       onSubmit={(event) => { event.preventDefault(); if (!prompt && canSave) void save(changes) }}>

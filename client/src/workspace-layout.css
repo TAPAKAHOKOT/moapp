@@ -3153,14 +3153,9 @@ button.settings-row:disabled .settings-row-value {
   font-weight: 800;
 }
 
-.goal-backdrop {
-  padding-inline: 8px;
-  padding-bottom: calc(8px + var(--goal-keyboard));
-}
-
+/* Сохраняем прежний предел высоты. На коротком экране освободившиеся 8px остаются сверху. */
 .goal-backdrop > .bottom-sheet {
-  max-height: 100%;
-  border-radius: var(--radius-sheet);
+  max-height: calc(100% - 8px);
 }
 
 .goal-backdrop .bottom-sheet button {
@@ -3174,6 +3169,7 @@ button.settings-row:disabled .settings-row-value {
 .goal-backdrop .confirm-sheet {
   display: flex;
   flex-direction: column;
+  padding-bottom: calc(18px + max(env(safe-area-inset-bottom), var(--goal-keyboard)));
 }
 
 .goal-backdrop .confirm-sheet h2 {
@@ -3322,8 +3318,8 @@ button.settings-row:disabled .settings-row-value {
 /* В Б1–Б3 сразу оставляем место для подсказки и двух строк ошибки.
    На экране 430×932 помещаются пять рядов по 72px. */
 .goal-planner {
-  height: calc(862px - var(--goal-keyboard));
-  padding-bottom: max(26px, env(safe-area-inset-bottom) - 8px);
+  height: 862px;
+  padding-bottom: max(26px, env(safe-area-inset-bottom));
 }
 
 .goal-sheet:not(.goal-planner) .goal-actions .place-error {
@@ -3563,7 +3559,7 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .goal-sheet.typing {
-  padding-bottom: 16px;
+  padding-bottom: calc(16px + var(--goal-keyboard));
 }
 
 .goal-planner.typing .goal-grid {
