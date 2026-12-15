@@ -4,7 +4,7 @@ import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.
 import { coinCatalogue, convertMajor } from "./rates.js";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
 import { isPlaceDay, normalizePlaceName } from "./place-input.js";
-import { bootstrapPositions, insertPosition, newPositionQuotes, positionInput, preparePositionChanges, type NewPosition } from "./positions.js";
+import { bootstrapPositions, insertPosition, positionQuotes, positionInput, preparePositionChanges, type NewPosition } from "./positions.js";
 import { getWorkspaceCurrency } from "./workspaces.js";
 import { isUuid, jsonError, isCurrency, minorDigits } from "./validation.js";
 
@@ -183,7 +183,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
     const day = body.day === undefined ? localDateKey(now, requestTimeZone(body.tz)) : body.day;
     if (!isPlaceDay(day, now)) return reply.code(400).send(jsonError("VALIDATION", "day must be a calendar date that is not in the future"));
     const holdings = (place: PlaceRow) => place.kind === "shares" ? bootstrapPositions(app, workspaceId, day, place.id) : {};
-    const prices = await newPositionQuotes(app, body.positions ?? [], day, now);
+    const prices = await positionQuotes(app, body.positions ?? [], day, now);
     if ("status" in prices) return reply.code(prices.status).send(prices.body);
     const catalogue = scale === COIN_SCALE ? coinCatalogue(app) : undefined;
     if (catalogue?.loading) await catalogue.loading;
@@ -236,7 +236,7 @@ export async function registerPlaceRoutes(app: FastifyInstance): Promise<void> {
       (body.name !== undefined && (!name || !Number.isSafeInteger(body.version)))) {
       return reply.code(400).send(jsonError("VALIDATION", "Invalid wallet changes"));
     }
-    const prices = await newPositionQuotes(app, positions, day, now);
+    const prices = await positionQuotes(app, positions, day, now);
     if ("status" in prices) return reply.code(prices.status).send(prices.body);
     const result = app.db.transaction(() => {
       if (!hasWorkspaceMembership(app, workspaceId, userId)) return { status: 404, body: jsonError("WORKSPACE_NOT_FOUND", "Workspace not found") };

@@ -1027,6 +1027,7 @@ test("schema 24 keeps manual prices from schema 23 and preserves the link on reo
     db.exec(`ALTER TABLE place_positions DROP COLUMN moex_secid;
       ALTER TABLE place_positions DROP COLUMN moex_board;
       ALTER TABLE place_positions DROP COLUMN moex_lost;
+      ALTER TABLE position_days DROP COLUMN price_currency;
       ALTER TABLE position_days DROP COLUMN moex_price_day;
       ALTER TABLE position_days DROP COLUMN moex_closed;
       DELETE FROM schema_migrations WHERE version=24;`);
@@ -1047,7 +1048,7 @@ test("schema 24 keeps manual prices from schema 23 and preserves the link on reo
     db = openDatabase(fixture.path);
     assert.deepEqual(read(), { moex_secid: "SBER", moex_board: "TQBR", moex_lost: 0 });
     assert.deepEqual(db.prepare("SELECT * FROM position_days WHERE workspace_id=?").all(workspace),
-      [{ workspace_id: workspace, position_id: "a", day: "2026-02-12", shares_e6: 3000000, price_e4: 110000, moex_price_day: null, moex_closed: null }]);
+      [{ workspace_id: workspace, position_id: "a", day: "2026-02-12", shares_e6: 3000000, price_e4: 110000, price_currency: "RUB", moex_price_day: null, moex_closed: null }]);
     assert.deepEqual(db.pragma("foreign_key_check"), []);
     db.close();
   } finally {

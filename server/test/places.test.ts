@@ -436,8 +436,8 @@ test("creating a shares wallet writes its positions and prices once, visible to 
   const days = data.positionDays.filter((day) => day.positionId === first.id || day.positionId === second.id);
   assert.deepEqual(days, saved.positionDays);
   assert.equal(days.length, 2);
-  assert.deepEqual(days.find((day) => day.positionId === first.id), { positionId: first.id, day: today, sharesE6: 10_000_000, priceE4: 500_0000 });
-  assert.deepEqual(days.find((day) => day.positionId === second.id), { positionId: second.id, day: today, sharesE6: 123456, priceE4: 12345 });
+  assert.deepEqual(days.find((day) => day.positionId === first.id), { positionId: first.id, day: today, sharesE6: 10_000_000, priceE4: 500_0000, currency: "RUB" });
+  assert.deepEqual(days.find((day) => day.positionId === second.id), { positionId: second.id, day: today, sharesE6: 123456, priceE4: 12345, currency: "USD" });
   const updated = await call(partner, "PUT", `/positions/${first.id}/days/${today}`, { shares: 11, price: 500 });
   assert.equal(updated.statusCode, 200);
   const again = await api("POST", "/places", input);
@@ -513,7 +513,7 @@ test("both members can edit positions, removing the last one leaves a shares wal
     assert.equal((await api("POST", `${path}/positions`, { ...create, currency: "USD" })).statusCode, 409);
     assert.equal((await api("PATCH", position, { version: 1, currency: "USD" })).statusCode, 400);
     assert.equal(added.json().position.createdDay, "2026-02-12");
-    assert.deepEqual(added.json().day, { positionId: id, day: "2026-02-12", sharesE6: 100_000_000, priceE4: 18_020_000 });
+    assert.deepEqual(added.json().day, { positionId: id, day: "2026-02-12", sharesE6: 100_000_000, priceE4: 18_020_000, currency: "RUB" });
     assert.equal((await api("PATCH", path, { version: 1, kind: "sum" })).statusCode, 400);
     const renamed = await call(partner, "PATCH", position, { version: 1, name: "Фонд", sortOrder: 3 });
     assert.equal(renamed.json().version, 2);
@@ -525,7 +525,7 @@ test("both members can edit positions, removing the last one leaves a shares wal
     assert.equal((await api("PUT", put, { shares: 100, price: 1840, currency: "BTC" })).statusCode, 400);
     assert.equal((await api("PUT", put, { shares: 100, price: 1840 })).statusCode, 200);
     const update = await call(partner, "PUT", put, { shares: "110.123456", price: "1840.0001" });
-    assert.deepEqual(update.json(), { positionId: id, day: "2026-02-15", sharesE6: 110_123_456, priceE4: 18_400_001 });
+    assert.deepEqual(update.json(), { positionId: id, day: "2026-02-15", sharesE6: 110_123_456, priceE4: 18_400_001, currency: "RUB" });
     const retry = await api("POST", `${path}/positions`, create);
     assert.equal(retry.statusCode, 200);
     assert.deepEqual(retry.json(), { position: renamed.json(), day: update.json() });
@@ -568,11 +568,11 @@ test("only fiat places take shares, quantities and prices keep up to six and fou
   }
   const result = await api("POST", path, create);
   assert.equal(result.statusCode, 201);
-  assert.deepEqual(result.json().day, { positionId: create.id, day: today, sharesE6: 0, priceE4: 1 });
+  assert.deepEqual(result.json().day, { positionId: create.id, day: today, sharesE6: 0, priceE4: 1, currency: "USD" });
   const put = `/positions/${create.id}/days/${today}`;
   const big = { shares: 10_000.000001, price: 10_000.0001 };
   assert.equal((await api("PUT", put, { ...big, price: "1.12345" })).statusCode, 400);
-  assert.deepEqual((await api("PUT", put, big)).json(), { positionId: create.id, day: today, sharesE6: 10_000_000_001, priceE4: 100_000_001 });
+  assert.deepEqual((await api("PUT", put, big)).json(), { positionId: create.id, day: today, sharesE6: 10_000_000_001, priceE4: 100_000_001, currency: "USD" });
   assert.equal((await call(stranger, "PUT", put, big, otherWorkspaceId)).statusCode, 404);
   assert.equal((await call(stranger, "POST", path, create, otherWorkspaceId)).statusCode, 404);
   assert.equal((await call(stranger, "DELETE", `/positions/${create.id}`, {}, otherWorkspaceId)).statusCode, 404);

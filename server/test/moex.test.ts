@@ -34,10 +34,10 @@ async function fixture(t: TestContext) {
   })();
   const api = (method: "GET" | "POST" | "PUT" | "DELETE", path: string, payload?: object, space = workspace) =>
     app.inject({ method, url: `/api/workspaces/${space}${path}`, headers, ...(payload ? { payload } : {}) });
-  const wallet = async (space = workspace, id = randomUUID(), shares = 3) => {
+  const wallet = async (space = workspace, id = randomUUID(), shares = 3, currency = "RUB") => {
     const place = randomUUID();
     const answer = await api("POST", "/places", { id: place, name: "Брокер", kind: "shares", day: shift(-3),
-      positions: [{ id, name: "А", shares, price: 9, currency: "RUB" }] }, space);
+      positions: [{ id, name: "А", shares, price: 9, currency }] }, space);
     assert.equal(answer.statusCode, 201, answer.body);
     assert.equal(answer.json().positions[0].moex, null);
     return { place, id, path: `/positions/${id}/moex` };
@@ -58,7 +58,7 @@ async function fixture(t: TestContext) {
     const code = path.split("/").at(-1)!.split(".")[0];
     return Response.json({
       securities: { columns: ["SECID", "PREVPRICE", "PREVDATE", "CURRENCYID", "LOTSIZE"],
-        data: state.mode === "lost" ? [] : [[code, 12, state.previous, code === "AAPL" ? "USD" : "SUR", 10]] },
+        data: state.mode === "lost" ? [] : [[code, 12, state.previous, "SUR", 10]] },
       marketdata: { columns: ["SECID", "LAST", "MARKETPRICE", "UPDATETIME", "SYSTIME"],
         data: [[code, state.mode === "weekend" ? null : 12.34, null, "12:00:00", today + " 12:15:00"]] }
     });
@@ -70,7 +70,7 @@ async function fixture(t: TestContext) {
 
 test("search and link are scoped, price comes from ISS, both PUT paths protect it until unlink", async (t) => {
   const { api, fetch, wallet, days, other } = await fixture(t);
-  const { id, path, place } = await wallet();
+  const { id, path, place } = await wallet(undefined, undefined, 3, "EUR");
   assert.equal((await api("GET", "/moex/search?q=a")).statusCode, 400);
   assert.equal((await api("GET", "/moex/search?q=sb", undefined, randomUUID())).statusCode, 404);
   assert.equal((await api("POST", path, paper, other)).statusCode, 404);
@@ -83,7 +83,8 @@ test("search and link are scoped, price comes from ISS, both PUT paths protect i
   const link = await api("POST", path, { ...paper, price: 99 });
   assert.equal(link.statusCode, 200, link.body);
   assert.deepEqual(link.json().position.moex, { ...paper, lost: false });
-  assert.deepEqual(link.json().day, { positionId: id, day: today, priceDay: today, priceE4: 123400, sharesE6: 3_000_000 });
+  assert.equal(link.json().position.currency, "RUB");
+  assert.deepEqual(link.json().day, { positionId: id, currency: "RUB", day: today, priceDay: today, priceE4: 123400, sharesE6: 3_000_000 });
   assert.deepEqual(days(id).slice(0, -1), before);
   assert.deepEqual((await api("GET", "/bootstrap")).json().positions[0], link.json().position);
   const update = `/positions/${id}/days/${today}`;
@@ -100,12 +101,49 @@ test("search and link are scoped, price comes from ISS, both PUT paths protect i
   assert.equal((await api("PUT", update, { shares: 5, price: 99 })).json().priceE4, 990000);
 });
 
-test("currency, network and missing security do not replace a manual price or another link", async (t) => {
+test("preview leaves the EUR position untouched, wallet save commits shares, currency, link and price together", async (t) => {
+  const { api, wallet, state } = await fixture(t);
+  const { id, place } = await wallet(undefined, undefined, 3, "EUR");
+  const read = async () => {
+    const { positions, positionDays } = (await api("GET", "/bootstrap")).json();
+    return { positions, positionDays };
+  };
+  const save = (...positions: object[]) => api("PUT", `/places/${place}`, { day: today, positions });
+  const before = await read();
+  const bind = { id, shares: "4.5", moex: paper };
+  state.mode = "down";
+  assert.equal((await save(bind)).statusCode, 502);
+  state.mode = "ok";
+  const preview = await api("GET", "/moex/quote?secid=SBER&board=TQBR");
+  assert.deepEqual(preview.json(), { currency: "RUB", priceE4: 123400, priceDay: today });
+  assert.deepEqual(await read(), before);
+  assert.equal((await save(bind, { id: randomUUID(), shares: 2 })).statusCode, 400);
+  assert.deepEqual(await read(), before);
+  assert.equal((await save({ ...bind, price: "15" })).json().error.code, "MOEX_PRICE");
+  const saved = await save(bind);
+  assert.equal(saved.statusCode, 200, saved.body);
+  const linked = await read();
+  assert.deepEqual(linked.positions[0].moex, { ...paper, lost: false });
+  assert.equal(linked.positions[0].currency, "RUB");
+  assert.equal(linked.positionDays[0].currency, "EUR");
+  assert.deepEqual(linked.positionDays, [...before.positionDays,
+    { positionId: id, day: today, priceDay: today, sharesE6: 4500000, currency: "RUB", priceE4: 123400 }]);
+  assert.deepEqual(saved.json().positionDays, linked.positionDays);
+  const unlink = { id, shares: 5, price: "13.5", moex: null };
+  assert.equal((await save(unlink, { id: randomUUID() })).statusCode, 400);
+  assert.deepEqual(await read(), linked);
+  assert.equal((await save(unlink)).statusCode, 200);
+  const manual = await read();
+  assert.equal(manual.positions[0].moex, null);
+  assert.equal(manual.positions[0].currency, "RUB");
+  assert.deepEqual(manual.positionDays, [...before.positionDays,
+    { positionId: id, day: today, sharesE6: 5000000, currency: "RUB", priceE4: 135000 }]);
+});
+
+test("network failure and missing security do not replace a manual price or another link", async (t) => {
   const { api, wallet, state, days } = await fixture(t);
   const { id, path } = await wallet();
   const before = days(id);
-  const mismatch = await api("POST", path, { ...paper, secid: "AAPL" });
-  assert.equal(mismatch.json().error.message, "Эта бумага торгуется в USD, а место — в ₽");
   for (const mode of ["down", "5xx"]) {
     state.mode = mode;
     assert.equal((await api("POST", path, paper)).statusCode, 502);
@@ -130,21 +168,24 @@ test("currency, network and missing security do not replace a manual price or an
 test("preview and new rows use the server quote inside one wallet save, with the previous trading date on a weekend", async (t) => {
   const { app, api, state, days } = await fixture(t);
   state.mode = "weekend";
-  const preview = await api("GET", "/moex/quote?secid=SBER&board=TQBR&currency=RUB");
-  assert.deepEqual(preview.json(), { priceE4: 120000, priceDay: shift(-2) });
+  const preview = await api("GET", "/moex/quote?secid=SBER&board=TQBR");
+  assert.deepEqual(preview.json(), { priceE4: 120000, currency: "RUB", priceDay: shift(-2) });
   const place = randomUUID(), id = randomUUID();
-  const first = { id, name: "А", currency: "RUB", shares: "10000.000001", price: 999, moex: paper };
+  const first = { id, name: "А", currency: "EUR", shares: "10000.000001", price: 999, moex: paper };
   const create = { id: place, day: today, kind: "shares", name: "Брокер", positions: [first] };
   const added = await api("POST", "/places", create);
   assert.equal(added.statusCode, 201, added.body);
   assert.equal(added.json().positionDays[0].priceE4, 120000);
   assert.equal(added.json().positions[0].moex.secid, "SBER");
+  assert.equal(added.json().positions[0].currency, "RUB");
   assert.equal((await api("POST", "/places", create)).statusCode, 200);
   const second = { ...first, id: randomUUID(), moex: { ...paper, secid: "TMOS" } };
-  const put = (currency: string) => api("PUT", `/places/${place}`, { day: today, positions: [{ id, shares: 4 }, { ...second, currency }] });
-  assert.equal((await put("USD")).json().error.code, "MOEX_CURRENCY");
+  const put = () => api("PUT", `/places/${place}`, { day: today, positions: [{ id, shares: 4 }, second] });
+  state.mode = "down";
+  assert.equal((await put()).json().error.code, "MOEX_UNAVAILABLE");
   assert.equal(days(id)[0]!.shares_e6, 10_000_000_001);
-  assert.equal((await put("RUB")).statusCode, 200);
+  state.mode = "weekend";
+  assert.equal((await put()).statusCode, 200);
   assert.equal(days(second.id)[0]!.price_e4, 120000);
   assert.equal(days(id)[0]!.moex_price_day, shift(-2));
   await api("DELETE", `/positions/${second.id}`, {});

@@ -131,7 +131,7 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     const analyticsCurrency = typeof settings.analyticsCurrency === "string" && settings.analyticsCurrency ? settings.analyticsCurrency : workspace.currency;
     const { places, placeAmounts } = bootstrapPlaces(app, workspaceId, today, workspace.currency);
     const holdings = bootstrapPositions(app, workspaceId, today);
-    const placeCurrencies = [...new Set([...places, ...holdings.positions].map((item) => item.currency))];
+    const placeCurrencies = [...new Set([...places, ...holdings.positions, ...holdings.positionDays].map((item) => item.currency))];
     const extraDays: string[] = [];
     if (places.length) {
       // Для «за год» нужен курс самого дня, а у молодого кошелька — дня первой суммы.
@@ -140,8 +140,9 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
       extraDays.push(`${today.slice(0, 8)}01`, start > yearAgo ? start : yearAgo);
     }
     let historyStart = first;
+    const foreignPositions = new Set(holdings.positionDays.filter((day) => day.currency !== workspace.currency).map((day) => day.positionId));
     for (const position of holdings.positions) {
-      if (position.currency === workspace.currency || (position.archivedDay && position.archivedDay <= expensesSince)) continue;
+      if (!foreignPositions.has(position.id) || (position.archivedDay && position.archivedDay <= expensesSince)) continue;
       const start = position.createdDay < expensesSince ? expensesSince : position.createdDay;
       if (!historyStart || start < historyStart) historyStart = start;
     }

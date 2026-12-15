@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
-import { checkQuote, moexQuote, moexUnavailable, paperOf, searchMoex, type Paper, type Quote } from "./moex.js";
+import { moexQuote, moexUnavailable, paperOf, searchMoex, type Paper, type Quote } from "./moex.js";
 import { isPlaceDay, normalizePlaceName } from "./place-input.js";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, workspaceContext } from "./tenant-domain-guard.js";
 import { isUuid, jsonError, normalizeCurrencyCode } from "./validation.js";
@@ -23,7 +23,10 @@ type PositionRow = {
   moex_lost: number | null;
 };
 
-type DayRow = { position_id: string; day: string; shares_e6: number; price_e4: number; moex_price_day: string | null; moex_closed: number | null };
+type DayRow = {
+  position_id: string; day: string; shares_e6: number; price_e4: number; price_currency: string;
+  moex_price_day: string | null; moex_closed: number | null;
+};
 
 function positionJson(row: PositionRow) {
   return {
@@ -34,7 +37,7 @@ function positionJson(row: PositionRow) {
 }
 
 function dayJson(row: DayRow) {
-  return { positionId: row.position_id, day: row.day, sharesE6: row.shares_e6, priceE4: row.price_e4,
+  return { positionId: row.position_id, day: row.day, sharesE6: row.shares_e6, priceE4: row.price_e4, currency: row.price_currency,
     ...(row.moex_price_day ? { priceDay: row.moex_price_day } : {}) };
 }
 
@@ -98,10 +101,11 @@ function latestDay(app: FastifyInstance, workspaceId: string, id: string) {
 
 export function writeDay(app: FastifyInstance, workspaceId: string, id: string, day: string, values: DayValues) {
   const { shares, price, priceDay, closed } = values;
-  const row = app.db.prepare(`INSERT INTO position_days(workspace_id,position_id,day,shares_e6,price_e4,moex_price_day,moex_closed)
-    VALUES (?,?,?,?,?,?,?) ON CONFLICT(workspace_id,position_id,day) DO UPDATE SET shares_e6=excluded.shares_e6,
-      price_e4=excluded.price_e4,moex_price_day=excluded.moex_price_day,moex_closed=excluded.moex_closed
-    RETURNING *`).get(workspaceId, id, day, shares, price, priceDay ?? null, priceDay ? Number(!!closed) : null) as DayRow;
+  const row = app.db.prepare(`INSERT INTO position_days(workspace_id,position_id,day,shares_e6,price_e4,moex_price_day,moex_closed,price_currency)
+    SELECT workspace_id,id,?,?,?,?,?,currency FROM place_positions WHERE workspace_id=? AND id=?
+    ON CONFLICT(workspace_id,position_id,day) DO UPDATE SET shares_e6=excluded.shares_e6,
+      price_e4=excluded.price_e4,price_currency=excluded.price_currency,moex_price_day=excluded.moex_price_day,moex_closed=excluded.moex_closed
+    RETURNING *`).get(day, shares, price, priceDay ?? null, priceDay ? Number(!!closed) : null, workspaceId, id) as DayRow;
   return dayJson(row);
 }
 
@@ -110,7 +114,7 @@ export function insertPosition(app: FastifyInstance, workspaceId: string, placeI
   order: number, day: string, now: Date, quote?: Quote, createRequest = positionRequest(placeId, item, day)) {
   const row = app.db.prepare(`INSERT INTO place_positions(workspace_id,id,place_id,name,currency,sort_order,created_at,created_day,create_request,
     moex_secid,moex_board,moex_lost) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`)
-    .get(workspaceId, item.id, placeId, item.name, item.currency, order, now.toISOString(), day, createRequest,
+    .get(workspaceId, item.id, placeId, item.name, quote?.currency ?? item.currency, order, now.toISOString(), day, createRequest,
       item.moex?.secid ?? null, item.moex?.board ?? null, item.moex ? 0 : null) as PositionRow;
   return { position: positionJson(row), day: writeDay(app, workspaceId, item.id, day, { ...item, ...quote }) };
 }
@@ -119,6 +123,8 @@ const invalid = (message: string) => ({ status: 400, body: jsonError("VALIDATION
 const missing = { status: 404, body: jsonError("NOT_FOUND", "Position or place not found") };
 type Result = { status: number; body: unknown };
 
+const manualPrice = { status: 400, body: jsonError("MOEX_PRICE", "Цена с Мосбиржи. Чтобы вписать свою, отвяжите бумагу.") };
+
 // Одна проверка для PUT дня и общей кнопки «Сохранить». Количество можно прислать без цены.
 function editedDay(app: FastifyInstance, workspaceId: string, row: PositionRow, day: string, body: Record<string, unknown>): DayValues | Result {
   if (!row.moex_secid) return fields(body) ?? invalid("Invalid shares or price");
@@ -126,24 +132,31 @@ function editedDay(app: FastifyInstance, workspaceId: string, row: PositionRow, 
   const shares = scaled(body.shares, 6);
   if (shares === null || day < last.day) return invalid("Invalid day or shares");
   if (body.price !== undefined && scaled(body.price, 4) !== last.price_e4) {
-    return { status: 400, body: jsonError("MOEX_PRICE", "Цена с Мосбиржи. Чтобы вписать свою, отвяжите бумагу.") };
+    return manualPrice;
   }
   return { shares, price: last.price_e4, priceDay: last.moex_price_day ?? last.day, closed: !!last.moex_closed };
 }
 
-// У новой строки ещё нет id на сервере. Цену для неё получаем до транзакции кошелька.
-export async function newPositionQuotes(app: FastifyInstance, items: unknown[], day: string, now: Date) {
+const lostPaper = { status: 409, body: jsonError("MOEX_LOST", "Бумага больше не торгуется. Выберите другую.") };
+
+function setLink(app: FastifyInstance, workspaceId: string, id: string, paper: Paper | null, currency: string, lost = false) {
+  return app.db.prepare(`UPDATE place_positions SET moex_secid=?,moex_board=?,moex_lost=?,currency=?
+    WHERE workspace_id=? AND id=? RETURNING *`).get(paper?.secid ?? null, paper?.board ?? null,
+    paper ? Number(lost) : null, currency, workspaceId, id) as PositionRow;
+}
+
+// Запросы к бирже завершаются до начала транзакции кошелька.
+export async function positionQuotes(app: FastifyInstance, items: unknown[], day: string, now: Date) {
   const quotes = new Map<string, Quote>();
   for (const input of items) {
-    if (!input || typeof input !== "object" || !("moex" in input)) continue;
-    const item = positionInput(input);
-    if (!item?.moex || day < localDateKey(now, "Etc/GMT+12")) return invalid("Invalid new position or day");
+    if (!input || typeof input !== "object" || !("moex" in input) || input.moex === null) continue;
+    const paper = paperOf(input.moex);
+    if (!paper || !("id" in input) || !isUuid(input.id) || day < localDateKey(now, "Etc/GMT+12")) return invalid("Invalid position or day");
     let quote;
-    try { quote = await moexQuote(app, item.moex); }
+    try { quote = await moexQuote(app, paper); }
     catch (error) { return moexUnavailable(app, error); }
-    const result = checkQuote(quote, item.currency);
-    if ("status" in result) return result;
-    quotes.set(item.id, result.quote);
+    if (!quote) return lostPaper;
+    quotes.set(input.id, quote);
   }
   return { quotes };
 }
@@ -178,7 +191,6 @@ export function preparePositionChanges(app: FastifyInstance, workspaceId: string
       writes.push(() => insertPosition(app, workspaceId, placeId, added, order, day, now, quotes.get(id)));
       continue;
     }
-    if (item.moex !== undefined) return invalid("Use the position link route");
     if (!current || current.place_id !== placeId || day < current.created_day) return invalid("Invalid position or day");
     if (item.removed === true) {
       if (Object.keys(item).length !== 2) return invalid("Unexpected fields for removal");
@@ -198,7 +210,20 @@ export function preparePositionChanges(app: FastifyInstance, workspaceId: string
           .run(name, workspaceId, id));
       }
     }
-    if (item.shares !== undefined || item.price !== undefined || item.name === undefined) {
+    if (item.moex !== undefined) {
+      const paper = paperOf(item.moex);
+      const quote = quotes.get(id);
+      const shares = scaled(item.shares, 6);
+      if (shares === null || day < latestDay(app, workspaceId, id).day) return invalid("Invalid day or shares");
+      if (item.moex !== null && (!paper || !quote)) return invalid("Invalid paper");
+      if (quote && item.price !== undefined && scaled(item.price, 4) !== quote.price) return manualPrice;
+      const values = quote ? { shares, ...quote } : fields(item);
+      if (!values) return invalid("Invalid price");
+      writes.push(() => {
+        setLink(app, workspaceId, id, paper ?? null, quote?.currency ?? current.currency);
+        writeDay(app, workspaceId, id, day, values);
+      });
+    } else if (item.shares !== undefined || item.price !== undefined || item.name === undefined) {
       const values = editedDay(app, workspaceId, current, day, item);
       if ("status" in values) return values;
       writes.push(() => writeDay(app, workspaceId, id, day, values));
@@ -243,20 +268,13 @@ export async function registerPositionRoutes(app: FastifyInstance): Promise<void
   // Предпросмотр в ещё не сохранённом кошельке. При записи цену также берёт сервер.
   app.get(`${root}/moex/quote`, read, async (request, reply) => {
     const paper = paperOf(request.query);
-    const currency = normalizeCurrencyCode((request.query as { currency?: unknown }).currency);
-    if (!paper || !currency) return reply.code(400).send(jsonError("VALIDATION", "Invalid paper or currency"));
+    if (!paper) return reply.code(400).send(jsonError("VALIDATION", "Invalid paper"));
     let quote;
     try { quote = await moexQuote(app, paper); }
     catch (error) { return reply.code(502).send(moexUnavailable(app, error).body); }
-    const result = checkQuote(quote, currency);
-    if ("status" in result) return reply.code(result.status).send(result.body);
-    return { priceE4: result.quote.price, priceDay: result.quote.priceDay };
+    if (!quote) return reply.code(lostPaper.status).send(lostPaper.body);
+    return { priceE4: quote.price, priceDay: quote.priceDay, currency: quote.currency };
   });
-
-  const setLink = (workspaceId: string, id: string, paper: Paper | null, lost = false) =>
-    app.db.prepare(`UPDATE place_positions SET moex_secid=?,moex_board=?,moex_lost=?
-      WHERE workspace_id=? AND id=? RETURNING *`).get(paper?.secid ?? null, paper?.board ?? null,
-      paper ? Number(lost) : null, workspaceId, id) as PositionRow;
 
   app.post(`${path}/moex`, options, async (request, reply) => {
     const { workspaceId } = workspaceContext(request);
@@ -279,14 +297,13 @@ export async function registerPositionRoutes(app: FastifyInstance): Promise<void
       const same = current.moex_secid === paper.secid && current.moex_board === paper.board;
       if (refresh && !same) return { status: 200, body: { position: positionJson(current), day: dayJson(last) } };
       if (!quote && same) {
-        const lost = setLink(workspaceId, positionId, paper, true);
+        const lost = setLink(app, workspaceId, positionId, paper, current.currency, true);
         return { status: 200, body: { position: positionJson(lost), day: dayJson(last) } };
       }
-      const result = checkQuote(quote, current.currency);
-      if ("status" in result) return result;
-      const price = result.quote;
-      const binding = !same || !!current.moex_lost;
-      const row = binding ? setLink(workspaceId, positionId, paper) : current;
+      if (!quote) return lostPaper;
+      const price = quote;
+      const binding = !same || !!current.moex_lost || current.currency !== price.currency;
+      const row = binding ? setLink(app, workspaceId, positionId, paper, price.currency) : current;
       const now = new Date();
       let day = dayJson(last);
       if (binding) {
@@ -306,7 +323,7 @@ export async function registerPositionRoutes(app: FastifyInstance): Promise<void
   app.delete(`${path}/moex`, options, change((workspaceId, params) => {
     const current = byId(workspaceId, params.positionId!);
     if (!current || current.archived_at) return missing;
-    const row = setLink(workspaceId, current.id, null);
+    const row = setLink(app, workspaceId, current.id, null, current.currency);
     return { status: 200, body: { position: positionJson(row), day: dayJson(latestDay(app, workspaceId, row.id)) } };
   }));
 

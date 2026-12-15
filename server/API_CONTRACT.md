@@ -497,7 +497,7 @@ invisible characters; two places may share a name.
   - `{id, name, currency, shares, price}` adds a position under the same rules as creation. A matching retry
     with the same id and day is harmless. A conflicting id returns `409 IDEMPOTENCY_CONFLICT`.
   - `{id, shares, price}` replaces that day's quantity and price. Include `name` and `version` to rename
-    the position, or send just `{id, name, version}` to rename without writing a price. Currency stays fixed.
+    the position, or send just `{id, name, version}` to rename without writing a price. Only linking a security can change the currency.
   - `{id, removed: true}` archives a position from that day, preserving earlier days. Omitted positions stay intact.
   - Success returns `200 {place, positions, positionDays}` for this wallet in bootstrap format.
     Invalid changes return `400 VALIDATION`, an absent or archived wallet returns `404 NOT_FOUND`.
@@ -522,7 +522,7 @@ type PlacePosition = {
   id: string
   placeId: string
   name: string
-  currency: string // immutable ISO 4217 price currency
+  currency: string // current ISO 4217 price currency
   moex: { secid: string; board: string; lost: boolean } | null
   sortOrder: number
   version: number
@@ -531,7 +531,7 @@ type PlacePosition = {
   archivedAt: string | null
   archivedDay: string | null
 }
-type PositionDay = { positionId: string; day: string; sharesE6: number; priceE4: number; priceDay?: string }
+type PositionDay = { positionId: string; day: string; sharesE6: number; priceE4: number; currency: string; priceDay?: string }
 ```
 
 Any member can write while online. Paths below are relative to `/api/workspaces/:workspaceId`.
@@ -560,15 +560,17 @@ Any member may use these workspace routes. Mutations require the usual origin an
 
 - `GET /moex/search?q=…` returns `{securities: [{secid,board,shortname,isin}]}` for 2–80 characters,
   up to 20 traded shares and funds on TQBR or TQTF. Search results are cached for 10 minutes.
-- `GET /moex/quote?secid=…&board=…&currency=…` returns `{priceE4,priceDay}` for a draft.
+- `GET /moex/quote?secid=…&board=…` returns `{priceE4,priceDay,currency}` without writing a day.
 - `POST /positions/:positionId/moex` with `{secid,board,tz?}` links the security and writes the
   server quote with the latest quantity. With `{refresh:true}` it updates the existing link on open.
   A missing security sets `lost` and keeps the last price. Quotes are cached for 15 minutes.
 - `DELETE /positions/:positionId/moex` with `{}` clears the link. Both mutations return `{position,day}`.
-- New rows in `POST /places` and `PUT /places/:placeId` accept `moex: {secid,board}`. The server obtains
-  the price before the wallet transaction. Both PUT paths accept just `shares` for linked rows and
-  reject a different price with `400 MOEX_PRICE`. A currency mismatch returns `400 MOEX_CURRENCY`,
-  an unavailable security `409 MOEX_LOST`, a failed ISS request `502 MOEX_UNAVAILABLE`.
+- New rows in `POST /places` and `PUT /places/:placeId` accept `moex: {secid,board}`. For existing rows
+  the wallet PUT accepts `{id,shares,moex:{secid,board}}` to link or `{id,shares,price,moex:null}` to unlink.
+  The server obtains the quote before the transaction and commits the link, currency and day together.
+  The security determines the currency (`SUR` becomes `RUB`). Earlier days keep their own currencies.
+- Both PUT paths accept just `shares` for linked rows and reject a different price with `400 MOEX_PRICE`.
+  An unavailable security returns `409 MOEX_LOST`, a failed ISS request `502 MOEX_UNAVAILABLE`.
 
 `priceDay` records the trading date even for a later link or quantity change. The closing run uses
 history for that Moscow date at 19:15. No history row means no write. Only the server contacts ISS.

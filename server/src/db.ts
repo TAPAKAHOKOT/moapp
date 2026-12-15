@@ -873,6 +873,11 @@ export function openDatabase(path: string): Database.Database {
           ALTER TABLE place_positions ADD COLUMN moex_secid TEXT;
           ALTER TABLE place_positions ADD COLUMN moex_board TEXT;
           ALTER TABLE place_positions ADD COLUMN moex_lost INTEGER CHECK(moex_lost IN (0,1));
+          ALTER TABLE position_days ADD COLUMN price_currency TEXT;
+          UPDATE position_days SET price_currency=(
+            SELECT p.currency FROM place_positions p
+            WHERE p.workspace_id=position_days.workspace_id AND p.id=position_days.position_id
+          );
           ALTER TABLE position_days ADD COLUMN moex_price_day TEXT;
           ALTER TABLE position_days ADD COLUMN moex_closed INTEGER CHECK(moex_closed IN (0,1));
         `);

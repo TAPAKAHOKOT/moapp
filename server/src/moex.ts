@@ -146,13 +146,3 @@ export function moexUnavailable(app: FastifyInstance, error: unknown) {
   app.log.warn({ err: error }, "MOEX ISS request failed");
   return { status: 502, body: jsonError("MOEX_UNAVAILABLE", "Мосбиржа не отвечает. Цену можно вписать руками.") };
 }
-
-export function checkQuote(quote: Quote | null, currency: string): { quote: Quote } | { status: number; body: ReturnType<typeof jsonError> } {
-  if (!quote) return { status: 409, body: jsonError("MOEX_LOST", "Бумага больше не торгуется. Выберите другую.") };
-  if (quote.currency !== currency) {
-    const unit = currency === "RUB" ? "₽" : currency;
-    const traded = quote.currency === "RUB" ? "₽" : quote.currency;
-    return { status: 400, body: jsonError("MOEX_CURRENCY", `Эта бумага торгуется в ${traded}, а место — в ${unit}`) };
-  }
-  return { quote };
-}
