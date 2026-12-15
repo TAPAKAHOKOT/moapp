@@ -464,7 +464,19 @@ describe('Неделя до цели', () => {
     })
   })
 
-  it.each(['EUR', 'USD'])('в %s округляет неделю, «тратили» и столбики до единицы, остаток хранит точно', (code) => {
+  it('для валюты без дробной части округляет до единицы', () => {
+    const code = 'JPY'
+    const data = { ...source, categories: [], currencies: [{ code, name: 'Иена', symbol: '¥', decimals: 0 }],
+      goal: { plans: [{ fromMonth: month, currency: code, amountMinor: 100 }] },
+      expenses: [{ ...record('2027-02-10', 'products', 0), amountMinor: 346, currency: code }],
+      incomes: [{ ...record('2027-02-05', 'salary', 0), amountMinor: 790, currency: code }] }
+    expect(weekLine(data, code, today, timeZone)).toMatchObject({
+      remainingMinor: 344, limitMinor: 172, previousWeeklyMinor: 173,
+      weeks: [{}, {}, { availableMinor: 172 }, { availableMinor: 172 }],
+    })
+  })
+
+  it.each(['EUR', 'USD', 'RUB'])('в %s округляет неделю, «тратили» и столбики до единицы, остаток хранит точно', (code) => {
     const data = { ...source, categories: [], goal: { plans: [{ fromMonth: month, currency: code, amountMinor: 100_00 }] },
       expenses: [{ ...record('2027-02-10', 'products', 0), amountMinor: 345_20, currency: code }],
       incomes: [{ ...record('2027-02-05', 'salary', 790), currency: code }] }

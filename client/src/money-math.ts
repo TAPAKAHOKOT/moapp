@@ -463,8 +463,7 @@ function monthSpending(source: MonthSource, currency: string, today: string, fac
   }
 
   const scale = 10 ** (source.currencies.find((item) => item.code === currency)?.decimals ?? 2)
-  // У динара тоже есть дробная часть, но шаг недели для него остаётся 50.
-  const stepMinor = currency === 'RSD' || scale === 1 ? 50 * scale : scale
+  const stepMinor = currency === 'RSD' ? 50 * scale : scale
   return {
     obligatoryMinor, paidMinor, spentMinor, daily, day, days, lastDay, elapsed, scale, stepMinor,
     previous, lookback, previousWeeklyMinor: roundWeek(previous * 7 / lookback, stepMinor),
