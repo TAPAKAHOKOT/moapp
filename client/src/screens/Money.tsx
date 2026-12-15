@@ -131,14 +131,14 @@ export function MoneySheets({ sheet, onSheet, workspaceId, bootstrap, setBootstr
 }
 
 /** Маленький вид: итог коротко и рост с 1-го; места без курса не входят в итог — об этом коротко ниже. */
-export function MoneySmallCard({ bootstrap, today }: Pick<CardProps, 'bootstrap' | 'today'>) {
-  const { summary } = useMoney(bootstrap, today)
+export function MoneySmallCard({ bootstrap, today, selected }: Pick<CardProps, 'bootstrap' | 'today'> & { selected: string }) {
+  const { currency, summary } = useMoney(bootstrap, today)
   const missing = missingCaption(summary.missingRates)
   return <div className="chart-card small money-card">
     <h2>Деньги</h2>
     <p>на сегодня</p>
     {summary.rows.length ? <>
-      <p className="money-total small">{formatMoneyCompact(summary.total)}</p>
+      <p className="money-total small">{formatMoneyCompact(summary.total)}{currency !== selected && <> <small>{currency}</small></>}</p>
       {summary.change !== null && <p className="money-change"><span className={tone(Math.round(summary.change))}>{formatCompactChange(summary.change)}</span> с 1-го</p>}
       {missing && <p className="money-missing">{missing}</p>}
     </> : <p className="mini-empty">Добавьте кошельки</p>}

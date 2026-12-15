@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AnalyticsBlocksEditor, AnalyticsView } from './screens/Analytics'
-import { MoneyCard, MoneySheets } from './screens/Money'
+import { MoneyCard, MoneySheets, MoneySmallCard } from './screens/Money'
 import type { MoneySheet } from './screens/Money'
 import { broker, brokerCash, newPrices, oldPrices, positions } from './test/fixtures/february-2027'
 import { screenBlocks } from './screen-blocks'
@@ -139,6 +139,15 @@ describe('the «Деньги» card', () => {
     expect(row('Наличные').querySelector('small')!.className).toBe('stale')
     expect(row('Т-Банк').querySelector('small')!.className).toBe('')
     expect((screen.getByRole('button', { name: 'Добавить кошелёк' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('в маленьких «Деньгах» подписывает валюту только при отличии от аналитики', () => {
+    const bootstrap = workspace()
+    const view = render(<MoneySmallCard bootstrap={bootstrap} today={today} selected="EUR"/>)
+    const total = () => textOf(card().querySelector('.money-total')!)
+    expect(total()).toBe('768 тыс. RSD')
+    view.rerender(<MoneySmallCard bootstrap={bootstrap} today={today} selected="RSD"/>)
+    expect(total()).toBe('768 тыс.')
   })
 
   it('waits empty with a way to add the first place', () => {

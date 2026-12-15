@@ -9,8 +9,8 @@ type Calculation = Extract<WeekLine, { weeks: unknown }>
 type Amount = (minor: number) => string
 
 const dayCount = (days: number) => `${days} ${pluralRu(days, ['день', 'дня', 'дней'])}`
-const amountFor = (line: Calculation, currencies: Currency[]): Amount =>
-  (minor) => money(Math.round(minor), line.currency, currencies, false)
+const amountFor = (line: Calculation, currencies: Currency[], selected = line.currency): Amount =>
+  (minor) => money(Math.round(minor), line.currency, currencies, false) + (selected === line.currency ? '' : ` ${line.currency}`)
 
 export const scheduledIncome = (day: number) => `Доход записан на ${day}-е`
 
@@ -33,12 +33,12 @@ export function weekCaption(line: WeekLine | null, currencies: Currency[]) {
   return line.kind === 'end' ? `до конца ${monthOf(line.month)} можно ${limit}` : `дальше по ${limit} в неделю`
 }
 
-export function weekWording(line: WeekLine, currencies: Currency[]) {
+export function weekWording(line: WeekLine, currencies: Currency[], selected?: string) {
   const month = monthOf(line.month)
   if (line.kind === 'income') return { title: `Запишите доход ${month}`, hint: '— тогда посчитаю неделю' }
   if (line.kind === 'scheduled') return { title: scheduledIncome(line.scheduledDay), hint: 'учту с этого дня' }
   if (line.kind === 'rates') return { title: 'Неделя до цели', hint: 'не хватает курса' }
-  const amount = amountFor(line, currencies)
+  const amount = amountFor(line, currencies, selected)
   if (line.kind === 'miss') return { title: `Цель ${month} не выйдет`, hint: missHint(line, amount) }
   if (line.kind === 'end') return {
     title: `До конца ${month} можно ${amount(line.limitMinor)}`, hint: `${dayCount(line.days)}, включая сегодня`,
@@ -47,11 +47,11 @@ export function weekWording(line: WeekLine, currencies: Currency[]) {
   return { title: `по ${amount(line.limitMinor)} в неделю`, hint: [incomeNote(line), spent].filter(Boolean).join(' · ') }
 }
 
-export function WeekButton({ line, currencies, onOpen }: {
-  line: WeekLine; currencies: Currency[]; onOpen?: () => void
+export function WeekButton({ line, currencies, selected, onOpen }: {
+  line: WeekLine; currencies: Currency[]; selected: string; onOpen?: () => void
 }) {
   const id = useId()
-  const { title, hint } = weekWording(line, currencies)
+  const { title, hint } = weekWording(line, currencies, selected)
   const text = <span className="week-text" id={id}>
     {line.kind === 'week' && <span>Дальше </span>}
     <b className={line.kind === 'miss' ? 'week-warning' : undefined}>{title}</b>{' '}
@@ -85,8 +85,8 @@ export function WeekBars({ weeks, day, amount }: { weeks: Calculation['weeks']; 
   </div>
 }
 
-export function WeekSheet({ line, currencies, onClose }: {
-  line: Exclude<WeekLine, { kind: 'income' }>; currencies: Currency[]; onClose: () => void
+export function WeekSheet({ line, currencies, selected, onClose }: {
+  line: Exclude<WeekLine, { kind: 'income' }>; currencies: Currency[]; selected: string; onClose: () => void
 }) {
   if (line.kind === 'scheduled') return <ListSheet title="Неделя до цели" onClose={onClose}>
     <p className="sheet-copy">{scheduledIncome(line.scheduledDay)}. С этого дня посчитаю неделю.</p>
@@ -97,12 +97,12 @@ export function WeekSheet({ line, currencies, onClose }: {
   const { month, days, lastDay, obligatoryCount, remainingMinor } = line
   const name = monthOf(month)
   const amount = amountFor(line, currencies)
-  const { title, hint } = weekWording(line, currencies)
+  const { title, hint } = weekWording(line, currencies, selected)
   const due = [...new Set(line.expectedDays)].sort((a, b) => a - b).map((day) => `${day}-го`).join(', ')
   return <ListSheet title="Неделя до цели" onClose={onClose}>
     <div className="week-sheet">
       {line.kind === 'week' ? <>
-        <p className="week-value">по {amount(line.limitMinor)} <small>в неделю</small></p>
+        <p className="week-value">по {amountFor(line, currencies, selected)(line.limitMinor)} <small>в неделю</small></p>
         <p className="place-hint">до {lastDay} {name}, чтобы отложить {amount(line.goalMinor)}. Тратили по {amount(line.previousWeeklyMinor)}.</p>
       </> : <>
         <p className={line.kind === 'miss' ? 'week-value week-warning' : 'week-value'}>{title}</p>

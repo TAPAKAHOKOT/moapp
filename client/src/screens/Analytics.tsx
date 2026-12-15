@@ -317,7 +317,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     const sorted=[...items].sort((left,right)=>right.value-left.value)
     return <div className="mini-list">{sorted.slice(0,3).map((item)=><div key={item.key}><i style={{background:item.color}}/><span>{item.label}</span><b>{Math.round(item.value/(total||1)*100)}%</b></div>)}{sorted.length>3&&<small>и ещё {sorted.length-3}</small>}</div>
   }
-  const smallCard=(id:string)=>id==='money'?<MoneySmallCard key="money" bootstrap={bootstrap} today={today}/>
+  const smallCard=(id:string)=>id==='money'?<MoneySmallCard key="money" selected={target} bootstrap={bootstrap} today={today}/>
     :id==='trend'?<div key="trend" className="chart-card small"><h2>Динамика</h2>{data.convertedCount?<div className="mini-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="line" compact labels={trend.labels} pointLabels={trend.pointLabels} values={trendValues} color={chartColor} fillColor={chart.fill} pointRadius={0} target={target} currencies={bootstrap.currencies} textColor={chartText} gridColor={chartGrid} maxTicksLimit={7}/></Suspense></div>:<p className="mini-empty">{data.expenseCount?'Нет курса':emptyShort}</p>}</div>
     :id==='categories'?<div key="categories" className="chart-card small"><h2>Категории</h2>{byCategory.length?topShares(byCategory.map((item)=>({key:item.categoryId,label:item.name,color:item.color||'#a9afa5',value:item.value}))):<p className="mini-empty">{emptyShort}</p>}</div>
     :id==='tags'?(showTags&&<div key="tags" className="chart-card small"><h2>Теги</h2>{byTag.length?topShares(byTag.map((item,index)=>({key:item.id,label:item.label,color:tagColors[index]!,value:item.value}))):<p className="mini-empty">{emptyShort}</p>}</div>)

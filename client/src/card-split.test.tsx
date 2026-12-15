@@ -62,7 +62,7 @@ describe(name, () => {
     const chart = weeks()
     const line = weekLine(updated, currency, today, timeZone)
     if (line?.kind !== 'week') throw new Error('Ожидалась неделя до цели')
-    rerender(<WeekSheet line={line} currencies={data.currencies} onClose={vi.fn()}/>)
+    rerender(<WeekSheet line={line} selected={currency} currencies={data.currencies} onClose={vi.fn()}/>)
     const sheet = screen.getByRole('dialog', { name: 'Неделя до цели' })
     expect(sheet.textContent!.replace(/\s/g, ' ')).toContain('Тратили по 30 000.')
     expect(weeks(sheet)).toBe(chart)

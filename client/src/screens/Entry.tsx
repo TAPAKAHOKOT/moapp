@@ -1270,7 +1270,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   }
   // Эти блоки одинаковы у любой записи. В превью свайпа и настройке экрана — неживые копии.
   const fixedBlock = (id: string, live = true) => id === 'week'
-    ? week ? <WeekButton line={week} currencies={bootstrap.currencies} onOpen={live ? openWeek : undefined}/> : <div className="entry-week">Неделя до цели</div>
+    ? week ? <WeekButton line={week} selected={form.currency} currencies={bootstrap.currencies} onOpen={live ? openWeek : undefined}/> : <div className="entry-week">Неделя до цели</div>
     : id === 'today' ? todaySpent && <TodayLine total={todaySpent}/>
     : id === 'usual' ? <UsualChips items={usualItems} categories={income ? incomeCategories : bootstrap.categories} tags={income ? NO_TAGS : tags} currencies={bootstrap.currencies} usualCurrency={defaultCurrency()} inert={!live} onPick={live ? pickUsual : undefined} income={income}/>
     : null
@@ -1306,7 +1306,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
           {swipePreview && <div ref={lowerPreviewRef} className="entry-lower-preview" aria-hidden="true" inert><EntryLowerPreview units={tail} main={previewTiles.shown} additional={previewTiles.more} tags={tags} tagOrder={tagOrder} state={swipePreview} renderFixed={(id) => fixedBlock(id, false)} withTags={previewKind !== 'income'}/></div>}
         </div>
       </>}
-    {weekOpen && week && week.kind !== 'income' && <WeekSheet line={week} currencies={bootstrap.currencies} onClose={() => setWeekOpen(false)}/>}
+    {weekOpen && week && week.kind !== 'income' && <WeekSheet line={week} selected={form.currency} currencies={bootstrap.currencies} onClose={() => setWeekOpen(false)}/>}
     {dateSheet && <DateSheet value={entryDate} onClose={() => setDateSheet(false)} onPick={(value) => { setForm({ ...form, occurredAt: value }); setDateSheet(false) }}/>}
     {categorySheet && <CategorySheet categories={additional} selectedId={selectedCategoryId ?? undefined} onClose={() => setCategorySheet(false)} onPick={chooseCategory}/>}
     {noteSheet && <NoteSheet value={form.note} onClose={() => setNoteSheet(false)} onSave={(note) => { setForm({ ...form, note }); setNoteSheet(false) }}/>}

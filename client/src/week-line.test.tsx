@@ -66,6 +66,13 @@ describe('Строка недели на «Расходе»', () => {
     expect(week()).toBeTruthy()
   })
 
+  it('подписывает неделю в валюте пространства, когда вводим в другой валюте', () => {
+    const currencies = [...data.currencies, { code: 'EUR', decimals: 2, name: 'Евро', symbol: '€' }]
+    render(<Entry bootstrap={{ ...data, currencies, settings: { lastCurrency: 'EUR' } }}/>)
+    expect(plain(week())).toContain('по 20 650 RSD в неделю тратили по 30 000 RSD')
+    expect(plain(open())).toContain('по 20 650 RSD в неделю')
+  })
+
   it('применяет свою цель и обязательную аренду после общего сохранения в сетке, пока зарплату ещё ждём', async () => {
     vi.setSystemTime(now)
     // В феврале аренду ещё не платили. После отметки отложим на неё 50 000 по прошлым месяцам.
