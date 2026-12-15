@@ -259,6 +259,11 @@ try {
   assert.equal(await zhenya.page.locator('.analytics-cards .money-card.small').count(), 0, 'у Жени карточка большая')
   console.log('у Саши маленькая карточка, у Жени — большая')
   // Саша возвращает карточке большой вид: место удаляют из его шторки.
+  await page.getByRole('button', { name: 'Показать кошельки' }).tap()
+  await row(page, renamed).waitFor()
+  await page.waitForSelector('.money-card:not(.small):not([data-resizing])')
+  await page.getByRole('button', { name: 'Свернуть кошельки' }).tap()
+  await page.waitForSelector('.analytics-cards .money-card.small:not([data-resizing])')
   const big = settingsSaved(page, /"analyticsBlocks"/)
   await page.locator('.screen-edit-open[aria-label="Настроить экран"]').click()
   await page.getByRole('button', { name: 'Размер «Деньги»: маленькая, сделать большой' }).click()

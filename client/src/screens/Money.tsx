@@ -1,11 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { assetAmountInput, type Bootstrap } from '../format'
 import { positionMinor, stockTotals, stocksOnDay, type StockRow } from '../money-math'
 import type { Currency, Place, PlaceAmount, PlacePosition } from '../types'
 import { WorkspaceApiError as ApiError, type CreatedPlace, createPlace, deletePlace, forgetPlace, getSessionContext, isObjectNotFound, isPlaceGone, isSameSession, putPlaceAmount, updatePlace } from '../workspace-api'
 import { DIRECT_SAVE_MS, saveTimeout, saveStocks, type NewPosition, type PositionChange, type SavedStocks } from '../workspace-api'
 import { PINNED_CURRENCIES, amountToMinor, cachedNumberFormat, formatAmountInput, localDateKey, sanitizeAmount, workspaceCurrency } from '../utils'
-import { ChevronIcon, ConfirmSheetContent, CurrencySheet, GlideSlot, keepLeaving, tap, useConfirm, useDialog } from '../ui'
+import { AnalyticsVisible } from '../analytics-visibility'
+import { CARD_MOTION_MS, ChevronIcon, ConfirmSheetContent, CurrencySheet, GlideSlot, keepLeaving, prefersReducedMotion, tap, trackEasing, useConfirm, useDialog } from '../ui'
 import {
   COIN_SCALE, PLACE_COINS, coinHistory, coinRateDay, currencyInWords, formatPrice, formatPriceChange,
   changeTone, formatChange, formatCompactChange, formatDayMonth, formatDaysAgo, formatMoneyCompact, formatPlaceChange, formatPlaceDelta, formatPlaceMoney,
@@ -52,16 +53,107 @@ type CardProps = {
   /** Сегодняшний день по календарю телефона. */
   today: string
   onOpen: (sheet: MoneySheet) => void
+  small?: boolean
+  selected?: string
 }
 
-export function MoneyCard({ bootstrap, online, today, onOpen }: CardProps) {
+// При переходе между одной и двумя колонками соседи могут сменить и ряд, и столбец.
+// Снимаем размеры только при касании. В кадре двигаем карточки и границы «Денег», не растягивая текст.
+function useMoneyExpansion(canExpand: boolean) {
+  const [expanded, setExpanded] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const before = useRef(new Map<HTMLElement, DOMRect>())
+  useEffect(() => { if (!canExpand) setExpanded(false) }, [canExpand])
+  const toggle = () => {
+    tap(4)
+    const grid = ref.current?.parentElement
+    if (grid && !prefersReducedMotion()) {
+      for (const node of grid.children) {
+        if (!(node instanceof HTMLElement)) continue
+        const rect = node.getBoundingClientRect()
+        // Быстрый обратный тап продолжает с видимого размера, пока сетка уже в конечном.
+        if (node === ref.current && node.hasAttribute('data-resizing')) {
+          rect.width = parseFloat(node.style.getPropertyValue('--money-width'))
+          rect.height = parseFloat(node.style.getPropertyValue('--money-height'))
+        }
+        before.current.set(node, rect)
+      }
+    }
+    setExpanded((value) => !value)
+  }
+  useLayoutEffect(() => {
+    const card = ref.current
+    if (!card || !before.current.size) return
+    const moves = Array.from(before.current, ([node, from]) => {
+      const to = node.getBoundingClientRect()
+      return { node, x: from.left - to.left, y: from.top - to.top, from, to }
+    })
+    before.current.clear()
+    const size = moves.find(({ node }) => node === card)
+    if (!size) return
+    let frame = 0
+    let start: number | undefined
+    const clear = () => {
+      cancelAnimationFrame(frame)
+      for (const { node, x, y } of moves) if (x || y) node.style.translate = ''
+      card.style.removeProperty('--money-width')
+      card.style.removeProperty('--money-height')
+      card.removeAttribute('data-resizing')
+    }
+    const paint = (rest: number) => {
+      for (const { node, x, y } of moves) {
+        if (x || y) node.style.translate = `${x * rest}px ${y * rest}px`
+      }
+      for (const side of ['width', 'height'] as const) {
+        const value = size.to[side] + (size.from[side] - size.to[side]) * rest
+        card.style.setProperty(`--money-${side}`, `${value}px`)
+      }
+    }
+    const step = (time: number) => {
+      start ??= time
+      const progress = (time - start) / CARD_MOTION_MS
+      if (progress >= 1) { clear(); return }
+      paint(1 - trackEasing(progress))
+      frame = requestAnimationFrame(step)
+    }
+    card.setAttribute('data-resizing', '')
+    paint(1)
+    frame = requestAnimationFrame(step)
+    return clear
+  }, [expanded])
+  return { ref, expanded: canExpand && expanded, toggle, setExpanded }
+}
+
+// На свайп между вкладками подписана только раскрытая карточка. Подготовленные суммы и строки
+// обычной карточки не надо рисовать заново при каждом появлении края «Аналитики».
+function FoldOnLeave({ setExpanded }: { setExpanded: (value: boolean) => void }) {
+  const visible = useContext(AnalyticsVisible)
+  useEffect(() => { if (!visible) setExpanded(false) }, [visible, setExpanded])
+  return null
+}
+
+export function MoneyCard({ bootstrap, online, today, onOpen, small = false, selected }: CardProps) {
   const { currency, summary, rateDay } = useMoney(bootstrap, today)
   const open = (next: MoneySheet) => { tap(4); onOpen(next) }
   const empty = summary.rows.length === 0
   const missing = missingCaption(summary.missingRates)
-  return <div className="chart-card money-card">
-    <div><h2>Деньги</h2><p>{empty ? 'Где сколько лежит: карты, наличные, крипта, брокер' : totalCaption(currency, rateDay)}</p></div>
-    <GlideSlot view={empty ? 'empty' : 'places'} className="money-body">
+  const { ref, expanded, toggle, setExpanded } = useMoneyExpansion(small && !empty)
+  const compact = small && !expanded
+  const add = compact && empty
+  const compactCaption = rateDay ? `курс на ${rateDay}` : 'на сегодня'
+  return <div ref={ref} className={compact ? 'chart-card small money-card' : 'chart-card money-card'}>
+    {expanded && <FoldOnLeave setExpanded={setExpanded}/>}
+    <h2>Деньги</h2>
+    {small && <button type="button" className="money-toggle" disabled={add && !online}
+      aria-label={add ? 'Добавить первый кошелёк' : expanded ? 'Свернуть кошельки' : 'Показать кошельки'}
+      aria-expanded={add ? undefined : expanded} aria-haspopup={add ? 'dialog' : undefined}
+      onClick={add ? () => open({ kind: 'new' }) : toggle}><ChevronIcon/></button>}
+    <p>{compact ? compactCaption : empty ? 'Где сколько лежит: карты, наличные, крипта, брокер' : totalCaption(currency, rateDay)}</p>
+    {compact ? empty ? <p className="mini-empty">Добавьте кошельки</p> : <>
+      <p className="money-total small">{formatMoneyCompact(summary.total)}{selected && currency !== selected && <> <small>{currency}</small></>}</p>
+      {summary.change !== null && <p className="money-change"><span className={tone(Math.round(summary.change))}>{formatCompactChange(summary.change)}</span> с 1-го</p>}
+      {missing && <p className="money-missing">{missing}</p>}
+    </> : <GlideSlot view={empty ? 'empty' : 'places'} className="money-body">
       {empty ? <>
         <p className="money-empty">Добавьте кошельки и обновляйте суммы, когда захотите. Траты их не трогают.</p>
         <div className="money-places"><AddPlace label="Добавить первый кошелёк" online={online} onClick={() => open({ kind: 'new' })}/></div>
@@ -74,7 +166,7 @@ export function MoneyCard({ bootstrap, online, today, onOpen }: CardProps) {
           <AddPlace label="Добавить кошелёк" online={online} onClick={() => open({ kind: 'new' })}/>
         </div>
       </>}
-    </GlideSlot>
+    </GlideSlot>}
   </div>
 }
 
@@ -128,21 +220,6 @@ export function MoneySheets({ sheet, onSheet, workspaceId, bootstrap, setBootstr
   }
   return editing ? <PlaceSheet key={editing.place.id} row={editing} removed={!found} carry={sheet.carry} workspaceId={workspaceId} bootstrap={bootstrap} currency={currency}
     online={online} today={today} checkDay={checkDay} onClose={close} onPlace={savePlace} onStocks={applyWallet} onAmount={saveAmount} onGone={dropPlace}/> : null
-}
-
-/** Маленький вид: итог коротко и рост с 1-го; места без курса не входят в итог — об этом коротко ниже. */
-export function MoneySmallCard({ bootstrap, today, selected }: Pick<CardProps, 'bootstrap' | 'today'> & { selected: string }) {
-  const { currency, summary, rateDay } = useMoney(bootstrap, today)
-  const missing = missingCaption(summary.missingRates)
-  return <div className="chart-card small money-card">
-    <h2>Деньги</h2>
-    <p>{rateDay ? `курс на ${rateDay}` : 'на сегодня'}</p>
-    {summary.rows.length ? <>
-      <p className="money-total small">{formatMoneyCompact(summary.total)}{currency !== selected && <> <small>{currency}</small></>}</p>
-      {summary.change !== null && <p className="money-change"><span className={tone(Math.round(summary.change))}>{formatCompactChange(summary.change)}</span> с 1-го</p>}
-      {missing && <p className="money-missing">{missing}</p>}
-    </> : <p className="mini-empty">Добавьте кошельки</p>}
-  </div>
 }
 
 function AddPlace({ label, online, onClick }: { label: string; online: boolean; onClick: () => void }) {

@@ -4056,6 +4056,67 @@ button.settings-row:disabled .settings-row-value {
 
 /* «Деньги»: всё вместе по курсу на сегодня, рост с 1-го и места — сумма в валюте пространства и когда обновляли.
    ▲ — зелёный дохода (--income приходит с этапом доходов, до него — тот же цвет запасным), ▼ — нейтральный. */
+.money-card {
+  position: relative;
+}
+
+.money-toggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.money-toggle .chevron {
+  rotate: 180deg;
+}
+
+.small .money-toggle {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.small .money-toggle .chevron {
+  position: absolute;
+  right: 10px;
+  top: 12px;
+  rotate: none;
+}
+
+.small .money-toggle[aria-haspopup] .chevron {
+  rotate: -90deg;
+}
+
+/* Временная подложка не меняет размеры сетки, пока карточки едут по местам. */
+.money-card[data-resizing] {
+  z-index: 1;
+  isolation: isolate;
+  background: transparent;
+  border-color: transparent;
+  clip-path: inset(0 calc(100% - var(--money-width)) calc(100% - var(--money-height)) 0 round var(--radius-card));
+}
+
+.money-card[data-resizing]::before {
+  box-sizing: border-box;
+  content: "";
+  position: absolute;
+  inset: -1px auto auto -1px;
+  width: var(--money-width);
+  height: var(--money-height);
+  z-index: -1;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
 .chart-card .money-total {
   margin: 10px 0 0;
   color: var(--ink);

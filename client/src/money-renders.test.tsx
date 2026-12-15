@@ -5,8 +5,9 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AnalyticsVisible } from './analytics-visibility'
 import { AnalyticsBlocksEditor, AnalyticsView } from './screens/Analytics'
-import { MoneyCard, MoneySheets, MoneySmallCard } from './screens/Money'
+import { MoneyCard, MoneySheets } from './screens/Money'
 import type { MoneySheet } from './screens/Money'
 import { broker, brokerCash, newPrices, oldPrices, positions } from './test/fixtures/february-2027'
 import { screenBlocks } from './screen-blocks'
@@ -143,10 +144,10 @@ describe('the «Деньги» card', () => {
 
   it('в маленьких «Деньгах» подписывает валюту только при отличии от аналитики', () => {
     const bootstrap = workspace()
-    const view = render(<MoneySmallCard bootstrap={bootstrap} today={today} selected="EUR"/>)
+    const view = render(<MoneyCard small online bootstrap={bootstrap} today={today} onOpen={vi.fn()} selected="EUR"/>)
     const total = () => textOf(card().querySelector('.money-total')!)
     expect(total()).toBe('768 тыс. RSD')
-    view.rerender(<MoneySmallCard bootstrap={bootstrap} today={today} selected="RSD"/>)
+    view.rerender(<MoneyCard small online bootstrap={bootstrap} today={today} onOpen={vi.fn()} selected="RSD"/>)
     expect(total()).toBe('768 тыс.')
   })
 
@@ -1092,6 +1093,63 @@ describe('on the analytics screen', () => {
   const props = { userId: 'user-a', workspaceId: 'workspace-a', setBootstrap: () => {}, theme: 'light' as const, online: false, onEditScreen: () => {}, onScreensChange: () => {}, today }
   const expense = { id: 'e1', amountMinor: 120_000, currency: 'RSD', categoryId: 'products', note: null, tagIds: [], occurredAt: '2027-02-14T10:00:00.000Z', createdAt: at, updatedAt: at, version: 1, deletedAt: null }
 
+  const compact = { shown: ['money'], hidden: ['trend', 'categories', 'tags', 'weekdays'], small: ['money'] }
+
+  it('открывает новый кошелёк из пустой маленькой карточки при наличии сети', () => {
+    const bootstrap = workspace({ places: [], placeAmounts: [] })
+    const view = (online: boolean) => <AnalyticsView {...props} bootstrap={bootstrap} blocks={compact} online={online}/>
+    const { rerender } = render(view(false))
+    const add = () => screen.getByRole('button', { name: 'Добавить первый кошелёк' })
+    expect(add().hasAttribute('disabled')).toBe(true)
+    rerender(view(true))
+    fireEvent.click(add())
+    expect(screen.getByRole('dialog', { name: 'Новый кошелёк' })).toBeTruthy()
+    expect(card().classList.contains('small')).toBe(true)
+  })
+
+  it('временно раскрывает обычные кошельки и сворачивает их при уходе, не меняя раскладку', () => {
+    const onScreensChange = vi.fn()
+    const bootstrap = workspace()
+    const view = (visible: boolean) => <AnalyticsVisible.Provider value={visible}>
+      <AnalyticsView {...props} bootstrap={bootstrap} blocks={compact} onScreensChange={onScreensChange}/>
+    </AnalyticsVisible.Provider>
+    const { rerender } = render(view(true))
+    const expand = () => fireEvent.click(screen.getByRole('button', { name: 'Показать кошельки' }))
+    expand()
+    expect(card().classList.contains('small')).toBe(false)
+    expect(card().hasAttribute('data-resizing')).toBe(false)
+    fireEvent.click(row('Наличные'))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Наличные' })).getByRole('button', { name: 'Закрыть' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Свернуть кошельки' }))
+    expand()
+    rerender(view(false))
+    rerender(view(true))
+    expect(card().classList.contains('small')).toBe(true)
+    expect(onScreensChange).not.toHaveBeenCalled()
+  })
+
+  it('при раскрытии плавно раздвигает соседей и освобождает стили после кадра', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    let tick: FrameRequestCallback = () => {}
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { tick = callback; return 1 })
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    const { container } = render(<div><MoneyCard bootstrap={workspace()} today={today} online small onOpen={vi.fn()}/><div/></div>)
+    const next = container.firstElementChild!.lastElementChild as HTMLElement
+    const expanded = () => !card().classList.contains('small')
+    vi.spyOn(card(), 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, expanded() ? 320 : 155, expanded() ? 300 : 120))
+    vi.spyOn(next, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, expanded() ? 310 : 130, 320, 120))
+    fireEvent.click(screen.getByRole('button', { name: 'Показать кошельки' }))
+    expect(next.style.translate).toBe('0px -180px')
+    tick(10)
+    tick(110)
+    const width = parseFloat((card() as HTMLElement).style.getPropertyValue('--money-width'))
+    expect(width).toBeGreaterThan(155)
+    expect(width).toBeLessThan(320)
+    tick(510)
+    expect(next.style.translate).toBe('')
+    expect(card().hasAttribute('data-resizing')).toBe(false)
+  })
+
   it('stands where the person put it, big or small', () => {
     const { rerender } = render(<AnalyticsView {...props} bootstrap={workspace({ expenses: [expense] })} blocks={{ shown: ['money', 'categories'], hidden: [] }}/>)
     const cards = [...document.querySelectorAll('.analytics-cards > .chart-card')]
@@ -1320,6 +1378,22 @@ describe('coin places', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Сохранить' })) })
     expect(put).toHaveBeenCalledWith('workspace-a', 'exchange', today, 1_000_000_000_000_000, signal, expect.any(Number))
     expect(textOf(row('Биржа'))).toContain('10 000 000 USDT · сегодня')
+  })
+
+  it('при раскрытии маленьких «Денег» сохраняет дату курса и валюту пространства', () => {
+    const quoteDates = { RSD: '2027-02-14', BTC: '2027-02-13', USDT: today }
+    const bootstrap = { ...coins, settings: { ...coins.settings, analyticsCurrency: 'EUR' }, rates: { ...rates, pending: true, quoteDates } }
+    const blocks = { shown: ['money'], hidden: ['trend', 'categories', 'tags', 'weekdays'], small: ['money'] }
+    render(<AnalyticsView userId="u" workspaceId="w" bootstrap={bootstrap} blocks={blocks} today={today} theme="light" online={false}/>)
+    const currency = () => card().querySelector('.money-total small')?.textContent
+    expect(textOf(card())).toContain('курс на 13 февраля')
+    expect(currency()).toBe('RSD')
+    fireEvent.click(screen.getByRole('button', { name: 'Показать кошельки' }))
+    expect(textOf(card())).toContain('Всё в динарах по курсу на 13 февраля')
+    expect(currency()).toBe('RSD')
+    fireEvent.click(screen.getByRole('button', { name: 'Свернуть кошельки' }))
+    expect(textOf(card())).toContain('курс на 13 февраля')
+    expect(currency()).toBe('RSD')
   })
 
   it('dates the estimate by the oldest quote used and keeps the amount date separate', () => {
