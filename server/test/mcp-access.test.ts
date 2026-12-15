@@ -37,8 +37,8 @@ async function setup(t: TestContext) {
   rate.run(today, "RSD", 10, now.toISOString());
   rate.run(today, "BTC", 0.01, now.toISOString());
   rate.run(today, "RUB", 5, now.toISOString());
-  const read = (await connect(app, member, "read")).accessToken;
-  const write = (await connect(app, member, "write")).accessToken;
+  const read = (await connect(app, member, "read", null, [workspaceId])).accessToken;
+  const write = (await connect(app, member, "write", null, [workspaceId])).accessToken;
   const old = (await connect(app, member, "read")).accessToken;
   app.db.prepare("UPDATE oauth_tokens SET scope='history:read' WHERE access_token_hash=?").run(hashSecret(old));
   const invoke = (token: string, name: string, args: object) =>
@@ -50,10 +50,13 @@ async function setup(t: TestContext) {
     const token = readTools.has(name) ? read : write;
     const args = name === "list_workspaces" ? {} : { workspaceId, ...fields };
     if (!tested.has(name) && name !== "list_workspaces") {
-      const denied = await invoke(token, name, { ...fields, workspaceId: foreign.workspaceId });
-      assert.equal(denied.json().result?.isError, true, name);
-      assert.equal(denied.json().result.content[0].text, "Workspace not found.", name);
-      assert.doesNotMatch(denied.body, /Постороннее|SQLITE|stack/);
+      // Своё пространство без галочки неотличимо от чужого для каждого инструмента.
+      for (const deniedId of [member.workspaceId, foreign.workspaceId]) {
+        const denied = await invoke(token, name, { ...fields, workspaceId: deniedId });
+        assert.equal(denied.json().result?.isError, true, name);
+        assert.equal(denied.json().result.content[0].text, "Workspace not found.", name);
+        assert.doesNotMatch(denied.body, /Постороннее|Своё|SQLITE|stack/);
+      }
     }
     const response = await invoke(token, name, args);
     assert.equal(response.statusCode, 200, name);
@@ -124,7 +127,7 @@ test("MCP checks every advertised scope before argument parsing and never trusts
 test("every tool succeeds for a member and hides foreign workspaces, with app versions, log and peer bootstrap", async (t) => {
   const { app, tools, tested, success, error, workspaceId, member, foreign, today, bootstrap } = await setup(t);
   const { workspaces } = await success("list_workspaces");
-  assert.equal(workspaces.length, 2);
+  assert.equal(workspaces.length, 1);
   assert.ok(workspaces.some((w: { id: string }) => w.id === workspaceId));
   assert.doesNotMatch(JSON.stringify(workspaces), new RegExp(foreign.workspaceId));
   const before = monthDateRange(today, -2).from;

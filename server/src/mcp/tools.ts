@@ -4,7 +4,7 @@ import { DEFAULT_TIME_ZONE, isTimeZone, localDateKey } from "../calendar.js";
 import { scaled } from "../positions.js";
 import { isCalendarDate, isCurrency, minorDigits } from "../validation.js";
 import { injectWorkspace } from "../workspace-injection.js";
-import { hasWorkspaceMembership } from "../tenant-domain-guard.js";
+import { allowsWorkspace, type WorkspaceGrant } from "../oauth-connections.js";
 import { getWorkspaceSummary } from "../workspaces.js";
 
 export const tz = z.string().refine(isTimeZone, "Use an IANA time zone.").default(DEFAULT_TIME_ZONE);
@@ -62,6 +62,7 @@ export function localNoon(day: string, zone: string) {
   throw new ToolError("This calendar date is unavailable in the selected time zone.");
 }
 
+export type McpPrincipal = { userId: string; grant: WorkspaceGrant };
 export type Data = Record<string, unknown>;
 
 // Сохраняем поля REST, в том числе version и признаки неполного расчёта.
@@ -104,11 +105,15 @@ export function tool<T extends z.ZodRawShape>(name: string, access: Access, desc
   return {
     name, access, description, inputSchema: z.toJSONSchema(input, { io: "input", ...(legacyOutput && { target: "draft-7" }) }),
     outputSchema: legacyOutput && z.toJSONSchema(legacyOutput, { io: "output", target: "draft-7" }),
-    async call(app: FastifyInstance, userId: string, args: Data) {
+    async call(app: FastifyInstance, { userId, grant }: McpPrincipal, args: Data) {
       const { workspaceId, ...fields } = args;
       if (typeof workspaceId !== "string" || !uuid.safeParse(workspaceId).success) throw new ToolError("Use a workspaceId from list_workspaces.");
-      const workspace = getWorkspaceSummary(app.db, workspaceId, userId);
-      if (!workspace) throw new ToolError("Workspace not found.");
+      const requireWorkspace = () => {
+        const workspace = getWorkspaceSummary(app.db, workspaceId, userId);
+        if (!workspace || !allowsWorkspace(grant, workspace)) throw new ToolError("Workspace not found.");
+        return workspace;
+      };
+      const workspace = requireWorkspace();
       const parsed = schema.safeParse(fields);
       if (!parsed.success) {
         const issue = parsed.error.issues[0]!;
@@ -129,7 +134,7 @@ export function tool<T extends z.ZodRawShape>(name: string, access: Access, desc
       const { id, name, currency } = workspace;
       const response = await handle({ app, workspace: { id, name, currency }, api }, parsed.data);
       // Во время ожидания курсов или котировки участник мог выйти из пространства.
-      if (!hasWorkspaceMembership(app, id, userId)) throw new ToolError("Workspace not found.");
+      requireWorkspace();
       return response;
     }
   };

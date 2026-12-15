@@ -107,6 +107,9 @@ test("OAuth consent allows only the registered callback origin for the ChatGPT h
   }
   assert.equal(form.get("scope"), "history:read");
   assert.match(consent.body, /name="access" value="read" checked/);
+  const checked = [...consent.body.matchAll(/type="checkbox" name="workspace_id" value="([^"]+)" checked/g)];
+  assert.equal(checked.length, 1);
+  form.append("workspace_id", checked[0]![1]!);
   form.set("access", "read");
   form.set("decision", "approve");
   const approved = await app.inject({
@@ -192,9 +195,36 @@ test("OAuth pages use the app theme and controls, and consent contains only the 
     }
   }
   const text = consent.body.split("<main>")[1]!.split("</main>")[0]!.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
-  assert.equal(text, "Подключить ChatGPT test chatgpt.com Только смотреть Смотреть и менять Дом &amp; сад, Отпуск Разрешить Отказать");
+  assert.match(text, /^Подключить ChatGPT test chatgpt.com Только смотреть Смотреть и менять Дом &amp; сад Отпуск /);
+  assert.equal(consent.body.match(/type="checkbox" name="workspace_id" value="[^"]+" checked/g)?.length, 2);
+  assert.match(consent.body, /Выберите хотя бы одно пространство/);
+  assert.match(consent.body, /<button class="primary" type="button" disabled>Разрешить/);
   assert.match(consent.body, /<button class="primary" [^>]*value="approve">Разрешить<\/button>/);
   assert.match(consent.body, /<button class="sheet-cancel" [^>]*value="deny">Отказать<\/button>/);
+});
+
+test("a workspace added after rendering the consent cannot be granted by modifying the form", async () => {
+  const app = await buildTestApp({ plugins: [registerOAuthRoutes] });
+  apps.push(app);
+  const identity = await createIdentity(app, "Профиль", "Дом");
+  const client = await registerClient(app);
+  const query = new URLSearchParams({
+    client_id: client.clientId, redirect_uri: client.redirectUri, response_type: "code",
+    code_challenge: "a".repeat(43), code_challenge_method: "S256", resource: mcpResource(app)
+  });
+  const headers = { cookie: identity.cookie, origin: app.config.appOrigin };
+  const consent = await app.inject({ url: `/oauth/authorize?${query}`, headers });
+  const csrf = /name="csrf_token" value="([^"]+)"/.exec(consent.body)?.[1];
+  assert.ok(csrf);
+  const later = randomUUID();
+  createWorkspace(app.db, { id: later, name: "Позже", currency: "RSD", ownerUserId: identity.userId });
+  const changed = await app.inject({
+    method: "POST", url: "/oauth/authorize", headers,
+    payload: { ...Object.fromEntries(query), csrf_token: csrf, workspace_id: later, decision: "approve", access: "write" }
+  });
+  assert.equal(changed.statusCode, 400);
+  assert.match(changed.body, /access_denied/);
+  assert.equal(changed.headers.location, undefined);
 });
 
 test("OAuth consent accepts opaque or missing Origin only with its signed session-bound form token", async () => {
@@ -345,7 +375,13 @@ test("consent alone selects the grant, refresh cannot widen it and legacy pairs 
   assert.equal((await refresh(pair, "moapp:read")).json().error, "invalid_scope");
   assert.equal((await refresh(pair)).json().scope, "history:read");
   const client = await registerClient(app);
-  const denied = await submitAuthorization(app, owner, client, undefined, { decision: "deny", access: "write" });
+  for (const workspaceIds of [[], [randomUUID()], [owner.workspaceId, randomUUID()]]) {
+    const invalid = await submitAuthorization(app, owner, client, undefined, { workspaceIds });
+    assert.equal(invalid.approved.statusCode, 400);
+    assert.equal(invalid.approved.headers.location, undefined);
+    assert.match(invalid.approved.body, /invalid_request/);
+  }
+  const denied = await submitAuthorization(app, owner, client, undefined, { decision: "deny", access: "write", workspaceIds: [] });
   assert.equal(new URL(denied.approved.headers.location!).searchParams.get("error"), "access_denied");
   const invalid = await submitAuthorization(app, owner, client, undefined, { access: "admin" });
   assert.equal(invalid.approved.statusCode, 400);

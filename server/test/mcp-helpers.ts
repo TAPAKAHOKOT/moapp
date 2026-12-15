@@ -61,7 +61,7 @@ export async function submitAuthorization(
   identity: Identity,
   client: { clientId: string; redirectUri: string },
   origin: string | null = app.config.appOrigin,
-  choice: { access?: string; scope?: string | null; decision?: string } = {}
+  choice: { access?: string; scope?: string | null; decision?: string; workspaceIds?: string[] } = {}
 ) {
   const verifier = "mcp-test-verifier-that-is-long-enough-for-pkce-1234567890";
   const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -86,7 +86,9 @@ export async function submitAuthorization(
   assert.match(consent.body, /Отказать/);
   const csrfToken = /name="csrf_token" value="([A-Za-z0-9_.-]+)"/.exec(consent.body)?.[1];
   assert.ok(csrfToken);
+  const offered = Array.from(consent.body.matchAll(/type="checkbox" name="workspace_id" value="([^"]+)" checked/g), (match) => match[1]!);
   const approval = new URLSearchParams(fields);
+  for (const id of choice.workspaceIds ?? offered) approval.append("workspace_id", id);
   approval.set("decision", choice.decision ?? "approve");
   approval.set("access", choice.access ?? "read");
   approval.set("csrf_token", csrfToken);
@@ -146,9 +148,9 @@ export async function mcpRequest(app: FastifyInstance, accessToken: string, id: 
   });
 }
 
-export async function connect(app: FastifyInstance, identity: Identity, access: "read" | "write", scope: string | null = null) {
+export async function connect(app: FastifyInstance, identity: Identity, access: "read" | "write", scope: string | null = null, workspaceIds?: string[]) {
   const client = await registerClient(app);
-  const { approved, verifier } = await submitAuthorization(app, identity, client, undefined, { access, scope });
+  const { approved, verifier } = await submitAuthorization(app, identity, client, undefined, { access, scope, workspaceIds });
   assert.equal(approved.statusCode, 302, approved.body);
   const code = new URL(approved.headers.location!).searchParams.get("code");
   assert.ok(code);

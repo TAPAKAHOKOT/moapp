@@ -4,7 +4,8 @@ import type { Database } from "better-sqlite3";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { hashSecret } from "./auth.js";
 import { listWorkspaceSummaries } from "./users.js";
-import { HISTORY_SCOPE, READ_SCOPE, WRITE_SCOPE } from "./oauth-connections.js";
+import type { WorkspaceSummary } from "./types.js";
+import { encodeWorkspaceGrant, HISTORY_SCOPE, READ_SCOPE, WRITE_SCOPE } from "./oauth-connections.js";
 
 const MCP_SCOPES = [HISTORY_SCOPE, READ_SCOPE, WRITE_SCOPE];
 const AUTHORIZATION_CODE_TTL_MS = 5 * 60_000;
@@ -21,6 +22,7 @@ type OAuthClientRow = {
 };
 
 type AuthorizationCodeRow = {
+  workspace_grants_json: string | null;
   code_hash: string;
   client_id: string;
   user_id: string;
@@ -34,6 +36,7 @@ type AuthorizationCodeRow = {
 };
 
 export type OAuthTokenRow = {
+  workspace_grants_json: string | null;
   connection_id: string;
   redirect_host: string | null;
   access_token_hash: string;
@@ -125,14 +128,26 @@ function page(title: string, content: string): string {
     .choices { margin: 20px -8px 0; }
     label { display: block; position: relative; }
     label + label { margin-top: 2px; }
-    input[type="radio"] { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+    label input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
     input:checked + .select-option { background: var(--selected-option); }
     .select-option svg { flex: none; color: var(--sage); visibility: hidden; }
     input:checked + .select-option svg { visibility: visible; }
-    .spaces { margin: 12px 0 20px; white-space: nowrap; overflow-x: auto; }
+    .spaces {
+      margin: 14px -8px 0;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+      max-height: min(32dvh, 274px);
+      overflow-y: auto;
+    }
+    .space-hint { margin: 6px 0 12px; text-align: center; }
+    form:has(input[type="checkbox"]:checked) .space-hint { visibility: hidden; }
+    /* Без скрипта видна и доступна ровно одна версия кнопки. Подсказка сохраняет высоту. */
+    .primary:disabled { display: none; opacity: .45; cursor: default; }
+    form:not(:has(input[type="checkbox"]:checked)) .primary:disabled { display: grid; }
+    form:not(:has(input[type="checkbox"]:checked)) .primary:enabled { display: none; }
     button, a { display: grid; place-items: center; cursor: pointer; text-decoration: none; }
     :is(button, a):focus-visible, input:focus-visible + .select-option { outline: 3px solid var(--focus); outline-offset: 2px; }
-    .primary:active { filter: brightness(.92); }
+    .primary:not(:disabled):active { filter: brightness(.92); }
     .sheet-cancel:active { color: var(--ink); }
   </style>
 </head>
@@ -140,10 +155,11 @@ function page(title: string, content: string): string {
 </html>`;
 }
 
-function accessChoice(value: "read" | "write", label: string): string {
+function choice(name: "access" | "workspace_id", value: string, label: string, checked: boolean): string {
+  const type = name === "access" ? "radio" : "checkbox";
   return `<label>
-    <input type="radio" name="access" value="${value}"${value === "read" ? " checked" : ""}>
-    <span class="select-option"><b>${htmlEscape(label)}</b>
+    <input type="${type}" name="${name}" value="${htmlEscape(value)}"${checked ? " checked" : ""}>
+    <span class="select-option"><b dir="auto">${htmlEscape(label)}</b>
       <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3L13 4.5"/></svg>
     </span>
   </label>`;
@@ -250,9 +266,14 @@ function authorizationFields(input: AuthorizationInput, csrfToken: string): stri
   ].join("");
 }
 
-function consentCsrfMessage(input: AuthorizationInput, userId: string, sessionId: string, issuedAt: number): string {
-  return JSON.stringify([
-    "moapp-access-v2",
+function consentCsrfToken(
+  app: FastifyInstance, input: AuthorizationInput, userId: string, sessionId: string,
+  workspaces: WorkspaceSummary[], issuedAt = Math.floor(Date.now() / 1000)
+): string {
+  // Подписываем все предложенные строки. Выбор внутри этого списка делает человек.
+  const message = JSON.stringify([
+    "moapp-access-v3",
+    encodeWorkspaceGrant(workspaces),
     issuedAt,
     userId,
     sessionId,
@@ -263,13 +284,7 @@ function consentCsrfMessage(input: AuthorizationInput, userId: string, sessionId
     input.codeChallenge,
     input.resource
   ]);
-}
-
-function consentCsrfToken(app: FastifyInstance, input: AuthorizationInput, userId: string, sessionId: string, now = new Date()): string {
-  const issuedAt = Math.floor(now.getTime() / 1000);
-  const signature = createHmac("sha256", app.config.sessionSecret)
-    .update(consentCsrfMessage(input, userId, sessionId, issuedAt))
-    .digest("base64url");
+  const signature = createHmac("sha256", app.config.sessionSecret).update(message).digest("base64url");
   return `${issuedAt.toString(36)}.${signature}`;
 }
 
@@ -279,18 +294,15 @@ function validConsentCsrfToken(
   input: AuthorizationInput,
   userId: string,
   sessionId: string,
-  now = new Date()
+  workspaces: WorkspaceSummary[]
 ): boolean {
   const match = /^([0-9a-z]+)\.([A-Za-z0-9_-]{43})$/.exec(token ?? "");
   if (!match) return false;
   const issuedAt = Number.parseInt(match[1]!, 36);
-  const nowSeconds = Math.floor(now.getTime() / 1000);
+  const nowSeconds = Math.floor(Date.now() / 1000);
   if (!Number.isSafeInteger(issuedAt) || issuedAt > nowSeconds + 60 || issuedAt < nowSeconds - CONSENT_CSRF_TTL_MS / 1000) return false;
-  const expected = createHmac("sha256", app.config.sessionSecret)
-    .update(consentCsrfMessage(input, userId, sessionId, issuedAt))
-    .digest("base64url");
-  const expectedBytes = Buffer.from(expected);
-  const actualBytes = Buffer.from(match[2]!);
+  const expectedBytes = Buffer.from(consentCsrfToken(app, input, userId, sessionId, workspaces, issuedAt));
+  const actualBytes = Buffer.from(match[0]);
   return expectedBytes.length === actualBytes.length && timingSafeEqual(expectedBytes, actualBytes);
 }
 
@@ -320,7 +332,7 @@ function authorizationErrorPage(reply: FastifyReply, error: string, description:
 
 function issueTokenPair(db: Database, input: {
   clientId: string; userId: string; scope: string; resource: string; now: Date;
-  connectionId: string; redirectHost: string | null;
+  connectionId: string; redirectHost: string | null; workspaceGrantsJson: string | null;
 }): { accessToken: string; refreshToken: string; accessExpiresAt: string; refreshExpiresAt: string } {
   const accessToken = randomBytes(32).toString("base64url");
   const refreshToken = randomBytes(32).toString("base64url");
@@ -328,10 +340,10 @@ function issueTokenPair(db: Database, input: {
   const accessExpiresAt = new Date(input.now.getTime() + ACCESS_TOKEN_TTL_SECONDS * 1000).toISOString();
   const refreshExpiresAt = new Date(input.now.getTime() + REFRESH_TOKEN_TTL_MS).toISOString();
   db.prepare(`INSERT INTO oauth_tokens
-    (access_token_hash,refresh_token_hash,client_id,user_id,scope,resource,created_at,access_expires_at,refresh_expires_at,connection_id,redirect_host)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+    (access_token_hash,refresh_token_hash,client_id,user_id,scope,resource,created_at,access_expires_at,refresh_expires_at,connection_id,redirect_host,workspace_grants_json)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(hashSecret(accessToken), hashSecret(refreshToken), input.clientId, input.userId, input.scope, input.resource, createdAt, accessExpiresAt, refreshExpiresAt,
-      input.connectionId, input.redirectHost);
+      input.connectionId, input.redirectHost, input.workspaceGrantsJson);
   return { accessToken, refreshToken, accessExpiresAt, refreshExpiresAt };
 }
 
@@ -374,7 +386,10 @@ export function cleanupExpiredOAuthRows(db: Database, now = new Date()): void {
 export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
   app.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string" }, (_request, body, done) => {
     try {
-      done(null, Object.fromEntries(new URLSearchParams(body.toString())));
+      const params = new URLSearchParams(body.toString());
+      const fields: Record<string, unknown> = Object.fromEntries(params);
+      if (params.has("workspace_id")) fields.workspace_id = params.getAll("workspace_id");
+      done(null, fields);
     } catch (error) {
       done(error as Error);
     }
@@ -469,8 +484,7 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
         <a class="sheet-cancel" href="${htmlEscape(app.config.appOrigin)}" target="_blank" rel="noopener">Открыть Moapp</a>`);
     }
     const workspaces = listWorkspaceSummaries(app.db, request.auth.userId);
-    const csrfToken = consentCsrfToken(app, input, request.auth.userId, request.auth.sessionId);
-    const spaces = workspaces.map(({ name }) => `<bdi>${htmlEscape(name)}</bdi>`).join(", ");
+    const csrfToken = consentCsrfToken(app, input, request.auth.userId, request.auth.sessionId, workspaces);
     // WebKit проверяет form-action и при переходе по 302. URL допускает в имени хоста
     // символы вроде «*», «,» и «;», у которых в CSP есть собственный смысл.
     if (request.method === "GET" && /^(?:[a-z0-9._-]+|\[[a-f0-9:]+\])$/i.test(domain)) {
@@ -481,11 +495,15 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
       <form method="post" action="/oauth/authorize">
         ${authorizationFields(input, csrfToken)}
         <div class="choices" role="radiogroup" aria-labelledby="question">
-          ${accessChoice("read", "Только смотреть")}
-          ${accessChoice("write", "Смотреть и менять")}
+          ${choice("access", "read", "Только смотреть", true)}
+          ${choice("access", "write", "Смотреть и менять", false)}
         </div>
-        <p class="spaces">${spaces || "Пока нет пространств"}</p>
+        <div class="spaces" role="group" aria-label="Пространства">
+          ${workspaces.map(({ id, name }) => choice("workspace_id", id, name, true)).join("")}
+        </div>
+        <p class="space-hint" role="status">${workspaces.length ? "Выберите хотя бы одно пространство" : "Пока нет пространств"}</p>
         <button class="primary" type="submit" name="decision" value="approve">Разрешить</button>
+        <button class="primary" type="button" disabled>Разрешить</button>
         <button class="sheet-cancel" type="submit" name="decision" value="deny">Отказать</button>
       </form>`);
   });
@@ -505,7 +523,8 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
     if (!request.auth || request.auth.sessionKind !== "normal") {
       return sendPage(reply, 401, "Нужен профиль", `<h1>Нужен вход в Moapp</h1><p>Войдите в этом браузере и повторите подключение.</p>`);
     }
-    if (!validConsentCsrfToken(app, stringValue(raw.csrf_token), input, request.auth.userId, request.auth.sessionId)) {
+    const workspaces = listWorkspaceSummaries(app.db, request.auth.userId);
+    if (!validConsentCsrfToken(app, stringValue(raw.csrf_token), input, request.auth.userId, request.auth.sessionId, workspaces)) {
       return authorizationErrorPage(reply, "access_denied", "Ссылка недействительна или устарела. Начните подключение заново.");
     }
     if (raw.decision === "deny") {
@@ -513,15 +532,21 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
     }
     if (raw.decision !== "approve") return authorizationErrorPage(reply, "invalid_request", "Выберите «Разрешить» или «Отказать».");
     if (raw.access !== "read" && raw.access !== "write") return authorizationErrorPage(reply, "invalid_request", "Выберите, что разрешить");
+    const ids = new Set(Array.isArray(raw.workspace_id) ? raw.workspace_id : [raw.workspace_id]);
+    const selected = workspaces.filter(({ id }) => ids.has(id));
+    if (!selected.length || selected.length !== ids.size) {
+      return authorizationErrorPage(reply, "invalid_request", "Выберите хотя бы одно доступное пространство.");
+    }
     // Запрошенный scope подписан как часть запроса. Права задаёт только выбор на новой форме.
     const granted = raw.access === "write" ? `${READ_SCOPE} ${WRITE_SCOPE}` : READ_SCOPE;
     const code = randomBytes(32).toString("base64url");
     const now = new Date();
     app.db.prepare(`INSERT INTO oauth_authorization_codes
-      (code_hash,client_id,user_id,redirect_uri,scope,code_challenge,resource,created_at,expires_at,consumed_at)
-      VALUES (?,?,?,?,?,?,?,?,?,NULL)`)
+      (code_hash,client_id,user_id,redirect_uri,scope,code_challenge,resource,created_at,expires_at,workspace_grants_json)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`)
       .run(hashSecret(code), input.client.client_id, request.auth.userId, input.redirectUri, granted,
-        input.codeChallenge, input.resource, now.toISOString(), new Date(now.getTime() + AUTHORIZATION_CODE_TTL_MS).toISOString());
+        input.codeChallenge, input.resource, now.toISOString(), new Date(now.getTime() + AUTHORIZATION_CODE_TTL_MS).toISOString(),
+        encodeWorkspaceGrant(selected));
     return redirectAuthorizationResult(app, reply, input.redirectUri, { code, state: input.state });
   });
 
@@ -550,6 +575,7 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
           .run(now.toISOString(), row.code_hash, now.toISOString());
         if (consumed.changes !== 1) return undefined;
         return issueTokenPair(app.db, { clientId: row.client_id, userId: row.user_id, scope: row.scope, resource: row.resource, now,
+          workspaceGrantsJson: row.workspace_grants_json,
           connectionId: randomBytes(16).toString("hex"), redirectHost: new URL(row.redirect_uri).hostname });
       })();
       return result ? tokenResponse(reply, result, row.scope, row.resource) : oauthError(reply, 400, "invalid_grant", "Authorization code was already consumed");
@@ -575,7 +601,7 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
           .run(now.toISOString(), row.refresh_token_hash, now.toISOString());
         if (revoked.changes !== 1) return undefined;
         return issueTokenPair(app.db, { clientId: row.client_id, userId: row.user_id, scope: row.scope, resource: row.resource, now,
-          connectionId: row.connection_id, redirectHost: row.redirect_host });
+          workspaceGrantsJson: row.workspace_grants_json, connectionId: row.connection_id, redirectHost: row.redirect_host });
       })();
       return result ? tokenResponse(reply, result, row.scope, row.resource) : oauthError(reply, 400, "invalid_grant", "Refresh token was already rotated");
     }

@@ -79,6 +79,7 @@ export function authenticatedSession(
   const user = getUserProfile(db, principal.userId);
   if (!user) throw new Error(`Session ${principal.sessionId} references a missing user`);
   const legacy = db.prepare("SELECT workspace_id FROM legacy_claims WHERE owner_user_id=? LIMIT 1").get(principal.userId) as { workspace_id: string } | undefined;
+  const workspaces = principal.sessionKind === "normal" ? listWorkspaceSummaries(db, principal.userId) : [];
   return {
     authenticated: true,
     user,
@@ -86,8 +87,8 @@ export function authenticatedSession(
     currentSessionExpiresAt: principal.expiresAt,
     serverTime,
     restrictedToRecovery: principal.sessionKind === "legacy_claim_pending",
-    workspaces: principal.sessionKind === "normal" ? listWorkspaceSummaries(db, principal.userId) : [],
-    connections: principal.sessionKind === "normal" ? listOAuthConnections(db, principal.userId) : [],
+    workspaces,
+    connections: principal.sessionKind === "normal" ? listOAuthConnections(db, principal.userId, workspaces) : [],
     legacyWorkspaceId: legacy?.workspace_id ?? null,
     settings: readUserSettings(db, principal.userId)
   };

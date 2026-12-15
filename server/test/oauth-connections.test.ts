@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { registerAccessRoutes } from "../src/access/index.js";
 import { hashSecret } from "../src/auth.js";
+import { createWorkspace } from "../src/workspaces.js";
 import { registerMcpRoutes } from "../src/mcp.js";
 import { registerOAuthRoutes } from "../src/oauth.js";
 import { authorize, connect, createIdentity, exchangeCode, mcpRequest, registerClient, submitAuthorization, type Identity } from "./mcp-helpers.js";
@@ -19,7 +21,7 @@ async function setup(t: TestContext) {
   const list = async (who = user) => {
     const response = await app.inject({ url: "/api/me/sessions", headers: context(who) });
     assert.equal(response.statusCode, 200);
-    return response.json().connections as { id: string; domain: string; name: string; canWrite: boolean }[];
+    return response.json().connections as { id: string; domain: string; name: string; canWrite: boolean; workspaceNames: string[] }[];
   };
   const refresh = (clientId: string, token: string) => app.inject({ method: "POST", url: "/oauth/token",
     payload: { grant_type: "refresh_token", client_id: clientId, refresh_token: token } });
@@ -57,8 +59,8 @@ test("a connection follows the selected redirect and rotation, only the current 
   assert.deepEqual(await profile(user), connections);
   assert.deepEqual(await profile(other), []);
   assert.deepEqual(connections.map(({ id, ...info }) => info), [
-    { domain: "chatgpt.com", name: "ChatGPT test", canWrite: false },
-    { domain: "custom.invalid", name: "ChatGPT test", canWrite: true }
+    { domain: "chatgpt.com", name: "ChatGPT test", canWrite: false, workspaceNames: ["Общее"] },
+    { domain: "custom.invalid", name: "ChatGPT test", canWrite: true, workspaceNames: ["Общее"] }
   ]);
   assert.deepEqual(await list(other), []);
   const url = "/api/me/connections/" + connections[1]!.id;
@@ -81,6 +83,77 @@ test("a connection follows the selected redirect and rotation, only the current 
     .run(new Date(0).toISOString(), new Date(0).toISOString(), user.userId);
   assert.deepEqual(await list(), []);
   assert.deepEqual(await profile(user), []);
+});
+
+test("workspace consent survives code exchange and rotation, follows renames and ends on leaving", async (t) => {
+  const { app, user, other, context, list, refresh } = await setup(t);
+  const shared = other.workspaceId;
+  const join = app.db.prepare("INSERT INTO memberships(workspace_id,user_id,joined_at,added_by_user_id) VALUES (?,?,?,?)");
+  join.run(shared, user.userId, new Date(Date.now() - 60_000).toISOString(), other.userId);
+  const client = await registerClient(app);
+  const { approved, verifier } = await submitAuthorization(app, user, client, undefined, {
+    access: "write", workspaceIds: [shared]
+  });
+  assert.equal(approved.statusCode, 302);
+  const code = new URL(approved.headers.location!).searchParams.get("code")!;
+  const later = randomUUID();
+  createWorkspace(app.db, { id: later, name: "Позже", currency: "RSD", ownerUserId: user.userId });
+  const pair = (await exchangeCode(app, client, code, verifier)).json();
+  const call = async (token: string, name: string, args: object = {}) =>
+    (await mcpRequest(app, token, 1, "tools/call", { name, arguments: args })).json().result;
+  const visible = async (token: string) => (await call(token, "list_workspaces")).structuredContent.workspaces;
+  const hidden = async (token: string, workspaceId: string) => {
+    const result = await call(token, "create_tag", { workspaceId, name: "Проверка" });
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, "Workspace not found.");
+  };
+  assert.deepEqual(await visible(pair.access_token), [{ id: shared, name: "Другое", role: "member", currency: "RSD" }]);
+  assert.deepEqual((await list())[0]!.workspaceNames, ["Другое"]);
+  await hidden(pair.access_token, user.workspaceId);
+  await hidden(pair.access_token, later);
+
+  app.db.prepare("UPDATE workspaces SET name=? WHERE id=?").run("Вместе", shared);
+  const rotated = (await refresh(client.clientId, pair.refresh_token)).json();
+  assert.deepEqual(await visible(rotated.access_token), [{ id: shared, name: "Вместе", role: "member", currency: "RSD" }]);
+  assert.deepEqual((await list())[0]!.workspaceNames, ["Вместе"]);
+  await hidden(rotated.access_token, later);
+  await hidden(rotated.access_token, user.workspaceId);
+
+  const left = await app.inject({ method: "DELETE", url: `/api/workspaces/${shared}/members/me`, headers: context(user) });
+  assert.equal(left.statusCode, 204);
+  assert.deepEqual(await visible(rotated.access_token), []);
+  assert.deepEqual((await list())[0]!.workspaceNames, []);
+  await hidden(rotated.access_token, shared);
+  join.run(shared, user.userId, new Date().toISOString(), other.userId);
+  assert.deepEqual(await visible(rotated.access_token), []);
+  await hidden(rotated.access_token, shared);
+});
+
+test("selecting all stores the checked rows, only old unscoped connections see later workspaces", async (t) => {
+  const { app, user, other, list, refresh } = await setup(t);
+  const add = (name: string) => createWorkspace(app.db, { id: randomUUID(), name, currency: "RSD", ownerUserId: user.userId });
+  add("Второе");
+  const client = await registerClient(app);
+  const forged = await submitAuthorization(app, user, client, undefined, { workspaceIds: [user.workspaceId, other.workspaceId] });
+  assert.equal(forged.approved.statusCode, 400);
+  const current = await connect(app, user, "read");
+  const old = await connect(app, user, "write");
+  app.db.prepare("UPDATE oauth_tokens SET workspace_grants_json=NULL WHERE access_token_hash=?").run(hashSecret(old.accessToken));
+  add("Позже");
+
+  const names = async (token: string) => {
+    const response = await mcpRequest(app, token, 1, "tools/call", { name: "list_workspaces", arguments: {} });
+    return response.json().result.structuredContent.workspaces.map((workspace: { name: string }) => workspace.name).sort();
+  };
+  const selected = ["Второе", "Общее"];
+  const all = [...selected, "Позже"];
+  assert.deepEqual(await names(current.accessToken), selected);
+  assert.deepEqual(await names(old.accessToken), all);
+  assert.deepEqual(await names((await refresh(current.clientId, current.refreshToken)).json().access_token), selected);
+  assert.deepEqual(await names((await refresh(old.clientId, old.refreshToken)).json().access_token), all);
+  const connections = await list();
+  assert.deepEqual(connections.find((row) => !row.canWrite)!.workspaceNames.sort(), selected);
+  assert.deepEqual(connections.find((row) => row.canWrite)!.workspaceNames.sort(), all);
 });
 
 for (const action of ["logout everywhere", "recovery"]) {

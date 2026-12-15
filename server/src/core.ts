@@ -146,7 +146,7 @@ export async function registerCoreRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/api/me/sessions", { preHandler: app.requireAuth }, async (request) => ({
     sessions: listDeviceSessions(app.db, request.auth!.userId, request.auth!.sessionId),
-    connections: listOAuthConnections(app.db, request.auth!.userId)
+    connections: listOAuthConnections(app.db, request.auth!.userId, listWorkspaceSummaries(app.db, request.auth!.userId))
   }));
 
   app.delete("/api/me/connections/:connectionId", { preHandler: app.requireAuth }, async (request, reply) => {

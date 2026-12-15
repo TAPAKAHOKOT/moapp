@@ -80,7 +80,7 @@ const incomeSeeds = [
   ["other", "Другое", 4, "#A8A8A8"]
 ] as const;
 
-const LATEST_SCHEMA_VERSION = 25;
+const LATEST_SCHEMA_VERSION = 26;
 
 type TableCount = {
   categories: number;
@@ -897,6 +897,12 @@ export function openDatabase(path: string): Database.Database {
             if (hosts.size === 1) backfill.run([...hosts][0], client.client_id);
           }
         }
+        else if (version === 26) db.exec(`
+          ALTER TABLE oauth_authorization_codes ADD COLUMN workspace_grants_json TEXT
+            CHECK(workspace_grants_json IS NULL OR (json_valid(workspace_grants_json) AND json_type(workspace_grants_json)='array'));
+          ALTER TABLE oauth_tokens ADD COLUMN workspace_grants_json TEXT
+            CHECK(workspace_grants_json IS NULL OR (json_valid(workspace_grants_json) AND json_type(workspace_grants_json)='array'));
+        `);
         db.prepare("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)").run(version, appliedAt);
       }
     });

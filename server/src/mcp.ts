@@ -5,27 +5,28 @@ import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { activeOAuthToken, mcpResource, protectedResourceMetadataUrl } from "./oauth.js";
-import { HISTORY_SCOPE, READ_SCOPE, WRITE_SCOPE } from "./oauth-connections.js";
+import { allowsWorkspace, HISTORY_SCOPE, parseWorkspaceGrant, READ_SCOPE, WRITE_SCOPE } from "./oauth-connections.js";
 import { z } from "zod";
 import { listWorkspaceSummaries } from "./users.js";
 import { legacyHistory, records } from "./mcp/records.js";
 import { walletTools } from "./mcp/wallets.js";
 import { workspaceTools } from "./mcp/workspace.js";
-import { type Data, ToolError } from "./mcp/tools.js";
+import { type Data, type McpPrincipal, ToolError } from "./mcp/tools.js";
 
 function workspaceList(legacy: boolean) {
   return {
     name: "list_workspaces", access: "read" as const,
-    description: "Call this first to list the connected user's current Moapp workspaces.",
+    description: "Call this first to list the Moapp workspaces available to this connection.",
     inputSchema: { type: "object", properties: {}, ...(!legacy && { additionalProperties: false }) },
     outputSchema: legacy ? z.toJSONSchema(z.object({
       workspaces: z.array(z.object({ id: z.string(), name: z.string(), role: z.enum(["owner", "member"]) }))
     }), { io: "output", target: "draft-7" }) : undefined,
-    call(app: FastifyInstance, userId: string, args: Data) {
+    call(app: FastifyInstance, { userId, grant }: McpPrincipal, args: Data) {
       if (!legacy && Object.keys(args).length) throw new ToolError("list_workspaces takes no arguments.");
       return {
-        workspaces: listWorkspaceSummaries(app.db, userId).map(({ id, name, role, currency }) =>
-          legacy ? { id, name, role } : { id, name, role, currency })
+        workspaces: listWorkspaceSummaries(app.db, userId)
+          .filter((workspace) => allowsWorkspace(grant, workspace))
+          .map(({ id, name, role, currency }) => legacy ? { id, name, role } : { id, name, role, currency })
       };
     }
   };
@@ -42,7 +43,7 @@ function requiredScope(scopes: string[], name: string) {
   if (!scopes.includes(READ_SCOPE) && !legacy.has(name)) return READ_SCOPE;
 }
 
-function createMcpServer(app: FastifyInstance, userId: string, scopes: string[]) {
+function createMcpServer(app: FastifyInstance, principal: McpPrincipal, scopes: string[]) {
   const historyOnly = !scopes.includes(READ_SCOPE);
   const tools = historyOnly ? legacy : catalog;
   const server = new Server({ name: "moapp-expense-history", version: "2.0.0" }, {
@@ -67,7 +68,7 @@ function createMcpServer(app: FastifyInstance, userId: string, scopes: string[])
     try {
       const entry = tools.get(params.name);
       if (!entry || requiredScope(scopes, params.name)) throw new ToolError("Tool unavailable for this connection.");
-      const result = await entry.call(app, userId, params.arguments ?? {});
+      const result = await entry.call(app, principal, params.arguments ?? {});
       return { structuredContent: result, content: [{ type: "text", text: JSON.stringify(result) }] };
     } catch (error) {
       if (!(error instanceof ToolError)) app.log.error({ err: error, tool: params.name }, "Moapp tool failed");
@@ -89,7 +90,7 @@ function challenge(app: FastifyInstance, reply: FastifyReply, error?: "invalid_t
     .send({ error: error ?? "unauthorized" });
 }
 
-function authenticateMcp(app: FastifyInstance, request: FastifyRequest, reply: FastifyReply): { authInfo: AuthInfo; userId: string } | undefined {
+function authenticateMcp(app: FastifyInstance, request: FastifyRequest, reply: FastifyReply): { authInfo: AuthInfo; principal: McpPrincipal } | undefined {
   const authorization = request.headers.authorization;
   if (!authorization) { void challenge(app, reply); return undefined; }
   const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(authorization);
@@ -99,7 +100,7 @@ function authenticateMcp(app: FastifyInstance, request: FastifyRequest, reply: F
   const scopes = row?.scope.split(/\s+/).filter(Boolean) ?? [];
   if (!row || (!scopes.includes(HISTORY_SCOPE) && !scopes.includes(READ_SCOPE))) { void challenge(app, reply, "invalid_token"); return undefined; }
   return {
-    userId: row.user_id,
+    principal: { userId: row.user_id, grant: parseWorkspaceGrant(row.workspace_grants_json) },
     authInfo: {
       token,
       clientId: row.client_id,
@@ -132,7 +133,7 @@ export async function registerMcpRoutes(app: FastifyInstance): Promise<void> {
       const scope = requiredScope(scopes, message.params?.name);
       if (scope) return challenge(app, reply, "insufficient_scope", scope);
     }
-    const server = createMcpServer(app, authenticated.userId, scopes);
+    const server = createMcpServer(app, authenticated.principal, scopes);
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
     const rawRequest = request.raw as IncomingMessage & { auth?: AuthInfo };
     rawRequest.auth = authenticated.authInfo;
