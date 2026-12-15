@@ -15,7 +15,7 @@ import { formatLinkLifetime, formatRelativeTime, money } from '../format'
 import type { Bootstrap } from '../format'
 import { TAG_COLORS, TAG_COLOR_NAMES } from '../tags'
 import { categoryLayout, incomeLayout, inOrder, tagLayout } from '../screen-order'
-import { BLOCK_SCREENS, SCREENS, blocksOf, hiddenBlockCount } from '../screen-blocks'
+import { BLOCK_SCREENS, SCREENS, hiddenBlockCount } from '../screen-blocks'
 import type { BlockScreen } from '../screen-blocks'
 import { RecoverySave } from './Access'
 import { GoalSheet } from './Goal'
@@ -319,7 +319,7 @@ export type SettingsSheet = 'categories' | 'tags' | 'appearance' | 'screens' | n
 // строка = одно понятие, всё, что требует экрана, открывается шитом.
 // Вкладка живёт, пока открыто пространство, поэтому мемоизирована: перерисовывается от своих данных и колбэков
 // (родитель отдаёт их стабильными), а не от каждого рендера приложения.
-export const SettingsView = memo(function SettingsView({ today, timeZone, user, workspace, workspaceId, bootstrap, setBootstrap, pendingCount, refreshPending, onLogout, appearance=DEFAULT_APPEARANCE, onAppearanceChange=()=>{}, onEditScreen=()=>{}, onSession, online, mods=null, onOpenMods=()=>{}, loadOlderExpenses }: { today?:string;timeZone?:string;user: AuthenticatedSession; workspace:WorkspaceSummary; workspaceId:string; bootstrap:Bootstrap; setBootstrap:React.Dispatch<React.SetStateAction<Bootstrap>>; pendingCount:number; refreshPending:()=>void;onLogout:()=>void;appearance?:Appearance;onAppearanceChange?:(patch:Partial<Appearance>)=>void;onEditScreen?:(screen:BlockScreen)=>void;onSession:(session:SessionState)=>Promise<void>;online:boolean;mods?:WorkspaceMod[]|null;onOpenMods?:()=>void;loadOlderExpenses?:()=>Promise<Expense[]> }) {
+export const SettingsView = memo(function SettingsView({ timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), user, workspace, workspaceId, bootstrap, setBootstrap, pendingCount, refreshPending, onLogout, appearance=DEFAULT_APPEARANCE, onAppearanceChange=()=>{}, onEditScreen=()=>{}, onSession, online, mods=null, onOpenMods=()=>{}, loadOlderExpenses }: { today?:string;timeZone?:string;user: AuthenticatedSession; workspace:WorkspaceSummary; workspaceId:string; bootstrap:Bootstrap; setBootstrap:React.Dispatch<React.SetStateAction<Bootstrap>>; pendingCount:number; refreshPending:()=>void;onLogout:()=>void;appearance?:Appearance;onAppearanceChange?:(patch:Partial<Appearance>)=>void;onEditScreen?:(screen:BlockScreen)=>void;onSession:(session:SessionState)=>Promise<void>;online:boolean;mods?:WorkspaceMod[]|null;onOpenMods?:()=>void;loadOlderExpenses?:()=>Promise<Expense[]> }) {
   const [sheet,setSheet]=useState<SettingsSheet>(null)
   const [categoryKind,setCategoryKind]=useState<RecordKind>('expense')
   const [accessBusy,setAccessBusy]=useState(false)
@@ -420,14 +420,19 @@ export const SettingsView = memo(function SettingsView({ today, timeZone, user, 
   const addedMods=mods?.filter((mod)=>mod.added)??[]
   const modsNeedAttention=addedMods.some((mod)=>mod.state?.status==='error')
   const modsValue=mods===null?(online?'…':'нужна сеть'):modsNeedAttention?'нужно обновить':addedMods.length?String(addedMods.length):'нет'
-  const hiddenBlocks=hiddenBlockCount(user.settings)
   // Как значок настройки в шапке: историю и аналитику можно раскладывать и тогда, когда записаны только доходы.
   const hasRecords=bootstrap.expenses.some((expense)=>!expense.deletedAt)||(bootstrap.incomes??[]).some((income)=>!income.deletedAt)
+  const screens=BLOCK_SCREENS.map((screen)=>{
+    // «Деньгам» записи не нужны. Историю можно настроить только после первой записи.
+    const waiting=screen==='history'&&!hasRecords
+    return {screen,waiting,hidden:waiting?0:hiddenBlockCount(screen,user.settings,bootstrap,today)}
+  })
+  const countLabel=(count:number)=>count?`можно добавить ${count}`:'всё на месте'
   return <section className="page settings-page">
     <AccessSettings today={today} timeZone={timeZone} user={user} workspace={workspace} bootstrap={bootstrap} setBootstrap={setBootstrap} pendingCount={pendingCount} online={online} onSession={onSession} onNotice={accessNotice} onBusyChange={setAccessBusy}
       profileRows={<>
         <SettingsRow label="Внешний вид" value={<AppearanceValue appearance={appearance}/>} onClick={()=>setSheet('appearance')}/>
-        <SettingsRow label="Мои экраны" value={hiddenBlocks?`убрано ${hiddenBlocks}`:'всё на месте'} onClick={()=>setSheet('screens')}/>
+        <SettingsRow label="Мои экраны" value={countLabel(screens.reduce((sum,row)=>sum+row.hidden,0))} onClick={()=>setSheet('screens')}/>
       </>}>
       <SettingsRow label="Категории" value={String(activeCount+activeIncome.length)} onClick={()=>setSheet('categories')}/>
       <SettingsRow label="Теги" value={tags.length?String(tags.length):'нет'} onClick={()=>setSheet('tags')}/>
@@ -456,12 +461,8 @@ export const SettingsView = memo(function SettingsView({ today, timeZone, user, 
       }}/>}
     {sheet==='appearance'&&<AppearanceSheet appearance={appearance} onChange={onAppearanceChange} onClose={()=>setSheet(null)}/>}
     {sheet==='screens'&&<ListSheet title="Мои экраны" onClose={()=>setSheet(null)}>
-      <div className="settings-rows">{BLOCK_SCREENS.map((screen)=>{
-        const hidden=blocksOf(screen,user.settings).hidden.filter((block)=>!block.optional).length
-        // Историю нечего настраивать, пока нет ни одной записи — траты или дохода: её блоки появляются вместе
-        // с записями. Аналитику можно — «Деньгам» записи не нужны.
-        const waiting=screen==='history'&&!hasRecords
-        return <SettingsRow key={screen} label={SCREENS[screen].title} value={waiting?'после первой записи':hidden?`убрано ${hidden}`:'всё на месте'} disabled={waiting} onClick={()=>{setSheet(null);onEditScreen(screen)}}/>
+      <div className="settings-rows">{screens.map(({screen,waiting,hidden})=>{
+        return <SettingsRow key={screen} label={SCREENS[screen].title} value={waiting?'после первой записи':countLabel(hidden)} disabled={waiting} onClick={()=>{setSheet(null);onEditScreen(screen)}}/>
       })}</div>
       <p className="sheet-copy">Экран откроется в режиме настройки: «−» убирает блок, пунктир возвращает. Видно только вам — на любом вашем устройстве.</p>
     </ListSheet>}

@@ -2310,10 +2310,10 @@ describe('screens made of blocks', () => {
     const view = (data: WorkspaceBootstrap) => <SettingsView user={user} workspace={data.workspace} workspaceId={data.workspace.id} bootstrap={data} setBootstrap={vi.fn()} pendingCount={0} refreshPending={vi.fn()} onLogout={vi.fn()} onSession={vi.fn()} online onEditScreen={edit}/>
     const { rerender } = render(view(bootstrap))
 
-    expect(screen.getByRole('button', { name: /^Мои экраны/ }).textContent).toBe('Мои экраныубрано 1')
+    expect(screen.getByRole('button', { name: /^Мои экраны/ }).textContent).toBe('Мои экраныможно добавить 13')
     fireEvent.click(screen.getByRole('button', { name: /^Мои экраны/ }))
     const sheet = screen.getByRole('dialog', { name: 'Мои экраны' })
-    expect(within(sheet).getAllByRole('button', { name: /^(Расход|История|Аналитика)/ }).map((row) => row.textContent)).toEqual(['Расходвсё на месте', 'Историяубрано 1', 'Аналитикавсё на месте'])
+    expect(within(sheet).getAllByRole('button', { name: /^(Расход|История|Аналитика)/ }).map((row) => row.textContent)).toEqual(['Расходможно добавить 3', 'Историяможно добавить 1', 'Аналитикаможно добавить 9'])
     expect(sheet.textContent).toContain('Видно только вам')
     fireEvent.click(within(sheet).getByRole('button', { name: /^История/ }))
     expect(edit).toHaveBeenCalledWith('history')
@@ -2875,7 +2875,7 @@ describe('appearance in the account', () => {
     const { fetchMock } = await renderSignedInApp()
     fireEvent.click(await screen.findByRole('button', { name: 'Настройки' }))
     const row = () => within(screen.getByRole('group', { name: 'Профиль' })).getByRole('button', { name: /^Мои экраны/ })
-    expect(row().textContent).toBe('Мои экранывсё на месте')
+    expect(row().textContent).toBe('Мои экраныможно добавить 12')
     fireEvent.click(row())
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Мои экраны' })).getByRole('button', { name: /^Расход/ }))
 
@@ -2891,7 +2891,7 @@ describe('appearance in the account', () => {
     expect(screen.getByRole('button', { name: 'Дом' })).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Добавить заметку' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Настройки' }))
-    expect(row().textContent).toBe('Мои экраныубрано 1')
+    expect(row().textContent).toBe('Мои экраныможно добавить 13')
   })
 
   it('opens the setup from the header icon and tells once that holding a block works too', async () => {

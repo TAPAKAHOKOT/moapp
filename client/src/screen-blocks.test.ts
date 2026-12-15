@@ -55,9 +55,14 @@ describe('screens made of blocks', () => {
     expect(screenBlocks('entry', { shown: [], hidden: [], small: ['tiles'] }).small).toEqual([])
   })
 
-  it('counts what was removed from all screens', () => {
-    expect(hiddenBlockCount()).toBe(0)
-    expect(hiddenBlockCount({ entryBlocks: { shown: [], hidden: ['note', 'tags'] }, analyticsBlocks: { shown: ['trend'], hidden: ['weekdays'] } })).toBe(3)
+  it('считает весь пунктир, кроме карточек, которые уже встали сами', () => {
+    expect(hiddenBlockCount('entry', undefined, trip, today)).toBe(3)
+    const settings = { analyticsBlocks: { shown: ['trend'], hidden: ['weekdays'] } }
+    expect(hiddenBlockCount('analytics', settings, trip, today)).toBe(10)
+    const withIncome = { ...home, incomes: home.expenses }
+    expect(hiddenBlockCount('analytics', settings, withIncome, today)).toBe(9)
+    const all = SCREENS.analytics.blocks.map((block) => block.id)
+    expect(hiddenBlockCount('analytics', { analyticsBlocks: { shown: all, hidden: [] } }, home, today)).toBe(0)
   })
 })
 

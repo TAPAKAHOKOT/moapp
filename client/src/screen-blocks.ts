@@ -192,8 +192,6 @@ export function screenBlocks(screen: BlockScreen | BlockCatalog, saved?: BlockLa
   return { catalog, shown, hidden, small, undecided: catalog.filter((block) => undecided.has(block.id)).map((block) => block.id), saved: saved ?? NO_LAYOUT }
 }
 
-export const blocksOf = (screen: BlockScreen, settings?: AccountSettings) => screenBlocks(screen, settings?.[SCREENS[screen].setting])
-
 export const isShown = (blocks: Blocks, id: string) => blocks.shown.some((block) => block.id === id)
 
 export const isSmall = (blocks: Blocks, id: string) => blocks.small.includes(id)
@@ -274,5 +272,7 @@ export function toBlockLayout(blocks: Blocks): BlockLayout {
   return { shown, hidden, ...(small.length ? { small } : {}), ...(waiting.length ? { waiting } : {}) }
 }
 
-/** Сколько блоков человек убрал со всех экранов — значение строки «Мои экраны». Не поставленные новые блоки не в счёт. */
-export const hiddenBlockCount = (settings?: AccountSettings) => BLOCK_SCREENS.reduce((sum, screen) => sum + blocksOf(screen, settings).hidden.filter((block) => !block.optional).length, 0)
+// Считаем весь пунктир в настройке экрана. Карточки, которые уже встали сами, в него не входят.
+export function hiddenBlockCount(screen: BlockScreen, settings: AccountSettings | undefined, data: WorkspaceBootstrap, today: string) {
+  return screenBlocks(screen, settings?.[SCREENS[screen].setting], readyBlocks(screen, data, today)).hidden.length
+}
