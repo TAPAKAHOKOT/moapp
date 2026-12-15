@@ -4171,7 +4171,6 @@ button.incomes-card {
 /* Резервируем строку даже без суммы, у заведённого кошелька ещё одну под изменение с датой.
    Небольшой запас к line-height учитывает округление высоты строки в браузере. */
 .place-hint.wallet {
-  position: relative;
   min-height: 1.5em;
   white-space: pre-line;
   overflow-wrap: anywhere;
@@ -4251,37 +4250,25 @@ button.incomes-card {
 /* Ошибки, конфликты, «нет сети» и «кошелёк уже добавлен» в шторках мест — цветом ожидания: это «посмотрите и повторите»,
    а не беда. Красное — только само действие удаления. Общий .form-error других экранов не трогаем. */
 .place-sheet .place-error {
-  margin: 2px 0 12px;
   color: var(--pending);
   font-size: calc(12px * var(--text-scale));
   line-height: 1.4;
 }
 
-/* «Кошельки можно менять только при подключении к сети» — тоже предупреждение; обычные пояснения шторок остаются серыми. */
+/* Строка ответа остаётся у кнопки. Длинный конфликт названий можно прокрутить. */
+.place-messages {
+  height: 2.8em;
+  font-size: calc(12px * var(--text-scale));
+  line-height: 1.4;
+  align-content: center;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  text-align: center;
+  margin-bottom: 4px;
+}
+
 .place-sheet .place-offline {
   color: var(--pending);
-}
-
-.place-sheet .primary .place-offline {
-  display: block;
-  margin: 0;
-  line-height: 1.25;
-  font-weight: 500;
-}
-
-.place-hint.wallet > [aria-hidden="true"] {
-  visibility: hidden;
-}
-
-/* Под полем уже есть зазоры 6 и 12 px. Две строки ошибки помещаются даже
-   в новом кошельке. Длинный конфликт с чужим названием можно прокрутить. */
-.place-hint.wallet .place-error {
-  position: absolute;
-  inset: -.3em 0 -.7em;
-  margin: 0;
-  line-height: 1.25;
-  overflow-y: auto;
-  align-content: center;
 }
 
 /* Те же 13 px, что между полями .editor. Высоту каждой строки ведёт GlideSlot. */

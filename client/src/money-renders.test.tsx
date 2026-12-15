@@ -169,10 +169,9 @@ describe('the sheet of a place', () => {
   const layoutCss = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'workspace-layout.css'), 'utf8')
   const rule = (selector: string) => layoutCss.match(new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? ''
 
-  it('оставляет ошибку в подсказке кошелька или в прежней строке цели', () => {
-    expect(rule('.place-hint.wallet')).toContain('position: relative')
-    expect(rule('.place-hint.wallet > [aria-hidden="true"]')).toContain('visibility: hidden')
-    expect(rule('.place-hint.wallet .place-error')).toContain('position: absolute')
+  it('оставляет две строки у кнопки кошелька и прежнее место в цели', () => {
+    expect(rule('.place-messages')).toContain('height: 2.8em')
+    expect(rule('.place-messages')).toContain('overflow-y: auto')
     expect(rule('.goal-sheet .goal-actions .place-error')).toContain('height: 18px')
     expect(rule('.goal-planner .goal-actions .place-error')).toContain('height: calc(34px * var(--text-scale))')
   })
@@ -229,8 +228,9 @@ describe('the sheet of a place', () => {
     const sheet = screen.getByRole('dialog', { name: 'Т-Банк' })
     const hint = within(sheet).getByRole('status')
     const submit = within(sheet).getByRole('button', { name: 'Сохранить' })
-    expect(submit.previousElementSibling?.tagName).toBe('LABEL')
-    expect(sheet.querySelector('.place-messages')).toBeNull()
+    const slot = submit.previousElementSibling
+    expect(slot?.className).toBe('place-messages')
+    expect(slot?.textContent).toBe('')
     const field = within(sheet).getByLabelText('Сколько сейчас') as HTMLInputElement
     fireEvent.change(field, { target: { value: '52300' } })
     fireEvent.change(within(sheet).getByLabelText('Название'), { target: { value: 'Карта' } })
@@ -243,8 +243,9 @@ describe('the sheet of a place', () => {
     expect(plain(field.value)).toBe('52 300')
     const warning = within(sheet).getByRole('alert')
     expect(warning.textContent).toContain('Нет ответа')
-    expect(warning.parentElement).toBe(hint)
-    expect(submit.previousElementSibling?.tagName).toBe('LABEL')
+    expect(warning.parentElement).toBe(slot)
+    expect(submit.previousElementSibling).toBe(slot)
+    expect(textOf(hint)).toContain('RSD')
     expect(send).toHaveBeenCalledTimes(2)
     expect(send.mock.calls[1]![1]?.signal?.aborted).toBe(true)
     await amount.resolve(Response.json({ placeId: 'tbank', day: today, amountMinor: 5_230_000, scale: 2 }))
@@ -688,10 +689,12 @@ describe('the sheet of a place', () => {
     const alert = within(screen.getByRole('dialog', { name: 'Брокер' })).getByRole('alert')
     expect(alert.textContent).toBe('Нет сети — кошелёк не удалён. Удалить можно при подключении.')
     expect(alert.className).toBe('place-error')
-    expect(alert.closest('.place-hint')).toBeTruthy()
+    expect(alert.closest('.place-messages')).toBeTruthy()
     const save = screen.getByRole('button', { name: 'Сохранить' }) as HTMLButtonElement
     expect(save.disabled).toBe(true)
-    expect(save.querySelector('.place-offline')?.textContent).toContain('только при подключении')
+    expect(save.textContent).toBe('Сохранить')
+    expect(save.previousElementSibling).toBe(alert.parentElement)
+    expect(screen.queryByText(/Кошельки можно менять/)).toBeNull()
     expect(row('Брокер')).toBeTruthy()
   })
 
@@ -732,7 +735,7 @@ describe('the sheet of a place', () => {
     render(<Harness initial={data} online={false}/>)
     expect(screen.getByText('без GBP: нет курса').className).toBe('money-missing')
     fireEvent.click(row('Т-Банк'))
-    expect(within(screen.getByRole('dialog', { name: 'Т-Банк' })).getByText('Кошельки можно менять только при подключении к сети.').className).toBe('sheet-copy place-offline')
+    expect(within(screen.getByRole('dialog', { name: 'Т-Банк' })).getByText('Кошельки можно менять только при подключении к сети.').className).toBe('place-offline')
     cleanup()
     render(<Harness initial={data}/>)
     fireEvent.click(screen.getByRole('button', { name: 'Добавить кошелёк' }))
@@ -1603,7 +1606,7 @@ describe('акции и фонды', () => {
     await press('Сохранить')
     await act(async () => vi.advanceTimersByTimeAsync(16_000))
     expect(textOf(screen.getByRole('alert'))).toContain('Нет ответа')
-    expect(screen.getByRole('alert').closest('.stock-fields .place-hint')).toBeTruthy()
+    expect(screen.getByRole('alert').parentElement).toBe(button('Сохранить').previousElementSibling)
     expect(stockName().value).toBe('Фонд')
     expect(input('Цена за штуку').value).toBe('500')
     expect(button('Сохранить').disabled).toBe(false)
