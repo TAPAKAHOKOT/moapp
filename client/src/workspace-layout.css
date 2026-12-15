@@ -3177,16 +3177,22 @@ button.settings-row:disabled .settings-row-value {
   transform: none;
 }
 
+.place-confirm,
 .goal-backdrop .confirm-sheet {
   display: flex;
   flex-direction: column;
+}
+
+.goal-backdrop .confirm-sheet {
   padding-bottom: calc(18px + max(env(safe-area-inset-bottom), var(--goal-keyboard)));
 }
 
+.place-confirm h2,
 .goal-backdrop .confirm-sheet h2 {
   margin-top: auto;
 }
 
+.place-confirm .sheet-cancel,
 .goal-backdrop .confirm-sheet .sheet-cancel {
   margin-bottom: auto;
 }

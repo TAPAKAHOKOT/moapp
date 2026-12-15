@@ -492,7 +492,7 @@ export function useConfirm() {
   // Закрыть открытое подтверждение, как «Отмена»: действие стало недоступно (например, пропала сеть).
   const dismiss = useCallback(() => { if (pending.current) settle(false) }, [settle])
   const confirmation = request ? <ConfirmSheet options={request} onResult={settle}/> : null
-  return { confirm, confirmation, dismiss }
+  return { confirm, confirmation, dismiss, prompt: request && { options: request, onResult: settle } }
 }
 
 export async function copyText(value: string) {

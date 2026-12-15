@@ -537,7 +537,10 @@ describe('a place renamed elsewhere while its sheet was open', () => {
     await waitFor(async () => expect((await phone())?.expenses.map((item) => item.id)).toEqual(['other']))
     await pause()
     expect(screen.getByRole('alertdialog', { name: 'Удалить «Общая»?' })).toBeTruthy()
-    // Шторка под подтверждением скрыта от чтения с экрана — её заголовок проверяем напрямую.
+    // Вопрос заменил содержимое той же шторки. По отмене имя осталось свежим.
+    expect(screen.getByRole('alertdialog')).toBe(sheet)
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Отмена' }))
+    expect(screen.getByRole('dialog', { name: 'Общая' })).toBe(sheet)
     expect(plain(sheet.querySelector('h2')?.textContent)).toBe('Общая')
     expect(placeRow('Общая')).toBeTruthy()
     expect((await phone())?.places?.map((item) => [item.name, item.version])).toEqual([['Общая', 2]])
@@ -775,6 +778,7 @@ describe('a place change the server refused', () => {
     await waitFor(() => expect(within(sheet).getByRole('alert')).not.toBeNull())
     expect(server.places).toHaveLength(1)
     fireEvent.click(within(sheet).getByRole('button', { name: 'Закрыть' }))
+    fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Выйти без сохранения?' })).getByRole('button', { name: 'Выйти' }))
     late.release()
 
     await waitFor(() => expect(placeAmount('Карта')).toBe('310'))

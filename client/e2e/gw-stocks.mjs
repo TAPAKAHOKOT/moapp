@@ -60,8 +60,13 @@ const firstLine = (sheet) => editor(sheet).locator('.position')
 const lineTotal = (sheet) => firstLine(sheet).locator(':scope > b')
 const subtotal = (sheet) => editor(sheet).getByRole('status', { name: 'Стоимость акции' })
 const types = (sheet) => sheet.getByRole('group', { name: 'Тип кошелька' })
-const close = async (sheet) => {
+const close = async (sheet, dirty = false) => {
   await button(sheet, 'Закрыть').click()
+  if (dirty) {
+    const question = sheet.page().getByRole('alertdialog', { name: 'Выйти без сохранения?' })
+    await button(question, 'Выйти').click()
+    await question.waitFor({ state: 'hidden' })
+  }
   await sheet.waitFor({ state: 'hidden' })
 }
 const price = 'Цена за штуку'
@@ -234,7 +239,7 @@ async function openPlaces(device) {
   assert.equal(await types(sum).count(), 0)
   assert.match(await text(hint(sum)), /^≈ [\d ]+ RSD ▲ 7 340 ₽ с /)
   await shot(device, '4.2')
-  await close(sum)
+  await close(sum, true)
 
   await button(card, 'Добавить кошелёк').click()
   const sheet = dialog(page, 'Новый кошелёк')
@@ -262,7 +267,7 @@ async function openPlaces(device) {
   assert.equal(await text(hint(sheet)), fundTotal)
   await editor(sheet).getByLabel(price).blur()
   await shot(device, '4.3-shares')
-  await close(sheet)
+  await close(sheet, true)
 
   // 1. Демо до обновления цен. Участники открывают один и тот же кошелёк.
   const hasToday = data.positionDays.some((day) => day.day === today && positions.some((item) => item.id === day.positionId))
@@ -331,7 +336,7 @@ async function checkNarrowHints(page) {
     if (reserved !== undefined) assert.equal(layout.height, reserved, name + ' · высота при вводе')
     assert.ok(layout.contentWidth <= layout.width, name + ' · текст шире подсказки')
     assert.ok(layout.visible, name + ' · часть подсказки за краем')
-    await close(sheet)
+    await close(sheet, name === 'Т-Банк')
   }
 }
 
