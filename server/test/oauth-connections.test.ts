@@ -85,6 +85,8 @@ for (const action of ["logout everywhere", "recovery"]) {
     if (action === "logout everywhere") {
       const url = "/api/me/sessions";
       assert.equal((await app.inject({ method: "DELETE", url, headers: { ...context(user), origin: "https://other.invalid" } })).statusCode, 403);
+      assert.equal((await app.inject({ method: "DELETE", url, headers: context(user), payload: {} })).statusCode, 400);
+      assert.equal((await mcpRequest(app, write.accessToken, 1, "tools/list", {})).statusCode, 200);
       const logout = await app.inject({ method: "DELETE", url, headers: context(user) });
       assert.equal(logout.statusCode, 204, logout.body);
     } else {

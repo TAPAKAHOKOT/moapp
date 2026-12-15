@@ -153,7 +153,8 @@ export async function registerAccessRoutes(app: FastifyInstance): Promise<void> 
   const jsonMutation = (request: FastifyRequest, reply: FastifyReply) => requireMutationOrigin(app, request, reply);
   const bodylessMutation = (request: FastifyRequest, reply: FastifyReply) => requireMutationOrigin(app, request, reply, false);
 
-  app.delete("/api/me/sessions", { preHandler: [app.requireAuth, bodylessMutation], onSend: noStore }, async (request, reply) => {
+  app.delete("/api/me/sessions", { preHandler: app.requireAuth, onSend: noStore }, async (request, reply) => {
+    if (!await requireBodylessMutation(app, request, reply)) return;
     app.db.transaction(() => revokeAllOldAccess(app, request.auth!.userId, new Date().toISOString()))();
     clearSessionCookie(reply, app.config);
     return reply.code(204).send();
