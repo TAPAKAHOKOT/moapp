@@ -1789,6 +1789,7 @@ describe('personal «Расход»', () => {
     press('Продукты')
     expect(screen.getAllByRole('dialog')).toHaveLength(1)
     const input = within(form).getByLabelText('Название')
+    expect(document.activeElement).toBe(input)
     expect(input.closest('.catalog-row')?.querySelector('.category-name')?.textContent).toBe('Продукты')
     fireEvent.change(input, { target: { value: 'Покупки' } })
     press('Скрыть')
@@ -1801,6 +1802,51 @@ describe('personal «Расход»', () => {
     await within(form).findByRole('button', { name: 'Вернуть' })
     expect(update).toHaveBeenCalledTimes(1)
     expect(update.mock.calls[0]![2].archivedAt).toBeTruthy()
+  })
+
+  it.each(['кофе', 'Новый тег'])('верх шторки тегов движется в одну сторону с первого кадра и обратно · %s', async (name) => {
+    quietAccess()
+    vi.useFakeTimers()
+    // В jsdom нет раскладки. Моделируем только переменную часть высоты шторки — строки и подпись.
+    const tags = personalTags.filter((tag) => tag.name === name)
+    const rowHeight = (node: HTMLElement) => node.style.height ? parseFloat(node.style.height)
+      : (node.querySelector('.drag-row') ? 50 : 0) + (node.querySelector('.catalog-editor') ? 220 : 0)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, 0, 360, this.matches('.catalog-row') ? rowHeight(this) : 0)
+    })
+    const observers = new Map<object, () => void>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(readonly update: (entries: { contentRect: DOMRect }[]) => void) {}
+      observe(node: HTMLElement) {
+        if (node.matches('.catalog-row')) observers.set(this, () => this.update([{ contentRect: node.getBoundingClientRect() }]))
+      }
+      disconnect() { observers.delete(this) }
+    })
+    render(<SettingsHarness bootstrap={expenseBootstrap({ tags })}/>)
+    fireEvent.click(screen.getByRole('button', { name: /^Теги/ }))
+    const sheet = screen.getByRole('dialog')
+    const top = () => 700 - [...sheet.querySelectorAll<HTMLElement>('.catalog-row')].reduce((sum, node) => sum + rowHeight(node), 0)
+      - (sheet.querySelector('.catalog-list > .sheet-copy') ? (tags.length ? 34 : 52) : 0)
+    const move = async (label: string, direction: number) => {
+      observers.forEach((measure) => measure())
+      const before = top()
+      await act(async () => { fireEvent.click(within(sheet).getByRole('button', { name: label })) })
+      expect(top()).toBe(before)
+      let last = before
+      let movingFrames = 0
+      for (let ms = 0; ms < CARD_MOTION_MS + 48; ms += 16) {
+        act(() => { vi.advanceTimersByTime(16) })
+        const next = top()
+        expect((next - last) * direction).toBeGreaterThanOrEqual(0)
+        if (next !== last) movingFrames++
+        last = next
+      }
+      expect(movingFrames).toBeGreaterThan(1)
+      expect(last).toBe(before + direction * 220)
+    }
+    await move(name, -1)
+    expect(document.activeElement).toBe(within(sheet).getByLabelText('Название'))
+    await move('Закрыть', 1)
   })
 
   it('показывает пустое и занятое имя тега в одной строке и удаляет без второй шторки', async () => {

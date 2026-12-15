@@ -612,10 +612,11 @@ function CatalogSheet({ kind, items, hidden, online, workspaceName, blank, onKin
               </GlideSlot>
             })}
             {missing && <div className="catalog-row">{editor}</div>}
-            {edit?.adding && <GlideSlot className="catalog-row" view="new" appear>{editor}</GlideSlot>}
+            {(tags || edit?.adding) && <GlideSlot className="catalog-row" view={edit?.adding ? 'new' : null} appear>{editor}</GlideSlot>}
           </div>
           {!tags && !visible.length && !edit && <p className="sheet-copy">Категорий пока нет.</p>}
-          {tags && !edit && <p className="sheet-copy">{items.length ? 'Название и цвет общие для всех.' : 'Тегов пока нет. Тег — короткая пометка, например «отпуск».'}</p>}
+          {/* У тегов высота шторки зависит от списка. Подпись остаётся на месте, меняется только высота строки. */}
+          {tags && <p className="sheet-copy">{items.length ? 'Название и цвет общие для всех.' : 'Тегов пока нет. Тег — короткая пометка, например «отпуск».'}</p>}
           {hidden.length > 0 && <><h3>Скрытые</h3>
             {hidden.map((category) => <div className="management-row hidden-category" key={category.id}>
               <CategoryMark category={category}/>
