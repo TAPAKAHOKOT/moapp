@@ -111,6 +111,62 @@ describe('Строка недели на «Расходе»', () => {
     expect(screen.getByLabelText('Клавиатура суммы')).toBe(pad)
   })
 
+  it('при крупном тексте и вводе в EUR отдаёт место переносу miss и сохраняет клавиши при смене вида', () => {
+    let width = 375
+    let height = 667
+    let measured = 46
+    const observers = new Map<Element, () => void>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: () => void) {}
+      observe(node: HTMLElement) {
+        if (node.classList.contains('entry-view')) {
+          Object.defineProperties(node, {
+            clientWidth: { get: () => width },
+            clientHeight: { get: () => height - 146 },
+          })
+        } else if (node.classList.contains('entry-week')) {
+          node.getBoundingClientRect = () => new DOMRect(0, 0, width - 24, measured)
+        } else return
+        observers.set(node, () => this.callback())
+        this.node = node
+        this.callback()
+      }
+      private node?: Element
+      disconnect() { if (this.node) observers.delete(this.node) }
+    })
+    const currencies = [...data.currencies, { code: 'EUR', decimals: 2, name: 'Евро', symbol: '€' }]
+    const base = { ...data, currencies, settings: { lastCurrency: 'EUR' } }
+    const { rerender } = render(<Entry bootstrap={base}/>)
+    const region = screen.getByRole('region', { name: 'Ввод суммы' })
+    const pixels = (key: string) => parseFloat(region.style.getPropertyValue(`--entry-${key}`))
+    const keys = () => [pixels('head') + pixels('above'), pixels('keypad')]
+    expect(pixels('above')).toBeGreaterThanOrEqual(46)
+    // Подсказка выросла без изменения размеров страницы. Размеры из замеров WebKit.
+    rerender(<Entry bootstrap={{ ...base, expenses: [...expenses, record(today, 'products', 43_800)] }}/>)
+    expect(plain(week())).toContain('чтобы не уйти в минус — по 18 750 RSD в неделю')
+    measured = 62
+    act(() => observers.get(week())!())
+    const check = () => {
+      expect(pixels('above')).toBeGreaterThanOrEqual(measured)
+      expect((pixels('keypad') - 3 * pixels('gap') - 2 * pixels('padding')) / 4).toBeGreaterThanOrEqual(44)
+      const start = keys()
+      fireEvent.click(screen.getByRole('radio', { name: 'Доход' }))
+      act(() => observers.get(region)!())
+      expect(keys()).toEqual(start)
+      fireEvent.click(screen.getByRole('radio', { name: 'Расход' }))
+      expect(keys()).toEqual(start)
+    }
+    check()
+    width = 320
+    height = 568
+    act(() => observers.get(region)!())
+    check()
+    measured = 54
+    act(() => observers.get(week())!())
+    expect(pixels('above')).toBe(54)
+    check()
+  })
+
   it('подписывает неделю в валюте пространства, когда вводим в другой валюте', () => {
     const currencies = [...data.currencies, { code: 'EUR', decimals: 2, name: 'Евро', symbol: '€' }]
     render(<Entry bootstrap={{ ...data, currencies, settings: { lastCurrency: 'EUR' } }}/>)

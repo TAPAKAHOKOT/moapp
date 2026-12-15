@@ -210,11 +210,37 @@ export function CategoryTiles<T extends TileCategory>({ main, additional, select
 
 const noop = () => {}
 
-// Обе раскладки считаем вместе. Набор цифр и смена вида не требуют
-// ни нового замера, ни второго экземпляра клавиатуры.
+// Неделя есть только у расхода. Для дохода сохраняем её последний замер,
+// чтобы при переключении не менялись ни место, ни высота клавиш.
 function useEntryLayout(ref: React.RefObject<HTMLElement | null>, editing: boolean, order: string,
-  incomeChips: boolean, expenseTiles: number, incomeTiles: number) {
+  income: boolean, incomeChips: boolean, expenseTiles: number, incomeTiles: number) {
   const layouts = useMemo(() => entryLayouts(order.split(','), incomeChips), [order, incomeChips])
+  const weekHeight = useRef(0)
+  const resize = useCallback(() => {
+    const entry = ref.current
+    if (!entry) return
+    const week = entry.querySelector<HTMLElement>('.entry-lower-live .entry-week')
+    if (week) weekHeight.current = week.getBoundingClientRect().height
+    const box = entryGeometry(entry.clientWidth, entry.clientHeight, layouts, expenseTiles, incomeTiles, weekHeight.current)
+    entry.dataset.density = box.density
+    entry.toggleAttribute('data-side', box.side)
+    entry.toggleAttribute('data-short-pad', box.shortPad)
+    if (box.weekColumn) entry.dataset.weekColumn = box.weekColumn
+    else delete entry.dataset.weekColumn
+    entry.style.setProperty('--tile-columns', String(box.columns))
+    for (const key of ['head', 'save', 'keypad', 'above', 'below', 'gap', 'padding', 'tile', 'extra'] as const) {
+      entry.style.setProperty(`--entry-${key}`, `${box[key]}px`)
+    }
+    // После перестановки над неделей могут быть другие ряды. Открываем
+    // её целиком внутри своей области, не прокручивая страницу.
+    const rows = week?.closest<HTMLElement>('.entry-rows')
+    if (week && rows && rows.scrollHeight > rows.clientHeight) {
+      const area = rows.getBoundingClientRect()
+      const row = week.getBoundingClientRect()
+      if (row.top < area.top) rows.scrollTop -= Math.ceil(area.top - row.top)
+      else if (row.bottom > area.bottom) rows.scrollTop += Math.ceil(row.bottom - area.bottom)
+    }
+  }, [ref, layouts, expenseTiles, incomeTiles])
   useLayoutEffect(() => {
     const entry = ref.current
     if (!entry) return
@@ -222,17 +248,8 @@ function useEntryLayout(ref: React.RefObject<HTMLElement | null>, editing: boole
       delete entry.dataset.density
       entry.removeAttribute('data-side')
       entry.removeAttribute('data-short-pad')
+      delete entry.dataset.weekColumn
       return
-    }
-    const resize = () => {
-      const box = entryGeometry(entry.clientWidth, entry.clientHeight, layouts, expenseTiles, incomeTiles)
-      entry.dataset.density = box.density
-      entry.toggleAttribute('data-side', box.side)
-      entry.toggleAttribute('data-short-pad', box.shortPad)
-      entry.style.setProperty('--tile-columns', String(box.columns))
-      for (const key of ['head', 'save', 'keypad', 'above', 'below', 'gap', 'padding', 'tile', 'extra'] as const) {
-        entry.style.setProperty(`--entry-${key}`, `${box[key]}px`)
-      }
     }
     resize()
     if (typeof ResizeObserver === 'undefined') {
@@ -242,7 +259,15 @@ function useEntryLayout(ref: React.RefObject<HTMLElement | null>, editing: boole
     const observer = new ResizeObserver(resize)
     observer.observe(entry)
     return () => observer.disconnect()
-  }, [ref, editing, layouts, expenseTiles, incomeTiles])
+  }, [ref, editing, resize])
+  useLayoutEffect(() => {
+    if (editing || income || typeof ResizeObserver === 'undefined') return
+    const week = ref.current?.querySelector('.entry-lower-live .entry-week')
+    if (!week) return
+    const observer = new ResizeObserver(resize)
+    observer.observe(week)
+    return () => observer.disconnect()
+  }, [ref, editing, income, resize])
   return layouts
 }
 
@@ -1252,7 +1277,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     const open = new Set(incomeCategories.filter((category) => !category.archivedAt).map((category) => category.id))
     return activeIncomes.some((item) => open.has(item.categoryId))
   }, [activeIncomes, incomeCategories])
-  const layouts = useEntryLayout(entryRef, editing, order, incomeChips,
+  const layouts = useEntryLayout(entryRef, editing, order, income, incomeChips,
     expenseTiles.shown.length + Number(!!expenseTiles.more.length), incomeTiles.shown.length + Number(!!incomeTiles.more.length))
   const { before, after } = income ? layouts.income : layouts.expense
   const usualItems = income ? usualEarning : usualSpending

@@ -4782,7 +4782,7 @@ button.incomes-card {
   border-radius: var(--radius-icon);
 }
 
-/* Неделя — две строки при любой подсказке. В настройке та же подпись без стрелки. */
+/* Подсказка начинается под заголовком и может переноситься. В настройке она без стрелки. */
 .entry-week {
   display: flex;
   align-items: center;
@@ -5592,6 +5592,42 @@ button.incomes-card {
 
 .entry-view[data-side] .entry-lower .entry-save {
   grid-row: 4;
+}
+
+/* Если после поворота слева не умещается даже сама неделя, её ряды
+   получают всю высоту между суммой и цифрами. */
+.entry-view[data-week-column] .swipe-area {
+  width: 36%;
+}
+
+.entry-view[data-week-column] .entry-actions {
+  right: calc(64% + 12px);
+}
+
+.entry-view[data-week-column] :is(.entry-lower-live, .entry-lower-preview) {
+  grid-template-columns: 36% 28% 36%;
+}
+
+.entry-view[data-week-column] :is(.keypad, .keypad-space) {
+  grid-column: 3;
+  padding-inline: 6px;
+}
+
+.entry-view[data-week-column] .entry-lower .entry-rows {
+  grid-column: 1;
+  grid-row: 2 / 4;
+}
+
+.entry-view[data-week-column="above"] .entry-lower .entry-rows:first-child,
+.entry-view[data-week-column="below"] .entry-lower .entry-rows:nth-child(3) {
+  grid-column: 2;
+  grid-row: 1 / -1;
+}
+
+.entry-view[data-week-column] .entry-week {
+  width: 100%;
+  margin-inline: 0;
+  padding-inline: 4px;
 }
 
 .history-toolbar > .kind-switch {

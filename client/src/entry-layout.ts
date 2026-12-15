@@ -32,18 +32,20 @@ export function entryLayouts(ids: string[], incomeChips: boolean) {
 // Размеры в точках вместе с полями. Сначала отдаём поля и уменьшаем
 // сумму, затем — высоту клавиш. Последними сжимаются области прокрутки.
 const sizes = [
-  { density: 'full', head: 174, save: 70, week: 48, today: 26, usual: 44, extra: 40, tile: 67, gap: 6, padding: 6 },
-  { density: 'snug', head: 132, save: 54, week: 44, today: 20, usual: 44, extra: 34, tile: 54, gap: 6, padding: 6 },
-  { density: 'tight', head: 96, save: 48, week: 44, today: 20, usual: 44, extra: 34, tile: 48, gap: 4, padding: 3 },
+  { density: 'full', head: 174, save: 70, weekGap: 4, today: 26, usual: 44, extra: 40, tile: 67, gap: 6, padding: 6 },
+  { density: 'snug', head: 132, save: 54, weekGap: 0, today: 20, usual: 44, extra: 34, tile: 54, gap: 6, padding: 6 },
+  { density: 'tight', head: 96, save: 48, weekGap: 0, today: 20, usual: 44, extra: 34, tile: 48, gap: 4, padding: 3 },
 ]
 
 export function entryGeometry(width: number, height: number, layouts: ReturnType<typeof entryLayouts>,
-  expenseTiles: number, incomeTiles: number) {
+  expenseTiles: number, incomeTiles: number, measuredWeek = 0) {
   const side = height < 410 && width >= 500
   const columns = Math.max(4, Math.floor(((side ? width / 2 : width) - 26) / 82))
   const { expense, income } = layouts
   const blocks = [...expense.before, ...expense.after].map((unit) => unit.key)
   const week = blocks.includes('week')
+  // Измеряем кнопку без внешнего поля. До первого замера действует min-height из CSS.
+  const weekHeight = week ? Math.max(44, Math.ceil(measuredWeek)) : 0
   const keyHeight = blocks.includes('today') && blocks.includes('usual') ? 52 : 59
   const preferred = week ? 4 * keyHeight + 30 : 236
 
@@ -51,7 +53,8 @@ export function entryGeometry(width: number, height: number, layouts: ReturnType
     function rows(units: EntryUnit[], tiles: number) {
       return units.reduce((sum, { key }) => {
         if (key === 'tiles') return sum + Math.ceil(tiles / columns) * (size.tile + 6)
-        if (key === 'week' || key === 'today' || key === 'usual') return sum + size[key]
+        if (key === 'week') return sum + weekHeight + size.weekGap
+        if (key === 'today' || key === 'usual') return sum + size[key]
         return sum + size.extra
       }, 0)
     }
@@ -65,7 +68,10 @@ export function entryGeometry(width: number, height: number, layouts: ReturnType
   const size = !side && roomy.available >= preferred ? roomy
     : !side && compact.available >= preferred ? compact : measure(sizes[2]!)
   const { available, before, after, free, gap, padding } = size
-  const shortPad = side ? height < 194 : height < 400
+  // У четырёх рядов цифр есть нижний предел. Если с ним сама неделя
+  // заняла бы весь остаток, используем ту же раскладку, что на низком экране.
+  const fourRows = 4 * 44 + 3 * gap + 2 * padding
+  const shortPad = side ? height < fourRows : height < 400 || (week && free - fourRows <= weekHeight)
   const keyRows = shortPad ? 3 : 4
   const gutters = (keyRows - 1) * gap + 2 * padding
   const minimum = keyRows * 44 + gutters
@@ -76,7 +82,17 @@ export function entryGeometry(width: number, height: number, layouts: ReturnType
   // При нехватке места оставляем хотя бы по одной доступной строке с обеих
   // сторон, даже если человек перенёс много плиток на одну сторону.
   const floor = Math.min(44, Math.floor(space / 2))
-  const below = before + after <= space ? after : Math.min(after, space - Math.min(floor, before),
+  let below = before + after <= space ? after : Math.min(after, space - Math.min(floor, before),
     Math.max(floor, space - before, Math.round(space * after / (before + after))))
-  return { ...size, side, shortPad, columns, keypad, below, above: space - below }
+  // При тесной раскладке сначала отдаём место неделе, даже когда она выше
+  // половины свободной области. Остальные ряды доступны прокруткой.
+  const weekAbove = expense.before.some(({ key }) => key === 'week')
+  // На 568×320 между суммой и кнопкой всего 30 px. Только в таком
+  // случае отдаём группе с неделей отдельную колонку на всю высоту.
+  const weekColumn = side && week && space <= weekHeight ? (weekAbove ? 'above' : 'below') : null
+  if (week && !weekColumn) {
+    const reserved = Math.min(space, weekHeight)
+    below = weekAbove ? Math.min(below, space - reserved) : Math.max(below, reserved)
+  }
+  return { ...size, side, shortPad, columns, keypad, below, above: space - below, weekColumn }
 }

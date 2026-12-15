@@ -39,6 +39,29 @@ describe('Общая клавиатура расхода и дохода', () =>
     expect(low.below).toBeLessThan(low.after)
   })
 
+  it.each([
+    [375, 667, 46], // Крупный текст, обычная подсказка
+    [375, 667, 62], // Крупный текст, цель не выйдет, ввод в EUR
+    [320, 568, 54], // Та же подсказка с обычным текстом
+    [320, 568, 62.5],
+    [320, 546, 62],
+    [667, 375, 62],
+    [568, 320, 108],
+  ])('на %i×%i оставляет неделе все %f px до или после цифр', (width, height, measured) => {
+    for (const ids of [['week', ...base], all, ['tags', 'tiles', 'keypad', 'week', 'today', 'usual', 'note']]) {
+      // Шапка и капсула с полями занимают 146 px.
+      const box = entryGeometry(width, height - 146, entryLayouts(ids, true), 5, 2, measured)
+      const above = ids.indexOf('week') < ids.indexOf('keypad')
+      if (height === 320) expect(box.weekColumn).toBe(above ? 'above' : 'below')
+      else expect(box.weekColumn).toBeNull()
+      const visible = box.weekColumn ? box.keypad : above ? box.above : box.below
+      expect(visible).toBeGreaterThanOrEqual(Math.ceil(measured))
+      expect(above ? box.below : box.above).toBeGreaterThan(0)
+      expect(keyHeight(box)).toBeGreaterThanOrEqual(44)
+      expect(box.head + box.above + box.below + box.save + (box.side ? 0 : box.keypad)).toBe(height - 146)
+    }
+  })
+
   it.each([base, all, ['tiles', 'note', 'keypad', 'week', 'today', 'tags', 'usual'], ['tiles', 'keypad']].map(ids => [ids]))(
     'при смене высоты страницы и повороте цифры и кнопка остаются в границах, порядок %j', (ids) => {
       const layouts = entryLayouts(ids, true)

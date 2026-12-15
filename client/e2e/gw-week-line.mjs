@@ -90,12 +90,59 @@ async function geometry(page, { key, minKey }) {
   assert.ok(box.bottom <= box.end && box.bottom < box.nav, `Сохранение целиком выше капсулы · ${details}`)
 }
 
+// Дата демо меняется. Подставляем длинную подсказку miss для ввода в EUR
+// прямо в кнопку, чтобы проверить перенос без изменения цели и записей.
+async function wrappedHint(page) {
+  const original = page.viewportSize()
+  try {
+    for (const [width, height] of [[375, 667], [320, 568], [568, 320]]) {
+      await page.setViewportSize({ width, height })
+      const boxes = await line(page).evaluate(async (week) => {
+        const root = document.documentElement
+        const hint = week.querySelector('.week-text small')
+        const text = hint.textContent
+        const size = root.dataset.textSize
+        const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        const measure = async () => {
+          await frame()
+          const area = week.closest('.entry-rows').getBoundingClientRect()
+          const row = week.getBoundingClientRect()
+          const label = hint.getBoundingClientRect()
+          return { top: row.top - area.top, bottom: area.bottom - row.bottom, hint: area.bottom - label.bottom,
+            key: week.closest('.entry-view').querySelector('.keypad button').getBoundingClientRect().height }
+        }
+        try {
+          root.dataset.textSize = 'large'
+          const large = await measure()
+          hint.textContent = 'чтобы не уйти в минус — по 18 750 RSD в неделю'
+          const miss = await measure()
+          delete root.dataset.textSize
+          return [large, miss, await measure()]
+        } finally {
+          hint.textContent = text
+          if (size) root.dataset.textSize = size
+          else delete root.dataset.textSize
+          await frame()
+        }
+      })
+      for (const box of boxes) {
+        assert.ok(box.top >= 0 && box.bottom >= 0 && box.hint >= 0 && box.key >= 44,
+          `Вся неделя видна без прокрутки · ${width}×${height} · ${JSON.stringify(box)}`)
+      }
+    }
+  } finally {
+    await page.setViewportSize(original)
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  }
+}
+
 async function compactLayouts(sasha, zhenya) {
   const sizes = [
     { width: 430, height: 739, minKey: 44 },
     { width: 414, height: 736, minKey: 44 },
     { width: 375, height: 667, minKey: 44 },
     { width: 320, height: 568, minKey: 44 },
+    { width: 568, height: 320, minKey: 44 },
     { width: 667, height: 375, minKey: 44 },
     { ...sasha.viewportSize(), key: 52 },
   ]
@@ -286,6 +333,7 @@ try {
       const page = sasha.page
       assert.equal(await label(page), await label(zhenya.page))
       await geometry(page, { key: 59 })
+      await wrappedHint(page)
       const layout = await toggle(page, 'Как обычно', true)
       assert.ok(layout.waiting.includes('week'))
       await geometry(page, { key: 59 })
