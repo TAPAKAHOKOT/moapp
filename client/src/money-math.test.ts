@@ -76,7 +76,7 @@ describe('Ожидаемые доходы февраля', () => {
   })
 })
 
-describe('Осталось за год', () => {
+describe('Отложено за год', () => {
   const today = localDateKey(now, timeZone)
   const source = { incomes, expenses, incomeCategories, currencies: [], goal, rates: { base: 'RSD' as const, date: today, ratesToRsd: { RSD: 1 } } }
   const period = yearPeriod(today)

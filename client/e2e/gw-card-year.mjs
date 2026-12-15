@@ -26,7 +26,7 @@ const months = calendar.filter((month) => month.finished)
 const current = calendar.at(-1)
 const first = months[0], last = months.at(-1)
 const saved = [38, 41, 47, 30, 55, 12, 43, 46, 52, -8, 44, 21]
-const title = 'Осталось за год'
+const title = 'Отложено за год'
 const shown = ['balance', 'pace', 'incomes']
 const hidden = ['trend', 'categories', 'tags', 'weekdays', 'top', 'calendar', 'money']
 
@@ -62,7 +62,7 @@ async function checkGoalStep(context, sample, bars) {
     await page.goto(stand.origin)
     await goTab(page, 'Аналитика')
     const card = page.locator('.analytics-cards .year-card')
-    const buttons = card.getByRole('group', { name: 'Осталось по месяцам' }).getByRole('button')
+    const buttons = card.getByRole('group', { name: 'Отложено по месяцам' }).getByRole('button')
     await card.getByText('424 000 RSD', { exact: true }).waitFor()
     await card.getByText('7 из 12', { exact: true }).waitFor()
     const changed = await buttons.evaluateAll((items) => items.map((item) => {
@@ -76,7 +76,7 @@ async function checkGoalStep(context, sample, bars) {
     assert.equal(await card.locator('.goal-step').count(), 1)
     await checkDashes(buttons.last().locator('.goal-step'))
     await buttons.last().tap()
-    assert.match(await text(card.getByRole('status')), /Осталось41 000 RSDЦель60 000 RSD/)
+    assert.match(await text(card.getByRole('status')), /Отложено41 000 RSDЦель60 000 RSD/)
   } finally {
     const restored = await put(previous?.amountMinor ?? null)
     assert.deepEqual(restored.months, original.goal.months, 'цели месяцев возвращены')
@@ -92,7 +92,7 @@ async function scenario(theme) {
     context.on('page', (page) => page.on('pageerror', (error) => errors.push(error.message)))
   } })
   const card = page.locator('.analytics-cards .year-card')
-  const buttons = card.getByRole('group', { name: 'Осталось по месяцам' }).getByRole('button')
+  const buttons = card.getByRole('group', { name: 'Отложено по месяцам' }).getByRole('button')
   const edit = page.getByRole('button', { name: 'Настроить экран' })
   const done = page.locator('.screen-edit-done')
   const shot = async (id, item = card) => {
@@ -114,7 +114,7 @@ async function scenario(theme) {
     assert.equal(await card.count(), 0, 'даже с доходами и целью карточка сама не встаёт')
     await edit.tap()
     const slot = page.getByRole('button', { name: `Вернуть «${title}»` })
-    assert.equal(await text(slot), title + 'сколько оставалось каждый месяц и цель')
+    assert.equal(await text(slot), title + 'сколько откладывали каждый месяц и цель')
     assert.equal(await slot.evaluate((node) => getComputedStyle(node).borderTopStyle), 'dashed')
     await shot('6.1', slot)
     const reply = page.waitForResponse((response) => {
@@ -156,7 +156,7 @@ async function scenario(theme) {
     assert.ok(bars[9].height > 0 && bars[9].height <= 12)
     assert.notEqual(bars[0].color, bars[1].color)
     await buttons.nth(9).tap()
-    assert.match(await text(card.getByRole('status')), /Осталось[−-]8 000 RSDЦель40 000 RSD/)
+    assert.match(await text(card.getByRole('status')), /Отложено[−-]8 000 RSDЦель40 000 RSD/)
     assert.equal((await card.boundingBox()).height, box.height, 'плашка не раздвигает карточки')
     await buttons.nth(9).tap()
     await card.getByRole('status').waitFor({ state: 'hidden' })

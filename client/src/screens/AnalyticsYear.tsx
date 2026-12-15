@@ -21,7 +21,7 @@ export function YearCard({ data, bootstrap, today, small }: {
   const view = missing ? 'rates' : !count ? 'empty' : withGoal ? 'goal' : 'sum'
 
   return <div className={`chart-card year-card${small ? ' small' : ''}`}>
-    <h2>{short ? `Осталось за ${duration}` : 'Осталось за год'}</h2>
+    <h2>{short ? `Отложено за ${duration}` : 'Отложено за год'}</h2>
     <GlideSlot className="analytics-slot" view={view}>
       {missing ? <p className="balance-note">{small ? 'Посчитано не всё' : `Не все суммы удалось перевести в ${currency}`}</p>
         : !count ? <>
@@ -50,10 +50,10 @@ function YearChart({ months, currency, currencies }: {
   const height = (minor: number) => 78 * minor / (Math.ceil(top / step) * step)
   const hasLine = months.some((item) => item.goalMinor !== null)
   return <>
-    <ChartPoints label="Осталось по месяцам" className="balance-months"
+    <ChartPoints label="Отложено по месяцам" className="balance-months"
       points={months.map(({ month, leftMinor, goal, goalMinor, reached }, index) => {
         const previous = months[index - 1]?.goalMinor
-        const values: [string, string][] = [['Осталось', money(leftMinor, currency, currencies).replace(/^-/, '−')]]
+        const values: [string, string][] = [['Отложено', money(leftMinor, currency, currencies).replace(/^-/, '−')]]
         if (goal) values.push(['Цель', money(goal.amountMinor, goal.currency, currencies)])
         return {
           id: month, label: `${monthName(month)} ${month.slice(0, 4)}`, values,

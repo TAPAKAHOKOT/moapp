@@ -20,28 +20,28 @@ const bootstrap: WorkspaceBootstrap = {
 }
 const blocks = { shown: ['year'], hidden: ['balance', 'trend', 'categories', 'tags', 'weekdays'] }
 const props = { userId: 'member', workspaceId: workspace.id, bootstrap, today, timeZone, blocks, theme: 'light' as const, online: false }
-const chart = () => within(screen.getByRole('group', { name: 'Осталось по месяцам' }))
+const chart = () => within(screen.getByRole('group', { name: 'Отложено по месяцам' }))
 const plain = (node: Element) => node.textContent?.replace(/\s/g, ' ')
-const card = () => screen.getByRole('heading', { name: /^Осталось за/ }).parentElement!
+const card = () => screen.getByRole('heading', { name: /^Отложено за/ }).parentElement!
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
 })
 
-describe('Карточка «Осталось за год»', () => {
+describe('Карточка «Отложено за год»', () => {
   it('без сети показывает закрытый год независимо от периода, по касанию — остаток и цель', () => {
     const { rerender } = render(<AnalyticsView {...props} period="range" range={{ from: '2026-08-01', to: '2026-09-04' }}/>)
-    expect(plain(card())).toContain('Осталось за годДоход минус все траты · 12 месяцев421 000 RSDв среднем 35 100 в месяц · цель вышла в 7 из 12')
+    expect(plain(card())).toContain('Отложено за годДоход минус все траты · 12 месяцев421 000 RSDв среднем 35 100 в месяц · цель вышла в 7 из 12')
     expect(screen.getByText('Пунктир — цель месяца. ✓ — отложили не меньше.')).toBeTruthy()
     expect(chart().getAllByRole('button').map(plain)).toEqual(['фев', 'мар✓', 'апр✓', 'май', 'июн✓', 'июл', 'авг✓', 'сен✓', 'окт✓', 'ноя', 'дек✓', 'янв'])
     const november = chart().getByRole('button', { name: 'ноябрь 2026' })
     fireEvent.click(november)
-    expect(plain(chart().getByRole('status'))).toMatch(/ноябрь 2026Осталось[−-]8 000 RSDЦель40 000 RSD/)
+    expect(plain(chart().getByRole('status'))).toMatch(/ноябрь 2026Отложено[−-]8 000 RSDЦель40 000 RSD/)
     fireEvent.click(november)
     expect(chart().queryByRole('status')).toBeNull()
     rerender(<AnalyticsView {...props} theme="dark" period="week" blocks={{ ...blocks, small: ['year'] }}/>)
-    expect(plain(card())).toBe('Осталось за год12 месяцев421 000цель вышла в 7 из 12')
+    expect(plain(card())).toBe('Отложено за год12 месяцев421 000цель вышла в 7 из 12')
     expect(within(card()).queryByRole('group')).toBeNull()
   })
 
@@ -53,7 +53,7 @@ describe('Карточка «Осталось за год»', () => {
     const buttons = chart().getAllByRole('button')
     expect(buttons.map((button) => getComputedStyle(button.querySelector('i')!).height)).toEqual(['4px', '3px', '0px', '12px'])
     fireEvent.click(buttons[0])
-    expect(plain(chart().getByRole('status'))).toContain('Осталось−300 RSD')
+    expect(plain(chart().getByRole('status'))).toContain('Отложено−300 RSD')
   })
 
   it('своя сумма меняет результат и подпись цели только в марте', () => {
@@ -74,7 +74,7 @@ describe('Карточка «Осталось за год»', () => {
       const paid = incomes.filter((row) => row.categoryId === 'salary').slice(0, count)
       const data = { ...bootstrap, incomes: paid, goal: undefined }
       const { rerender } = render(<AnalyticsView {...props} bootstrap={data}/>)
-      expect(screen.getByRole('heading', { name: `Осталось за ${label}` })).toBeTruthy()
+      expect(screen.getByRole('heading', { name: `Отложено за ${label}` })).toBeTruthy()
       expect(chart().getAllByRole('button')).toHaveLength(count)
       expect(plain(card())).not.toMatch(/цель|✓|Пунктир/)
       rerender(<AnalyticsView {...props} bootstrap={data} blocks={{ ...blocks, small: ['year'] }}/>)
@@ -84,7 +84,7 @@ describe('Карточка «Осталось за год»', () => {
   it('показывает пустой вид до закрытия первого месяца с доходом', () => {
     const current = incomes.filter((item) => item.occurredAt.startsWith('2027-02'))
     const { rerender } = render(<AnalyticsView {...props} bootstrap={{ ...bootstrap, incomes: current }}/>)
-    expect(plain(card())).toBe('Осталось за годДоходы — только за этот месяцПокажем, когда закончится первый месяц с доходом. Прошлые доходы можно внести на «Расходе».')
+    expect(plain(card())).toBe('Отложено за годДоходы — только за этот месяцПокажем, когда закончится первый месяц с доходом. Прошлые доходы можно внести на «Расходе».')
     expect(within(card()).queryByRole('button')).toBeNull()
     rerender(<AnalyticsView {...props} bootstrap={{ ...bootstrap, incomes: current }} today="2027-03-01"/>)
     expect(plain(card())).toContain('81 300 RSD')
@@ -111,7 +111,7 @@ describe('Карточка «Осталось за год»', () => {
     const response = fallbackBalance({ ...bootstrap, incomes, incomeCategories, expenses: [] }, currency, yearPeriod(today), timeZone)
     const request = vi.spyOn(api, 'getBalance').mockResolvedValue(response)
     const { rerender } = render(<AnalyticsView {...props} online blocks={{ shown: [], hidden: blocks.hidden }}/>)
-    expect(screen.queryByRole('heading', { name: 'Осталось за год' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Отложено за год' })).toBeNull()
     expect(request).not.toHaveBeenCalled()
     rerender(<AnalyticsView {...props} online/>)
     await screen.findByText('12 из 12')

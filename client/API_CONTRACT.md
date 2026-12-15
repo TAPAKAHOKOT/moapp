@@ -443,7 +443,7 @@ Offline, while sending changes, or without a complete series, `incomeSourcesByMo
 all incomes on the phone and the same rate conversion as «Итог». Only recorded incomes through `to` count.
 The average covers months with income and rounds to the nearest hundred. Tapping an empty card opens income entry.
 
-«Осталось за год» (`year`) is optional. It requests `GET /analytics/balance` only when shown.
+«Отложено за год» (`year`) is optional. It requests `GET /analytics/balance` only when shown.
 Both `from` and `seriesFrom` start twelve months before the current month on the phone, on day one.
 `to` is the last day of the previous month. This window stays fixed when the analytics period changes.
 The card uses the same phone calculation and queue rules as «Итог». It sums income minus spending
