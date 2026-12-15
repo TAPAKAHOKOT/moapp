@@ -18,6 +18,7 @@ export default async function stocks(ctx) {
   ]) {
     const id = ctx.uuid(`position:${key}`)
     const existing = data.positions.find((item) => item.id === id)
+    if (existing?.moex) continue
     if (existing?.archivedAt) {
       ctx.log(`${name} уже убрали, пропускаю`)
     } else if (existing) {

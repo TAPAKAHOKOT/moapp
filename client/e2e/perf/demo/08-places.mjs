@@ -90,7 +90,7 @@ export default async function places(ctx) {
     }
     if (stock) {
       const saved = answer.positions?.find((item) => item.id === stock.id)
-      if (!saved || saved.archivedAt) continue
+      if (!saved || saved.archivedAt || saved.moex) continue
       for (const [day, amount] of history) {
         if (day >= saved.createdDay) await call('PUT', `/positions/${stock.id}/days/${day}`, { shares: stock.shares, price: amount / stock.shares })
       }

@@ -414,11 +414,20 @@ async function checkRemoval(first, second) {
   }
 }
 
-const sasha = await open('Саша', 'light')
+// Этап 15 привязал две демо-строки. Для проверки ручных цен возвращаем исходные
+// значения этапа 10 до открытия телефонов, в конце восстанавливаем привязки.
+const linked = positions.filter((item) => item.moex)
+let sasha
 let zhenya, createdId
 const name = `Счёт ${Date.now().toString(36)}`
 const changed = new Set()
 try {
+  for (const item of linked) {
+    const { sharesE6, priceE4 } = prices[positions.indexOf(item)]
+    await api(port, 'DELETE', `${home}/positions/${item.id}/moex`, {})
+    await api(port, 'PUT', `${home}/positions/${item.id}/days/${today}`, { shares: sharesE6 / 1e6, price: priceE4 / 1e4 })
+  }
+  sasha = await open(stand.set.profile.members[0].key, 'light')
   zhenya = await open('Женя', 'dark')
   const first = sasha.page
   const second = zhenya.page
@@ -528,12 +537,15 @@ try {
   assert.deepEqual(errors, [])
   console.log('Саша и Женя · 4.2, 4.3, 5.4 · правка в строке, цены, докупка, создание кошелька, переименование и удаление проверены')
 } finally {
-  await sasha.close()
+  await sasha?.close()
   await zhenya?.close()
   if (createdId) await api(port, 'DELETE', `${home}/places/${createdId}`, {})
   // Возвращаем цены и штуки для повторного прогона. Записи за сегодня останутся в истории.
   for (const index of changed) {
     const { positionId, sharesE6, priceE4 } = prices[index]
     await api(port, 'PUT', `${home}/positions/${positionId}/days/${today}`, { shares: sharesE6 / 1e6, price: priceE4 / 1e4 })
+  }
+  for (const { id, moex: { secid, board } } of linked) {
+    await api(port, 'POST', `${home}/positions/${id}/moex`, { secid, board, tz: zone })
   }
 }

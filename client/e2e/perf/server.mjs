@@ -5,6 +5,7 @@
 // --port и --stand-run — метки в списке процессов: по ним stand.mjs узнаёт свой сервер (records.mjs, isStandServer).
 // Тот же id сервер отдаёт на GET /__stand: так скрипты проверяют, что на порту отвечает именно этот запуск.
 import { createServer } from 'node:http'
+import { moexFixture } from './moex-iss.mjs'
 
 const run = process.argv.find((arg) => arg.startsWith('--stand-run='))?.slice('--stand-run='.length)
 const src = process.env.STAND_SRC
@@ -22,6 +23,7 @@ process.env.DEVICE_LINK_RATE_LIMIT_PER_HOUR ??= '1000'
 // а у стенда, который уже сходил в сеть, — нет. Порт 9 на своей машине закрыт: запрос сразу падает, и сервер берёт
 // курсы из базы, как без сети.
 process.env.FRANKFURTER_URL = 'http://127.0.0.1:9/v2'
+process.env.MOEX_ISS_URL = 'http://127.0.0.1:9/iss'
 
 // На стенде и список Frankfurter, и цена монеты в динарах на каждый день — свои.
 const coins = [
@@ -35,9 +37,13 @@ const coins = [
   ['DOT', 'Polkadot', (_, wave) => 450 + wave * 35],
 ]
 const standFetch = globalThis.fetch
-globalThis.fetch = (url, options) => String(url) === `${process.env.FRANKFURTER_URL}/currencies`
-  ? Promise.resolve(Response.json(coins.map(([iso_code, name]) => ({ iso_code, name, type: 'crypto' }))))
-  : standFetch(url, options)
+globalThis.fetch = async (url, options) => {
+  if (String(url).startsWith(`${process.env.MOEX_ISS_URL}/`)) return moexFixture(url)
+  if (String(url) === `${process.env.FRANKFURTER_URL}/currencies`) {
+    return Response.json(coins.map(([iso_code, name]) => ({ iso_code, name, type: 'crypto' })))
+  }
+  return standFetch(url, options)
+}
 
 const { buildApp } = await import(`${src}/server/src/app.ts`)
 const { configFromEnv } = await import(`${src}/server/src/config.ts`)
