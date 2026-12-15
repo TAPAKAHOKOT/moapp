@@ -409,7 +409,7 @@ function MonthPace({ pace, small, target, divisor, currencies }: {
   if (small) return <div className={className}>
     {heading}
     <p className="pace-value small">≈ {formatCompactNumber(total)}</p>
-    {saved !== null && <p className="mini-empty">отложится <span className={savedClass}>≈ {sign}{formatCompactNumber(Math.abs(saved), 0)}</span></p>}
+    {saved !== null && <p className="mini-empty">отложится <span className={savedClass}>≈ {sign}{formatCompactNumber(Math.abs(saved))}</span></p>}
     {missingIncomeRate && <p className="mini-empty">Нет курса</p>}
   </div>
 

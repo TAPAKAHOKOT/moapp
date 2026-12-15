@@ -85,7 +85,7 @@ async function checkCard(page, theme, small) {
   const pace = card(page)
   const lines = (await pace.locator('p').allTextContents()).map(plain)
   if (small) {
-    assert.deepEqual(lines, ['к концу месяца', `≈ ${compact(forecast)}`, `отложится ≈ ${sign}${compact(Math.abs(saved), 0)}`])
+    assert.deepEqual(lines, ['к концу месяца', `≈ ${compact(forecast)}`, `отложится ≈ ${sign}${compact(Math.abs(saved))}`])
   } else {
     assert.deepEqual(lines, ['Если тратить как сейчас, к концу месяца', `≈ ${amount(forecast)} RSD`,
       `обязательные ${amount(obligatory)} + остальные по ${amount(weekly)} в неделю`])

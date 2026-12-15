@@ -40,7 +40,7 @@ describe('«Темп» в аналитике', () => {
     view.rerender(<AnalyticsView {...props} theme="dark" blocks={{ ...blocks, small: ['pace'] }}/>)
     expect(text()).toContain('к концу месяца')
     expect(text()).toContain('≈ 188,7 тыс.')
-    expect(text()).toContain('отложится ≈ 21 тыс.')
+    expect(text()).toContain('отложится ≈ 21,3 тыс.')
   })
 
   it.each([false, true])('выделяет красным только отрицательную сумму «Отложится» (маленькая карточка — %s)', (small) => {
@@ -48,11 +48,11 @@ describe('«Темп» в аналитике', () => {
     const spent = { ...data, expenses: [...expenses, record(today, 'rent', 40_000)] }
     const view = render(<AnalyticsView {...props} blocks={layout} bootstrap={spent}/>)
     const redAmount = () => card().querySelector('.danger')
-    expect(redAmount()?.textContent?.replace(/\s/g, ' ')).toBe(small ? '≈ −19 тыс.' : '≈ −18 700 RSD')
-    if (small) expect(text()).toContain('отложится ≈ −19 тыс.')
+    expect(redAmount()?.textContent?.replace(/\s/g, ' ')).toBe(small ? '≈ −18,7 тыс.' : '≈ −18 700 RSD')
+    if (small) expect(text()).toContain('отложится ≈ −18,7 тыс.')
 
     view.rerender(<AnalyticsView {...props} blocks={layout}/>)
-    expect(text()).toContain(small ? 'отложится ≈ 21 тыс.' : '≈ 21 300 RSD')
+    expect(text()).toContain(small ? 'отложится ≈ 21,3 тыс.' : '≈ 21 300 RSD')
     expect(redAmount()).toBeNull()
   })
 
@@ -61,6 +61,8 @@ describe('«Темп» в аналитике', () => {
     const view = render(<AnalyticsView {...second}/>)
     expect(text()).toContain('≈ 208 700 RSD')
     expect(text()).toContain('≈ 1 300 RSD')
+    view.rerender(<AnalyticsView {...second} blocks={{ ...blocks, small: ['pace'] }}/>)
+    expect(text()).toContain('отложится ≈ 1,3 тыс.')
     const unmarked = { ...early, categories: categories.map((item) => ({ ...item, obligatory: false })) }
     view.rerender(<AnalyticsView {...second} bootstrap={unmarked}/>)
     expect(text()).toContain('≈ 742 000 RSD')

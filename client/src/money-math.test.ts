@@ -464,6 +464,19 @@ describe('Неделя до цели', () => {
     })
   })
 
+  it.each(['EUR', 'USD'])('в %s округляет неделю, «тратили» и столбики до единицы, остаток хранит точно', (code) => {
+    const data = { ...source, categories: [], goal: { plans: [{ fromMonth: month, currency: code, amountMinor: 100_00 }] },
+      expenses: [{ ...record('2027-02-10', 'products', 0), amountMinor: 345_20, currency: code }],
+      incomes: [{ ...record('2027-02-05', 'salary', 790), currency: code }] }
+    const plan = currentMonth(data, code, today, timeZone)
+    const weeks = [{}, {}, { availableMinor: 172_00 }, { availableMinor: 172_00 }]
+    expect(weekFromMonth(plan)).toMatchObject({
+      remainingMinor: 344_80, limitMinor: 172_00, previousWeeklyMinor: 173_00, weeks,
+    })
+    expect(splitFromMonth(plan)).toMatchObject({ weeks })
+    expect(weekLine(data, code, '2027-02-26', timeZone)).toMatchObject({ kind: 'end', limitMinor: 345_00 })
+  })
+
   it('18 февраля — факт по сегодня, темп по вчера и ещё четыре дня этой недели', () => {
     expect(onDay('2027-02-18', less)).toMatchObject({
       kind: 'week', days: 11, remainingMinor: 34_500_00, limitMinor: 21_950_00, previousWeeklyMinor: 27_500_00,
@@ -523,7 +536,7 @@ describe('Неделя до цели', () => {
 
   it.each([29, 30, 31])('в месяце из %i дней делит последнюю неделю по числу оставшихся дней', (length) => {
     const daily = Array(length).fill(100)
-    const weeks = monthWeeks(daily, 25, (length - 25) * 1_000_00, 100)
+    const weeks = monthWeeks(daily, 25, (length - 25) * 1_000_00, 50_00)
     expect(weeks.slice(3)).toEqual([
       { from: 22, to: 28, current: true, spentMinor: 500, availableMinor: 3_000_00 },
       { from: 29, to: length, current: false, spentMinor: 0, availableMinor: (length - 28) * 1_000_00 },

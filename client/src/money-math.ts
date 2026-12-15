@@ -368,7 +368,7 @@ export function forOtherSpending({ incomeMinor, goal, currency }: Pick<GoalMonth
 }
 
 /** От 1-го числа. В факте видны и сегодняшние траты. Оставшуюся сумму делим с сегодняшнего дня. */
-export function monthWeeks(daily: number[], elapsed: number, remainingMinor: number | null, scale: number) {
+export function monthWeeks(daily: number[], elapsed: number, remainingMinor: number | null, stepMinor: number) {
   const weeks = []
   const days = daily.length - elapsed
   for (let start = 0; start < daily.length; start += 7) {
@@ -377,14 +377,13 @@ export function monthWeeks(daily: number[], elapsed: number, remainingMinor: num
     const spentMinor = daily.slice(start, Math.min(end, elapsed + 1)).reduce((sum, amount) => sum + amount, 0)
     weeks.push({
       from: start + 1, to: end, current: start <= elapsed && elapsed < end,
-      spentMinor, availableMinor: ahead > 0 && remainingMinor !== null && remainingMinor >= 0 ? roundWeek(remainingMinor * ahead / days, scale) : null,
+      spentMinor, availableMinor: ahead > 0 && remainingMinor !== null && remainingMinor >= 0 ? roundWeek(remainingMinor * ahead / days, stepMinor) : null,
     })
   }
   return weeks
 }
 
-function roundWeek(minor: number, scale: number) {
-  const step = 50 * scale
+function roundWeek(minor: number, step: number) {
   return Math.round(minor / step) * step
 }
 
@@ -464,9 +463,11 @@ function monthSpending(source: MonthSource, currency: string, today: string, fac
   }
 
   const scale = 10 ** (source.currencies.find((item) => item.code === currency)?.decimals ?? 2)
+  // У динара тоже есть дробная часть, но шаг недели для него остаётся 50.
+  const stepMinor = currency === 'RSD' || scale === 1 ? 50 * scale : scale
   return {
-    obligatoryMinor, paidMinor, spentMinor, daily, day, days, lastDay, elapsed, scale,
-    previous, lookback, previousWeeklyMinor: roundWeek(previous * 7 / lookback, scale),
+    obligatoryMinor, paidMinor, spentMinor, daily, day, days, lastDay, elapsed, scale, stepMinor,
+    previous, lookback, previousWeeklyMinor: roundWeek(previous * 7 / lookback, stepMinor),
   }
 }
 
@@ -527,17 +528,17 @@ export function weekFromMonth(plan: MonthPlan) {
     ? { kind: 'scheduled', month, scheduledDay: income.scheduledDay } as const
     : { kind: 'income', month } as const
   if (goal.currency !== currency || !spending || spending.spentMinor === null) return missing
-  const { obligatoryMinor, spentMinor, daily, day, days, lastDay, elapsed, scale, previousWeeklyMinor } = spending
+  const { obligatoryMinor, spentMinor, daily, day, days, lastDay, elapsed, stepMinor, previousWeeklyMinor } = spending
   const beforeGoalMinor = income.incomeMinor - obligatoryMinor - spentMinor
   const remainingMinor = beforeGoalMinor - goal.amountMinor
   const kind = remainingMinor < 0 ? 'miss' : days < 7 ? 'end' : 'week'
   const available = kind === 'miss' ? beforeGoalMinor : remainingMinor
-  const limitMinor = roundWeek(available > 0 && days >= 7 ? available * 7 / days : Math.abs(available), scale)
+  const limitMinor = roundWeek(available > 0 && days >= 7 ? available * 7 / days : Math.abs(available), stepMinor)
   return {
     kind, month, day, days, lastDay, currency, ...income, obligatoryMinor, obligatoryCount,
     goalMinor: goal.amountMinor, spentMinor, remainingMinor, beforeGoalMinor, limitMinor,
     previousWeeklyMinor,
-    weeks: monthWeeks(daily, elapsed, remainingMinor, scale),
+    weeks: monthWeeks(daily, elapsed, remainingMinor, stepMinor),
   } as const
 }
 
@@ -553,7 +554,7 @@ export function splitFromMonth(plan: MonthPlan) {
   const monthlyMinor = partial || !income ? null : forOtherSpending({ incomeMinor: income.incomeMinor, goal, currency }, obligatoryMinor)
   const line = weekFromMonth(plan)
   const weeks = line && 'weeks' in line ? line.weeks
-    : monthWeeks(daily, closed ? lastDay : elapsed, null, scale)
+    : monthWeeks(daily, closed ? lastDay : elapsed, null, spending.stepMinor)
   return {
     kind: 'split', closed, day, scale, obligatoryCount, paidMinor, obligatoryMinor, spentMinor, monthlyMinor, partial, weeks,
     incomeMonth: line?.kind === 'income' ? line.month : null,
