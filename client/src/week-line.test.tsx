@@ -117,6 +117,7 @@ describe('Строка недели на «Расходе»', () => {
     expect(plain(week())).toBe('Цель февраля не выйдет чтобы не уйти в минус — по 18 750 в неделю')
     const sheet = plain(open())
     expect(sheet).toContain('До цели не хватает10 500 RSD')
+    expect(sheet).toContain('51 80015–21 · эта')
     expect(sheet).not.toContain('можно')
   })
 

@@ -3,7 +3,9 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fallbackBalance } from './balance'
+import { weekLine } from './money-math'
 import { AnalyticsView, fallbackAnalytics } from './screens/Analytics'
+import { WeekSheet } from './screens/Week'
 import { categories, currency, expenses, goal, incomeCategories, incomes, now, record, timeZone } from './test/fixtures/february-2027'
 import type { BlockLayout, WorkspaceBootstrap } from './types'
 import * as api from './workspace-api'
@@ -24,7 +26,7 @@ const name = 'Обязательные и остальные'
 const card = () => screen.getByRole('heading', { name }).parentElement!
 const text = () => card().textContent!.replace(/\s/g, ' ')
 const tap = (label: string) => fireEvent.click(screen.getByRole('button', { name: label }))
-const weeks = () => within(card()).getByRole('group', { name: 'Остальные траты по неделям' }).textContent!.replace(/\s/g, ' ')
+const weeks = (view = card()) => within(view).getByRole('group', { name: 'Остальные траты по неделям' }).textContent!.replace(/\s/g, ' ')
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
@@ -47,7 +49,7 @@ describe(name, () => {
     expect(text()).toBe(`${name}остальные60 000можно 101 300 за месяц`)
   })
 
-  it('показывает пример без сети и сразу вычитает новую трату из остатка недели', () => {
+  it('без сети сразу показывает новую трату в обоих графиках и оставляет сравнение по вчера', () => {
     const { rerender } = render(<AnalyticsView {...props}/>)
     expect(text()).toContain('За февраль, по 15-е')
     expect(text()).toContain('Обязательные · оплачено всё68 700')
@@ -56,9 +58,17 @@ describe(name, () => {
     expect(text()).toContain(comparison + '20 650 в неделю.')
     expect(weeks()).toBe('30 4001–729 6008–14можно 20 65015–21 · этаможно 20 65022–28')
     const extra = { ...record(today, 'products', 5_000), pending: true }
-    rerender(<AnalyticsView {...props} theme="dark" bootstrap={{ ...data, expenses: [...expenses, extra] }}/>)
+    const updated = { ...data, expenses: [...expenses, extra] }
+    rerender(<AnalyticsView {...props} theme="dark" bootstrap={updated}/>)
     expect(text()).toContain(comparison + '18 150 в неделю.')
     expect(weeks()).toContain('5 000можно ещё 18 15015–21 · эта')
+    const chart = weeks()
+    const line = weekLine(updated, currency, today, timeZone)
+    if (line?.kind !== 'week') throw new Error('Ожидалась неделя до цели')
+    rerender(<WeekSheet line={line} currencies={data.currencies} onClose={vi.fn()}/>)
+    const sheet = screen.getByRole('dialog', { name: 'Неделя до цели' })
+    expect(sheet.textContent!.replace(/\s/g, ' ')).toContain('Тратили по 30 000.')
+    expect(weeks(sheet)).toBe(chart)
   })
 
   it('для прошлого месяца, недели и своих дат берёт весь месяц окончания без «дальше»', () => {

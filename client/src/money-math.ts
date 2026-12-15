@@ -361,15 +361,14 @@ export function forOtherSpending({ incomeMinor, goal, currency }: Pick<GoalMonth
   return incomeMinor - obligatoryMinor - goal.amountMinor
 }
 
-/** В шторке факт по вчера, на карточке видны и сегодняшние траты.
- * В обоих случаях остаток уже за вычетом сегодняшних трат, делим с сегодняшнего дня. */
-export function monthWeeks(daily: number[], elapsed: number, remainingMinor: number | null, scale: number, includeToday = false) {
+/** От 1-го числа. В факте видны и сегодняшние траты. Оставшуюся сумму делим с сегодняшнего дня. */
+export function monthWeeks(daily: number[], elapsed: number, remainingMinor: number | null, scale: number) {
   const weeks = []
   const days = daily.length - elapsed
   for (let start = 0; start < daily.length; start += 7) {
     const end = Math.min(start + 7, daily.length)
     const ahead = end - Math.max(start, elapsed)
-    const spentMinor = daily.slice(start, Math.min(end, elapsed + Number(includeToday))).reduce((sum, amount) => sum + amount, 0)
+    const spentMinor = daily.slice(start, Math.min(end, elapsed + 1)).reduce((sum, amount) => sum + amount, 0)
     weeks.push({
       from: start + 1, to: end, current: start <= elapsed && elapsed < end,
       spentMinor, availableMinor: ahead > 0 && remainingMinor !== null && remainingMinor >= 0 ? roundWeek(remainingMinor * ahead / days, scale) : null,
@@ -496,7 +495,7 @@ export function weekLine(source: MonthSource, currency: string, today: string, t
 }
 
 /** Условия проверяем по точным остаткам. Округляем только числа для показа. */
-export function weekFromMonth(plan: MonthPlan, includeToday = false) {
+export function weekFromMonth(plan: MonthPlan) {
   if (!plan?.goal || plan.closed) return null
   const { month, currency, goal, income, spending, obligatoryCount } = plan
   const missing = { kind: 'rates', month } as const
@@ -514,7 +513,7 @@ export function weekFromMonth(plan: MonthPlan, includeToday = false) {
     kind, month, day, days, lastDay, currency, incomeMinor, obligatoryMinor, obligatoryCount,
     goalMinor: goal.amountMinor, spentMinor, remainingMinor, beforeGoalMinor, limitMinor,
     previousWeeklyMinor, receivedDay, expectedDays,
-    weeks: monthWeeks(daily, elapsed, remainingMinor, scale, includeToday),
+    weeks: monthWeeks(daily, elapsed, remainingMinor, scale),
   } as const
 }
 
@@ -529,9 +528,9 @@ export function splitFromMonth(plan: MonthPlan) {
   const { paidMinor, obligatoryMinor, spentMinor, daily, elapsed, day, lastDay, scale } = spending
   const partial = plan.partialHistory
   const monthlyMinor = partial ? null : forOtherSpending({ incomeMinor: income.incomeMinor, goal, currency }, obligatoryMinor)
-  const line = weekFromMonth(plan, true)
+  const line = weekFromMonth(plan)
   const weeks = line && line.kind !== 'income' && line.kind !== 'rates' ? line.weeks
-    : monthWeeks(daily, closed ? lastDay : elapsed, null, scale, true)
+    : monthWeeks(daily, closed ? lastDay : elapsed, null, scale)
   const throughYesterdayMinor = spentMinor - daily[elapsed]!
   const allowedMinor = closed || monthlyMinor === null ? null : monthlyMinor * elapsed / lastDay
   return {

@@ -435,7 +435,7 @@ describe('Неделя до цели', () => {
     })
   })
 
-  it('18 февраля — факт по вчера и ещё четыре дня этой недели, округление до 50 только при показе', () => {
+  it('18 февраля — факт по сегодня, темп по вчера и ещё четыре дня этой недели', () => {
     expect(onDay('2027-02-18', less)).toMatchObject({
       kind: 'week', days: 11, remainingMinor: 34_500_00, limitMinor: 21_950_00, previousWeeklyMinor: 27_500_00,
       weeks: [{}, {}, { current: true, spentMinor: 6_800_00, availableMinor: 12_550_00 }, { availableMinor: 21_950_00 }],
@@ -443,7 +443,7 @@ describe('Неделя до цели', () => {
     const fridge = [...less, record('2027-02-18', 'products', 45_000)]
     expect(onDay('2027-02-18', fridge)).toMatchObject({
       kind: 'miss', remainingMinor: -10_500_00, beforeGoalMinor: 29_500_00, limitMinor: 18_750_00, previousWeeklyMinor: 27_500_00,
-      weeks: [{}, {}, { spentMinor: 6_800_00, availableMinor: null }, { spentMinor: 0, availableMinor: null }],
+      weeks: [{}, {}, { spentMinor: 51_800_00, availableMinor: null }, { spentMinor: 0, availableMinor: null }],
     })
   })
 
@@ -496,7 +496,7 @@ describe('Неделя до цели', () => {
     const daily = Array(length).fill(100)
     const weeks = monthWeeks(daily, 25, (length - 25) * 1_000_00, 100)
     expect(weeks.slice(3)).toEqual([
-      { from: 22, to: 28, current: true, spentMinor: 400, availableMinor: 3_000_00 },
+      { from: 22, to: 28, current: true, spentMinor: 500, availableMinor: 3_000_00 },
       { from: 29, to: length, current: false, spentMinor: 0, availableMinor: (length - 28) * 1_000_00 },
     ])
   })

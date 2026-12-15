@@ -24,12 +24,12 @@ describe('Обязательные и остальные', () => {
 
   it('сегодняшняя покупка меняет столбик и остаток сразу, сравнение — завтра', () => {
     const extra = [record(today, 'products', 5_000)]
+    const weeks = [{}, {}, { spentMinor: 5_000_00, availableMinor: 18_150_00 }, { availableMinor: 18_150_00 }]
     expect(split(today, extra)).toMatchObject({
-      differenceMinor: 9_350_00, spentMinor: 65_000_00, line: { limitMinor: 18_150_00 },
-      weeks: [{}, {}, { spentMinor: 5_000_00, availableMinor: 18_150_00 }, { availableMinor: 18_150_00 }],
+      differenceMinor: 9_350_00, spentMinor: 65_000_00, line: { limitMinor: 18_150_00 }, weeks,
     })
     expect(weekLine({ ...source, expenses: [...expenses, ...extra] }, currency, today, timeZone))
-      .toMatchObject({ weeks: [{}, {}, { spentMinor: 0, availableMinor: 18_150_00 }, {}] })
+      .toMatchObject({ weeks, previousWeeklyMinor: 30_000_00 })
     expect(split('2027-02-16', extra)).toMatchObject({ differenceMinor: 65_000_00 - 101_300_00 * 15 / 28 })
   })
 
