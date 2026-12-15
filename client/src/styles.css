@@ -222,7 +222,7 @@ p {
 }
 
 .entry-new:active:not(:disabled) {
-  opacity: .7;
+  transform: scale(.96);
 }
 
 .icon-danger {
@@ -410,6 +410,7 @@ p {
 
 .main-categories button:active,
 .category-grid button:active {
+  transform: scale(.96);
   border-color: #b5bbaa;
 }
 
@@ -2163,11 +2164,11 @@ button.tag-chip:disabled {
 .colors button:active,
 .amount-row button:active:not(:disabled),
 .workspace-name-button:active {
-  opacity: .8;
+  transform: scale(.97);
 }
 
 .bottom-nav button:active span {
-  opacity: .7;
+  transform: scale(.86);
 }
 
 .text-button:active:not(:disabled),

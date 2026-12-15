@@ -749,7 +749,7 @@ textarea,
 }
 
 .period-sheet button:not(.icon-button):active {
-  opacity: .8;
+  transform: scale(0.97);
 }
 
 .period-sheet button.selected {
@@ -832,7 +832,7 @@ textarea,
 }
 
 .calendar-grid button:active {
-  opacity: .8;
+  transform: scale(0.94);
 }
 
 .entry-view .calendar-grid button {

@@ -256,6 +256,23 @@ describe('history rows at rest', () => {
     expect(styles).not.toMatch(/\.keypad button:active\s*\{[^}]*scale\(/)
   })
 
+  it('мгновенно уменьшает нажатые кнопки и вкладки, у клавиш меняет только фон', () => {
+    const root = dirname(fileURLToPath(import.meta.url))
+    const css = ['styles.css', 'workspace-layout.css'].map((file) => readFileSync(resolve(root, file), 'utf8')).join('\n')
+    const rule = (selector: string) => css.split('}')
+      .map((block) => block.split('{'))
+      .find(([selectors]) => selectors.split(',').some((part) => part.trim() === selector))?.[1]
+    for (const [selector, scale] of [
+      ['.entry-new:active:not(:disabled)', '.96'], ['.category-grid button:active', '.96'],
+      ['.primary:active:not(:disabled)', '.97'], ['.bottom-nav button:active span', '.86'],
+      ['.period-sheet button:not(.icon-button):active', '0.97'], ['.calendar-grid button:active', '0.94'],
+    ]) {
+      expect(rule(selector)).toContain(`transform: scale(${scale})`)
+      expect(rule(selector)).not.toContain('opacity:')
+    }
+    expect(rule('.keypad button:active')).toContain('background: var(--soft)')
+  })
+
   it('draws resting rows without the delete button and with their plain class', () => {
     const { container } = render(<HistoryView {...props} bootstrap={bootstrapWith(5)}/>)
     expect(deletes(container)).toHaveLength(0)
