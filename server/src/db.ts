@@ -80,7 +80,7 @@ const incomeSeeds = [
   ["other", "Другое", 4, "#A8A8A8"]
 ] as const;
 
-const LATEST_SCHEMA_VERSION = 24;
+const LATEST_SCHEMA_VERSION = 25;
 
 type TableCount = {
   categories: number;
@@ -881,6 +881,22 @@ export function openDatabase(path: string): Database.Database {
           ALTER TABLE position_days ADD COLUMN moex_price_day TEXT;
           ALTER TABLE position_days ADD COLUMN moex_closed INTEGER CHECK(moex_closed IN (0,1));
         `);
+        else if (version === 25) {
+          // Одно согласие переживает ротацию пары. Старые токены не помнят выбранный redirect_uri.
+          db.exec(`
+            ALTER TABLE oauth_tokens ADD COLUMN connection_id TEXT;
+            ALTER TABLE oauth_tokens ADD COLUMN redirect_host TEXT;
+            UPDATE oauth_tokens SET connection_id=lower(hex(randomblob(16)));
+            CREATE UNIQUE INDEX oauth_live_connection_idx ON oauth_tokens(connection_id) WHERE revoked_at IS NULL;
+          `);
+          const clients = db.prepare("SELECT client_id, redirect_uris_json FROM oauth_clients WHERE client_id IN (SELECT client_id FROM oauth_tokens)")
+            .all() as { client_id: string; redirect_uris_json: string }[];
+          const backfill = db.prepare("UPDATE oauth_tokens SET redirect_host=? WHERE client_id=?");
+          for (const client of clients) {
+            const hosts = new Set((JSON.parse(client.redirect_uris_json) as string[]).map((uri) => new URL(uri).hostname));
+            if (hosts.size === 1) backfill.run([...hosts][0], client.client_id);
+          }
+        }
         db.prepare("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)").run(version, appliedAt);
       }
     });

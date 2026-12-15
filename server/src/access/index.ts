@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
+  clearSessionCookie,
   createSession,
   requireExpectedSessionContext,
   revokeSessionInTransaction,
@@ -8,6 +9,7 @@ import {
 } from "../auth.js";
 import { noStore, requireMutationOrigin } from "../tenant-domain-guard.js";
 import type { LegacyClaimRow, SessionRow, UserRow, WorkspaceRow } from "../types.js";
+import { revokeUserOAuth } from "../oauth.js";
 import { authenticatedSession } from "../users.js";
 import { jsonError } from "../validation.js";
 import { getWorkspaceSummary } from "../workspaces.js";
@@ -130,6 +132,7 @@ function recoveryPrepareResponse(app: FastifyInstance, recoverySecret: string, c
 }
 
 function revokeAllOldAccess(app: FastifyInstance, userId: string, now: string): void {
+  revokeUserOAuth(app.db, userId, now);
   const sessions = app.db.prepare("SELECT id FROM sessions WHERE user_id=? AND revoked_at IS NULL").all(userId) as Array<{ id: string }>;
   for (const session of sessions) revokeSessionInTransaction(app.db, session.id, now);
   app.db.prepare(`UPDATE access_tokens SET revoked_at=?
@@ -149,6 +152,12 @@ export async function registerAccessRoutes(app: FastifyInstance): Promise<void> 
   const quietNoStore = { onSend: noStore, logLevel: "silent" as const };
   const jsonMutation = (request: FastifyRequest, reply: FastifyReply) => requireMutationOrigin(app, request, reply);
   const bodylessMutation = (request: FastifyRequest, reply: FastifyReply) => requireMutationOrigin(app, request, reply, false);
+
+  app.delete("/api/me/sessions", { preHandler: [app.requireAuth, bodylessMutation], onSend: noStore }, async (request, reply) => {
+    app.db.transaction(() => revokeAllOldAccess(app, request.auth!.userId, new Date().toISOString()))();
+    clearSessionCookie(reply, app.config);
+    return reply.code(204).send();
+  });
 
   app.get("/api/workspaces/:workspaceId/invitations", {
     ...quietNoStore,

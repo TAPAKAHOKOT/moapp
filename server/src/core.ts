@@ -6,6 +6,7 @@ import type { LegacyClaimRow, WorkspaceRow } from "./types.js";
 import { authenticatedSession, createUser, guestSession, getUserProfile, listDeviceSessions, listWorkspaceSummaries, normalizeDisplayName } from "./users.js";
 import { isUuid, jsonError, minorDigits, normalizeCurrencyCode } from "./validation.js";
 import { createWorkspace, getWorkspaceSummary, listParticipants, normalizeWorkspaceName, revokeWorkspaceInvitations } from "./workspaces.js";
+import { disconnectOAuth, listOAuthConnections } from "./oauth.js";
 import { forgetMemberInMods } from "./mods.js";
 
 const scrypt = promisify(scryptCallback);
@@ -144,8 +145,16 @@ export async function registerCoreRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.get("/api/me/sessions", { preHandler: app.requireAuth }, async (request) => ({
-    sessions: listDeviceSessions(app.db, request.auth!.userId, request.auth!.sessionId)
+    sessions: listDeviceSessions(app.db, request.auth!.userId, request.auth!.sessionId),
+    connections: listOAuthConnections(app.db, request.auth!.userId)
   }));
+
+  app.delete("/api/me/connections/:connectionId", { preHandler: app.requireAuth }, async (request, reply) => {
+    if (!await requireMutation(request, reply, app, true) || !request.auth) return;
+    const { connectionId } = request.params as { connectionId: string };
+    if (!disconnectOAuth(app.db, request.auth.userId, connectionId)) return fail(reply, 404, "NOT_FOUND", "Connection not found");
+    return reply.code(204).send();
+  });
 
   app.delete("/api/me/sessions/:sessionId", {
     preHandler: app.requireAuth,

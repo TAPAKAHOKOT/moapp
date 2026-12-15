@@ -35,6 +35,8 @@ type AuthorizationCodeRow = {
 };
 
 export type OAuthTokenRow = {
+  connection_id: string;
+  redirect_host: string | null;
   access_token_hash: string;
   refresh_token_hash: string;
   client_id: string;
@@ -264,16 +266,20 @@ function authorizationErrorPage(reply: FastifyReply, error: string, description:
   return sendPage(reply, 400, "Ошибка подключения", `<h1>Не удалось подключить MCP</h1><p class="error">${htmlEscape(description)}</p><p class="muted">Код: ${htmlEscape(error)}</p>`);
 }
 
-function issueTokenPair(db: Database, input: { clientId: string; userId: string; scope: string; resource: string; now: Date }): { accessToken: string; refreshToken: string; accessExpiresAt: string; refreshExpiresAt: string } {
+function issueTokenPair(db: Database, input: {
+  clientId: string; userId: string; scope: string; resource: string; now: Date;
+  connectionId: string; redirectHost: string | null;
+}): { accessToken: string; refreshToken: string; accessExpiresAt: string; refreshExpiresAt: string } {
   const accessToken = randomBytes(32).toString("base64url");
   const refreshToken = randomBytes(32).toString("base64url");
   const createdAt = input.now.toISOString();
   const accessExpiresAt = new Date(input.now.getTime() + ACCESS_TOKEN_TTL_SECONDS * 1000).toISOString();
   const refreshExpiresAt = new Date(input.now.getTime() + REFRESH_TOKEN_TTL_MS).toISOString();
   db.prepare(`INSERT INTO oauth_tokens
-    (access_token_hash,refresh_token_hash,client_id,user_id,scope,resource,created_at,access_expires_at,refresh_expires_at,revoked_at)
-    VALUES (?,?,?,?,?,?,?,?,?,NULL)`)
-    .run(hashSecret(accessToken), hashSecret(refreshToken), input.clientId, input.userId, input.scope, input.resource, createdAt, accessExpiresAt, refreshExpiresAt);
+    (access_token_hash,refresh_token_hash,client_id,user_id,scope,resource,created_at,access_expires_at,refresh_expires_at,connection_id,redirect_host)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(hashSecret(accessToken), hashSecret(refreshToken), input.clientId, input.userId, input.scope, input.resource, createdAt, accessExpiresAt, refreshExpiresAt,
+      input.connectionId, input.redirectHost);
   return { accessToken, refreshToken, accessExpiresAt, refreshExpiresAt };
 }
 
@@ -304,6 +310,26 @@ export function activeOAuthToken(db: Database, token: string, resource: string, 
   return db.prepare(`SELECT * FROM oauth_tokens
     WHERE access_token_hash=? AND revoked_at IS NULL AND access_expires_at>? AND resource=?`)
     .get(hashSecret(token), now, resource) as OAuthTokenRow | undefined;
+}
+
+export function listOAuthConnections(db: Database, userId: string) {
+  const rows = db.prepare(`SELECT t.connection_id id, c.client_name name, t.redirect_host domain, t.scope
+    FROM oauth_tokens t JOIN oauth_clients c ON c.client_id=t.client_id
+    WHERE t.user_id=? AND t.revoked_at IS NULL AND t.refresh_expires_at>?
+    ORDER BY c.client_name, t.redirect_host, t.connection_id`)
+    .all(userId, new Date().toISOString()) as { id: string; name: string; domain: string | null; scope: string }[];
+  return rows.map(({ scope, ...client }) => ({ ...client, canWrite: scope.split(/\s+/).includes(WRITE_SCOPE) }));
+}
+
+export function disconnectOAuth(db: Database, userId: string, connectionId: string) {
+  return db.prepare("UPDATE oauth_tokens SET revoked_at=? WHERE user_id=? AND connection_id=? AND revoked_at IS NULL")
+    .run(new Date().toISOString(), userId, connectionId).changes > 0;
+}
+
+export function revokeUserOAuth(db: Database, userId: string, now: string) {
+  db.prepare("UPDATE oauth_tokens SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL").run(now, userId);
+  // Старый код согласия тоже не должен превращаться в новую пару после восстановления.
+  db.prepare("DELETE FROM oauth_authorization_codes WHERE user_id=? AND consumed_at IS NULL").run(userId);
 }
 
 export function cleanupExpiredOAuthRows(db: Database, now = new Date()): void {
@@ -488,7 +514,8 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
         const consumed = app.db.prepare("UPDATE oauth_authorization_codes SET consumed_at=? WHERE code_hash=? AND consumed_at IS NULL AND expires_at>?")
           .run(now.toISOString(), row.code_hash, now.toISOString());
         if (consumed.changes !== 1) return undefined;
-        return issueTokenPair(app.db, { clientId: row.client_id, userId: row.user_id, scope: row.scope, resource: row.resource, now });
+        return issueTokenPair(app.db, { clientId: row.client_id, userId: row.user_id, scope: row.scope, resource: row.resource, now,
+          connectionId: randomBytes(16).toString("hex"), redirectHost: new URL(row.redirect_uri).hostname });
       })();
       return result ? tokenResponse(reply, result, row.scope, row.resource) : oauthError(reply, 400, "invalid_grant", "Authorization code was already consumed");
     }
@@ -512,7 +539,8 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
         const revoked = app.db.prepare("UPDATE oauth_tokens SET revoked_at=? WHERE refresh_token_hash=? AND revoked_at IS NULL AND refresh_expires_at>?")
           .run(now.toISOString(), row.refresh_token_hash, now.toISOString());
         if (revoked.changes !== 1) return undefined;
-        return issueTokenPair(app.db, { clientId: row.client_id, userId: row.user_id, scope: row.scope, resource: row.resource, now });
+        return issueTokenPair(app.db, { clientId: row.client_id, userId: row.user_id, scope: row.scope, resource: row.resource, now,
+          connectionId: row.connection_id, redirectHost: row.redirect_host });
       })();
       return result ? tokenResponse(reply, result, row.scope, row.resource) : oauthError(reply, 400, "invalid_grant", "Refresh token was already rotated");
     }
