@@ -9,6 +9,7 @@ style.textContent = ['styles.css', 'workspace-layout.css', 'floating.css']
   .map((file) => readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), file), 'utf8')).join('\n')
 beforeEach(() => { document.head.append(style) })
 afterEach(() => {
+  delete document.documentElement.dataset.theme
   style.remove()
   document.body.replaceChildren()
 })
@@ -19,4 +20,20 @@ it('отдаёт поля вкладкам цели', () => {
   document.body.innerHTML = `
     <div class="goal-planner"><div class="analytics-period"><button class="selected"></button></div></div>`
   expect(css('.analytics-period button').minHeight).toBe('44px')
+})
+
+it.each(['light', 'dark'])('подписи используют цвет основного пояснения в теме %s', (theme) => {
+  document.documentElement.dataset.theme = theme
+  document.body.innerHTML = `
+    <div class="chart-card"><p></p></div>
+    <div class="week-text"><small></small></div>
+    <div class="balance-months"><small></small></div>
+    <div class="kind-switch"><button></button></div>
+    <span class="obligatory-check"></span>
+    <output class="amount-value empty"></output>`
+  for (const selector of ['.week-text small', '.balance-months small', '.kind-switch button']) {
+    expect(css(selector).color).toBe(css('.chart-card p').color)
+  }
+  expect(css('.obligatory-check').boxShadow).toContain('var(--muted)')
+  expect(css('output').color).toBe('var(--empty)')
 })

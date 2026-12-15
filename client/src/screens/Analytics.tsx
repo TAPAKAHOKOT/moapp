@@ -297,7 +297,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const unavailable=!periodKnown?(current.loading?'Загружаем…':'Не все записи на телефоне'):!totalKnown?'Нет курса':null
   const emptyPeriod=unavailable??(anyExpenses?'В этом периоде ещё нет расходов':'Появится после первых трат: сколько за месяц и на что')
   const chartColor=chart.line
-  const chartText=theme==='dark'?'#b3b3ae':'#73776f'
+  const chartText=chartLabelColor(theme)
   const chartGrid=theme==='dark'?'rgba(255,255,255,.06)':'rgba(32,37,31,.06)'
   // «Крупные траты»: записи периода под тем же фокусом, что и сумма в шапке, от самой большой в валюте аналитики.
   const topExpenses=useMemo(()=>!topShown?[]:focusedDetails
@@ -409,6 +409,9 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   </section>
 })
 
+// Canvas не читает CSS-переменные. Те же цвета, что у подписей --muted в обеих темах.
+const chartLabelColor = (theme: Theme) => theme === 'dark' ? '#b3b3ae' : '#62685f'
+
 function MoneyMonthsCard({ bootstrap, today, small, theme, accent }: {
   bootstrap: Bootstrap; today: string; small: boolean; theme: Theme; accent: Accent
 }) {
@@ -440,7 +443,7 @@ function MoneyMonthsCard({ bootstrap, today, small, theme, accent }: {
               labels={series.points.map(({ day }) => day === today ? 'сейчас' : shortMonth(day))}
               pointLabels={series.points.map(({ day }) => day === today ? 'Сейчас' : formatDayMonth(day, today))}
               values={series.points.map(({ total }) => total)} pointRadius={small ? 0 : 2.6} maxTicksLimit={7}
-              color={color} fillColor={`${color}24`} textColor={theme === 'dark' ? '#858681' : '#8a8f86'}
+              color={color} fillColor={`${color}24`} textColor={chartLabelColor(theme)}
               gridColor={theme === 'dark' ? '#303131' : '#d0cec6'}/>
           </Suspense>
         </div>

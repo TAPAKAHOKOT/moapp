@@ -291,10 +291,6 @@ p {
   white-space: nowrap;
 }
 
-.amount-value.empty {
-  color: #c9c6be;
-}
-
 .amount-value.limit {
   animation: shake .3s ease;
 }
@@ -1314,10 +1310,6 @@ p {
   border-color: color-mix(in srgb,var(--sage) 45%,transparent);
   box-shadow: none;
   background: color-mix(in srgb,var(--sage) 7%,var(--card));
-}
-
-:root[data-theme="dark"] .amount-value.empty {
-  color: #4a4a4a;
 }
 
 :root[data-theme="dark"] .sheet-handle {
