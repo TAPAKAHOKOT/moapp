@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { AnalyticsActivity } from '../analytics-visibility'
 import { getBalance } from '../workspace-api'
 import { readOutbox, subscribeOutbox } from '../workspace-offline'
 import type { BalanceData, Currency, IncomeCategory, RateSnapshot, WorkspaceOutboxItem } from '../types'
@@ -41,27 +42,29 @@ const ratesNumber = (rates: RateSnapshot) => {
  */
 export const QUEUE_RETRY_MS = { first: 1000, longest: 30_000 }
 
-export function useQueuedChanges(userId: string, workspaceId: string, enabled: boolean, visible = true): { queued: boolean | null; version: number } {
+export function useQueuedChanges(userId: string, workspaceId: string, enabled: boolean): { queued: boolean | null; version: number } {
   const scope = `${userId}:${workspaceId}`
   const [state, setState] = useState<{ scope: string; queued: boolean | null; version: number }>({ scope: '', queued: null, version: 0 })
-  // Скрытая вкладка отмечает перемену без чтения IndexedDB и без рендера. При возврате
-  // читаем заново, даже если за время отсутствия очередь успела снова опустеть.
-  const dirty = useRef(false)
+  // Пока вкладка скрыта, уведомление только помечает очередь. Читаем её при подготовке
+  // в простое либо при раннем открытии. После перемены даже снова пустая очередь
+  // требует новой версии «Итога». После возврата в приложение достаточно сверить состав.
+  const activity = useContext(AnalyticsActivity)
+  const pending = useRef<'check' | 'changed' | null>('check')
   const seen = useRef<string | null>(null)
   useEffect(() => {
-    if (!enabled) { dirty.current = true; return }
-    if (!visible) return subscribeOutbox((user, workspace) => {
-      if (user === userId && (workspace === null || workspace === workspaceId)) dirty.current = true
-    })
+    if (!enabled) { pending.current = 'changed'; return }
     let alive = true
     let reads = 0
     let failures = 0
     let retry: ReturnType<typeof setTimeout> | undefined
     const read = (changed: boolean) => {
       clearTimeout(retry)
+      const deferred = pending.current !== null
+      pending.current = null
       const number = ++reads
       // О перемене сказано: пока очередь не прочитана заново, неизвестно, ждёт ли в ней что-нибудь.
       if (changed) setState((previous) => ({ scope, queued: null, version: previous.version + 1 }))
+      else if (deferred) setState((previous) => previous.queued === null ? previous : { ...previous, queued: null })
       // Проверка хранилища и начало чтения — под одним обработчиком: исключение при самом обращении к `indexedDB`
       // (SecurityError) — такой же отказ чтения, как ошибка `readOutbox`, а не падение экрана.
       const outbox = new Promise<WorkspaceOutboxItem[]>((resolve) => resolve(typeof indexedDB === 'undefined' ? [] : readOutbox(userId, workspaceId)))
@@ -82,15 +85,34 @@ export function useQueuedChanges(userId: string, workspaceId: string, enabled: b
         retry = setTimeout(() => read(false), Math.min(QUEUE_RETRY_MS.longest, QUEUE_RETRY_MS.first * 2 ** failures++))
       })
     }
-    read(dirty.current)
-    dirty.current = false
-    const stop = subscribeOutbox((changedUser, changedWorkspace) => { if (changedUser === userId && (changedWorkspace === null || changedWorkspace === workspaceId)) read(true) })
-    const back = () => { if (document.visibilityState === 'visible') read(false) }
+    read(pending.current === 'changed')
+    const defer = () => {
+      pending.current ??= 'check'
+      reads++
+      clearTimeout(retry)
+    }
+    if (activity) {
+      activity.onPrepare = () => { if (pending.current) read(pending.current === 'changed') }
+      activity.onHide = defer
+    }
+    const stop = subscribeOutbox((user, workspace) => {
+      if (user !== userId || (workspace !== null && workspace !== workspaceId)) return
+      if (activity && !activity.visible) {
+        pending.current = 'changed'
+        defer()
+      } else read(true)
+    })
+    const back = () => {
+      if (document.visibilityState !== 'visible') return
+      if (activity && !activity.visible) defer()
+      else read(false)
+    }
     document.addEventListener('visibilitychange', back)
     window.addEventListener('focus', back)
     window.addEventListener('pageshow', back)
     return () => {
       alive = false
+      if (activity) { activity.onPrepare = undefined; activity.onHide = undefined }
       clearTimeout(retry)
       stop()
       document.removeEventListener('visibilitychange', back)
@@ -98,8 +120,8 @@ export function useQueuedChanges(userId: string, workspaceId: string, enabled: b
       window.removeEventListener('pageshow', back)
       setState((previous) => ({ ...previous, queued: null }))
     }
-  }, [userId, workspaceId, scope, enabled, visible])
-  return { queued: enabled && visible && state.scope === scope ? state.queued : null, version: state.version }
+  }, [userId, workspaceId, scope, enabled, activity])
+  return { queued: enabled && !pending.current && state.scope === scope ? state.queued : null, version: state.version }
 }
 
 /*
@@ -117,14 +139,14 @@ export function useQueuedChanges(userId: string, workspaceId: string, enabled: b
  * после неё: когда очередь опустела, итог спрашивается заново, даже если записи и снимок те же — повтор отказанной
  * правки уже принят, а снимок с ним ещё в пути.
  */
-export function useBalance({ userId, workspaceId, online, visible = true, shown, withSources, source, target, period, revision, snapshot, timeZone }: {
-  userId: string; workspaceId: string; online: boolean; visible?: boolean; shown: boolean; withSources?: boolean; source: BalanceSource; target: string
+export function useBalance({ userId, workspaceId, online, shown, withSources, source, target, period, revision, snapshot, timeZone }: {
+  userId: string; workspaceId: string; online: boolean; shown: boolean; withSources?: boolean; source: BalanceSource; target: string
   period: BalancePeriod; revision: string; snapshot: string; timeZone: string
 }): { data: BalanceData; local: boolean; failed: boolean; waits: boolean; queued: boolean; retry: () => void } | null {
   const { from, to, seriesFrom } = period
   const sources = withSources ? BALANCE_MONTHS : undefined
   const fallback = useMemo(() => shown ? fallbackBalance(source, target, { from, to, seriesFrom }, timeZone) : null, [shown, source, target, from, to, seriesFrom, timeZone])
-  const { queued: queue, version: queueVersion } = useQueuedChanges(userId, workspaceId, shown, visible)
+  const { queued: queue, version: queueVersion } = useQueuedChanges(userId, workspaceId, shown)
   const settled = queue === false
   const key = `${userId}:${workspaceId}:${queueVersion}:${ratesNumber(source.rates)}:${snapshot}:${revision}:${from}:${to}:${seriesFrom}:${target}:${timeZone}:${sources ?? 0}`
   // Ответы сервера по ключу — только с последней перемены очереди: прежние не годятся ни для какого периода.

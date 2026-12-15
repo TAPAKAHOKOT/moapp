@@ -45,7 +45,6 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   blocks?: BlockLayout; period?: AnalyticsPeriod; range?: AnalyticsRange; editing?: boolean; onEditScreen?: (screen: BlockScreen, how?: 'hold' | 'tap') => void; onScreensChange?: (patch: SettingsPatch<AccountSettings>) => void
   /** Для «Денег»: сверить календарь приложения с часами телефона (Money.tsx). */
   checkDay?: () => void }) {
-  const visible = useContext(AnalyticsVisible)
   // Валюта аналитики — выбранная человеком (её помнит аккаунт), а пока он не выбирал, валюта пространства,
   // в том числе после её смены в настройках.
   const target = bootstrap.settings?.analyticsCurrency || workspaceCurrency(bootstrap)
@@ -151,7 +150,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     }
     return { current: expensesRevision(current, true), previous: expensesRevision(previous, true) }
   }, [online, source.expenses, source.tags, timeZone, categoryId, tagId, from, analyticsTo, previousFrom, previousTo])
-  const report = { cache, workspaceId, target, timeZone, categoryId, tagId, online, visible, retryEpoch,
+  const report = { cache, workspaceId, target, timeZone, categoryId, tagId, online, retryEpoch,
     daily: rates.daily, onPhoneFrom, serverTime: bootstrap.serverTime }
   const current = useExpenseReport(report, from, analyticsTo, revisions?.current)
   const previous = useExpenseReport(report, previousFrom, previousTo, revisions?.previous)
@@ -162,9 +161,6 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     [current.data, source, target, from, analyticsTo, categoryId, tagId, timeZone])
   const previousTotalMinor = useMemo(() => previous.data?.totalMinor ?? expenseTotal(source, target, previousFrom, previousTo, categoryId, tagId, timeZone),
     [previous.data, source, target, previousFrom, previousTo, categoryId, tagId, timeZone])
-  // Индикатор загрузки появляется только если сервер думает дольше 300 мс, и не трогает раскладку.
-  const [slowLoading,setSlowLoading]=useState(false)
-  useEffect(()=>{if(!visible||!analyticsLoading){setSlowLoading(false);return}const timer=setTimeout(()=>setSlowLoading(true),300);return()=>clearTimeout(timer)},[visible,analyticsLoading])
   const decimals=bootstrap.currencies.find((currency)=>currency.code===target)?.decimals??2
   const divisor=10**decimals
   const days=useMemo(()=>Array.from({length:periodDays},(_,index)=>shiftDateKey(from,index)),[from,periodDays])
@@ -227,7 +223,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const balanceSource=useMemo(()=>({expenses:bootstrap.expenses,incomes,incomeCategories:bootstrap.incomeCategories??NO_INCOME_CATEGORIES,currencies:bootstrap.currencies,rates:bootstrap.rates}),[bootstrap.expenses,incomes,bootstrap.incomeCategories,bootstrap.currencies,bootstrap.rates])
   const expenseRevision=useMemo(()=>needsBalance?expensesRevision(bootstrap.expenses):'',[needsBalance,bootstrap.expenses])
   const incomeRevision=useMemo(()=>needsBalance?expensesRevision(incomes):'',[needsBalance,incomes])
-  const balance=useBalance({userId,workspaceId,online,visible,shown:needsBalance,withSources:incomesShown,source:balanceSource,target,period:balanceRange,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone})
+  const balance=useBalance({userId,workspaceId,online,shown:needsBalance,withSources:incomesShown,source:balanceSource,target,period:balanceRange,revision:`${expenseRevision}:${incomeRevision}`,snapshot:bootstrap.serverTime,timeZone})
   const [goalOpen,setGoalOpen]=useState(false)
   const hasIncomes=incomes.some((item)=>!item.deletedAt)
   const goals=useMemo(()=>balanceShown&&hasIncomes&&bootstrap.goal?.plans.length
@@ -315,7 +311,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     :id==='weekdays'?(weekdaysShown&&<div key="weekdays" className="chart-card small"><h2>По дням недели</h2>{data.convertedCount?<div className="mini-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="bar" compact labels={['П','В','С','Ч','П','С','В']} values={weekdays} color={chartColor} target={target} currencies={bootstrap.currencies} textColor={chartText} gridColor={chartGrid}/></Suspense></div>:<p className="mini-empty">{emptyShort}</p>}</div>)
     :null
   const statusLine=analyticsOffline?<>{analyticsError?'Не удалось обновить. ':''}Показаны сохранённые данные на {new Date(bootstrap.serverTime).toLocaleString('ru-RU')}{online&&<button type="button" onClick={()=>setRetryEpoch((value)=>value+1)}>Повторить</button>}</>:data.missingCurrencies.length?`Нет курса: ${data.missingCurrencies.join(', ')} — эти расходы не посчитаны`:null
-  return <section ref={sectionRef} className={`page analytics${editing?' arranging':''}`}><AnalyticsProgress key={String(visible)} on={visible&&slowLoading}/><div className="analytics-fixed" inert={editing}><header className="page-header analytics-title"><div><p className="eyebrow">{focusedName??'Все расходы'}</p><h1><TweenedAmount key={String(visible)} value={total}/>{hasForeign&&<button type="button" className="rate-info" aria-label="Как посчитана сумма" aria-expanded={rateInfo} onClick={()=>setRateInfo((value)=>!value)}>i</button>}</h1><p className="analytics-comparison"><TweenedAmount key={String(visible)} value={total/elapsedDays} currency={target}/> в день · {data.expenseCount} {pluralRu(data.expenseCount,['операция','операции','операций'])}</p><p className="analytics-comparison">{comparisonKnown?comparisonLabel(total,previousTotal,partial,period,periodDays):'\u00a0'}</p></div><button className="currency-choice" onClick={()=>setCurrencySheet(true)}>{target}<ChevronIcon/></button></header>
+  return <section ref={sectionRef} className={`page analytics${editing?' arranging':''}`}><ReportProgress loading={analyticsLoading}/><div className="analytics-fixed" inert={editing}><header className="page-header analytics-title"><div><p className="eyebrow">{focusedName??'Все расходы'}</p><h1><TweenedAmount value={total}/>{hasForeign&&<button type="button" className="rate-info" aria-label="Как посчитана сумма" aria-expanded={rateInfo} onClick={()=>setRateInfo((value)=>!value)}>i</button>}</h1><p className="analytics-comparison"><TweenedAmount value={total/elapsedDays} currency={target}/> в день · {data.expenseCount} {pluralRu(data.expenseCount,['операция','операции','операций'])}</p><p className="analytics-comparison">{comparisonKnown?comparisonLabel(total,previousTotal,partial,period,periodDays):'\u00a0'}</p></div><button className="currency-choice" onClick={()=>setCurrencySheet(true)}>{target}<ChevronIcon/></button></header>
     {rateInfo&&hasForeign&&<p className="rate-caption" role="note">Расходы в других валютах пересчитаны в {target} по курсу на день покупки.</p>}
     <div className="analytics-period" role="group" aria-label="Период аналитики"><button type="button" aria-pressed={period==='week'} className={period==='week'?'selected':''} onClick={()=>setPeriod('week')}>Неделя</button><button type="button" aria-pressed={period==='month'} className={period==='month'?'selected':''} onClick={()=>setPeriod('month')}>Месяц</button><button type="button" aria-pressed={period==='range'} aria-haspopup="dialog" className={period==='range'?'selected':''} onClick={()=>setPeriod('range')}>Даты</button></div>
     {period==='week'&&<div className="week-navigator"><button type="button" onClick={()=>setWeekOffset((value)=>value-1)} aria-label="Предыдущая неделя">‹</button><div><b>{weekOffset===0?'Текущая неделя':weekOffset===-1?'Прошлая неделя':'Выбранная неделя'}</b><span>{weekRange}</span></div><button type="button" onClick={()=>setWeekOffset((value)=>Math.min(0,value+1))} disabled={weekOffset===0} aria-label="Следующая неделя">›</button></div>}
@@ -527,27 +523,50 @@ export function ChartSkeleton() {
   return <div className="chart-skeleton" role="status" aria-label="Загружаем график"><i/><i/><i/><i/><i/></div>
 }
 
+// Видимость нужна индикатору и анимациям. У готовой страницы на свайпе не
+// пересобираем карточки и не повторяем запросы.
+function ReportProgress({loading}:{loading:boolean}) {
+  const visible=useContext(AnalyticsVisible)
+  const [slow,setSlow]=useState(false)
+  useEffect(()=>{
+    if(!visible||!loading){setSlow(false);return}
+    const timer=setTimeout(()=>setSlow(true),300)
+    return()=>clearTimeout(timer)
+  },[visible,loading])
+  return <AnalyticsProgress on={visible&&slow}/>
+}
+
 // Полоска загрузки бежит, только пока её видно: пока её показывают (`on`) и пока она гаснет. Бег (`running`) снимается
 // по концу угасания, так что в покое у прозрачной полоски анимации нет вовсе — WebKit иначе перерисовывал бы её каждый
 // кадр, — а каждый показ начинается с левого края. Показанная снова до конца угасания едет дальше, без скачка.
 export function AnalyticsProgress({on}:{on:boolean}) {
+  const visible=useContext(AnalyticsVisible)
   const [running,setRunning]=useState(on)
   useEffect(()=>{
+    if(!visible){setRunning(false);return}
     if(on&&!running)setRunning(true)
     if(on||!running)return
     // Показ и снятие в одном кадре прозрачность не меняют, и transitionend не придёт: тогда бег снимается сам, когда
     // полоска давно погасла.
     const timer=setTimeout(()=>setRunning(false),1000)
     return()=>clearTimeout(timer)
-  },[on,running])
-  return <div className={`analytics-progress${on?' on':''}${on||running?' running':''}`} aria-hidden="true" onTransitionEnd={(event)=>{if(!on&&event.propertyName==='opacity')setRunning(false)}}/>
+  },[on,running,visible])
+  return <div className={`analytics-progress${on?' on':''}${visible&&(on||running)?' running':''}`} aria-hidden="true" onTransitionEnd={(event)=>{if(!on&&event.propertyName==='opacity')setRunning(false)}}/>
 }
 
 // Число в шапке аналитики доезжает до нового значения за четверть секунды, а не прыгает. Первое значение — сразу.
 export function useTweenedNumber(value:number,duration=250) {
+  const visible=useContext(AnalyticsVisible)
+  const wasVisible=useRef(visible)
   const [shown,setShown]=useState(value)
   const shownRef=useRef(value)
+  // В простое и на первом кадре раннего свайпа сразу ставим конечную сумму.
+  // При открытии готовой страницы текстовый узел уже на месте.
+  const instant=!visible||!wasVisible.current
+  if(instant&&!Object.is(shown,value))setShown(value)
   useEffect(()=>{
+    wasVisible.current=visible
+    if(instant){shownRef.current=value;return}
     const from=shownRef.current
     if(from===value)return
     if(prefersReducedMotion()||!Number.isFinite(from)||!Number.isFinite(value)||typeof requestAnimationFrame!=='function'){shownRef.current=value;setShown(value);return}
@@ -562,7 +581,7 @@ export function useTweenedNumber(value:number,duration=250) {
     }
     frame=requestAnimationFrame(tick)
     return()=>cancelAnimationFrame(frame)
-  },[value,duration])
+  },[value,duration,visible])
   return shown
 }
 
@@ -622,12 +641,12 @@ function sortedRates(table: Record<string, number>) {
 type ReportOptions = {
   daily: Bootstrap['rates']['daily']; onPhoneFrom: string | null; serverTime: string
   cache: Map<string, AnalyticsData>; workspaceId: string; target: string; timeZone: string
-  categoryId: string | null; tagId: string | null; online: boolean; visible: boolean; retryEpoch: number
+  categoryId: string | null; tagId: string | null; online: boolean; retryEpoch: number
 }
 
 // У каждого периода своя загрузка. Готовый ответ доступен сразу, даже если сравнение ещё в пути.
 // Стрелка может сделать прошлый период текущим, поэтому оба читают один ограниченный кэш.
-function useExpenseReport({ cache, workspaceId, target, timeZone, categoryId, tagId, online, visible, retryEpoch,
+function useExpenseReport({ cache, workspaceId, target, timeZone, categoryId, tagId, online, retryEpoch,
   daily, onPhoneFrom, serverTime }: ReportOptions,
   from: string, to: string, revision?: string) {
   // Только за пределами окна телефона нельзя заметить правку другого участника по самим расходам.
@@ -640,10 +659,12 @@ function useExpenseReport({ cache, workspaceId, target, timeZone, categoryId, ta
   const key = JSON.stringify([from, to, target, timeZone, categoryId, tagId, revision, snapshot]) + periodRates
   const [answer, setAnswer] = useState<{ cache: typeof cache; key: string; data?: AnalyticsData; error?: string }>()
   useEffect(() => {
-    if (!visible || !online || cache.has(key)) return
+    if (!online || cache.has(key)) return
     const controller = new AbortController()
     const filter = { categoryId: categoryId ?? undefined, tagId: tagId ?? undefined }
-    setAnswer(undefined)
+    // Ответ другого периода уже исключён по ключу. Сбрасываем только ошибку
+    // при повторе, иначе пустой ответ сам вызвал бы лишний рендер.
+    if (answer?.error) setAnswer(undefined)
     getAnalytics(workspaceId, from, to, target, filter, controller.signal).then((data) => {
       if (controller.signal.aborted) return
       cache.set(key, data)
@@ -653,7 +674,7 @@ function useExpenseReport({ cache, workspaceId, target, timeZone, categoryId, ta
       if (!controller.signal.aborted) setAnswer({ cache, key, error: reason instanceof ApiError ? reason.message : 'Сервер аналитики недоступен' })
     })
     return () => controller.abort()
-  }, [cache, key, workspaceId, from, to, target, categoryId, tagId, online, visible, retryEpoch])
+  }, [cache, key, workspaceId, from, to, target, categoryId, tagId, online, retryEpoch])
   const active = answer?.cache === cache && answer.key === key ? answer : undefined
   const data = online ? cache.get(key) ?? active?.data : undefined
   const error = online && !data ? active?.error : undefined

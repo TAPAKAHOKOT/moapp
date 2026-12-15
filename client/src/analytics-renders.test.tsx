@@ -11,16 +11,17 @@ import { AnalyticsView, fallbackAnalytics } from './screens/Analytics'
 import * as workspaceApi from './workspace-api'
 import type { BlockLayout, Expense, WorkspaceBootstrap } from './types'
 
-type ChartMockProps = CanvasHTMLAttributes<HTMLCanvasElement> & { data: { labels?: unknown; datasets?: unknown }; options?: unknown; fallbackContent?: ReactNode }
+type ChartMockProps = CanvasHTMLAttributes<HTMLCanvasElement> & { data: { labels?: unknown; datasets?: unknown }; options?: { animation?: unknown }; fallbackContent?: ReactNode }
 
 // Мок ведёт себя как обёртка react-chartjs-2: она зовёт chart.update() — и Chart.js четверть секунды анимирует
 // график, — когда между рендерами сменились options, data.labels или data.datasets. Мок считает свои рендеры
 // и такие обновления (по названию графика).
-const drawn = vi.hoisted(() => ({ renders: 0, updates: [] as string[] }))
+const drawn = vi.hoisted(() => ({ renders: 0, updates: [] as string[], animations: [] as unknown[] }))
 vi.mock('react-chartjs-2', async () => {
   const { useEffect, useRef } = await import('react')
   function ChartMock({ data, options, fallbackContent, ...canvas }: ChartMockProps) {
     drawn.renders += 1
+    drawn.animations.push(options?.animation)
     const mounted = useRef(false)
     useEffect(() => {
       if (mounted.current) drawn.updates.push(String(canvas['aria-label']))
@@ -37,6 +38,7 @@ const DOUGHNUT = 'Расходы по категориям в валюте RSD'
 function forget() {
   drawn.renders = 0
   drawn.updates.length = 0
+  drawn.animations.length = 0
 }
 
 const now = new Date().toISOString()
@@ -115,6 +117,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
@@ -195,12 +198,12 @@ describe('analytics screen redraws', () => {
   })
 })
 
-describe('analytics total animation', () => {
-  const header = (container: HTMLElement) => ({
-    total: () => container.querySelector('.analytics-title h1')!.textContent!.replace(/\s/g, ' '),
-    perDay: () => container.querySelector('.analytics-comparison')!.textContent!.replace(/\s/g, ' '),
-  })
+const header = (container: HTMLElement) => ({
+  total: () => container.querySelector('.analytics-title h1')!.textContent!.replace(/\s/g, ' '),
+  perDay: () => container.querySelector('.analytics-comparison')!.textContent!.replace(/\s/g, ' '),
+})
 
+describe('analytics total animation', () => {
   it('moves only the numbers on each frame, while the screen and its charts draw once', () => {
     const first = workspace([spent('a', 100_000)])
     const { container, rerender } = render(<AnalyticsView {...props} bootstrap={first}/>)
@@ -285,6 +288,86 @@ describe('analytics recalculation', () => {
     await act(async () => {})
     expect(get).toHaveBeenCalledTimes(1)
     expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('prepares the latest expenses and charts at idle and reuses them on the first swipe', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.stubGlobal('requestIdleCallback', undefined)
+    const idle = analyticsIdle()
+    const first = workspace([spent('a', 100_000)])
+    const latest = watched({ ...first, expenses: [spent('b', 200_000), ...first.expenses] })
+    let data = first
+    const get = vi.spyOn(workspaceApi, 'getAnalytics').mockImplementation(async (_, from, to, currency) => fallbackAnalytics(data, currency, from, to, null))
+    const page = (visible: boolean) => <AnalyticsSlot idle={idle} visible={visible}><AnalyticsView {...props} bootstrap={data} online/></AnalyticsSlot>
+    const { rerender, container } = render(page(false))
+    await act(async () => {})
+    expect(get).toHaveBeenCalledTimes(2)
+    forget()
+    get.mockClear()
+    data = { ...first, expenses: [spent('b', 50_000), ...first.expenses] }
+    rerender(page(false))
+    data = latest.bootstrap
+    rerender(page(false))
+    expect(latest.reads.count).toBe(0)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1100) })
+    expect(header(container).total()).toBe('3 000')
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(drawn.updates).toEqual([TREND, DOUGHNUT])
+    expect(drawn.animations.every((animation) => animation === false)).toBe(true)
+    expect(frames.size).toBe(0)
+
+    forget()
+    latest.reads.count = 0
+    const changes = new MutationObserver(() => {})
+    changes.observe(container, { subtree: true, characterData: true, childList: true })
+    rerender(page(true))
+    expect(changes.takeRecords()).toHaveLength(0)
+    changes.disconnect()
+    await act(async () => {})
+    expect(header(container).total()).toBe('3 000')
+    expect(latest.reads.count).toBe(0)
+    expect(drawn.renders).toBe(0)
+    expect(frames.size).toBe(0)
+    expect(get).toHaveBeenCalledTimes(1)
+  })
+
+  it('prepares the balance after a hidden queue change and does not repeat the check on the swipe', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.stubGlobal('requestIdleCallback', undefined)
+    vi.stubGlobal('indexedDB', {})
+    const read = vi.spyOn(offline, 'readOutbox').mockResolvedValue([])
+    const subscribe = vi.spyOn(offline, 'subscribeOutbox')
+    const balance = vi.spyOn(workspaceApi, 'getBalance').mockRejectedValue(new Error('offline'))
+    const idle = analyticsIdle()
+    const first = workspace([spent('a', 100_000)], { incomes: [spent('pay', 500_000)] })
+    const latest = watched({ ...first, expenses: [spent('b', 200_000), ...first.expenses] })
+    let data = first
+    vi.spyOn(workspaceApi, 'getAnalytics').mockImplementation(async (_, from, to, currency) => fallbackAnalytics(data, currency, from, to, null))
+    const page = (visible: boolean) => <AnalyticsSlot idle={idle} visible={visible}><AnalyticsView {...props} bootstrap={data} online/></AnalyticsSlot>
+    const { rerender } = render(page(false))
+    await act(async () => {})
+    expect(balance).toHaveBeenCalledTimes(1)
+    const notify = subscribe.mock.calls.at(-1)![0]
+    read.mockClear()
+    balance.mockClear()
+    act(() => { notify(props.userId, props.workspaceId); notify(props.userId, props.workspaceId) })
+    data = latest.bootstrap
+    rerender(page(false))
+    expect(read).not.toHaveBeenCalled()
+    expect(balance).not.toHaveBeenCalled()
+    let release!: () => void
+    read.mockReturnValueOnce(new Promise((resolve) => { release = () => resolve([]) }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(1100) })
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(balance).not.toHaveBeenCalled()
+    await act(async () => release())
+    expect(balance).toHaveBeenCalledTimes(1)
+    latest.reads.count = 0
+    rerender(page(true))
+    await act(async () => {})
+    expect(latest.reads.count).toBe(0)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(balance).toHaveBeenCalledTimes(1)
   })
 
   it('does not go over the expenses again when only personal settings change', () => {

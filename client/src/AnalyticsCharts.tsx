@@ -373,7 +373,7 @@ function FinishAnimation({ chart }: { chart: React.RefObject<ChartMotion | null>
   return null
 }
 
-function AnalyticsChart(props: AnalyticsChartProps) {
+function AnalyticsChart({ props, visible }: { props: AnalyticsChartProps; visible: boolean }) {
   const chart = useRef<ChartMotion | null>(null)
   const { selected, toggle } = useChartSelection<ChartHit>()
   useLayoutEffect(() => {
@@ -406,7 +406,7 @@ function AnalyticsChart(props: AnalyticsChartProps) {
     'aria-describedby': descriptionId,
     fallbackContent: `${accessibility.title}. ${accessibility.description}`,
   }
-  const reduced = prefersReducedMotion()
+  const reduced = !visible || prefersReducedMotion()
   const dataAlternative = <ChartDataAlternative
     {...accessibility}
     descriptionId={descriptionId}
@@ -434,6 +434,7 @@ function AnalyticsChart(props: AnalyticsChartProps) {
 // сравниваются по значениям, остальное — строго: график рисуется и обновляется от новых чисел, цвета, валюты, а не
 // от нового массива с теми же числами.
 function sameChart(previous: AnalyticsChartProps, next: AnalyticsChartProps) {
+  if (previous === next) return true
   const before: Record<string, unknown> = previous
   const after: Record<string, unknown> = next
   const keys = Object.keys(after)
@@ -446,4 +447,10 @@ function sameChart(previous: AnalyticsChartProps, next: AnalyticsChartProps) {
   })
 }
 
-export default memo(AnalyticsChart, sameChart)
+// Движение выбираем при смене данных. Сам переход к готовому графику не
+// должен менять options и запускать ещё один chart.update().
+const Plot = memo(AnalyticsChart, (before, after) => sameChart(before.props, after.props))
+
+export default function Chart(props: AnalyticsChartProps) {
+  return <Plot props={props} visible={useContext(AnalyticsVisible)}/>
+}
