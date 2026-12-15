@@ -392,6 +392,7 @@ export type PlacePosition = {
 }
 
 export type PositionDay = {
+  currency?: string
   priceDay?: string
   positionId: string
   day: string

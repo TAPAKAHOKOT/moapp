@@ -1519,7 +1519,7 @@ describe('акции и фонды', () => {
   const paper = { secid: 'SBER', board: 'TQBR' }
   const securities = [{ ...paper, shortname: 'Бумага А', isin: null }]
   const linked = { ...positions[0], moex: { ...paper, lost: false } }
-  const quoted = { ...newPrices[0], priceDay: '2027-02-12', priceE4: 123_400 }
+  const quoted = { ...newPrices[0], currency: 'RUB', priceDay: '2027-02-12', priceE4: 123_400 }
   const linkedData = { ...data, positions: [linked, ...positions.slice(1)], positionDays: [...oldPrices, quoted] }
   const searchLabel = 'Поиск на Мосбирже'
   const openSearch = () => press('Найти на Мосбирже ›')
@@ -1559,44 +1559,90 @@ describe('акции и фонды', () => {
     expect(textOf(hint)).toBe('Мосбиржа не отвечает. Цену можно вписать руками.')
   })
 
-  it('ставит цену с датой торгов из ответа сервера, сохраняет своё название и отправляет только штуки', async () => {
+  const inEuros = { ...data, positions: [{ ...positions[0], currency: 'EUR' }, ...positions.slice(1)] }
+
+  it('при выходе без сохранения оставляет ручную цену, валюту и количество как были', async () => {
     vi.spyOn(workspaceApi, 'searchMoex').mockResolvedValue({ securities })
-    const link = vi.spyOn(workspaceApi, 'saveMoex').mockResolvedValue({ position: linked, day: quoted })
-    const save = vi.spyOn(workspaceApi, 'saveStocks').mockResolvedValue(reply())
-    render(<Harness initial={data}/>)
+    vi.spyOn(workspaceApi, 'previewMoex').mockResolvedValue(quoted)
+    const save = vi.spyOn(workspaceApi, 'saveStocks')
+    render(<Harness initial={inEuros}/>)
+    await press(/Брокер/)
+    const original = textOf(button(/Акция A/))
+    expect(original).toContain('€')
+    await press(/Акция A/)
+    fill('Сколько штук', '102')
+    await openSearch()
+    await choosePaper()
+    expect(textOf(editor().getByText(/с Мосбиржи/))).toBe('12,34 ₽ · с Мосбиржи, 12 февраля')
+    await press('Свернуть акцию')
+    await press('Закрыть')
+    await press('Выйти')
+    expect(save).not.toHaveBeenCalled()
+    await press(/Брокер/)
+    expect(textOf(button(/Акция A/))).toBe(original)
+    await press(/Акция A/)
+    expect(input('Цена за штуку').disabled).toBe(false)
+    expect(screen.queryByText(/с Мосбиржи/)).toBeNull()
+  })
+
+  it('сразу показывает биржевую цену в рублях, по «Сохранить» отправляет штуки и привязку вместе', async () => {
+    vi.spyOn(workspaceApi, 'searchMoex').mockResolvedValue({ securities })
+    const preview = vi.spyOn(workspaceApi, 'previewMoex').mockResolvedValue(quoted)
+    const failure = 'Мосбиржа не отвечает. Цену можно вписать руками.'
+    const save = vi.spyOn(workspaceApi, 'saveStocks')
+      .mockRejectedValueOnce(new workspaceApi.WorkspaceApiError(502, 'MOEX_UNAVAILABLE', failure))
+      .mockResolvedValue(answered({ place: broker, positions: linkedData.positions, positionDays: [...oldPrices, { ...quoted, sharesE6: 102_000_000 }] }))
+    render(<Harness initial={inEuros}/>)
     await press(/Брокер/)
     await press(/Акция A/)
     fill('Сколько штук', '102')
     fill('Цена за штуку', '8')
     await openSearch()
     await choosePaper()
-    expect(link).toHaveBeenCalledWith('workspace-a', linked.id, paper, signal)
+    expect(preview).toHaveBeenCalledWith('workspace-a', paper, signal)
+    expect(save).not.toHaveBeenCalled()
     expect(stockName().value).toBe('Акция A')
     expect(input('Сколько штук').value).toBe('102')
     expect(screen.queryByLabelText('Цена за штуку')).toBeNull()
     expect(textOf(editor().getByText(/с Мосбиржи/))).toBe('12,34 ₽ · с Мосбиржи, 12 февраля')
-    await press('Свернуть акцию')
+    expect(stockValue()).toBe('= 1 258,68 ₽')
+    await press('Сохранить')
+    expect(textOf(screen.getByRole('alert'))).toBe(failure)
+    expect(input('Сколько штук').value).toBe('102')
+    expect(editor().getByText(/с Мосбиржи/)).toBeTruthy()
+    await press('Сохранить')
+    expect(save).toHaveBeenCalledWith('workspace-a', broker.id, { day: today, positions: [{ id: linked.id, shares: '102', moex: paper }] }, signal)
+    await press(/Брокер/)
     expect(textOf(button(/Акция A/))).toContain('102 шт. × 12,34 ₽')
     expect(textOf(button(/Акция A/))).not.toContain('Мосбирж')
-    await press('Сохранить')
-    expect(save).toHaveBeenCalledWith('workspace-a', broker.id, { day: today, positions: [{ id: linked.id, shares: '102' }] }, signal)
   })
 
-  it('при открытии обновляет цену, после отвязки оставляет последнюю цену в поле', async () => {
+  it('отменяет отвязку при выходе, при сохранении передаёт её вместе со штуками и ценой', async () => {
     const fresh = { ...quoted, priceDay: today, priceE4: 123456 }
-    const save = vi.spyOn(workspaceApi, 'saveMoex').mockResolvedValueOnce({ position: linked, day: fresh })
-      .mockResolvedValueOnce({ position: { ...linked, moex: null }, day: fresh })
+    const refresh = vi.spyOn(workspaceApi, 'refreshMoex').mockResolvedValue({ position: linked, day: fresh })
+    const save = vi.spyOn(workspaceApi, 'saveStocks').mockResolvedValue(reply())
     render(<Harness initial={linkedData}/>)
     await press(/Брокер/)
     await press(/Акция A/)
-    expect(save).toHaveBeenCalledWith('workspace-a', linked.id, { refresh: true }, signal)
+    expect(refresh).toHaveBeenCalledWith('workspace-a', linked.id, signal)
     expect(textOf(editor().getByText(/с Мосбиржи/))).toBe('12,3456 ₽ · с Мосбиржи, 15 февраля')
     await press('Отвязать')
-    expect(save).toHaveBeenLastCalledWith('workspace-a', linked.id, null, signal)
     expect(input('Цена за штуку').value).toBe('12,3456')
     expect(screen.queryByText(/с Мосбиржи/)).toBeNull()
+    await press('Закрыть')
+    await press('Выйти')
+    expect(save).not.toHaveBeenCalled()
+    await press(/Брокер/)
+    await press(/Акция A/)
+    expect(editor().getByText(/с Мосбиржи/)).toBeTruthy()
+    await press('Отвязать')
     fill('Цена за штуку', '5')
-    expect(stockValue()).toContain('= 500 ₽')
+    fill('Сколько штук', '101')
+    expect(stockValue()).toContain('= 505 ₽')
+    await press('Сохранить')
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(save).toHaveBeenCalledWith('workspace-a', broker.id,
+      { day: today, positions: [{ id: linked.id, shares: '101', price: '5', moex: null }] }, signal)
   })
 
   it('у новой строки берёт короткое имя и передаёт привязку вместе с кошельком', async () => {
@@ -1616,11 +1662,9 @@ describe('акции и фонды', () => {
       shares: '2', price: '12.34', moex: paper }])
   })
 
-  it('при отказе по валюте и обрыве связи оставляет ввод и выводит ошибку в одном месте', async () => {
-    const refusal = 'Эта бумага торгуется в USD, а место — в ₽'
+  it('при обрыве связи оставляет ввод и выводит ошибку на месте подсказки', async () => {
     vi.spyOn(workspaceApi, 'searchMoex').mockResolvedValue({ securities })
-    vi.spyOn(workspaceApi, 'saveMoex').mockRejectedValueOnce(new workspaceApi.WorkspaceApiError(400, 'MOEX_CURRENCY', refusal))
-      .mockRejectedValueOnce(new Error('offline'))
+    vi.spyOn(workspaceApi, 'previewMoex').mockRejectedValueOnce(new Error('offline'))
     render(<Harness initial={data}/>)
     await press(/Брокер/)
     await press(/Акция A/)
@@ -1628,8 +1672,6 @@ describe('акции и фонды', () => {
     await openSearch()
     const hint = screen.getByRole('status', { name: 'Выбор бумаги' })
     await choosePaper()
-    expect(textOf(hint)).toBe(refusal)
-    await press('Бумага А · SBER')
     expect(textOf(hint)).toBe('Мосбиржа не отвечает. Цену можно вписать руками.')
     await press('Назад')
     expect(input('Сколько штук').value).toBe('7')
@@ -1637,7 +1679,7 @@ describe('акции и фонды', () => {
   })
 
   it('без сети показывает сохранённую цену и дату, у пропавшей бумаги предлагает новый поиск', async () => {
-    const save = vi.spyOn(workspaceApi, 'saveMoex')
+    const save = vi.spyOn(workspaceApi, 'refreshMoex')
     render(<Harness initial={{ ...linkedData, positions: [{ ...linked, moex: { ...paper, lost: true } }] }} online={false}/>)
     await press(/Брокер/)
     await press(/Акция A/)

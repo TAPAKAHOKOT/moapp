@@ -470,16 +470,16 @@ export function searchMoex(workspaceId: string, query: string, signal: AbortSign
   return directRequest<{ securities: MoexMatch[] }>(workspacePath(workspaceId, `/moex/search?q=${encodeURIComponent(query)}`), { signal })
 }
 
-export function previewMoex(workspaceId: string, paper: MoexPaper, currency: string, signal: AbortSignal) {
-  const query = new URLSearchParams({ ...paper, currency })
-  return directRequest<{ priceE4: number; priceDay: string }>(workspacePath(workspaceId, `/moex/quote?${query}`), { signal })
+export function previewMoex(workspaceId: string, paper: MoexPaper, signal: AbortSignal) {
+  const query = new URLSearchParams(paper)
+  return directRequest<{ priceE4: number; priceDay: string; currency: string }>(workspacePath(workspaceId, `/moex/quote?${query}`), { signal })
 }
 
-export function saveMoex(workspaceId: string, id: string, paper: MoexPaper | { refresh: true } | null, signal: AbortSignal) {
+export function refreshMoex(workspaceId: string, id: string, signal: AbortSignal) {
   assertMutationsAllowed()
   const url = workspacePath(workspaceId, `/positions/${encodeURIComponent(id)}/moex`)
   return directChange(workspaceId, signal, () => directRequest<SavedPosition>(url, {
-    method: paper ? 'POST' : 'DELETE', body: JSON.stringify(paper ? { ...paper, tz: appTimeZone() } : {}), signal,
+    method: 'POST', body: JSON.stringify({ refresh: true, tz: appTimeZone() }), signal,
   })).then((answer) => answer.value)
 }
 type SavedPlace = { place: Place; amount: PlaceAmount | null } & Pick<PlaceData, 'positions' | 'positionDays'>
@@ -514,9 +514,9 @@ export function putPlaceAmount(workspaceId: string, placeId: string, day: string
   assertMutationsAllowed()
   return directChange(workspaceId, signal, () => directRequest<PlaceAmount>(placePath(workspaceId, placeId, `/amounts/${encodeURIComponent(day)}`), { method: 'PUT', body: JSON.stringify({ amountMinor }), signal }, waitMs))
 }
-// Для привязанной акции отправляем только количество. Новую строку отличает валюта.
+// Новую строку отличает валюта. В правке moex: null снимает привязку.
 export type PositionChange = NewPosition | { id: string; removed: true }
-  | ({ id: string; name?: string; version?: number } & Partial<PriceInput>)
+  | ({ id: string; name?: string; version?: number; moex?: MoexPaper | null } & Partial<PriceInput>)
 export type SavedStocks = { place: Place; positions: PlacePosition[]; positionDays: PositionDay[] }
 
 export function saveStocks(workspaceId: string, placeId: string,

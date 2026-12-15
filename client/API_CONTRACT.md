@@ -606,7 +606,7 @@ type PlaceAmount = {
   - `{id, name, currency, shares, price}` adds a position under the same rules as creation. A matching retry
     with the same id and day is harmless. A conflicting id returns `409 IDEMPOTENCY_CONFLICT`.
   - `{id, shares, price}` replaces that day's quantity and price. Include `name` and `version` to rename
-    the position, or send just `{id, name, version}` to rename without writing a price. Currency stays fixed.
+    the position, or send just `{id, name, version}` to rename without writing a price. Only linking a security can change the currency.
   - `{id, removed: true}` archives a position from that day, preserving earlier days. Omitted positions stay intact.
   - Success returns `200 {place, positions, positionDays}` for this wallet in bootstrap format.
     Invalid changes return `400 VALIDATION`, an absent or archived wallet returns `404 NOT_FOUND`.
@@ -664,7 +664,7 @@ type PlacePosition = {
   id: string
   placeId: string
   name: string
-  currency: string // immutable ISO 4217 price currency
+  currency: string // current ISO 4217 price currency
   moex: { secid: string; board: string; lost: boolean } | null
   sortOrder: number
   version: number
@@ -673,7 +673,7 @@ type PlacePosition = {
   archivedAt: string | null
   archivedDay: string | null
 }
-type PositionDay = { positionId: string; day: string; sharesE6: number; priceE4: number; priceDay?: string }
+type PositionDay = { positionId: string; day: string; sharesE6: number; priceE4: number; currency: string; priceDay?: string }
 ```
 
 Paths below are relative to `/api/workspaces/:workspaceId`. Quantity and price are decimal strings in
@@ -695,16 +695,19 @@ The expanded position editor calls workspace routes on the same server. Older ca
 
 - `GET /moex/search?q=…` returns `{securities: [{secid,board,shortname,isin}]}` after two characters
   and a 300 ms pause. The list contains up to 20 traded shares or funds.
-- `POST /positions/:positionId/moex` with `{secid,board,tz}` links immediately. Opening a linked row
-  sends `{refresh:true,tz}`. `DELETE /positions/:positionId/moex` with `{}` restores manual pricing.
-  Each returns `{position,day}`. Lost securities keep their latest price until replaced or unlinked.
-- For new rows, `GET /moex/quote?secid=…&board=…&currency=…` previews `{priceE4,priceDay}`.
-  The wallet POST/PUT includes `moex: {secid,board}` in each such row. The server sets the actual price.
+- Opening a saved link sends `POST /positions/:positionId/moex` with `{refresh:true,tz}` and receives
+  `{position,day}`. Lost securities keep their latest price until replaced or unlinked.
+- Selecting a security previews `{priceE4,priceDay,currency}` via `GET /moex/quote?secid=…&board=…`.
+  Selection and unlinking stay in the wallet draft until save. Closing without saving discards both.
+- The wallet POST/PUT includes `moex: {secid,board}` for new linked rows. Existing rows send
+  `{id,shares,moex:{secid,board}}` to link or `{id,shares,price,moex:null}` to unlink in the wallet PUT.
+  Linking uses the server quote and its currency (`SUR` becomes `RUB`). Earlier days keep their currency.
 - A linked position accepts quantity edits without a price. Both PUT paths reject a different price
-  (`MOEX_PRICE`). Show the server's error for `MOEX_CURRENCY`, `MOEX_LOST` and `MOEX_UNAVAILABLE`.
+  (`MOEX_PRICE`). Show the server's error for `MOEX_LOST` and `MOEX_UNAVAILABLE`.
 
 For each day from creation through the day before removal, use the latest quantity and price on or before
-that day. Position prices and subtotals use the position currency. Group integer products at scale 10 by
+that day. Use the price currency recorded for that day, falling back to the position currency in old caches.
+Skip price comparisons across currencies. Group integer products at scale 10 by
 currency, convert at that day's rates and round the sum once to workspace minor units, ties away from zero.
 Show only the workspace total on the card. If a required rate is missing, omit the wallet from the total
 and show the missing currency. The price change uses the quantities on the last price date before today

@@ -697,7 +697,12 @@ export function stocksOnDay({ positions = [], positionDays = [], currency, rates
     const value = current.get(position.id)
     if (!value) continue
     const before = previous.get(position.id)
-    rows.push({ position, current: value, previous: before })
+    // Привязка может сменить валюту. Старые суммы остаются в валюте своей цены.
+    const code = value.currency ?? position.currency
+    rows.push({
+      position: code === position.currency ? position : { ...position, currency: code },
+      current: value, previous: (before?.currency ?? position.currency) === code ? before : undefined,
+    })
   }
   rows.sort((a, b) => a.position.sortOrder - b.position.sortOrder)
   return { rows, lastDay, previousDay, ...stockTotals(rows, day, scale, { currency, rates }) }

@@ -34,6 +34,20 @@ describe('Брокер, 15 февраля', () => {
     expect(stocks).toMatchObject({ totalMinor: 331_890_00n, previousDay: then, changeMinor: 3190_00n })
   })
 
+  it('считает прошлый день в евро и не сравнивает рублёвую цену с ценой в евро', () => {
+    const data = {
+      currency, positions: [positions[0]], rates: { ...rates, daily: { [then]: { EUR: 110, RUB: 1.2 }, [today]: { EUR: 115, RUB: 1.5 } } },
+      positionDays: [
+        { positionId: 'a', day: then, sharesE6: 2_000_000, priceE4: 8_0000, currency: 'EUR' },
+        { positionId: 'a', day: today, sharesE6: 3_000_000, priceE4: 20_0000, currency: 'RUB' },
+      ],
+    }
+    expect(placeAmountOnDay(brokerCash, broker.id, then, data)?.amountMinor).toBe(1760_00)
+    const current = stocksOnDay(data, broker.id, today, 2)
+    expect(current).toMatchObject({ totalMinor: 90_00n, changeMinor: 0n })
+    expect(current.rows[0].previous).toBeUndefined()
+  })
+
   it('рубли и доллары переводит по курсу выбранного дня, а изменение цен — по сегодняшнему и без докупки', () => {
     const first = '2027-02-01'
     const yesterday = '2027-02-14'

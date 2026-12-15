@@ -3,7 +3,7 @@ import { assetAmountInput, type Bootstrap } from '../format'
 import { positionMinor, stockTotals, stocksOnDay, type StockRow } from '../money-math'
 import type { Currency, MoexPaper, Place, PlaceAmount, PlacePosition } from '../types'
 import { WorkspaceApiError as ApiError, type CreatedPlace, createPlace, deletePlace, forgetPlace, getSessionContext, isObjectNotFound, isPlaceGone, isSameSession, putPlaceAmount, updatePlace } from '../workspace-api'
-import { previewMoex, saveMoex, searchMoex, type MoexMatch, type SavedPosition } from '../workspace-api'
+import { previewMoex, refreshMoex, searchMoex, type MoexMatch, type SavedPosition } from '../workspace-api'
 import { DIRECT_SAVE_MS, saveTimeout, saveStocks, type NewPosition, type PositionChange, type SavedStocks } from '../workspace-api'
 import { PINNED_CURRENCIES, amountToMinor, cachedNumberFormat, formatAmountInput, localDateKey, sanitizeAmount, workspaceCurrency } from '../utils'
 import { AnalyticsVisible } from '../analytics-visibility'
@@ -888,7 +888,7 @@ function StockTotal({ stocks, unit, today }: {
 }
 
 type StockEdit = {
-  moex?: MoexPaper & { priceDay: string }
+  moex?: (MoexPaper & { priceDay: string; priceE4: number; currency: string }) | null
   name?: string; version?: number; shares?: string; price?: string; removed?: boolean
   /** Указана только у добавленных на телефоне строк, пока кошелёк не сохранён. */
   currency?: string
@@ -913,12 +913,14 @@ function useStockDrafts(bootstrap: Bootstrap, currency: string, onEdit: () => vo
   const rows = ids.map((id) => {
     const original = originals.get(id)
     const draft = edits[id] ?? {}
-    const unit = currencyInfo(bootstrap, original?.position.currency ?? draft.currency!)
+    const unit = currencyInfo(bootstrap, draft.moex?.currency ?? original?.position.currency ?? draft.currency!)
     const name = draft.name ?? original?.position.name ?? ''
     const shares = draft.shares ?? (original ? assetAmountInput(original.current.sharesE6, 6) : '')
-    const moex = original ? original.position.moex : draft.moex
-    const priceDay = original ? original.current.priceDay ?? original.current.day : draft.moex?.priceDay
-    const price = original && (moex || draft.price === undefined) ? assetAmountInput(original.current.priceE4, 4) : draft.price ?? ''
+    const moex = draft.moex === undefined ? original?.position.moex : draft.moex
+    const priceDay = draft.moex?.priceDay ?? original?.current.priceDay ?? original?.current.day
+    const price = draft.moex ? assetAmountInput(draft.moex.priceE4, 4)
+      : draft.price ?? (original ? assetAmountInput(original.current.priceE4, 4) : '')
+    const previous = original?.position.currency === unit.code ? original?.previous : undefined
     const quantityUnit = { ...unit, decimals: 6, symbol: 'шт.' }
     const priceUnit = { ...unit, decimals: 4 }
     const sharesE6 = draftMinor(shares, quantityUnit)
@@ -930,19 +932,24 @@ function useStockDrafts(bootstrap: Bootstrap, currency: string, onEdit: () => vo
       if (original) changes.push({ id, removed: true })
     } else if (current && trimmed) {
       const values = { shares: assetAmountInput(current.sharesE6, 6), price: assetAmountInput(current.priceE4, 4) }
+      const paper = draft.moex && { secid: draft.moex.secid, board: draft.moex.board }
       if (!original) {
-        const added = { id, name: trimmed, currency: unit.code, ...values,
-          ...(moex ? { moex: { secid: moex.secid, board: moex.board } } : {}) }
+        const added = { id, name: trimmed, currency: unit.code, ...values, ...(paper ? { moex: paper } : {}) }
         additions.push(added)
         changes.push(added)
       } else {
         const rename = trimmed !== original.position.name
         const priced = sharesE6 !== original.current.sharesE6 || priceE4 !== original.current.priceE4
-        if (rename || priced) changes.push({ id, ...(priced ? moex ? { shares: values.shares } : values : {}),
-          ...(rename ? { name: trimmed, version: draft.version ?? original.position.version } : {}) })
+        const linkChanged = !!paper || (paper === null && !!original.position.moex)
+        const numbers = moex ? { shares: values.shares } : values
+        if (rename || priced || linkChanged) changes.push({
+          id, ...(rename ? { name: trimmed, version: draft.version ?? original.position.version } : {}),
+          ...(priced || linkChanged ? numbers : {}),
+          ...(linkChanged ? { moex: paper } : {}),
+        })
       }
     }
-    return { id, original, moex, priceDay, name, shares, price, unit, priceUnit, quantityUnit, priceE4, current, invalid,
+    return { id, original, previous, moex, priceDay, name, shares, price, unit, priceUnit, quantityUnit, priceE4, current, invalid,
       version: draft.version ?? original?.position.version, removed: draft.removed, valid: !!draft.removed || (!!trimmed && !!current) }
   })
   const add = () => {
@@ -973,7 +980,7 @@ function StockFields({ message, portfolio, unit, today, previousDay, locked, onl
   const { rows, open, setOpen, edit, add, rates } = portfolio
   const disabled = locked || portfolio.linking
   const held = rows.flatMap((row) => !row.removed && row.current
-    ? [{ position: { currency: row.unit.code }, current: row.current, previous: row.original?.previous }] : [])
+    ? [{ position: { currency: row.unit.code }, current: row.current, previous: row.previous }] : [])
   const totals = stockTotals(held, today, unit.decimals, { currency: unit.code, rates })
   return <div className="stock-fields">
     <GlideSlot className="stock-group" view={rows.length ? 'stocks' : null}>
@@ -1007,7 +1014,7 @@ function PositionRow({ row, portfolio, today, expanded, locked, online, onToggle
 }) {
   const { original, name, shares, unit, current } = row
   const disabled = locked || !online
-  const previous = original?.previous?.priceE4
+  const previous = row.previous?.priceE4
   const change = current && formatPriceChange(current.priceE4, previous)
   const total = current && formatPlaceMoney(positionMinor(current.sharesE6, current.priceE4, unit.decimals), unit.decimals, unit.code)
   const header = <>
@@ -1049,45 +1056,46 @@ function StockEditor({ row, portfolio, today, locked, online, onChange, onCurren
   const [problem, setProblem] = useState('')
   const disabled = locked || !online
   const own = useOwnSave(workspaceId)
+  const savedLink = !!moex && moex === original?.position.moex
   const lost = moex && 'lost' in moex && moex.lost
   const warning = problem && !searching ? problem
     : lost ? `Мосбиржа больше не знает ${moex.secid} — выберите заново или отвяжите` : ''
 
   // При раскрытии показываем сохранённую цену сразу. Обновление не меняет черновик количества.
   useEffect(() => {
-    if (!online || !original?.position.moex || !onPosition) return
+    if (!online || !savedLink || !onPosition) return
     const controller = new AbortController()
-    void saveMoex(workspaceId, id, { refresh: true }, controller.signal).then(onPosition).catch((reason) => {
+    void refreshMoex(workspaceId, id, controller.signal).then(onPosition).catch((reason) => {
       if (!controller.signal.aborted) setProblem(errorText(reason, unavailable))
     })
     return () => controller.abort()
-  }, [workspaceId, id, online])
+  }, [workspaceId, id, online, savedLink])
 
-  const select = async (match: MoexMatch | null) => {
-    const paper = match && { secid: match.secid, board: match.board }
-    const fillName = match && !name.trim() ? { name: match.shortname, version: row.version } : {}
+  const select = async (match: MoexMatch) => {
+    const paper = { secid: match.secid, board: match.board }
     const mine = own()
     setProblem('')
     setLinking(true)
     try {
-      if (original && onPosition) {
-        const saved = await saveMoex(workspaceId, id, paper, mine.signal)
-        if (!mine.live()) return
-        onPosition(saved)
-        onChange({ ...fillName, price: undefined })
-      } else if (paper) {
-        const quote = await previewMoex(workspaceId, paper, unit.code, mine.signal)
-        if (!mine.live()) return
-        onChange({ ...fillName, moex: { ...paper, priceDay: quote.priceDay }, price: assetAmountInput(quote.priceE4, 4) })
-      } else {
-        onChange({ moex: undefined })
-      }
+      const quote = await previewMoex(workspaceId, paper, mine.signal)
+      if (!mine.live()) return
+      onChange({
+        moex: { ...paper, ...quote },
+        ...(!name.trim() ? { name: match.shortname, version: row.version } : {}),
+        ...(!original ? { currency: quote.currency } : {}),
+      })
       setSearching(false)
     } catch (reason) {
-      if (mine.live()) setProblem(errorText(reason, match ? unavailable : 'Не удалось отвязать бумагу. Проверьте связь.'))
+      if (mine.live()) setProblem(errorText(reason, unavailable))
     } finally {
       setLinking(false)
     }
+  }
+  const unlink = () => {
+    setProblem('')
+    // При отмене предпросмотра в другой валюте возвращаем прежнюю ручную цену.
+    const restore = original && original.position.currency !== unit.code
+    onChange(restore ? { moex: null } : { moex: null, price: row.price })
   }
   const find = <button type="button" className="text-button moex-link" disabled={locked}
     onClick={() => { setProblem(''); setSearching(true) }}>Найти на Мосбирже ›</button>
@@ -1096,7 +1104,7 @@ function StockEditor({ row, portfolio, today, locked, online, onChange, onCurren
       {moex && priceDay && row.priceE4 !== null
         ? <div className="moex-price"><span>{formatPrice(row.priceE4, unit.code)} · с Мосбиржи, {formatDayMonth(priceDay, today)}</span></div>
         : find}
-      <StockPrice row={row} disabled={disabled} onChange={onChange} onCurrency={onCurrency} onUnlink={() => select(null)}/>
+      <StockPrice row={row} disabled={disabled} onChange={onChange} onCurrency={onCurrency} onUnlink={unlink}/>
       <p className={warning ? 'place-hint stock-value moex-warning' : 'place-hint stock-value'} role="status" aria-label="Стоимость акции">
         {warning || children}
       </p>
