@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import https from "node:https";
 import tls from "node:tls";
 import { test } from "node:test";
-import { moexClosingPrice, moexQuote, searchMoex } from "../src/moex.js";
+import { moexDailyRequests, moexQuote, searchMoex } from "../src/moex.js";
 import { refreshRates } from "../src/rates.js";
 import { buildTestApp, testConfig } from "./test-app.js";
 
@@ -76,7 +76,7 @@ test("three stock groups, only traded securities on supported boards, at most 20
   assert.equal((await searchMoex(app, "все")).length, 20);
 });
 
-test("live price, market, previous trading date, cache per paper and the exact day of the close", async (t) => {
+test("live price, market, previous trading date, cache per paper and the last trading day of the close", async (t) => {
   const app = await buildTestApp();
   t.after(() => app.close());
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-02-12T10:00Z") });
@@ -85,10 +85,14 @@ test("live price, market, previous trading date, cache per paper and the exact d
   const fetch = t.mock.method(globalThis, "fetch", async (input: string) => {
     const url = new URL(input);
     assert.ok(url.pathname.endsWith("/engines/stock/markets/shares/boards/TQBR/securities/SBER.json"));
-    if (url.pathname.includes("/history/")) return Response.json({
-      history: { columns: ["TRADEDATE", "CLOSE", "LEGALCLOSEPRICE"], data: [["2026-02-11", 14, 15], ["2026-02-12", 16, null]] },
-      "history.cursor": { columns: ["INDEX", "TOTAL", "PAGESIZE"], data: [[0, 2, 100]] }
-    });
+    if (url.pathname.includes("/history/")) {
+      const start = Number(url.searchParams.get("start"));
+      const history = [["2026-02-11", 14, 15], ["2026-02-12", 16, null], ["2026-02-13", 17, 18]];
+      return Response.json({
+        history: { columns: ["TRADEDATE", "CLOSE", "LEGALCLOSEPRICE"], data: history.slice(start, start + 2) },
+        "history.cursor": { columns: ["INDEX", "TOTAL", "PAGESIZE"], data: [[start, 3, 2]] }
+      });
+    }
     assert.ok(url.searchParams.get("marketdata.columns")?.includes("NUMTRADES"));
     assert.ok(url.searchParams.get("marketdata.columns")?.includes("VALTODAY"));
     return Response.json({
@@ -115,7 +119,6 @@ test("live price, market, previous trading date, cache per paper and the exact d
   traded = 0;
   t.mock.timers.tick(900_000);
   assert.equal(await quote(), null);
-  assert.equal(await moexClosingPrice(app, paper, "2026-02-11"), 150000);
-  assert.equal(await moexClosingPrice(app, paper, "2026-02-12"), 160000);
-  assert.equal(await moexClosingPrice(app, paper, "2026-02-13"), undefined);
+  const close = await moexDailyRequests(app).closingPrice(paper, "2026-02-11", "2026-02-15");
+  assert.deepEqual(close, { day: "2026-02-13", price: 180000 });
 });

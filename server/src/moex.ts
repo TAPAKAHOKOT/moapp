@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import https from "node:https";
 import tls from "node:tls";
+import { setTimeout as pause } from "node:timers/promises";
 import type { FastifyInstance } from "fastify";
 import { localDateKey } from "./calendar.js";
 import { isCalendarDate, jsonError, normalizeCurrencyCode } from "./validation.js";
@@ -140,12 +141,61 @@ export function moexQuote(app: FastifyInstance, paper: Paper) {
   });
 }
 
-export async function moexClosingPrice(app: FastifyInstance, paper: Paper, day: string) {
-  const data = await iss(app, `history/${pathOf(paper)}`, {
-    "history.columns": "TRADEDATE,CLOSE,LEGALCLOSEPRICE", from: day, till: day
-  });
-  const row = rows(data.history).find((item) => item.tradedate === day);
-  return priceE4(row?.legalcloseprice) ?? priceE4(row?.close);
+// Общая пауза для всех запросов одного утреннего обхода, включая страницы ISS.
+export function moexDailyRequests(app: FastifyInstance, signal?: AbortSignal) {
+  let started = false;
+  async function get(path: string, params: Record<string, string>) {
+    if (started) await pause(1_010, undefined, { signal });
+    signal?.throwIfAborted();
+    started = true;
+    return iss(app, path, params);
+  }
+
+  // Состав доски проверяем один раз для всех её бумаг. История остаётся и у снятой бумаги.
+  async function traded(board: string) {
+    const codes = new Set<string>();
+    let start = 0;
+    for (;;) {
+      const data = await get(`engines/stock/markets/shares/boards/${board}/securities`, {
+        "iss.only": "securities,securities.cursor", "securities.columns": "SECID,IS_TRADED", start: String(start)
+      });
+      const page = rows(data.securities);
+      for (const item of page) {
+        if (typeof item.secid !== "string" || !item.secid) throw new Error("Invalid ISS board");
+        if (item.is_traded !== 0 && item.is_traded !== "0") codes.add(item.secid);
+      }
+      const cursor = data["securities.cursor"];
+      if (!cursor) break;
+      const info = rows(cursor)[0];
+      const total = Number(info?.total);
+      if (Number(info?.index) !== start || !Number.isSafeInteger(total) || total < start + page.length) {
+        throw new Error("Invalid ISS board cursor");
+      }
+      start += page.length;
+      if (start === total) break;
+      if (!page.length) throw new Error("Incomplete ISS board");
+    }
+    return codes;
+  }
+
+  async function closingPrice(paper: Paper, from: string, till: string) {
+    const path = `history/${pathOf(paper)}`;
+    const params = { "history.columns": "TRADEDATE,CLOSE,LEGALCLOSEPRICE", from, till };
+    let data = await get(path, params);
+    const cursor = data["history.cursor"];
+    const total = cursor ? Number(rows(cursor)[0]?.total) : 0;
+    // При длительном простое первая страница может не содержать последних торгов.
+    let history = rows(data.history);
+    if (total > history.length) {
+      data = await get(path, { ...params, start: String(total - 1) });
+      history = rows(data.history);
+    }
+    const row = history.at(-1);
+    if (!row || !isCalendarDate(row.tradedate) || row.tradedate < from || row.tradedate > till) return;
+    const price = priceE4(row.legalcloseprice) ?? priceE4(row.close);
+    if (price) return { day: row.tradedate, price };
+  }
+  return { traded, closingPrice };
 }
 
 export function moexUnavailable(app: FastifyInstance, error: unknown) {

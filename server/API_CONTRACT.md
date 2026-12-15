@@ -574,8 +574,13 @@ Any member may use these workspace routes. Mutations require the usual origin an
 
 `priceDay` records the trading date even for a later link or quantity change. Live prices require
 positive `NUMTRADES` or `VALTODAY` for the Moscow session. Otherwise the server uses `PREVPRICE`
-and `PREVDATE`. Refresh never writes a day later than the device calendar date. The closing run uses
-history for that Moscow date at 19:15. No history row means no write. Only the server contacts ISS.
+and `PREVDATE`. Refresh never writes a day later than the device calendar date.
+
+The server checks closing prices at 03:05 Moscow time, catching up before 06:00 on restart.
+A daily marker in `app_meta` prevents repeated runs. The board listing identifies missing or untraded
+securities. The latest history row through yesterday supplies the trading date and legal close
+(falling back to close). A later position day is left intact. Empty history alone never marks a
+security as lost. Only the server contacts ISS.
 
 ## Offline synchronization
 
