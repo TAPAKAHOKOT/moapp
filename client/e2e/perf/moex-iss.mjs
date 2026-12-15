@@ -2,7 +2,7 @@
 const papers = [
   { name: 'Акция A', secid: 'SBER', board: 'TQBR', group: 'stock_shares', currency: 'SUR', price: 1840.35 },
   { name: 'Фонд C', secid: 'TMOS', board: 'TQBR', group: 'stock_ppif', currency: 'SUR', price: 27.10 },
-  { name: 'Акция D', secid: 'AAPL', board: 'TQBR', group: 'stock_shares', currency: 'USD', price: 43.25 },
+  { name: 'Акция D', secid: 'SBERP', board: 'TQBR', group: 'stock_shares', currency: 'SUR', price: 43.25 },
 ]
 
 const previous = (day) => {
