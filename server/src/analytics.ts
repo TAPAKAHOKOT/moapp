@@ -5,6 +5,7 @@ import { hasWorkspaceMembership, noStore, sendWorkspaceNotFound, workspaceContex
 import { isCalendarDate, isCurrency, jsonError, minorDigits, repeatedQueryError } from "./validation.js";
 import { bootstrapWindowStart, localDateKey, requestTimeZone, utcBound } from "./calendar.js";
 import { getWorkspaceCurrency } from "./workspaces.js";
+import { injectedPrincipal } from "./workspace-injection.js";
 import { goalEntry } from "./shared/savings.js";
 import { readGoal } from "./goals.js";
 
@@ -243,6 +244,8 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       return amount;
     };
 
+    // Для «Отложено» важен сам факт поступления до округления. У телефона он есть в bootstrap.
+    const incomeMonths = injectedPrincipal(request) && new Set<string>();
     const series = new Map(months.map((month) => [month, { incomeMinor: 0, expenseMinor: 0 }]));
     let incomeMinor = 0, incomeCount = 0, expenseMinor = 0, expenseCount = 0;
     const byCategory = new Map<string, Point>();
@@ -284,6 +287,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
         group.set(row.category_id, source);
       }
       if (date < seriesFrom) continue;
+      incomeMonths?.add(month);
       if (amount !== undefined) series.get(month)!.incomeMinor += amount;
       if (date < from) continue;
       incomeCount++;
@@ -313,6 +317,7 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       expenseMinor,
       expenseCount,
       missingCurrencies: [...missing],
+      ...(incomeMonths && { incomeMonths: [...incomeMonths] }),
       months: [...series].map(([month, point]) => ({ month, ...point })),
       ...(splitFrom && { split: { expenses: [...points.values()], incomeMinor: splitIncome, ratesToRsd } }),
       ...(sources && {

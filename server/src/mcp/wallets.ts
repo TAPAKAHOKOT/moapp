@@ -2,7 +2,7 @@ import { z } from "zod";
 import { bootstrapPlaces, coinStarts } from "../places.js";
 import { bootstrapPositions } from "../positions.js";
 import { convertMajor, ensureRates, requestRates } from "../rates.js";
-import { leftFor } from "../shared/savings.js";
+import { leftFor, savingsForMonths } from "../shared/savings.js";
 import { COIN_SCALE, moneyMonths, moneySummary, stocksOnDay } from "../shared/wallets.js";
 import { dailyRates, walletRateDays } from "../tenant-domain.js";
 import { isCurrency, minorDigits } from "../validation.js";
@@ -72,15 +72,22 @@ const price = decimal.describe("Unit price in the record's currency, up to 4 dec
 export const walletTools = [
   tool("list_wallets", "read", "Read fiat, crypto and stock wallets on a day. Returns native and workspace values, share quantities, prices and MOEX links. Null values indicate unavailable amounts.",
     { day, tz }, (ctx, args) => wallets(ctx, args.day ?? today(args.tz), args.tz)),
-  tool("get_analytics", "read", "Report expenses by category and tag, income, savings and monthly flows for an inclusive period. Wallet history uses the app's trailing year ending on to. Check missing currencies.",
+  tool("get_analytics", "read", "Report expenses by category and tag, income, savings and monthly flows for an inclusive period. Savings exclude months without income. Wallet history uses the app's trailing year ending on to. Check missing currencies.",
     { from: date, to: date, tz }, async (ctx, args) => {
       const query = { ...args, currency: ctx.workspace.currency };
       const balance = await report(ctx, "analytics/balance", { ...query, sources: "6" });
       const spending = await report(ctx, "analytics", query);
-      const savings = (row: Data) => ({ ...row, savedMinor: leftFor({
-        incomeMinor: Number(row.incomeMinor), expenseMinor: Number(row.expenseMinor)
-      }) });
-      const flows = { ...savings(balance), months: (balance.months as Data[]).map(savings) };
+      const { incomeMonths, ...totals } = balance;
+      const months = balance.months as { month: string; incomeMinor: number; expenseMinor: number }[];
+      const saved = savingsForMonths(months, new Set(incomeMonths as string[]));
+      const byMonth = new Map(saved.months.map((item) => [item.month, item.leftMinor]));
+      const flows = {
+        ...totals, balanceMinor: leftFor({ incomeMinor: Number(balance.incomeMinor), expenseMinor: Number(balance.expenseMinor) }),
+        savedMinor: saved.totalMinor,
+        // У «Итога» полная разбивка, а у «Отложено» только месяцы с поступлениями.
+        months: months.map((item) => ({ ...item, balanceMinor: leftFor(item), savedMinor: byMonth.get(item.month) ?? null })),
+        savingsByMonth: saved.months.map(({ month, leftMinor }) => ({ month, savedMinor: leftMinor }))
+      };
       return { spending: present(spending, args.tz), balance: present(flows, args.tz),
         moneyByMonth: moneyByMonth(ctx, args.to, args.tz) };
     }),

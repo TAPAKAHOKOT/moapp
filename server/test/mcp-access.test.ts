@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
+import { yearSavings } from "../../client/src/money-math.js";
+import { yearPeriod } from "../../client/src/balance.js";
 import { buildApp } from "../src/app.js";
 import { injectWorkspace } from "../src/workspace-injection.js";
 import { hashSecret } from "../src/auth.js";
@@ -331,4 +333,29 @@ test("in-process identity is limited to MCP routes and gets a separate rate buck
     const denied = await injectWorkspace(app, actor, method, path, payload);
     assert.equal(denied.statusCode, 401, path + " " + denied.body);
   }
+});
+
+test("MCP savings match the phone for the same year, including a payment rounded to zero and a month with only expenses", async (t) => {
+  const { success, today, bootstrap, app, owner, workspaceId } = await setup(t);
+  const { from, to } = yearPeriod(today);
+  const dates = [-3, -2, -1].map((offset) => monthDateRange(today, offset).from);
+  for (const date of dates) await success("create_expense", { date, categoryId: "products", amount: "1.20", currency: "RSD" });
+  await success("create_income", { date: dates[0], categoryId: "salary", amount: "3.50", currency: "RSD" });
+  app.db.prepare("INSERT INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at) VALUES (?,'EUR','USD',500,?)")
+    .run(dates[2], new Date().toISOString());
+  await success("create_income", { date: dates[2], categoryId: "salary", amount: "0.01", currency: "USD" });
+  const response = await app.inject({ url: `/api/workspaces/${workspaceId}/analytics/balance?from=${from}&to=${to}`, headers: {
+    cookie: owner.cookie, "x-moapp-expected-user-id": owner.userId, "x-moapp-expected-session-id": owner.sessionId
+  } });
+  assert.equal(response.statusCode, 200);
+  const client = yearSavings(response.json(), await bootstrap(), today);
+  const { balance } = await success("get_analytics", { from, to });
+  assert.equal(client.months.length, 2);
+  assert.deepEqual(balance.savingsByMonth.map((row: { month: string; savedMinor: number }) =>
+    ({ month: row.month, leftMinor: row.savedMinor })), client.months.map(({ month, leftMinor }) => ({ month, leftMinor })));
+  assert.equal(balance.savedMinor, client.totalMinor);
+  assert.equal(balance.saved, "1.10");
+  assert.equal(balance.balance, "-0.10");
+  assert.equal(balance.months.at(-2).savedMinor, null);
+  assert.equal(balance.months.at(-1).savedMinor, -120);
 });

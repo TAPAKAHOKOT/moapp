@@ -2,7 +2,7 @@ import { BALANCE_MONTHS, balanceConverter, balanceMonths, phoneBalance } from '.
 import type { BalanceSource } from './balance'
 import type { BalanceData, BalanceSplit, Category, Income, IncomeCategory, IncomeMonth, IncomeSource, WorkspaceBootstrap } from './types'
 import { localDateKey, monthDateRange, shiftDateKey } from './utils'
-import { goalEntry, leftFor } from '../../server/src/shared/savings'
+import { goalEntry, leftFor, savingsForMonths } from '../../server/src/shared/savings'
 import { recurringForMonth, type RecurringIncome } from '../../server/src/shared/recurring'
 
 export { leftFor }
@@ -135,32 +135,31 @@ export function yearSavings(data: BalanceData | Pick<BalanceData, 'currency' | '
   const { currency, timeZone } = data
   const current = today.slice(0, 7)
   const scale = 10 ** (source.currencies.find((item) => item.code === currency)?.decimals ?? 2)
-  let series: BalanceData['months']
+  let savings: ReturnType<typeof savingsForMonths>
   let missing = false
   // Пока ответа нет или в нём пропущены курсы, используем те же 12 закрытых месяцев, что и для цели.
   // Только у телефона есть разбивка пропусков по месяцам. Трата без курса в месяце без доходов не мешает.
   if (!('months' in data) || data.missingCurrencies.length) {
     const phone = readMonth(source, currency, today, timeZone)
-    series = phone.data.months.filter((item) => item.month < current && phone.incomeMonths.has(item.month))
-    missing = series.some((item) => phone.incomplete.has(item.month))
+    savings = savingsForMonths(phone.data.months.filter((item) => item.month < current), phone.incomeMonths)
+    missing = savings.months.some((item) => phone.incomplete.has(item.month))
   } else {
-    series = data.months.filter((item) => item.incomeMinor > 0)
-    if (data.incomeCount > series.length && series.length < data.months.length) {
+    savings = savingsForMonths(data.months)
+    if (data.incomeCount > savings.months.length && savings.months.length < data.months.length) {
       // Маленькое поступление при переводе могло округлиться до нуля. Это всё равно месяц с доходом.
       const convert = balanceConverter(source, currency)
       const tiny = source.incomes?.filter((item) => item.currency !== currency && convert(item, localDateKey(item.occurredAt, timeZone)) === 0)
       const rounded = recordedMonths(tiny, timeZone)
-      series = data.months.filter((item) => item.incomeMinor > 0 || rounded.has(item.month))
+      savings = savingsForMonths(data.months, rounded)
     }
   }
-  const months = series.map((item) => {
-    const leftMinor = leftFor(item)
-    const goal = goalFor(item.month, source, currency, today)
+  const months = savings.months.map(({ month, leftMinor }) => {
+    const goal = goalFor(month, source, currency, today)
     const goalMinor = goal?.currency === currency ? goal.amountMinor : null
     const reached = goalReached({ closed: true, goal, currency, leftMinor })
-    return { month: item.month, leftMinor, goal, goalMinor, reached }
+    return { month, leftMinor, goal, goalMinor, reached }
   })
-  const totalMinor = months.reduce((sum, item) => sum + item.leftMinor, 0)
+  const { totalMinor } = savings
   return {
     months, totalMinor, scale, missing,
     onlyCurrent: !months.length && recordedMonths(source.incomes, timeZone).has(current),
