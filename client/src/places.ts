@@ -1,4 +1,6 @@
-import { moneySeries, placeRate, stocksOnDay } from './money-math'
+import { COIN_SCALE, convertMajor, majorOf, placeAmountOnDay, type ValuedPlaces, type PlaceValue } from '../../server/src/shared/wallets'
+export { COIN_SCALE, coinRateDay, convertMajor, majorOf, placeAmountOnDay, placeAmountShown, orderPlaces, daysBetween,
+  firstOfMonth, moneySummary, moneyMonths, type MoneyRow, type MoneySummary } from '../../server/src/shared/wallets'
 import type { Currency, Place, PlaceAmount, PlaceData, RateSnapshot } from './types'
 import { formatAssetAmount, pluralRu } from './format'
 import { cachedDateTimeFormat, cachedNumberFormat } from './utils'
@@ -9,7 +11,6 @@ import { cachedDateTimeFormat, cachedNumberFormat } from './utils'
  */
 
 // Монеты доступны только в шторке места. Общий каталог валют остаётся фиатным.
-export const COIN_SCALE = 8
 export const PLACE_COINS: Currency[] = [
   ['BTC', 'биткоин'],
   ['ETH', 'эфир'],
@@ -19,182 +20,6 @@ export const PLACE_COINS: Currency[] = [
 ].map(([code, name]) => ({ code, name, symbol: code, decimals: COIN_SCALE }))
 
 export const STALE_AFTER_DAYS = 30
-
-// В кэш попадают только исходные числа. У вычисленной суммы даже копейки могут выйти за пределы Number.
-type ValuedPlaces = PlaceData & { currency?: string; rates?: RateSnapshot }
-type PlaceValue = Omit<PlaceAmount, 'amountMinor'> & { amountMinor: number | bigint }
-export const majorOf = (amount: Pick<PlaceValue, 'amountMinor' | 'scale'>) => Number(amount.amountMinor) / 10 ** amount.scale
-
-/** Сумма места на день: последняя запись с day ≤ d. До первой записи места ещё не было — суммы нет. */
-function cashOnDay(amounts: readonly PlaceAmount[], placeId: string, day: string): PlaceAmount | undefined {
-  let found: PlaceAmount | undefined
-  for (const amount of amounts) {
-    if (amount.placeId !== placeId || amount.day > day) continue
-    if (!found || amount.day > found.day) found = amount
-  }
-  return found
-}
-
-export function placeAmountOnDay(amounts: readonly PlaceAmount[], placeId: string, day: string, data: ValuedPlaces = {}): PlaceValue | undefined {
-  return withStocks(cashOnDay(amounts, placeId, day), day, data)
-}
-
-function withStocks(cash: PlaceAmount | undefined, day: string, data: ValuedPlaces, wallet?: Place, missing?: Set<string>): PlaceValue | undefined {
-  if (!cash) return undefined
-  const place = wallet ?? data.places?.find((item) => item.id === cash.placeId)
-  const shares = place ? place.kind === 'shares' : data.positions?.some((item) => item.placeId === cash.placeId)
-  if (!shares) return cash
-  const currency = data.currency ?? place?.currency
-  if (!currency) return undefined
-  // В старом кэше может оставаться ненулевая сумма. У кошелька «Акции» учитываем только бумаги.
-  const stocks = stocksOnDay({ ...data, currency }, cash.placeId, day > cash.day ? day : cash.day, cash.scale)
-  const minor = stocks.totalMinor
-  if (minor === null) {
-    for (const code of stocks.missingRates) missing?.add(code)
-    return undefined
-  }
-  return { ...cash, day: stocks.lastDay > cash.day ? stocks.lastDay : cash.day,
-    amountMinor: minor <= Number.MAX_SAFE_INTEGER ? Number(minor) : minor }
-}
-
-/*
- * Сумма, которую карточка показывает на сегодня, — сумма места на сегодняшний день телефона. Одно исключение: у места
- * все записи ещё впереди (второй участник в UTC+14 уже живёт завтрашним днём и только что завёл место). Пустой строки
- * без суммы и даты тогда не бывает — первая запись показывается как сегодняшняя. Записи, которые впереди у места с
- * прошлыми суммами, ждут своего дня: карточка показывает сумму на сегодня, «Раньше» их не видит.
- */
-function cashShown(amounts: readonly PlaceAmount[], placeId: string, today: string): PlaceAmount | undefined {
-  const onDay = cashOnDay(amounts, placeId, today)
-  if (onDay) return onDay
-  let first: PlaceAmount | undefined
-  for (const amount of amounts) if (amount.placeId === placeId && (!first || amount.day < first.day)) first = amount
-  return first
-}
-
-export function placeAmountShown(amounts: readonly PlaceAmount[], placeId: string, today: string, data: ValuedPlaces = {}) {
-  return withStocks(cashShown(amounts, placeId, today), today, data)
-}
-
-/** Сумма в валюте итога по курсу дня. null — для одной из валют нет курса. */
-export function convertMajor(major: number, currency: string, target: string, rates: RateSnapshot, day: string): number | null {
-  if (currency === target) return major
-  const source = placeRate(rates, currency, day)
-  const destination = placeRate(rates, target, day)
-  return source && destination ? major * source / destination : null
-}
-
-export function daysBetween(from: string, to: string) {
-  return Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000)
-}
-
-export function firstOfMonth(day: string) {
-  return `${day.slice(0, 8)}01`
-}
-
-export type MoneyRow = {
-  place: Place
-  /** Исходная запись суммы. У кошелька с акциями из неё нужны день и масштаб. */
-  cash: PlaceAmount | undefined
-  /** Сумма места на сегодня. */
-  amount: PlaceValue | undefined
-  /** В валюте итога по курсу на сегодня; null — курса нет, место показывается в своей валюте и в итог не входит. */
-  value: number | null
-  /** Сколько дней назад обновляли; null — сумм у места нет. Запись, которая ещё впереди, — «сегодня». */
-  daysAgo: number | null
-}
-
-export type MoneySummary = {
-  rows: MoneyRow[]
-  /** Сумма последних сумм мест в валюте итога по курсу на сегодня. */
-  total: number
-  /** Самая ранняя дата курса крипты, вошедшего в сегодняшний итог. */
-  rateDay?: string
-  /** Валюты мест без курса: их места не входят ни в итог, ни в сравнение. */
-  missingRates: string[]
-  /** 1-е число текущего месяца. */
-  firstDay: string
-  /** Всего сейчас минус всего на 1-е — только по местам, у которых на 1-е уже была сумма. null — сравнивать не с чем. */
-  change: number | null
-}
-
-export function orderPlaces(places: readonly Place[]) {
-  return [...places].sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
-}
-
-/*
- * Итог и «▲ с 1-го». Итог — последние суммы мест по курсу на сегодня. Сравнение — по тем же местам сейчас и на 1-е
- * число (последние суммы на 1-е, курсы на 1-е). Место, у которого на 1-е суммы ещё не было, в сравнение не входит:
- * иначе само добавление выглядело бы ростом. Место, которое не обновляли годами, входит и туда и туда — его последняя
- * сумма до окна приходит в bootstrap.
- */
-export function moneySummary({ places, amounts, rates, currency, today, ...stocks }: Pick<PlaceData, 'positions' | 'positionDays'> & {
-  places: readonly Place[]
-  amounts: readonly PlaceAmount[]
-  rates: RateSnapshot
-  currency: string
-  today: string
-}): MoneySummary {
-  const firstDay = firstOfMonth(today)
-  const valuation = { ...stocks, currency, rates }
-  const missing = new Set<string>()
-  let total = 0
-  let rateDay: string | undefined
-  let change = 0
-  let compared = 0
-  const rows = orderPlaces(places).map((place): MoneyRow => {
-    const cash = cashShown(amounts, place.id, today)
-    const unit = place.kind === 'shares' ? currency : place.currency
-    const amount = withStocks(cash, today, valuation, place, missing)
-    const value = amount ? convertMajor(majorOf(amount), unit, currency, rates, today) : null
-    if (amount && value === null) missing.add(place.currency)
-    if (value !== null) {
-      total += value
-      if (amount?.scale === COIN_SCALE) {
-        const day = coinRateDay(rates, place.currency, currency)
-        if (day && (!rateDay || day < rateDay)) rateDay = day
-      }
-    }
-    const then = withStocks(cashOnDay(amounts, place.id, firstDay), firstDay, valuation, place)
-    const thenValue = then ? convertMajor(majorOf(then), unit, currency, rates, firstDay) : null
-    if (value !== null && thenValue !== null) {
-      change += value - thenValue
-      compared += 1
-    }
-    return { place, cash, amount, value, daysAgo: amount ? Math.max(0, daysBetween(amount.day, today)) : null }
-  })
-  return { rows, total, rateDay, missingRates: [...missing], firstDay, change: compared ? change : null }
-}
-
-/** История только живых кошельков. «Сейчас» берём целиком из «Денег», включая правило разных часовых поясов. */
-export function moneyMonths(data: PlaceData & { rates: RateSnapshot }, currency: string, today: string) {
-  const { placeAmounts: amounts = [], positions, positionDays, rates } = data
-  const places = (data.places ?? []).filter((place) => !place.archivedAt)
-  const ids = new Set(places.map((place) => place.id))
-  let first: string | null = null
-  for (const { placeId, day } of amounts) {
-    if (ids.has(placeId) && day <= today && (!first || day < first)) first = day
-  }
-  const valuation = { places, positions, positionDays, rates, currency }
-  let rateDay: string | undefined
-  let hasCoins: boolean | undefined
-  const series = first === null ? null : moneySeries(first, today, (day) => {
-    if (day === today) {
-      const summary = moneySummary({ ...valuation, amounts, today })
-      rateDay = summary.rateDay
-      hasCoins = summary.rows.some(({ amount }) => amount?.scale === COIN_SCALE)
-      return summary.total
-    }
-    let total = 0
-    for (const place of places) {
-      const amount = placeAmountOnDay(amounts, place.id, day, valuation)
-      if (!amount) continue
-      const unit = place.kind === 'shares' ? currency : place.currency
-      total += convertMajor(majorOf(amount), unit, currency, rates, day) ?? 0
-    }
-    return total
-  })
-  return { firstMonth: first?.slice(0, 7), series, rateDay, hasCoins }
-}
 
 export type PlaceHistoryRow = {
   /** День, когда место обновляли. */
@@ -383,14 +208,6 @@ export const currencyInWords = (currency: string) => CURRENCY_IN_WORDS[currency]
 /** «Всё в динарах по курсу на сегодня»; у редкой валюты — её код. */
 export function totalCaption(currency: string, day = 'сегодня') {
   return `Всё ${currencyInWords(currency)} по курсу на ${day}`
-}
-
-// Общая дата в старых снимках относится к динару. Из двух котировок берём более раннюю,
-// евро служит базой и собственной котировки не требует.
-export function coinRateDay(rates: RateSnapshot, coin: string, target: string) {
-  const source = rates.quoteDates?.[coin] ?? rates.date
-  const dest = target === 'EUR' ? null : rates.quoteDates?.[target] ?? rates.date
-  return dest && (!source || dest < source) ? dest : source
 }
 
 // ——— Данные пространства после ответа сервера: места меняются только при сети, поэтому кладём ровно то, что он вернул ———

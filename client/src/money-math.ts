@@ -1,30 +1,13 @@
 import { BALANCE_MONTHS, balanceConverter, balanceMonths, phoneBalance } from './balance'
 import type { BalanceSource } from './balance'
-import type { BalanceData, BalanceSplit, Category, Income, IncomeCategory, IncomeMonth, IncomeSource, PlaceData, PlacePosition, PositionDay, RateSnapshot, WorkspaceBootstrap } from './types'
-import { localDateKey, monthDateRange, rateToRsd, shiftDateKey } from './utils'
+import type { BalanceData, BalanceSplit, Category, Income, IncomeCategory, IncomeMonth, IncomeSource, WorkspaceBootstrap } from './types'
+import { localDateKey, monthDateRange, shiftDateKey } from './utils'
 
-type RecurringIncome = Pick<Income, 'categoryId' | 'amountMinor' | 'currency'> & { day: number }
+import { recurringForMonth, type RecurringIncome } from '../../server/src/shared/recurring'
+export { positionMinor, stockTotals, stocksOnDay, moneySeries, placeRate, type StockRow } from '../../server/src/shared/wallets'
 
-/** Два месяца перед month (YYYY-MM) определяют повторение. Сумма, валюта и число — последнего поступления. */
-export function recurringIncomes(month: string, incomes: readonly Income[], timeZone: string): RecurringIncome[] {
-  const first = monthDateRange(`${month}-01`, -2).from
-  const previous = monthDateRange(`${month}-01`, -1).from
-  const lastDay = Number(monthDateRange(`${month}-01`).to.slice(8))
-  const earlier = new Set<string>()
-  const latest = new Map<string, Income>()
-  for (const income of incomes) {
-    if (income.deletedAt) continue
-    const date = localDateKey(income.occurredAt, timeZone)
-    if (date < first || date >= `${month}-01`) continue
-    if (date < previous) earlier.add(income.categoryId)
-    else {
-      const known = latest.get(income.categoryId)
-      if (!known || Date.parse(income.occurredAt) > Date.parse(known.occurredAt)) latest.set(income.categoryId, income)
-    }
-  }
-  return [...latest.values()].filter(({ categoryId }) => earlier.has(categoryId)).map(({ categoryId, amountMinor, currency, occurredAt }) => ({
-    categoryId, amountMinor, currency, day: Math.min(lastDay, Number(localDateKey(occurredAt, timeZone).slice(8))),
-  }))
+export function recurringIncomes(month: string, incomes: readonly Income[], timeZone: string) {
+  return recurringForMonth(month, incomes, (value) => localDateKey(value, timeZone))
 }
 
 /** Ждём только в идущем месяце. Даже частичная или будущая запись этого месяца уже заменяет ожидание. */
@@ -559,151 +542,4 @@ export function splitFromMonth(plan: MonthPlan) {
     incomeMonth: line?.kind === 'income' ? line.month : null,
     scheduledDay: line?.kind === 'scheduled' ? line.scheduledDay : null,
   } as const
-}
-
-// Штуки × цена в масштабе 10¹⁰. До округления даже 10 000 × 10 000 не помещается в безопасное целое Number.
-function product(sharesE6: number, priceE4: number) {
-  return BigInt(sharesE6) * BigInt(priceE4)
-}
-
-// Округляем один раз после сложения, ровно половину — от нуля.
-function roundMinor(value: bigint, scale: number, denominator = 1n) {
-  const divisor = 10n ** BigInt(10 - scale) * denominator
-  return (value + (value < 0n ? -1n : 1n) * (divisor / 2n)) / divisor
-}
-
-export function positionMinor(sharesE6: number, priceE4: number, scale: number) {
-  return roundMinor(product(sharesE6, priceE4), scale)
-}
-
-// В bootstrap пропуски заполнены сервером. В старом кэше у конца месяца может не быть
-// своей строки. Для всех валют кошельков действует одно правило, в том числе для акций.
-export function placeRate(rates: RateSnapshot, code: string, day: string) {
-  if (code === 'RSD') return 1
-  const exact = rates.daily?.[day]?.[code]
-  if (exact) return exact
-  const daily = rates.daily ?? {}
-  const dates = Object.keys(daily).filter((date) => daily[date][code])
-  if (rates.date && rates.ratesToRsd[code]) dates.push(rates.date)
-  dates.sort()
-  return rateToRsd(rates, code, dates.filter((date) => date <= day).at(-1) ?? dates[0])
-}
-
-/** Концы месяцев считаются отдельно от сравнения: год назад могло быть, например, 15-е. */
-export function moneySeries(first: string, today: string, totalOnDay: (day: string) => number) {
-  const ends: string[] = []
-  for (let offset = -12; offset < 0; offset++) {
-    const { to } = monthDateRange(today, offset)
-    if (to >= first) ends.push(to)
-  }
-  if (ends.length < 2) return null
-  const yearAgo = monthDateRange(today, -12).from.slice(0, 7) + (today.endsWith('-02-29') ? '-28' : today.slice(7))
-  const since = first > yearAgo ? first.slice(0, 7) : null
-  const points = [...ends, today].map((day) => ({ day, total: totalOnDay(day) }))
-  return { points, since, change: points.at(-1)!.total - totalOnDay(since ? first : yearAgo) }
-}
-
-// Сохраняем десятичную запись курса из bootstrap, включая малые курсы вида 1.2e-7.
-function decimalRate(rate: number) {
-  const [digits, exponent] = rate.toExponential().split('e')
-  const integer = digits.replace('.', '')
-  return { value: BigInt(integer), power: Number(exponent) - integer.length + 1 }
-}
-
-type Valuation = { currency: string; rates?: RateSnapshot }
-type PricedRow = {
-  position: Pick<PlacePosition, 'currency'>
-  current: Pick<PositionDay, 'sharesE6' | 'priceE4'>
-  previous?: PositionDay
-}
-
-// Сначала складываем произведения в каждой валюте. Затем приводим курсы к общему
-// масштабу и делим на курс валюты пространства только при округлении всего кошелька.
-export function stockTotals(rows: readonly PricedRow[], day: string, scale: number, { currency, rates }: Valuation) {
-  const sums = new Map<string, { total: bigint; change: bigint }>()
-  for (const { position, current, previous } of rows) {
-    const code = position.currency
-    const sum = sums.get(code) ?? { total: 0n, change: 0n }
-    sum.total += product(current.sharesE6, current.priceE4)
-    if (previous) sum.change += product(previous.sharesE6, current.priceE4 - previous.priceE4)
-    sums.set(code, sum)
-  }
-  const rate = (code: string) => rates ? placeRate(rates, code, day) : 0
-  const target = rate(currency)
-  const missingRates = new Set<string>()
-  let missingChange = false
-  const own = sums.get(currency)
-  sums.delete(currency)
-  const base = decimalRate(target || 1)
-  const foreign = []
-  let power = base.power
-  for (const [code, sum] of sums) {
-    if (!sum.total && !sum.change) continue
-    const source = rate(code)
-    if (!source || !target) {
-      // При нуле штук цена может понадобиться только для изменения, сама сумма известна.
-      if (sum.total) missingRates.add(source ? currency : code)
-      if (sum.change) missingChange = true
-      continue
-    }
-    const quote = decimalRate(source)
-    power = Math.min(power, quote.power)
-    foreign.push({ ...sum, quote })
-  }
-  const scaled = (quote: ReturnType<typeof decimalRate>) => quote.value * 10n ** BigInt(quote.power - power)
-  const divisor = scaled(base)
-  let total = (own?.total ?? 0n) * divisor
-  let change = (own?.change ?? 0n) * divisor
-  for (const item of foreign) {
-    const factor = scaled(item.quote)
-    total += item.total * factor
-    change += item.change * factor
-  }
-  return {
-    totalMinor: missingRates.size ? null : roundMinor(total, scale, divisor),
-    changeMinor: missingChange ? null : roundMinor(change, scale, divisor),
-    missingRates: [...missingRates],
-  }
-}
-
-export type StockRow = { position: PlacePosition; current: PositionDay; previous?: PositionDay }
-
-/** На день d берём последние штуки и цену, для сравнения — последние строго до d.
- * Дата сравнения общая для места: к ней остальные цены переносятся вперёд без изменений.
- * Дата самой суммы учитывает и удаление. Нынешний способ ведения места на историю не влияет. */
-export function stocksOnDay({ positions = [], positionDays = [], currency, rates }: PlaceData & Valuation, placeId: string, day: string, scale: number) {
-  const own = positions.filter((item) => item.placeId === placeId && item.createdDay <= day)
-  const ids = new Set(own.map((item) => item.id))
-  const current = new Map<string, PositionDay>()
-  const previous = new Map<string, PositionDay>()
-  let lastDay = ''
-  let previousDay = ''
-  for (const entry of positionDays) {
-    const id = entry.positionId
-    if (!ids.has(id) || entry.day > day) continue
-    if (entry.day > lastDay) lastDay = entry.day
-    if (entry.day > (current.get(id)?.day ?? '')) current.set(id, entry)
-    if (entry.day < day) {
-      if (entry.day > previousDay) previousDay = entry.day
-      if (entry.day > (previous.get(id)?.day ?? '')) previous.set(id, entry)
-    }
-  }
-  const rows: StockRow[] = []
-  for (const position of own) {
-    if (position.archivedDay && position.archivedDay <= day) {
-      if (position.archivedDay > lastDay) lastDay = position.archivedDay
-      continue
-    }
-    const value = current.get(position.id)
-    if (!value) continue
-    const before = previous.get(position.id)
-    // Привязка может сменить валюту. Старые суммы остаются в валюте своей цены.
-    const code = value.currency ?? position.currency
-    rows.push({
-      position: code === position.currency ? position : { ...position, currency: code },
-      current: value, previous: (before?.currency ?? position.currency) === code ? before : undefined,
-    })
-  }
-  rows.sort((a, b) => a.position.sortOrder - b.position.sortOrder)
-  return { rows, lastDay, previousDay, ...stockTotals(rows, day, scale, { currency, rates }) }
 }

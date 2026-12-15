@@ -61,7 +61,7 @@ export function bootstrapPositions(app: FastifyInstance, workspaceId: string, to
 }
 
 // Разбираем десятичную запись целиком, без умножения дробного Number и округлений.
-function scaled(value: unknown, digits: number) {
+export function scaled(value: unknown, digits: number) {
   if (typeof value !== "string" && typeof value !== "number") return null;
   const match = /^(\d+)(?:[.,](\d+))?$/.exec(String(value));
   if (!match || (match[2]?.length ?? 0) > digits) return null;

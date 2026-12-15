@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { bootstrapWindowStart, localDateKey, requestTimeZone } from "./calendar.js";
 import { coinCatalogue, convertMajor } from "./rates.js";
+import { COIN_SCALE } from "./shared/wallets.js";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
 import { isPlaceDay, normalizePlaceName } from "./place-input.js";
 import { bootstrapPositions, insertPosition, positionQuotes, positionInput, preparePositionChanges, type NewPosition } from "./positions.js";
@@ -20,7 +21,7 @@ export type PlaceRow = {
   id: string;
   name: string;
   currency: string;
-  kind: string;
+  kind: "shares" | "sum";
   sort_order: number;
   version: number;
   created_at: string;
@@ -59,7 +60,6 @@ function isPlaceAmount(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
-const COIN_SCALE = 8;
 
 function exceedsCoinLimit(scale: number, amountMinor: number) {
   return scale === COIN_SCALE && amountMinor > 10_000_000 * 10 ** COIN_SCALE;

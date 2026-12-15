@@ -1,3 +1,7 @@
+import { shiftDateKey } from '../../server/src/shared/dates'
+import { rateToRsd } from '../../server/src/shared/wallets'
+export { monthDateRange, shiftDateKey } from '../../server/src/shared/dates'
+export { rateToRsd } from '../../server/src/shared/wallets'
 import type { Currency, Expense, RateSnapshot, WorkspaceBootstrap } from './types'
 
 export const DEFAULT_TIME_ZONE = 'Europe/Belgrade'
@@ -107,12 +111,6 @@ export function formatAmountInput(amount: string) {
   return fraction === undefined ? grouped : `${grouped},${fraction}`
 }
 
-// Курс к динару на день покупки, если сервер прислал его для этого дня; иначе — последний известный. 0 — курса нет.
-export function rateToRsd(rates: RateSnapshot, code: string, date?: string) {
-  const table = date ? rates.daily?.[date] : undefined
-  return table?.[code] ?? rates.ratesToRsd[code] ?? (code === 'RSD' ? 1 : 0)
-}
-
 export function hasRate(rates: RateSnapshot, source: string, target: string, date?: string) {
   return source === target || Boolean(rateToRsd(rates, source, date) && rateToRsd(rates, target, date))
 }
@@ -210,12 +208,6 @@ export function weekdayFromDateKey(key: string) {
   return (new Date(`${key}T12:00:00Z`).getUTCDay() + 6) % 7
 }
 
-export function shiftDateKey(key: string, days: number) {
-  const date = new Date(`${key}T12:00:00Z`)
-  date.setUTCDate(date.getUTCDate() + days)
-  return date.toISOString().slice(0, 10)
-}
-
 export function startOfWeekDateKey(key: string) {
   return shiftDateKey(key, -weekdayFromDateKey(key))
 }
@@ -223,15 +215,6 @@ export function startOfWeekDateKey(key: string) {
 export function weekDateRange(key: string, offset = 0) {
   const from = shiftDateKey(startOfWeekDateKey(key), offset * 7)
   return { from, to: shiftDateKey(from, 6) }
-}
-
-export function monthDateRange(key: string, offset = 0) {
-  const date = new Date(`${key}T12:00:00Z`)
-  date.setUTCDate(1)
-  date.setUTCMonth(date.getUTCMonth() + offset)
-  const from = date.toISOString().slice(0, 10)
-  date.setUTCMonth(date.getUTCMonth() + 1)
-  return { from, to: shiftDateKey(date.toISOString().slice(0, 10), -1) }
 }
 
 export function countCalendarWeekdays(from: string, to: string) {

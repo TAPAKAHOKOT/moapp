@@ -1,3 +1,5 @@
+import type { Place, PlacePosition, PositionDay, PlaceAmount, RateSnapshot } from '../../server/src/shared/wallets'
+export type { Place, MoexPaper, PlacePosition, PositionDay, PlaceAmount, RateSnapshot } from '../../server/src/shared/wallets'
 import type { HistoryFilters } from './history'
 
 export type Currency = {
@@ -165,17 +167,6 @@ export type TbankStatementResult = {
   /** Строки, которые не удалось прочитать: без даты, суммы или валюты. */
   skipped: number
   pendingCount: number
-}
-
-export type RateSnapshot = {
-  /** Даты котировок для оценки на сегодня. У каждой монеты и валюты своя дата. */
-  quoteDates?: Record<string, string>
-  pending?: boolean
-  base: 'RSD'
-  date: string | null
-  ratesToRsd: Record<string, number>
-  /** Rates to RSD on record days, today, the 1st, month ends and the comparison day for places, plus daily coin and foreign stock history. */
-  daily?: Record<string, Record<string, number>>
 }
 
 export type SyncResult = {
@@ -363,53 +354,6 @@ export type DeviceLinkPreview = { kind: 'device'; targetUserId: string; displayN
 export type RecoveryPreview = { kind: 'recovery'; targetUserId: string; displayName: string }
 export type RecoveryPrepareResponse = { recoveryUrl: string; completionToken: string; expiresAt: string; nextGeneration: number }
 
-/** Место «Денег»: карта, наличные, кошелёк, брокер. Одна валюта и одна сумма на день; общее для пространства. */
-export type Place = {
-  id: string
-  name: string
-  currency: string
-  kind: 'sum' | 'shares'
-  sortOrder: number
-  version: number
-  createdAt: string
-  createdByUserId: string | null
-  archivedAt: string | null
-}
-
-export type MoexPaper = { secid: string; board: string }
-export type PlacePosition = {
-  moex?: (MoexPaper & { lost: boolean }) | null
-  id: string
-  placeId: string
-  name: string
-  currency: string
-  sortOrder: number
-  version: number
-  createdAt: string
-  createdDay: string
-  archivedAt: string | null
-  archivedDay: string | null
-}
-
-export type PositionDay = {
-  currency?: string
-  priceDay?: string
-  positionId: string
-  day: string
-  sharesE6: number
-  priceE4: number
-}
-
-/** Сумма места на день телефона (у кошелька с акциями — ноль). `scale` — число знаков после запятой у `amountMinor`. */
-export type PlaceAmount = {
-  placeId: string
-  day: string
-  amountMinor: number
-  scale: number
-  /** Только у суммы до окна. Цена монеты в валюте пространства в день изменения количества. */
-  coinBase?: { day: string; rate: number | null; added: boolean }
-}
-
 export type Goal = {
   plans: { fromMonth: string; amountMinor: number | null; currency: string }[]
   /** В кэше до «По месяцам» есть только общая сумма. */
@@ -451,7 +395,7 @@ export type WorkspaceBootstrap = {
   serverTime: string
 }
 
-export type PlaceData = Pick<WorkspaceBootstrap, 'places' | 'placeAmounts' | 'positions' | 'positionDays'>
+export type { PlaceData } from '../../server/src/shared/wallets'
 
 export type WorkspaceOutboxItem = {
   userId: string
