@@ -262,7 +262,9 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   // Граница может проходить и внутри периода. Сумма известных дней не заменяет весь отчёт.
   const periodOnPhone=!onPhoneFrom||from>=onPhoneFrom
   const periodKnown=periodOnPhone||Boolean(current.data)
-  const totalKnown=periodKnown&&!data.missingCurrencies.length
+  // У пустого периода итог нулевой. Если курс есть лишь для части трат,
+  // показываем их сумму, как в категориях, и предупреждаем о пропусках.
+  const totalKnown=periodKnown&&(data.expenseCount===0||data.convertedCount>0)
   const unavailable=!periodKnown?(current.loading?'Загружаем…':'Не все записи на телефоне'):!totalKnown?'Нет курса':null
   const emptyPeriod=unavailable??(anyExpenses?'В этом периоде ещё нет расходов':'Появится после первых трат: сколько за месяц и на что')
   const chartColor=chart.line
@@ -330,8 +332,8 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     :id==='calendar'?calendarCard(true)
     :id==='weekdays'?(weekdaysShown&&<div key="weekdays" className="chart-card small"><h2>По дням недели</h2>{data.convertedCount?<div className="mini-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="bar" compact labels={['П','В','С','Ч','П','С','В']} values={weekdays} color={chartColor} target={target} currencies={bootstrap.currencies} textColor={chartText} gridColor={chartGrid}/></Suspense></div>:<p className="mini-empty">{emptyShort}</p>}</div>)
     :null
-  const rateWarning=data.missingCurrencies.length?`Нет курса: ${data.missingCurrencies.join(', ')}`:null
-  const statusLine=analyticsOffline?<>{rateWarning && <>{rateWarning}. </>}{analyticsError?'Не удалось обновить. ':''}Показаны сохранённые данные на {new Date(bootstrap.serverTime).toLocaleString('ru-RU')}{online&&<button type="button" onClick={()=>setRetryEpoch((value)=>value+1)}>Повторить</button>}</>:rateWarning?`${rateWarning} — эти расходы не посчитаны`:null
+  const rateWarning=data.missingCurrencies.length?`Нет курса: ${data.missingCurrencies.join(', ')} — эти расходы не посчитаны`:null
+  const statusLine=analyticsOffline?<>{rateWarning && <>{rateWarning}. </>}{analyticsError?'Не удалось обновить. ':''}Показаны сохранённые данные на {new Date(bootstrap.serverTime).toLocaleString('ru-RU')}{online&&<button type="button" onClick={()=>setRetryEpoch((value)=>value+1)}>Повторить</button>}</>:rateWarning
   return <section ref={sectionRef} className={`page analytics${editing?' arranging':''}`}><ReportProgress loading={analyticsLoading}/><div className="analytics-fixed" inert={editing}>
     <header className="page-header analytics-title">
       <div>

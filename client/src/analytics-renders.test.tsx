@@ -497,7 +497,23 @@ describe('expense report periods', () => {
     expect(get).toHaveBeenCalledTimes(4)
   })
 
-  it('без курса сохраняет предупреждение о валюте и дату снимка', () => {
+  it.each([false, true])('при пропуске курса показывает в шапке ту же сумму, что в категориях (сеть — %s)', async (online) => {
+    const base = workspace([{ ...row, amountMinor: 150_00 }, { ...row, id: 'foreign', currency: 'EUR' }],
+      { rates: { base: 'RSD', date: today, ratesToRsd: { RSD: 1 } } })
+    const get = vi.spyOn(workspaceApi, 'getAnalytics').mockImplementation(async (_, from, to, currency) =>
+      fallbackAnalytics(base, currency, from, to, null))
+    const { container } = render(<AnalyticsView {...props} online={online} bootstrap={base} today={today} period="month"/>)
+    await act(async () => {})
+    expect(container.querySelector('.analytics-title h1')?.firstChild?.textContent).toBe('150')
+    expect(container.querySelector('.donut-wrap > span')?.textContent).toBe('150')
+    expect(header(container).perDay()).toBe('10 RSD в день · 2 операции')
+    const warning = screen.getByRole('status').textContent
+    expect(warning).toContain('Нет курса: EUR — эти расходы не посчитаны')
+    if (!online) expect(warning).toContain('Показаны сохранённые данные')
+    expect(get).toHaveBeenCalledTimes(online ? 2 : 0)
+  })
+
+  it('без курса для всех трат сохраняет прочерк, предупреждение о валюте и дату снимка', () => {
     const base = workspace([{ ...row, currency: 'EUR' }], { rates: { base: 'RSD', date: today, ratesToRsd: { RSD: 1 } } })
     const { container } = render(<AnalyticsView {...props} bootstrap={base} today={today} period="month"/>)
     expect(header(container).total()).toBe('—')
