@@ -669,6 +669,23 @@ async function checkKeypadLayouts(page) {
         && !!root.querySelector('.entry-today') === extra && !!root.querySelector('.entry-usual') === extra
         && (tags.getBoundingClientRect().top < pad.getBoundingClientRect().top) === tagsAbove
     }, { extra: entryBlocks.shown.includes('today'), tagsAbove: entryBlocks === withTags }))
+    if (entryBlocks.shown.includes('usual')) {
+      const chip = await entry.locator('.usual-chip').first().evaluate((button) => {
+        const rect = button.getBoundingClientRect()
+        const row = button.closest('.entry-usual')
+        const css = getComputedStyle(row)
+        const content = row.offsetHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom)
+        const x = rect.left + rect.width / 2
+        const strip = row.getBoundingClientRect()
+        let hits = 0
+        for (let y = strip.top + .5; y < strip.bottom; y++) {
+          if (button.contains(document.elementFromPoint(x, y))) hits++
+        }
+        return { height: rect.height, content, hits }
+      })
+      check('«Как обычно» — 44 pt для касания, в ряду только капсула 32 pt',
+        chip.height === 32 && chip.content === 32 && chip.hits >= 44, JSON.stringify(chip))
+    }
     const expense = await measure()
     heights.push(expense.height)
     await live.getByRole('radio', { name: 'Доход' }).click()

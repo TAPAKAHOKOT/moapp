@@ -16,6 +16,19 @@ afterEach(() => {
 
 const css = (selector: string) => getComputedStyle(document.querySelector(selector)!)
 
+it.each(['expense', 'income'])('расширяет касание чипа до 44 px без роста ряда в %s', (kind) => {
+  document.body.innerHTML = `
+    <div class="entry-view ${kind}"><div class="entry-rows">
+      <div class="entry-usual"><button class="usual-chip"></button></div>
+    </div></div>`
+  const chip = css('.usual-chip')
+  expect(chip.minHeight).toBe('32px')
+  expect(chip.position).toBe('relative')
+  expect(css('.entry-usual').paddingBlock).toBe('6px')
+  const hit = Array.from(style.sheet!.cssRules).find((rule) => rule.cssText.startsWith('.usual-chip::after')) as CSSStyleRule
+  expect(hit.style.inset).toBe('-7px 0')
+})
+
 it('отдаёт поля вкладкам цели', () => {
   document.body.innerHTML = `
     <div class="goal-planner"><div class="analytics-period"><button class="selected"></button></div></div>`

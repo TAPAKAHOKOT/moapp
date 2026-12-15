@@ -5137,6 +5137,7 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .usual-chip {
+  position: relative;
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
@@ -5148,6 +5149,13 @@ button.settings-row:disabled .settings-row-value {
   background: var(--card);
   color: var(--ink);
   font-size: calc(12px * var(--text-scale));
+}
+
+/* Касание занимает и 6 px по краям ряда. У самой кнопки есть рамка 1 px. */
+.usual-chip::after {
+  content: "";
+  position: absolute;
+  inset: -7px 0;
 }
 
 .usual-chip b {
@@ -5761,18 +5769,11 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .entry-view.income .usual-chip {
-  position: relative;
   gap: 6px;
 }
 
 .entry-view.income .entry-usual {
   padding-block: 6px;
-}
-
-.entry-view.income .usual-chip::after {
-  content: "";
-  position: absolute;
-  inset: -7px 0;
 }
 
 .entry-view.income .usual-chip small {
