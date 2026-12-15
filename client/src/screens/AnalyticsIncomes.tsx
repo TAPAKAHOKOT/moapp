@@ -21,11 +21,11 @@ export function IncomesCard({ data, source, timeZone, today, small, onNewIncome 
     return incomeBreakdown(series, source.incomeCategories, decimals)
   }, [complete, sourcesByMonth, source, currency, to, timeZone, decimals])
   const className = `chart-card incomes-card${small ? ' small' : ''}`
-  if (!rows.length) return <button type="button" className={className} aria-label="Записать доход" onClick={onNewIncome}>
+  if (!rows.length) return <div className={className}>
     <h2>Доходы</h2>
     <p>Доходов ещё нет</p>
-    <span className="text-button">Записать доход</span>
-  </button>
+    <button type="button" className="text-button incomes-empty" onClick={onNewIncome}>Записать доход</button>
+  </div>
 
   const caption = balanceCaption(data, today, false)
   const current = months.at(-1)!

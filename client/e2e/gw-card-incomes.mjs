@@ -100,6 +100,11 @@ async function scenario(theme) {
     await done.tap()
     assert.equal((await saved).status(), 200, 'размер сохранился в личной раскладке')
     await page.locator('.incomes-card.small').waitFor()
+    const title = await card.getByRole('heading', { name: 'Доходы' }).evaluate((node) => {
+      const css = getComputedStyle(node)
+      return [Math.round(100 * parseFloat(css.fontSize) / Number(css.getPropertyValue('--text-scale'))) / 100, css.whiteSpace]
+    })
+    assert.deepEqual(title, [13, 'normal'])
     const small = await text(card)
     assert.ok(small.startsWith(`Доходыза ${caption}`), small)
     assert.match(small, paid ? /\+210 000Зарплата$/ : /0в .+ не было$/)
@@ -116,7 +121,8 @@ async function scenario(theme) {
     await card.getByText('Доходов ещё нет').waitFor()
     assert.ok((await text(card)).includes('Записать доход'))
     await shot('6.6')
-    await card.tap()
+    await card.getByRole('heading', { name: 'Доходы' }).waitFor()
+    await card.getByRole('button', { name: 'Записать доход' }).tap()
     await page.locator('.page-slot[aria-hidden="false"] .entry-card:not(.aside) [role="radio"][data-kind="income"][aria-checked="true"]').waitFor()
     console.log('✓ Пустая карточка открыла «Расход» в режиме «Доход»')
     assert.deepEqual(errors, [], 'ошибки страницы')

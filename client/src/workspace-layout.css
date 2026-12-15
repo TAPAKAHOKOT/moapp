@@ -2930,9 +2930,8 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .chart-card.small h2 {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .chart-card.small .mini-chart {
@@ -3897,8 +3896,18 @@ button.settings-row:disabled .settings-row-value {
 }
 
 /* «Доходы»: те же строки и полоса месяцев, внутри столбика — источники снизу вверх. */
-button.incomes-card {
-  text-align: left;
+.incomes-card {
+  position: relative;
+}
+
+.incomes-empty {
+  padding: 0;
+}
+
+.incomes-empty::after {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
 
 .incomes-card .balance-empty,
@@ -3909,13 +3918,6 @@ button.incomes-card {
   margin-top: 8px;
   font-size: calc(12px * var(--text-scale));
   line-height: 1.45;
-}
-
-.incomes-card.small h2,
-.money-months-card.small h2,
-.year-card.small h2,
-.split-card.small h2 {
-  font-size: calc(12px * var(--text-scale));
 }
 
 .incomes-card.small .pace-value,
@@ -4917,8 +4919,7 @@ button.incomes-card {
 }
 
 .week-sheet .balance-row > span,
-.split-card .balance-row > span,
-.split-card.small h2 {
+.split-card .balance-row > span {
   white-space: normal;
 }
 

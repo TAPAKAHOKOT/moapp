@@ -1359,6 +1359,16 @@ describe('«Доходы» в аналитике', () => {
     expect(screen.getByText('За февраль и полгода по источникам')).toBeTruthy()
   })
 
+  it.each([false, true])('оставляет заголовок пустых доходов за пределами кнопки (маленькая %s)', (small) => {
+    const onNewIncome = vi.fn()
+    render(<AnalyticsView {...props} bootstrap={{ ...bootstrap, incomes: [] }} onNewIncome={onNewIncome}
+      blocks={{ ...blocks, small: small ? ['incomes'] : [] }}/>)
+    const heading = screen.getByRole('heading', { name: 'Доходы', level: 2 })
+    expect(heading.closest('button')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Записать доход' }))
+    expect(onNewIncome).toHaveBeenCalledOnce()
+  })
+
   it('не выдаёт непереведённую зарплату за отсутствие записи', () => {
     const data = { ...bootstrap, incomes: [{ ...february.record('2027-02-01', 'salary', 100), currency: 'GBP' }] }
     const { rerender } = render(<AnalyticsView {...props} bootstrap={data}/>)
