@@ -527,6 +527,10 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   const reportCurrency = bootstrap.settings?.analyticsCurrency || workspaceCurrency(bootstrap)
   const tags = useMemo(() => sortTags(bootstrap.tags ?? [], bootstrap.settings?.tagOrder), [bootstrap.tags, bootstrap.settings?.tagOrder])
   const tagsById = useMemo(() => new Map(tags.map(({ id, name }, order) => [id, { name, order }])), [tags])
+  // Правка заменяет объект записи, даже когда локальная версия ещё прежняя. Остальные строки годятся
+  // для следующего запроса, пока те же справочники, вид записей и пояс. Ушедшие записи WeakMap не держит.
+  const searchTexts = useMemo(() => new WeakMap<Expense, string>(),
+    [userId, workspaceId, kind, categories, incomeCategories, tagsById, currencies, timeZone])
   const derived = useMemo(() => {
     const incomes = new Set<Expense>(allIncomes)
     const records: Expense[] = showingAll ? [...allExpenses, ...allIncomes] : showingIncomes ? allIncomes : allExpenses
@@ -571,6 +575,8 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     const expenses = filterHistoryExpenses(activeExpenses, showingIncomes ? { ...activeFilters, tagIds: [] } : activeFilters, today, categoryKey).filter((item) => {
       // Текст для поиска собирается только при непустом запросе: он дорогой, а без запроса не нужен.
       if (!normalizedQuery) return true
+      const cached = searchTexts.get(item)
+      if (cached !== undefined) return cached.includes(normalizedQuery)
       const dateKey = localDateKey(item.occurredAt, timeZone)
       const date = new Date(item.occurredAt)
       const searchText = [
@@ -583,6 +589,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
         formatHistoryDate(dateKey),
         cachedDateTimeFormat('ru-RU', { timeZone }).format(date),
       ].filter(Boolean).join(' ').toLocaleLowerCase('ru-RU')
+      searchTexts.set(item, searchText)
       return searchText.includes(normalizedQuery)
     })
     const grouped = expenses.reduce<Record<string, Expense[]>>((result, item) => { (result[localDateKey(item.occurredAt, timeZone)] ||= []).push(item); return result }, {})
@@ -604,7 +611,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     const groups = Object.entries(grouped).map(([date, items]) => ({ date, items, total: sumLabel(items).label }))
     const { label: totalLabel, parts: totalParts, missing } = sumLabel(expenses)
     return { categoryOf, incomes, activeExpenses, tagOptions, categoryOptions, currencyOptions, normalizedQuery, expenses, groups, missing, totalLabel, totalParts }
-  }, [allExpenses, allIncomes, showingIncomes, showingAll, categories, incomeCategories, currencies, rates, categoryOrder, incomeOrder, reportCurrency, tags, tagsById, activeFilters, timeZone, today])
+  }, [allExpenses, allIncomes, showingIncomes, showingAll, categories, incomeCategories, currencies, rates, categoryOrder, incomeOrder, reportCurrency, tags, tagsById, searchTexts, activeFilters, timeZone, today])
   const { categoryOf, incomes, activeExpenses, tagOptions, categoryOptions, currencyOptions, normalizedQuery, expenses, groups, missing, totalLabel, totalParts } = derived
   // Выбранная запись могла пропасть из списка: её удалили на другом телефоне, или ушёл последний доход. Выбор её
   // отпускает, иначе полоса выбора считала бы строки, которых нет.

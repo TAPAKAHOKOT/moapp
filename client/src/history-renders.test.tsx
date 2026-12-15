@@ -138,3 +138,61 @@ describe('«История» recounts', () => {
     expect(options()).toEqual(['Все категории', 'Для дома', 'Продукты'])
   })
 })
+
+describe('Текст поиска в «Истории»', () => {
+  const search = (value: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } })
+
+  it('переиспользует текст между запросами и после правки пересчитывает только заменённую запись', () => {
+    const names = vi.spyOn(history, 'expenseTagNames')
+    const first = { ...spent('a', 100), note: 'Кафе' }
+    const second = spent('b', 200, 'EUR', 'home')
+    const data = workspace({ expenses: [first, second] })
+    const { container, rerender } = render(<HistoryView {...props} bootstrap={data}/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Поиск' }))
+    expect(names).not.toHaveBeenCalled()
+    search('к')
+    search(' КАФЕ ')
+    expect(titles(container)).toEqual(['Продукты'])
+    expect(names).toHaveBeenCalledTimes(2)
+
+    // У локальной правки тот же id и пока та же версия. Старый запрос остаётся активным.
+    const edited = { ...first, note: 'Пекарня' }
+    rerender(<HistoryView {...props} bootstrap={{ ...data, expenses: [edited, second] }}/>)
+    expect(titles(container)).toEqual([])
+    search('ПеКаРнЯ')
+    expect(titles(container)).toEqual(['Продукты'])
+    expect(names).toHaveBeenCalledTimes(3)
+    expect(names.mock.calls[2]![0]).toBe(edited)
+  })
+
+  it('обновляет названия, суммы и обе даты при смене справочников и пояса', () => {
+    const record = { ...spent('a', 1234), tagIds: ['tag'], occurredAt: '2026-08-31T23:30:00.000Z' }
+    const tag = { id: 'tag', name: 'Поездка', color: null, sortOrder: 0, version: 1, createdAt: at, updatedAt: at }
+    let data = workspace({ expenses: [record], tags: [tag] })
+    const view = (timeZone = 'Europe/Belgrade') => <HistoryView {...props} bootstrap={data} timeZone={timeZone}/>
+    const { container, rerender } = render(view())
+    fireEvent.click(screen.getByRole('button', { name: 'Поиск' }))
+    const found = (value: string, expected = true) => {
+      search(value)
+      expect(titles(container), value).toHaveLength(expected ? 1 : 0)
+    }
+    for (const value of ['RSD', '12,34', '1 СЕНТЯБРЯ', '01.09.2026', 'ПОЕЗДКА']) found(value)
+    data = { ...data, tags: [{ ...tag, name: 'Отдых' }] }
+    rerender(view())
+    expect(titles(container)).toEqual([])
+    found('отдых')
+    found('продукты')
+    data = { ...data, categories: [{ ...data.categories[0]!, name: 'Покупки' }] }
+    rerender(view())
+    expect(titles(container)).toEqual([])
+    found('покупки')
+    data = { ...data, currencies: data.currencies.map((currency) => ({ ...currency, decimals: 0 })) }
+    rerender(view())
+    found('12,34', false)
+    found('1234')
+    rerender(view('UTC'))
+    found('01.09.2026', false)
+    found('31.08.2026')
+    found('31 августа')
+  })
+})
