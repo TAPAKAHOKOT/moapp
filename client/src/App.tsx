@@ -1,6 +1,6 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { appTimeZone, localDateKey, localInputToIso, workspaceCurrency } from './utils'
-import { WorkspaceApiError as ApiError, allowWorkspaceMutations, blockWorkspaceMutations, discardOutboxIssues, flushSettings, getBootstrap, getCardQueueStatus, getSession, getUpdatedRates, listExpenses, listMods, logoutExpected, prepareInitialOrManualRecovery, probeServer, retryOutboxIssue, saveAccountSettings, setSessionContext, syncAllWorkspaces, withLoadedPlaces, withPhonePlaces } from './workspace-api'
+import { WorkspaceApiError as ApiError, allowWorkspaceMutations, blockWorkspaceMutations, discardOutboxIssues, flushSettings, getBootstrap, getCardQueueStatus, getSession, getUpdatedRates, listExpenses, listMods, logoutEverywhere, logoutExpected, prepareInitialOrManualRecovery, probeServer, retryOutboxIssue, saveAccountSettings, setSessionContext, syncAllWorkspaces, withLoadedPlaces, withPhonePlaces } from './workspace-api'
 import { cacheBootstrap, cachePlaces, cacheProfile, migrateLegacyOfflineData, outboxStats, readCachedProfile, waitForWorkspaceOfflineWrites } from './workspace-offline'
 import { patchSettings, sameButHistoryFilters } from './settings'
 import type { SettingsPatch } from './settings'
@@ -780,20 +780,29 @@ export default function App({ capability = null }: { capability?: CapabilityInte
     await hydrate(await getSession())
   }
 
-  const logoutCurrent=async()=>{
+  const logoutCurrent=async(everywhere=false)=>{
     const current=stateRef.current
     if(!current.session?.authenticated)return
     const queued=current.activeWorkspaceId?current.runtimes[current.activeWorkspaceId]?.outbox.total??0:0
+    const warning=everywhere?'Все устройства выйдут из профиля, приложения потеряют доступ, а приглашения и ссылки для новых устройств перестанут работать. ':''
     if(recoveryNeeded){
       // Без сохранённой ссылки «Выйти» — это потеря профиля навсегда, а новичок читает его как «закрыть приложение»:
       // главная кнопка ведёт сохранить ключ, выход — второй, красной строкой.
       const name=current.session.workspaces.find((item)=>item.id===current.activeWorkspaceId)?.name??'пространство'
-      const choice=await confirm({title:'Ссылка доступа не сохранена',message:`После выхода вернуться в «${name}» можно будет только по новому приглашению. Ссылка доступа это единственный ключ.`,confirmLabel:'Сохранить ссылку',secondaryLabel:'Всё равно выйти'})
+      const choice=await confirm({title:'Ссылка доступа не сохранена',message:warning+`После выхода вернуться в «${name}» можно будет только по новому приглашению. Ссылка доступа это единственный ключ.`,confirmLabel:'Сохранить ссылку',secondaryLabel:everywhere?'Всё равно выйти везде':'Всё равно выйти'})
       if(choice==='confirm'){void openRecoverySave();return}
       if(choice!=='secondary')return
     }else{
       const message=queued?`Данные приложения удалятся с этого телефона, а ${queued} ${pluralRu(queued,['неотправленное изменение пропадёт','неотправленных изменения пропадут','неотправленных изменений пропадут'])}. Вернуться можно по сохранённой ссылке доступа.`:'Данные приложения удалятся с этого телефона. Вернуться можно по сохранённой ссылке доступа.'
-      if(!await confirm({title:'Выйти?',message,confirmLabel:'Выйти',danger:true}))return
+      if(!await confirm({title:everywhere?'Выйти везде?':'Выйти?',message:warning+message,confirmLabel:everywhere?'Выйти везде':'Выйти',danger:true}))return
+    }
+    if(everywhere){
+      const sessionId=current.session.currentSessionId
+      const sameSession=()=>stateRef.current.session?.authenticated && stateRef.current.session.currentSessionId===sessionId
+      if(!sameSession())return
+      try{await logoutEverywhere()}
+      catch{setError('Не удалось подтвердить выход на всех устройствах. Проверьте подключение и повторите.');return}
+      if(!sameSession())return
     }
     stopNetwork();const pending=beginLogout(current);capabilityRef.current=null;commitState(createLoggedOutState());coordinator.current?.announce(null,null)
     try{
@@ -804,7 +813,7 @@ export default function App({ capability = null }: { capability?: CapabilityInte
   }
   // Настройки мемоизированы и получают неизменный колбэк; актуальное замыкание берётся из рефа.
   const logoutRef=useRef(logoutCurrent);logoutRef.current=logoutCurrent
-  const logout=useCallback(()=>void logoutRef.current(),[])
+  const logout=useCallback((everywhere=false)=>void logoutRef.current(everywhere),[])
 
   const forgetCurrent=async()=>{
     if(!await confirm({title:'Начать заново?',message:'Данные этого профиля удалятся с телефона, включая расходы, которые не успели отправиться. Если ссылка доступа сохранена, лучше открыть её.',confirmLabel:'Начать заново',danger:true}))return

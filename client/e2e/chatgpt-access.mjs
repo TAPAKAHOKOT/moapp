@@ -20,7 +20,7 @@ const viewport = { width: 390, height: 844 }
 const resource = `${origin}/mcp`
 
 // Только OAuth и MCP, без куки приложения. Для --lan оставляем в resource тот же адрес, что использует браузер.
-async function post(path, body, token) {
+async function post(path, body, token, expectedStatus) {
   const form = body instanceof URLSearchParams
   const response = await fetch(`http://localhost:${stand.port}${path}`, {
     method: 'POST', redirect: 'error',
@@ -30,7 +30,8 @@ async function post(path, body, token) {
     },
     body: form ? body : JSON.stringify(body),
   })
-  assert.ok(response.ok, `${path} → ${response.status}`)
+  if (expectedStatus) assert.equal(response.status, expectedStatus, path)
+  else assert.ok(response.ok, `${path} → ${response.status}`)
   return response.json()
 }
 
@@ -107,7 +108,18 @@ async function connect(page, theme, shot) {
     assert.ok(result && !result.isError, `${name} — ${result?.content?.[0]?.text ?? 'нет ответа'}`)
     return result.structuredContent
   }
-  return { call, revoke: () => post('/oauth/revoke', new URLSearchParams({ client_id, token: tokens.access_token })) }
+  return {
+    call,
+    revoke: () => post('/oauth/revoke', new URLSearchParams({ client_id, token: tokens.access_token })),
+    async checkRevoked() {
+      const denied = await post('/mcp', { jsonrpc: '2.0', id: ++sequence, method: 'tools/list', params: {} }, tokens.access_token, 401)
+      assert.equal(denied.error, 'invalid_token')
+      const refresh = await post('/oauth/token', new URLSearchParams({
+        grant_type: 'refresh_token', client_id, refresh_token: tokens.refresh_token, resource,
+      }), undefined, 400)
+      assert.equal(refresh.error, 'invalid_grant')
+    },
+  }
 }
 
 for (const theme of ['light', 'dark']) {
@@ -121,7 +133,7 @@ for (const theme of ['light', 'dark']) {
       await page.screenshot({ path, scale: 'css' })
       console.log(path)
     }
-    const { call, revoke } = await connect(page, theme, shot)
+    const { call, revoke, checkRevoked } = await connect(page, theme, shot)
     cleanup.push(revoke)
     const { currency } = (await call('list_workspaces')).workspaces.find((item) => item.id === workspaceId)
     const { tz, date } = await page.evaluate(() => {
@@ -175,6 +187,35 @@ for (const theme of ['light', 'dark']) {
     await wallet.scrollIntoViewIfNeeded()
     assert.equal((await wallet.locator('b').innerText()).trim(), '73')
     await shot('money')
+
+    // Сначала убираем свои записи, пока есть доступ. Аварийный отзыв оставляем в finally.
+    while (cleanup.length > 1) {
+      await cleanup.at(-1)()
+      cleanup.pop()
+    }
+    await page.locator('.bottom-nav button:has-text("Настройки")').click()
+    const settings = page.locator('.settings-page')
+    const toggle = settings.getByRole('button', { name: /^Подключения/ })
+    await toggle.click()
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+    const connections = settings.locator('.oauth-connection')
+    const ours = connections.filter({ hasText: 'ChatGPT · callback.invalid · смотреть и менять' })
+    await ours.waitFor()
+    const count = await connections.count()
+    assert.equal(await page.locator('.sheet-backdrop').count(), 0)
+    await ours.scrollIntoViewIfNeeded()
+    await shot('connections')
+    await ours.getByRole('button', { name: 'Отключить', exact: true }).click()
+    const dialog = page.getByRole('alertdialog', { name: 'Отключить приложение?' })
+    await dialog.waitFor()
+    assert.equal(await page.locator('.sheet-backdrop').count(), 1)
+    assert.match(await dialog.innerText(), /callback\.invalid/)
+    await shot('disconnect')
+    await dialog.getByRole('button', { name: 'Отключить', exact: true }).click()
+    await ours.waitFor({ state: 'detached' })
+    if (count === 1) await toggle.waitFor({ state: 'detached' })
+    await checkRevoked()
+    cleanup.pop()
   } finally {
     const errors = []
     for (const action of cleanup.reverse()) {

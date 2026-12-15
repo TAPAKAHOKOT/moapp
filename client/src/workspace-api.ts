@@ -4,7 +4,7 @@ import { appTimeZone } from './utils'
 import { dropMemberSettings, queueAccountSettings, queueMemberSettings, queuedAccountSettings, queuedMemberSettings, settleAccountSettings, settleMemberSettings, withMemberSettings, workspacesWithQueuedSettings } from './settings'
 import type { SettingsPatch } from './settings'
 import type {
-  AccountSettings, AnalyticsData, AuthenticatedSession, BalanceData, BybitCardStatus, BybitRegion, CardTransaction, Category, DeviceLinkMetadata, DeviceLinkPreview, DeviceSession, Expense, InvitationMetadata,
+  AccountSettings, AnalyticsData, AuthenticatedSession, BalanceData, BybitCardStatus, BybitRegion, CardTransaction, Category, DeviceLinkMetadata, DeviceLinkPreview, DeviceSession, OAuthConnection, Expense, InvitationMetadata,
   InvitationPreview, MemberSettings, Participant, MoexPaper, Place, PlaceAmount, PlaceData, PlacePosition, PositionDay, RecoveryPrepareResponse, RecoveryPreview, SessionState, SyncResult, UserProfile, WorkspaceBootstrap,
   Tag, ExpenseSplitPart, Goal, Income, IncomeCategory, RecordKind, TbankStatementResult, WorkspaceMod, WorkspaceOutboxItem, WorkspaceSummary,
 } from './types'
@@ -193,7 +193,15 @@ export async function createIdentity(displayName: string, signal?: AbortSignal):
   return rememberSession(await request<AuthenticatedSession>('/api/identity', { method: 'POST', body: JSON.stringify({ displayName }), signal }))
 }
 export function updateProfile(displayName: string, signal?: AbortSignal) { assertMutationsAllowed(); return request<{ user: UserProfile }>('/api/me', { method: 'PATCH', body: JSON.stringify({ displayName }), signal }) }
-export function listSessions(signal?: AbortSignal) { return request<{ sessions: DeviceSession[] }>('/api/me/sessions', { signal }) }
+export function listSessions(signal?: AbortSignal) { return request<{ sessions: DeviceSession[]; connections?: OAuthConnection[] }>('/api/me/sessions', { signal }) }
+export async function disconnectOAuth(id: string) {
+  assertMutationsAllowed()
+  return request<void>(`/api/me/connections/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+export async function logoutEverywhere() {
+  assertMutationsAllowed()
+  return request<void>('/api/me/sessions', { method: 'DELETE' })
+}
 export function updateAccountSettings(settings: SettingsPatch<AccountSettings>, signal?: AbortSignal) { assertMutationsAllowed(); return request<{ settings: AccountSettings }>('/api/me/settings', { method: 'PATCH', body: JSON.stringify({ settings }), signal }) }
 export function updateMemberSettings(workspaceId: string, settings: SettingsPatch<MemberSettings>, signal?: AbortSignal) { assertMutationsAllowed(); return request<{ settings: MemberSettings }>(workspacePath(workspaceId, '/me/settings'), { method: 'PATCH', body: JSON.stringify({ settings }), signal }) }
 export async function revokeSession(sessionId: string, signal?: AbortSignal): Promise<void> { assertMutationsAllowed(); return request<void>(`/api/me/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE', signal }) }

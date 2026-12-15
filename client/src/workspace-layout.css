@@ -1827,6 +1827,35 @@ textarea,
   transform: rotate(-90deg);
 }
 
+.settings-row[aria-expanded="true"] .chevron {
+  transform: none;
+}
+
+.oauth-connection {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px 6px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--soft);
+  font-size: calc(13px * var(--text-scale));
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.oauth-connection > span { flex: 1; min-width: 0; }
+
+.oauth-connection button {
+  flex: none;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--danger);
+  font: inherit;
+  font-weight: 600;
+}
+
 .settings-row.warn .settings-row-value {
   color: var(--pending);
   font-weight: 600;

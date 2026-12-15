@@ -326,6 +326,8 @@ export type Participant = {
   isCurrentUser: boolean
 }
 
+export type OAuthConnection = { id: string; name: string; domain: string | null; canWrite: boolean }
+
 export type DeviceSession = {
   id: string
   label: string

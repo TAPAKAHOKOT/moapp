@@ -2998,6 +2998,50 @@ describe('mods in the app', () => {
 describe('logout confirmation', () => {
   afterEach(() => { workspaceApi.allowWorkspaceMutations(); workspaceApi.setSessionContext(null) })
 
+  it('keeps connections inline and confirms only the selected grant before hiding the last row', async () => {
+    await renderSignedInApp()
+    const connections = [
+      { id: 'one', name: 'Тест', domain: 'example.invalid', canWrite: false },
+      { id: 'two', name: 'Тест', domain: 'another.invalid', canWrite: true },
+    ]
+    vi.mocked(workspaceApi.listSessions).mockResolvedValue({ sessions: [], connections })
+    const disconnect = vi.spyOn(workspaceApi, 'disconnectOAuth').mockResolvedValue(undefined)
+    fireEvent.click(await screen.findByRole('button', { name: 'Настройки' }))
+    const row = await screen.findByRole('button', { name: /Подключения/ })
+    expect(row.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(row)
+    expect(row.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByText(/example.invalid · смотреть$/).textContent).toBe('Тест · example.invalid · смотреть')
+    expect(screen.getByText(/another.invalid · смотреть и менять$/)).toBeTruthy()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Отключить' })[1])
+    expect(document.querySelectorAll('.sheet-backdrop')).toHaveLength(1)
+    expect(screen.getByRole('alertdialog').textContent).toContain('another.invalid')
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    expect(disconnect).not.toHaveBeenCalled()
+    for (const id of ['two', 'one']) {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Отключить' }).at(-1)!)
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Отключить' }))
+      await waitFor(() => expect(disconnect).toHaveBeenLastCalledWith(id))
+    }
+    expect(screen.queryByRole('button', { name: /Подключения/ })).toBeNull()
+  })
+
+  it('confirms logout everywhere after closing the devices sheet', async () => {
+    const { logout } = await renderSignedInApp()
+    const everywhere = vi.spyOn(workspaceApi, 'logoutEverywhere').mockResolvedValue(undefined)
+    fireEvent.click(await screen.findByRole('button', { name: 'Настройки' }))
+    expect(screen.queryByRole('button', { name: /Подключения/ })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: /Другие устройства/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Выйти везде' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Выйти везде?' })
+    expect(document.querySelectorAll('.sheet-backdrop')).toHaveLength(1)
+    expect(everywhere).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Выйти везде' }))
+    await waitFor(() => expect(logout).toHaveBeenCalled())
+    expect(everywhere).toHaveBeenCalledTimes(1)
+  })
+
   // До строки «Выйти» доходим через вкладку настроек.
   async function openLogout(recoveryConfigured: boolean) {
     const { logout } = await renderSignedInApp({ recoveryConfigured })
