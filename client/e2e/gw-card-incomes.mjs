@@ -114,7 +114,7 @@ async function scenario(theme) {
     await page.reload()
     await analytics(page)
     await card.getByText('Доходов ещё нет').waitFor()
-    assert.ok((await text(card)).includes('Запишите доход на «Расходе» → «Доход» — покажем, откуда приходит.'))
+    assert.ok((await text(card)).includes('Записать доход'))
     await shot('6.6')
     await card.tap()
     await page.locator('.page-slot[aria-hidden="false"] .entry-card:not(.aside) [role="radio"][data-kind="income"][aria-checked="true"]').waitFor()

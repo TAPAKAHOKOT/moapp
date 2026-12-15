@@ -410,7 +410,7 @@ function firstRows(days: HistoryDay[], total: number, limit: number) {
 
 // Вкладка не размонтируется, пока открыто пространство, поэтому она не должна перерисовываться от чужих
 // изменений состояния приложения — только от своих данных и колбэков (все они стабильны у родителя).
-export const HistoryView = memo(function HistoryView({ userId, workspaceId, bootstrap, setBootstrap, edit, light = null, createNew, refreshPending, inbox = null, reminder = null, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), older = null, blocks, editing = false, onEditScreen = () => {}, onScreensChange = () => {} }: {
+export const HistoryView = memo(function HistoryView({ userId, workspaceId, bootstrap, setBootstrap, edit, light = null, createNew, onNewIncome, refreshPending, inbox = null, reminder = null, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), older = null, blocks, editing = false, onEditScreen = () => {}, onScreensChange = () => {} }: {
   userId: string
   workspaceId: string
   bootstrap: Bootstrap
@@ -419,6 +419,7 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
   /** Запись, которую только что поправили, открыв отсюда: её строка на миг подсвечивается. Новый объект — новая подсветка. */
   light?: { id: string } | null
   createNew: () => void
+  onNewIncome?: () => void
   refreshPending: () => void
   inbox?: HistoryInbox | null
   reminder?: HistoryReminder | null
@@ -1045,7 +1046,15 @@ export const HistoryView = memo(function HistoryView({ userId, workspaceId, boot
     <div ref={listRef} className={`history-list${selected.size ? ' selecting' : ''}`} data-flip-id="list">{shown.days.map(({ date, items, total }, index) => <div key={date} className="history-day" data-date={date}><div className="history-date"><span>{formatHistoryDate(date)}</span>{editing && index === 0 ? <EditBlock {...editBlock('day-totals')} className="day-totals-block"><b>{total ?? '—'}</b></EditBlock> : showDayTotals && total && <b>{total}</b>}</div>{items.map((expense) => <HistoryRow key={expense.id} expense={expense} category={categoryOf(expense)} tags={tagsById} currencies={bootstrap.currencies} checked={selected.has(expense.id)} selecting={selected.size > 0} open={openRow === expense.id} inert={editing} income={incomes.has(expense)} onOpen={setOpenRow} onToggle={toggle} onEdit={editRow} onDelete={deleteRow} onVoided={setVoided}/>)}</div>)}</div>
     {hasRest && <div ref={restRef} className="history-rest" aria-hidden="true"/>}
     {older && !showingIncomes && (activeFilters.period === 'all' || activeFilters.period === 'range') && !selected.size && <div className="history-older" inert={editing} data-flip-id="older"><span>{older.count === 1 ? 'Ещё одна запись' : `Ещё ${older.count} ${pluralRu(older.count, ['запись', 'записи', 'записей'])}`} до {formatMonthYear(older.since)}</span><button type="button" className="text-button" disabled={older.busy} onClick={older.load}>{older.busy ? 'Загружаем…' : 'Показать'}</button></div>}
-    {!groups.length && <div className="list-empty" role="status" inert={editing}><span>{filtersActive ? 'Ничего не найдено' : showingIncomes ? 'Доходов пока нет' : 'История пока пуста'}</span><p>{filtersActive ? 'Измените фильтры или сбросьте их.' : showingIncomes ? 'Доход записывается на «Расходе»: переключатель «Доход» над суммой.' : 'Добавьте первый расход — он сразу появится здесь.'}</p>{!filtersActive && !showingIncomes && <button type="button" className="primary history-empty-action" onClick={createNew}>Добавить первый расход</button>}</div>}
+    {!groups.length && <div className="list-empty" role="status" inert={editing}>
+      <span>{filtersActive ? 'Ничего не найдено' : showingIncomes ? 'Доходов пока нет' : 'История пока пуста'}</span>
+      {filtersActive ? <p>Измените фильтры или сбросьте их.</p> : showingIncomes
+        ? <button type="button" className="primary history-empty-action" onClick={onNewIncome}>Записать доход</button>
+        : <>
+          <p>Добавьте первый расход — он сразу появится здесь.</p>
+          <button type="button" className="primary history-empty-action" onClick={createNew}>Добавить первый расход</button>
+        </>}
+    </div>}
     {calendar && <CalendarSheet
       from={filters.period === 'range' ? filters.from : ''}
       to={filters.period === 'range' ? filters.to : ''}

@@ -583,11 +583,13 @@ describe('incomes in the history', () => {
   })
 
   it('shows the «Расходы · Доходы · Все» switch before the first income, with a list of its own', () => {
-    render(<HistoryView {...historyProps} bootstrap={bootstrapWith({ expenses: [spent('a', 1_000_00, new Date().toISOString())] })} setBootstrap={vi.fn()}/>)
+    const onNewIncome = vi.fn()
+    render(<HistoryView {...historyProps} onNewIncome={onNewIncome} bootstrap={bootstrapWith({ expenses: [spent('a', 1_000_00, new Date().toISOString())] })} setBootstrap={vi.fn()}/>)
     fireEvent.click(screen.getByRole('radio', { name: 'Доходы' }))
     const empty = screen.getByRole('status', { name: '' })
     expect(empty.textContent).toContain('Доходов пока нет')
-    // Записывают доход на «Расходе»; кнопки «Добавить первый расход» в пустом списке доходов нет.
+    fireEvent.click(within(empty).getByRole('button', { name: 'Записать доход' }))
+    expect(onNewIncome).toHaveBeenCalledOnce()
     expect(screen.queryByRole('button', { name: 'Добавить первый расход' })).toBeNull()
     fireEvent.click(screen.getByRole('radio', { name: 'Расходы' }))
     expect(screen.queryByText('Доходов пока нет')).toBeNull()
