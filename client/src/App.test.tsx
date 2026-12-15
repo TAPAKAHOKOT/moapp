@@ -2739,13 +2739,21 @@ describe('inserting a new record at the end of its flight', () => {
       ({ operationId: 'op', status: 'applied', [kind]: { ...record, createdByUserId: 'user-a' } }))
     fireEvent.click(screen.getByRole('button', { name: '7' }))
     fireEvent.click(screen.getByRole('button', { name: kind === 'income' ? 'Зарплата' : 'Продукты' }))
+    const frames = new Map<number, FrameRequestCallback>()
+    let id = 0
+    vi.stubGlobal('requestAnimationFrame', (draw: FrameRequestCallback) => { frames.set(++id, draw); return id })
+    vi.stubGlobal('cancelAnimationFrame', (key: number) => frames.delete(key))
+    const frame = (time: number) => act(() => { const next = [...frames.values()]; frames.clear(); next.forEach((draw) => draw(time)) })
     cache.mockClear()
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить 7 RSD' }))
     await act(async () => {})
     expect(submit).toHaveBeenCalledTimes(1)
     expect(cache).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: '3' }))
-    await act(async () => { window.dispatchEvent(new Event('pagehide')) })
+    // Поздний первый кадр начинает отсчёт, пауза в 300 мс даёт только 40 мс пути.
+    for (const time of [500, 800, 840, 880, 920, 959]) frame(time)
+    expect(cache).not.toHaveBeenCalled()
+    frame(960)
     expect(cache).toHaveBeenCalledTimes(1)
     const snapshot = cache.mock.calls[0]![2]
     expect(kind === 'income' ? snapshot.incomes : snapshot.expenses).toEqual([
