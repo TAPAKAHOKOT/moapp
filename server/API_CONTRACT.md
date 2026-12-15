@@ -74,7 +74,7 @@ SHA-256 hashes of codes and tokens are stored in SQLite. OAuth endpoints return
 `Cache-Control: no-store`.
 
 Registration is open to any client meeting the redirect checks. Consent shows
-the selected callback host next to the self-reported client name. Hosts outside
+the selected callback host below the self-reported client name. Hosts outside
 `chatgpt.com`, `openai.com` and their subdomains trigger a warning.
 
 The authorization page does not introduce another identity provider. It uses

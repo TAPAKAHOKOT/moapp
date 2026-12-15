@@ -1,49 +1,7 @@
-/* Общие стили приложения. Порядок: базовые токены и раскладка, экраны, шиты и элементы, затем @media в конце.
+/* Общие стили приложения. Токены и общие с OAuth элементы — в server/src/shared/moapp.css. Здесь — раскладка, экраны, шиты и @media.
    Файл переформатирован 2026-09-05: каждое свойство селектора объявлено один раз (там, где стояло его последнее
    объявление, поэтому блок селектора может встречаться дважды), правила для классов без разметки удалены.
    Минимальный кегль текста — 11px; меньше только точки-индикаторы и бейджи. Правки к экранам после 2026-09 живут в workspace-layout.css. */
-
-:root {
-  font-family: system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-  font-synthesis: none;
-  --ink: #20251f;
-  --muted: #62685f;
-  --paper: #f5f2eb;
-  --card: #fffdf8;
-  --line: #d0cec6;
-  --control-line: #8f958b;
-  --sage: #58704f;
-  --soft: #e5eae0;
-  --danger: #9b433a;
-  --empty: #747a70;
-  --pending: #895a0b;
-  --focus: #466840;
-  --text-tertiary: #8a8f86;
-  --text-disabled: #b9bcb4;
-  --accent-muted: #58704f;
-  /* Крупный текст из «Внешнего вида» (workspace-layout.css) увеличивает этот множитель. */
-  --text-scale: 1;
-  /* Скругления — четыре ступени, других значений в интерфейсе нет:
-     капсула — всё, что нажимают и что подписано словом: кнопки, чипы, бейджи, переключатели, вкладки;
-     карточка — то, что держит содержимое: графики, группы настроек, плашки, тосты;
-     поле — клавиши, плитки категорий, поля ввода, строки списков;
-     значок — квадратные значки и образцы цвета 28–50px.
-     Шиты — в тон углам телефона (floating.css). Круглые кнопки-значки — 50%; цветные метки и полоски
-     в 2–7px — это не элементы управления, им ступени не нужны. */
-  --radius-pill: 999px;
-  --radius-card: 20px;
-  --radius-control: 14px;
-  --radius-icon: 12px;
-  --radius-sheet: 34px;
-  color: var(--ink);
-  background: var(--paper);
-  --on-ink: #fff;
-  --on-danger: #fff;
-}
-
-* {
-  box-sizing: border-box;
-}
 
 html {
   background: var(--paper);
@@ -55,13 +13,6 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100dvh;
-}
-
-button,
-input,
-select {
-  font: inherit;
-  color: inherit;
 }
 
 button {
@@ -909,29 +860,8 @@ p {
   border-color: var(--ink);
 }
 
-.primary {
-  width: 100%;
-  min-height: 48px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--ink);
-  color: #fff;
-  font-weight: 600;
-}
-
 .primary.danger {
   background: var(--danger);
-}
-
-.sheet-cancel {
-  width: 100%;
-  min-height: 46px;
-  margin-top: 8px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--muted);
-  font-weight: 600;
 }
 
 .bottom-sheet.confirm {
@@ -1234,30 +1164,12 @@ p {
 }
 
 .sync-status,
-.toast,
-.primary {
+.toast {
   color: var(--on-ink);
 }
 
 .primary.danger {
   color: var(--on-danger);
-}
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --ink: #f4f4f1;
-  --muted: #b3b3ae;
-  --text-tertiary: #858681;
-  --text-disabled: #555652;
-  --paper: #111212;
-  --card: #202121;
-  --line: #303131;
-  --sage: #b1cfa3;
-  --accent-muted: #91aa87;
-  --soft: #292a2a;
-  --danger: #e07f75;
-  --on-ink: #141414;
-  --on-danger: #201312;
 }
 
 :root[data-theme="dark"] .bottom-nav {
@@ -1888,22 +1800,6 @@ body {
   min-height: 0;
 }
 
-.select-option {
-  width: 100%;
-  min-height: 50px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--ink);
-  text-align: left;
-  font-size: calc(14px * var(--text-scale));
-}
-
 .select-option + .select-option {
   margin-top: 2px;
 }
@@ -1915,21 +1811,14 @@ body {
   min-width: 0;
 }
 
-.select-option b {
-  font-weight: 500;
-}
-
 .select-option small {
   color: var(--muted);
   font-size: calc(12px * var(--text-scale));
 }
 
-.select-option[aria-selected="true"] {
-  background: color-mix(in srgb,var(--sage) 12%,transparent);
-}
-
+.select-option[aria-selected="true"],
 :root[data-theme="dark"] .select-option[aria-selected="true"] {
-  background: color-mix(in srgb,var(--sage) 14%,var(--card));
+  background: var(--selected-option);
 }
 
 .select-option[aria-selected="true"] svg {

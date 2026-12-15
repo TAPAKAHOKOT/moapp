@@ -77,7 +77,8 @@ export async function submitAuthorization(
   });
   const consent = await app.inject({ method: "GET", url: `/oauth/authorize?${fields}`, headers: { cookie: identity.cookie } });
   assert.equal(consent.statusCode, 200, consent.body);
-  assert.ok(consent.body.includes("Что разрешить <bdi>ChatGPT test</bdi> (" + new URL(client.redirectUri).hostname + ")?"));
+  assert.ok(consent.body.includes('<h1 id="question">Подключить <bdi>ChatGPT test</bdi></h1>'));
+  assert.ok(consent.body.includes(`<p class="domain"><bdi>${new URL(client.redirectUri).hostname}</bdi></p>`));
   assert.match(consent.body, /type="radio" name="access" value="read" checked/);
   assert.match(consent.body, /type="radio" name="access" value="write">/);
   assert.match(consent.body, /Только смотреть/);

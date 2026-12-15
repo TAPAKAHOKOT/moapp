@@ -31,19 +31,6 @@ html {
   text-size-adjust: 100%;
 }
 
-:root {
-  /* Доход — всегда зелёный, при любом своём цвете интерфейса: это смысл суммы, а не акцент. */
-  --income: #3b7a4c;
-}
-
-:root[data-theme="dark"] {
-  --control-line: #454646;
-  --empty: #686965;
-  --pending: #efbd69;
-  --focus: #b1cfa3;
-  --income: #8fcf9c;
-}
-
 :where(button,
 input,
 select,

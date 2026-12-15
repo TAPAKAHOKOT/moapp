@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Database } from "better-sqlite3";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { hashSecret } from "./auth.js";
@@ -83,19 +84,69 @@ function htmlEscape(value: string): string {
   })[character]!);
 }
 
+// На странице OAuth нет клиентского скрипта, который устанавливает data-theme.
+// Включаем тот же блок переменных по системной теме. CSS читается один раз при старте.
+const pageStyles = readFileSync(new URL("./shared/moapp.css", import.meta.url), "utf8")
+  .replace(/:root\[data-theme="dark"\]\s*(\{[^{}]*\})/, "@media (prefers-color-scheme: dark) { :root $1 }");
+
 function page(title: string, content: string): string {
-  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${htmlEscape(title)} · Moapp</title><style>
-    :root{color-scheme:light dark;font-family:Inter,ui-sans-serif,system-ui,sans-serif;background:#f6f7f3;color:#20251f}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;box-sizing:border-box}.card{width:min(100%,460px);background:#fff;border:1px solid #dfe4dc;border-radius:24px;padding:28px;box-sizing:border-box;box-shadow:0 18px 50px #27312414}.brand{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;background:#758d69;color:#fff;font-size:24px;font-weight:800}h1{font-size:24px;margin:22px 0 10px}p,li{color:#626960;line-height:1.5;font-size:14px}ul{padding-left:20px}.actions{display:flex;gap:10px;margin-top:24px;flex-wrap:wrap}button,.button{appearance:none;border:0;border-radius:14px;padding:13px 18px;font:inherit;font-size:14px;font-weight:700;min-height:46px;text-decoration:none;cursor:pointer;background:#758d69;color:#fff}.secondary{background:#eef1eb;color:#4e594a}.muted{font-size:12px}.error{color:#a13f37}@media(prefers-color-scheme:dark){:root{background:#181b18;color:#edf0e9}.card{background:#232722;border-color:#3a4039}.secondary{background:#2e352d;color:#dfe6dc}p,li{color:#a6aaa1}}
-    .card{overflow-wrap:anywhere;min-width:0}body{grid-template-columns:minmax(0,1fr)}
-    .warning{font-weight:650;color:inherit;border-left:3px solid #cc8726;padding-left:10px;margin:12px 0}
-    .choice{display:flex;align-items:flex-start;gap:12px;padding:14px;margin:10px 0;border:1px solid #dfe4dc;border-radius:16px;cursor:pointer}
-    .choice input{accent-color:#526e48;flex:none;width:20px;height:20px;margin:0}
-    .choice small{display:block;margin-top:5px;font-size:14px;line-height:1.45;color:#515b50}
-    .choice:has(:checked){border-color:#637f57;background:#f2f6ef;box-shadow:inset 0 0 0 1px #637f57}
-    .actions button{flex:1;padding:12px 8px}button[value=approve]{background:#526e48}
-    @media(max-width:480px){body{padding:14px}.card{padding:20px}h1{margin-top:16px;font-size:22px}}
-    @media(prefers-color-scheme:dark){.choice{border-color:#475044}.choice small{color:#c3c9c0}.choice:has(:checked){background:#303e2d;border-color:#a5c699}.choice input{accent-color:#a5c699}}
-  </style></head><body><main class="card"><div class="brand">m</div>${content}</main></body></html>`;
+  return `<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>${htmlEscape(title)} · Moapp</title>
+  <style>
+    ${pageStyles}
+    html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      place-items: center;
+      padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+        max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    }
+    main {
+      width: min(100%, 408px);
+      min-width: 0;
+      padding: 20px 16px 12px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-card);
+      background: var(--card);
+      overflow-wrap: anywhere;
+    }
+    h1 { margin: 0; font-size: 18px; line-height: 1.3; }
+    p { margin: 12px 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+    .domain { margin: 4px 0 0; color: var(--sage); font-size: 22px; font-weight: 600; line-height: 1.3; }
+    .warning { margin: 10px 0 0; color: var(--pending); font-weight: 500; }
+    .error { color: var(--danger); }
+    .choices { margin: 20px -8px 0; }
+    label { display: block; position: relative; }
+    label + label { margin-top: 2px; }
+    input[type="radio"] { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+    input:checked + .select-option { background: var(--selected-option); }
+    .select-option svg { flex: none; color: var(--sage); visibility: hidden; }
+    input:checked + .select-option svg { visibility: visible; }
+    .spaces { margin: 12px 0 20px; white-space: nowrap; overflow-x: auto; }
+    button, a { display: grid; place-items: center; cursor: pointer; text-decoration: none; }
+    :is(button, a):focus-visible, input:focus-visible + .select-option { outline: 3px solid var(--focus); outline-offset: 2px; }
+    .primary:active { filter: brightness(.92); }
+    .sheet-cancel:active { color: var(--ink); }
+  </style>
+</head>
+<body><main>${content}</main></body>
+</html>`;
+}
+
+function accessChoice(value: "read" | "write", label: string): string {
+  return `<label>
+    <input type="radio" name="access" value="${value}"${value === "read" ? " checked" : ""}>
+    <span class="select-option"><b>${htmlEscape(label)}</b>
+      <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3L13 4.5"/></svg>
+    </span>
+  </label>`;
 }
 
 function sendPage(reply: FastifyReply, status: number, title: string, content: string): FastifyReply {
@@ -139,10 +190,10 @@ function clientById(app: FastifyInstance, clientId: string | undefined): OAuthCl
 function authorizationInput(app: FastifyInstance, raw: Record<string, unknown>): AuthorizationInput | { error: string; description: string; redirectUri?: string; state?: string } {
   const clientId = stringValue(raw.client_id);
   const client = clientById(app, clientId);
-  if (!client) return { error: "invalid_client", description: "OAuth client is not registered" };
+  if (!client) return { error: "invalid_client", description: "Приложение не зарегистрировано в Moapp." };
   const redirectUri = stringValue(raw.redirect_uri);
   if (!redirectUri || !clientRedirectUris(client).includes(redirectUri)) {
-    return { error: "invalid_request", description: "redirect_uri is not registered for this client" };
+    return { error: "invalid_request", description: "Адрес возврата не зарегистрирован для этого приложения." };
   }
   const state = stringValue(raw.state);
   const redirectError = (error: string, description: string) => ({
@@ -261,7 +312,10 @@ function retryUrl(app: FastifyInstance, input: AuthorizationInput): string {
 }
 
 function authorizationErrorPage(reply: FastifyReply, error: string, description: string): FastifyReply {
-  return sendPage(reply, 400, "Ошибка подключения", `<h1>Не удалось подключить MCP</h1><p class="error">${htmlEscape(description)}</p><p class="muted">Код: ${htmlEscape(error)}</p>`);
+  return sendPage(reply, 400, "Ошибка подключения", `
+    <h1>Не удалось подключить приложение</h1>
+    <p class="error">${htmlEscape(description)}</p>
+    <p>${htmlEscape(error)}</p>`);
 }
 
 function issueTokenPair(db: Database, input: {
@@ -398,45 +452,42 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
         ? redirectAuthorizationResult(app, reply, input.redirectUri, { error: input.error, error_description: input.description, state: input.state })
         : authorizationErrorPage(reply, input.error, input.description);
     }
-    if (!request.auth || request.auth.sessionKind !== "normal") {
-      const retry = retryUrl(app, input);
-      const continued = raw.continue === "1";
-      return sendPage(reply, 401, "Подключение MCP", `<h1>Подключить ChatGPT к Moapp</h1><p>${continued ? "В этом браузере нет активного профиля Moapp." : "Чтобы браузер безопасно передал текущую Moapp-сессию, подтвердите переход ещё раз."}</p><div class="actions"><a class="button" href="${htmlEscape(retry)}">${continued ? "Проверить снова" : "Продолжить"}</a><a class="button secondary" href="${htmlEscape(app.config.appOrigin)}" target="_blank" rel="noopener">Открыть Moapp</a></div><p class="muted">Если профиль открыт на другом устройстве, сначала восстановите его в этом браузере, затем вернитесь на эту страницу.</p>`);
-    }
-    const profile = app.db.prepare("SELECT display_name FROM users WHERE id=?").get(request.auth.userId) as { display_name: string } | undefined;
-    const workspaces = listWorkspaceSummaries(app.db, request.auth.userId);
-    const csrfToken = consentCsrfToken(app, input, request.auth.userId, request.auth.sessionId);
     const client = htmlEscape(input.client.client_name);
     const domain = new URL(input.redirectUri).hostname;
     const trusted = /(^|\.)(chatgpt\.com|openai\.com)$/.test(domain);
-    const spaces = workspaces.map(({ name }) => `<li>${htmlEscape(name)}</li>`).join("");
+    const header = `<h1 id="question">Подключить <bdi>${client}</bdi></h1>
+      <p class="domain"><bdi>${htmlEscape(domain)}</bdi></p>
+      ${trusted ? "" : '<p class="warning">Это не ChatGPT — разрешайте, только если подключаете сами</p>'}`;
+    if (!request.auth || request.auth.sessionKind !== "normal") {
+      const retry = retryUrl(app, input);
+      const continued = raw.continue === "1";
+      return sendPage(reply, 401, "Подключение", `
+        ${header}
+        <p>${continued ? "Войдите в Moapp в этом браузере и вернитесь сюда." : "Нажмите «Продолжить», чтобы проверить вход в Moapp."}</p>
+        <a class="primary" href="${htmlEscape(retry)}">${continued ? "Проверить снова" : "Продолжить"}</a>
+        <a class="sheet-cancel" href="${htmlEscape(app.config.appOrigin)}" target="_blank" rel="noopener">Открыть Moapp</a>`);
+    }
+    const workspaces = listWorkspaceSummaries(app.db, request.auth.userId);
+    const csrfToken = consentCsrfToken(app, input, request.auth.userId, request.auth.sessionId);
+    const spaces = workspaces.map(({ name }) => `<bdi>${htmlEscape(name)}</bdi>`).join(", ");
     return sendPage(reply, 200, "Разрешить доступ", `
-      <h1 id="question">Что разрешить <bdi>${client}</bdi> (${htmlEscape(domain)})?</h1>
-      ${trusted ? "" : '<p class="warning">Это не ChatGPT. Разрешайте, только если подключаете сами</p>'}
+      ${header}
       <form method="post" action="/oauth/authorize">
         ${authorizationFields(input, csrfToken)}
-        <div role="radiogroup" aria-labelledby="question">
-          <label class="choice"><input type="radio" name="access" value="read" checked>
-            <span><strong>Только смотреть</strong><small>Траты, доходы, кошельки, акции, цели, категории, теги, аналитику и операции из «Не разобрано».</small></span>
-          </label>
-          <label class="choice"><input type="radio" name="access" value="write">
-            <span><strong>Смотреть и менять</strong><small>Всё то же, а ещё добавлять, править и удалять записи от вашего имени.</small></span>
-          </label>
+        <div class="choices" role="radiogroup" aria-labelledby="question">
+          ${accessChoice("read", "Только смотреть")}
+          ${accessChoice("write", "Смотреть и менять")}
         </div>
-        <p>Доступ ко всем пространствам, в которых вы участвуете как <strong>${htmlEscape(profile?.display_name ?? "Moapp")}</strong>.</p>
-        ${spaces ? `<ul>${spaces}</ul>` : "<p>Пока нет пространств.</p>"}
-        <p class="muted">Чтобы изменить выбор, подключите ${client} заново.</p>
-        <div class="actions">
-          <button type="submit" name="decision" value="approve">Разрешить</button>
-          <button class="secondary" type="submit" name="decision" value="deny">Отказать</button>
-        </div>
+        <p class="spaces">${spaces || "Пока нет пространств"}</p>
+        <button class="primary" type="submit" name="decision" value="approve">Разрешить</button>
+        <button class="sheet-cancel" type="submit" name="decision" value="deny">Отказать</button>
       </form>`);
   });
 
   app.post("/oauth/authorize", { preHandler: app.optionalAuth }, async (request, reply) => {
     const requestOrigin = request.headers.origin;
     if (requestOrigin !== undefined && requestOrigin !== "null" && requestOrigin !== app.config.appOrigin) {
-      return authorizationErrorPage(reply, "access_denied", "Request origin is not allowed");
+      return authorizationErrorPage(reply, "access_denied", "Разрешить доступ можно только со страницы Moapp.");
     }
     const raw = parseFormBody(request.body);
     const input = authorizationInput(app, raw);
@@ -446,15 +497,15 @@ export async function registerOAuthRoutes(app: FastifyInstance): Promise<void> {
         : authorizationErrorPage(reply, input.error, input.description);
     }
     if (!request.auth || request.auth.sessionKind !== "normal") {
-      return sendPage(reply, 401, "Нужен профиль", `<h1>Сессия Moapp не найдена</h1><p>Откройте Moapp в этом браузере и повторите подключение.</p>`);
+      return sendPage(reply, 401, "Нужен профиль", `<h1>Нужен вход в Moapp</h1><p>Войдите в этом браузере и повторите подключение.</p>`);
     }
     if (!validConsentCsrfToken(app, stringValue(raw.csrf_token), input, request.auth.userId, request.auth.sessionId)) {
-      return authorizationErrorPage(reply, "access_denied", "Authorization form is invalid or expired");
+      return authorizationErrorPage(reply, "access_denied", "Ссылка недействительна или устарела. Начните подключение заново.");
     }
     if (raw.decision === "deny") {
       return redirectAuthorizationResult(app, reply, input.redirectUri, { error: "access_denied", state: input.state });
     }
-    if (raw.decision !== "approve") return authorizationErrorPage(reply, "invalid_request", "Choose whether to allow access");
+    if (raw.decision !== "approve") return authorizationErrorPage(reply, "invalid_request", "Выберите «Разрешить» или «Отказать».");
     if (raw.access !== "read" && raw.access !== "write") return authorizationErrorPage(reply, "invalid_request", "Выберите, что разрешить");
     // Запрошенный scope подписан как часть запроса. Права задаёт только выбор на новой форме.
     const granted = raw.access === "write" ? `${READ_SCOPE} ${WRITE_SCOPE}` : READ_SCOPE;

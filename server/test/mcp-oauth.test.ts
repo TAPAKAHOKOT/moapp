@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import type { FastifyInstance } from "fastify";
 import { hashSecret } from "../src/auth.js";
+import { createWorkspace } from "../src/workspaces.js";
 import { registerMcpRoutes } from "../src/mcp.js";
 import { mcpResource, registerOAuthRoutes } from "../src/oauth.js";
 import { authorize, connect, createIdentity, exchangeCode, mcpRequest, registerClient, submitAuthorization } from "./mcp-helpers.js";
@@ -76,6 +78,51 @@ test("OAuth discovery, DCR and PKCE issue only hashed, refreshable credentials",
   assert.match(String(oldAccess.headers["www-authenticate"]), /invalid_token/);
 });
 
+test("OAuth pages use the app theme and controls, and consent contains only the choice and its context", async () => {
+  const app = await buildTestApp({ plugins: [registerOAuthRoutes] });
+  apps.push(app);
+  const identity = await createIdentity(app, "Профиль для проверки", "Дом & сад");
+  createWorkspace(app.db, { id: randomUUID(), name: "Отпуск", currency: "RSD", ownerUserId: identity.userId });
+  const client = await registerClient(app);
+  const query = new URLSearchParams({
+    client_id: client.clientId, redirect_uri: client.redirectUri, response_type: "code",
+    code_challenge: "a".repeat(43), code_challenge_method: "S256", resource: mcpResource(app)
+  });
+  const start = await app.inject({ url: `/oauth/authorize?${query}` });
+  assert.equal(start.statusCode, 401);
+  const retry = /<a class="primary" href="([^"]+)">Продолжить<\/a>/.exec(start.body)?.[1];
+  assert.ok(retry);
+  const url = new URL(retry.replaceAll("&amp;", "&"));
+  assert.equal(url.origin, app.config.appOrigin);
+  assert.equal(url.searchParams.get("continue"), "1");
+  for (const [key, value] of query) assert.equal(url.searchParams.get(key), value);
+  const continued = await app.inject({ url: url.pathname + url.search });
+  assert.equal(continued.statusCode, 401);
+  assert.match(continued.body, /Проверить снова/);
+  assert.match(continued.body, /Открыть Moapp/);
+  const consent = await app.inject({ url: url.pathname + url.search, headers: { cookie: identity.cookie } });
+  assert.equal(consent.statusCode, 200);
+  const error = await app.inject({ url: "/oauth/authorize" });
+  assert.equal(error.statusCode, 400);
+  assert.match(error.body, /invalid_client/);
+
+  const shared = readFileSync(new URL("../src/shared/moapp.css", import.meta.url), "utf8");
+  const dark = /:root\[data-theme="dark"\]\s*(\{[^}]*\})/.exec(shared)?.[1];
+  assert.ok(dark);
+  for (const response of [start, continued, consent, error]) {
+    assert.equal(response.headers["cache-control"], "no-store");
+    assert.doesNotMatch(response.body, /<script\b/);
+    assert.ok(response.body.includes(`@media (prefers-color-scheme: dark) { :root ${dark} }`));
+    for (const rule of shared.matchAll(/(?:^:root|^\.primary|^\.sheet-cancel|^\.select-option) \{[^}]*\}/gm)) {
+      assert.ok(response.body.includes(rule[0]));
+    }
+  }
+  const text = consent.body.split("<main>")[1]!.split("</main>")[0]!.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
+  assert.equal(text, "Подключить ChatGPT test chatgpt.com Только смотреть Смотреть и менять Дом &amp; сад, Отпуск Разрешить Отказать");
+  assert.match(consent.body, /<button class="primary" [^>]*value="approve">Разрешить<\/button>/);
+  assert.match(consent.body, /<button class="sheet-cancel" [^>]*value="deny">Отказать<\/button>/);
+});
+
 test("OAuth consent accepts opaque or missing Origin only with its signed session-bound form token", async () => {
   const app = await buildTestApp({ plugins: [registerOAuthRoutes, registerMcpRoutes] });
   apps.push(app);
@@ -89,7 +136,7 @@ test("OAuth consent accepts opaque or missing Origin only with its signed sessio
 
   const foreignOrigin = await submitAuthorization(app, identity, client, "https://attacker.example");
   assert.equal(foreignOrigin.approved.statusCode, 400);
-  assert.match(foreignOrigin.approved.body, /Request origin is not allowed/);
+  assert.match(foreignOrigin.approved.body, /Разрешить доступ можно только со страницы Moapp/);
 
   const forged = new URLSearchParams({
     response_type: "code",
@@ -109,7 +156,7 @@ test("OAuth consent accepts opaque or missing Origin only with its signed sessio
     payload: forged.toString()
   });
   assert.equal(rejected.statusCode, 400);
-  assert.match(rejected.body, /Authorization form is invalid or expired/);
+  assert.match(rejected.body, /Ссылка недействительна или устарела/);
 });
 
 test("MCP exposes paginated read-only history and rechecks workspace membership", async () => {
@@ -237,7 +284,7 @@ test("consent identifies the actual callback host and warns outside ChatGPT and 
   const app = await buildTestApp({ plugins: [registerOAuthRoutes] });
   apps.push(app);
   const owner = await createIdentity(app, "Профиль", "Общее");
-  const warning = "Это не ChatGPT. Разрешайте, только если подключаете сами";
+  const warning = "Это не ChatGPT — разрешайте, только если подключаете сами";
   for (const domain of ["chatgpt.com", "test.chatgpt.com", "openai.com", "a.b.openai.com",
     "chatgpt.com.invalid", "otheropenai.com", "callback.invalid"]) {
     const client = await registerClient(app, "https://" + domain + "/cb");
