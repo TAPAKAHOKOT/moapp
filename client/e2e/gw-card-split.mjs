@@ -35,20 +35,16 @@ const caption = `За ${now.toLocaleString('ru-RU', { month: 'long' })}, по ${
 // Посев может быть старше сегодняшнего дня. В строках учитываем сегодня, в сравнении — только по вчера.
 const today = dateKey(now)
 const obligatory = new Set(original.categories.filter((item) => item.obligatory && !item.archivedAt).map((item) => item.id))
-let paidMinor = 0, spentMinor = 0, throughYesterdayMinor = 0
+let spentMinor = 0, throughYesterdayMinor = 0
 for (const item of original.expenses) {
-  if (item.deletedAt || item.voidedAt) continue
+  if (item.deletedAt || item.voidedAt || obligatory.has(item.categoryId)) continue
   const day = dateKey(new Date(item.occurredAt))
   if (!day.startsWith(current.key) || day > today) continue
-  if (obligatory.has(item.categoryId)) paidMinor += item.amountMinor
-  else {
-    spentMinor += item.amountMinor
-    if (day < today) throughYesterdayMinor += item.amountMinor
-  }
+  spentMinor += item.amountMinor
+  if (day < today) throughYesterdayMinor += item.amountMinor
 }
-const paid = paidMinor === 68_700_00 ? 'оплачено всё68 700' : `оплачено ${amount(paidMinor / 100)} из 68 700`
 const spent = spentMinor / 100
-const diff = throughYesterdayMinor / 100 - 101_300 * current.elapsed / current.days
+const diff = Math.round(throughYesterdayMinor - 101_300_00 * current.elapsed / current.days) / 100
 
 const plan = original.goal.plans.filter((item) => item.fromMonth <= current.key).at(-1)
 assert.equal(plan?.amountMinor, 40_000_00, 'Нужна цель stand.mjs demo')
@@ -127,7 +123,7 @@ async function scenario(mode) {
     await card.getByText(caption, { exact: true }).waitFor()
     const rows = card.locator('.balance-row')
     assert.equal(await rows.count(), 2)
-    assert.equal(await text(rows.first()), 'Обязательные · ' + paid)
+    assert.equal(await text(rows.first()), 'Обязательные68 700')
     assert.equal(await text(rows.last()), 'Остальные · можно 101 300 за месяц' + amount(spent))
     const phrase = await text(card.locator('.split-note'))
     assert.ok(phrase.includes(title), `«Расход» — ${title}, карточка — ${phrase}`)
@@ -142,6 +138,7 @@ async function scenario(mode) {
     assert.equal(await bars.locator('.week-available').count() > 0, spent <= 101_300)
     await shot('6.3')
     await page.getByRole('button', { name: 'Предыдущий месяц' }).tap()
+    assert.equal(await text(rows.first()), 'Обязательные68 700')
     assert.ok((await text(rows.last())).includes('можно было 136 300155 300'))
     assert.doesNotMatch(await text(card), /дальше|· эта|в неделю/)
     assert.equal(await bars.locator('.week-available').count(), 0)

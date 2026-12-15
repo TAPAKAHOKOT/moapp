@@ -13,8 +13,7 @@ function weekText({ line, differenceMinor, day }: Extract<Split, { kind: 'split'
   const { title, hint } = weekWording(line, currencies)
   if (line.kind === 'income') return `${title} — тогда посчитаю`
   if (line.kind === 'rates') return 'Нет курса'
-  // Разницу показываем с точностью валюты. Меньше половины минимальной единицы даст «на 0».
-  const delta = differenceMinor !== null && Math.abs(differenceMinor) >= 0.5 ? differenceMinor : 0
+  const delta = Math.round(differenceMinor ?? 0)
   const start = `К ${day}-му потратили на ${money(Math.abs(delta), line.currency, currencies, false)}`
   const more = delta > 0 ? `${start} больше, чем можно было. ` : ''
   if (line.kind === 'miss') return `${more}${title}. ${hint[0]!.toUpperCase()}${hint.slice(1)}.`
@@ -71,15 +70,13 @@ function Card({ data, small, period, today, currency, currencies, onGoal, pendin
     <p className="mini-empty">{allowed || note || caption.toLowerCase()}</p>
   </div>
 
-  const paid = !obligatoryCount ? 'не отмечены' : closed ? ''
-    : paidMinor === obligatoryMinor ? 'оплачено всё' : `оплачено ${amount(paidMinor)} из `
   return <div className={className}>
     {heading}
     <p>{caption}</p>
     <div className="balance-rows">
       <div className="balance-row">
         <i aria-hidden="true"/>
-        <span>Обязательные{paid && <small> · {paid}</small>}</span>
+        <span>Обязательные{!obligatoryCount && <small> · не отмечены</small>}</span>
         {obligatoryCount > 0 && <b>{amount(closed ? paidMinor : obligatoryMinor)}</b>}
       </div>
       <div className="balance-row">

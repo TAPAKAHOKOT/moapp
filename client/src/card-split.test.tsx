@@ -6,7 +6,7 @@ import { fallbackBalance } from './balance'
 import { weekLine } from './money-math'
 import { AnalyticsView, fallbackAnalytics } from './screens/Analytics'
 import { WeekSheet } from './screens/Week'
-import { categories, currency, expenses, goal, incomeCategories, incomes, now, record, timeZone } from './test/fixtures/february-2027'
+import { categories, currency, expenses, goal, incomeCategories, incomes, now, record, timeZone, variableUtilities } from './test/fixtures/february-2027'
 import type { BlockLayout, WorkspaceBootstrap } from './types'
 import * as api from './workspace-api'
 
@@ -52,7 +52,7 @@ describe(name, () => {
   it('без сети сразу показывает новую трату в обоих графиках и оставляет сравнение по вчера', () => {
     const { rerender } = render(<AnalyticsView {...props}/>)
     expect(text()).toContain('За февраль, по 15-е')
-    expect(text()).toContain('Обязательные · оплачено всё68 700')
+    expect(text()).toContain('Обязательные68 700Остальные')
     expect(text()).toContain('Остальные · можно 101 300 за месяц60 000')
     const comparison = 'К 15-му потратили на 9 350 больше, чем можно было. Поэтому дальше — по '
     expect(text()).toContain(comparison + '20 650 в неделю.')
@@ -116,10 +116,10 @@ describe(name, () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('показывает частичную оплату, без отметок — все траты в остальных, без дохода — только факт', () => {
+  it('показывает сумму без подписи об оплате, без отметок — все траты в остальных, без дохода — только факт', () => {
     const early = { ...data, incomes: incomes.filter((item) => item.occurredAt < '2027-02') }
     const view = render(<AnalyticsView {...props} today="2027-02-01" bootstrap={early}/>)
-    expect(text()).toContain('Обязательные · оплачено 50 000 из 68 700')
+    expect(text()).toContain('Обязательные68 700Остальные')
     expect(text()).toContain('можно 101 300 за месяц')
     expect(text()).not.toContain('на 0')
     view.rerender(<AnalyticsView {...props} today="2027-02-02" bootstrap={early}/>)
@@ -130,6 +130,23 @@ describe(name, () => {
     expect(text()).toContain('Остальные60 000Запишите доход февраля — тогда посчитаю')
     expect(text()).not.toContain('можно')
     expect(weeks()).toContain('30 4001–7')
+  })
+
+  it('показывает точную оценку коммуналки до первой траты и сразу заменяет её фактом без сети', () => {
+    const view = render(<AnalyticsView {...props} bootstrap={{ ...data, expenses: variableUtilities }}/>)
+    expect(text()).toContain('Обязательные69 050,50Остальные · можно 100 949,50 за месяц')
+    expect(text()).toContain('на 9 525,25 больше, чем можно было. Поэтому дальше — по 20 450 в неделю.')
+    const payment = { ...record(today, 'utilities', 2_000), pending: true }
+    view.rerender(<AnalyticsView {...props} bootstrap={{ ...data, expenses: [...variableUtilities, payment] }}/>)
+    expect(text()).toContain('Обязательные58 700Остальные · можно 111 300 за месяц')
+    expect(text()).toContain('на 4 350 больше, чем можно было. Поэтому дальше — по 25 650 в неделю.')
+  })
+
+  it('округляет разницу до минимальной единицы валюты перед показом целой суммы', () => {
+    const extra = { ...record(today, 'freelance', 7_398), amountMinor: 7_398_01 }
+    render(<AnalyticsView {...props} bootstrap={{ ...data, incomes: [...incomes, extra] }}/>)
+    // 60 000 − 108 698,01 / 2 = 5 650,995.
+    expect(text()).toContain('на 5 651 больше, чем можно было')
   })
 
   it('сохраняет сравнение по вчера и показывает сегодняшние 45 000 в неделе без «можно ещё»', () => {
