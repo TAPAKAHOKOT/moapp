@@ -1,0 +1,170 @@
+// WebKit, 430×932. После demo: node client/e2e/gw-card-split.mjs --port=4613 --shots=<папка>
+import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { goTab, guard, pinLocalState, sleep } from './common.mjs'
+import { gwStand, openGwStand } from './gw-stand.mjs'
+import { api, parseArgs } from './perf/common.mjs'
+import { GW_WORKSPACE, TZ, gwMonths, gwWeeks } from './perf/gw-plan.mjs'
+
+guard(240_000, 'gw-card-split')
+const { flags } = parseArgs(process.argv.slice(2))
+const port = Number(flags.port ?? 4613)
+const shots = typeof flags.shots === 'string' ? flags.shots : null
+if (shots) mkdirSync(shots, { recursive: true })
+const stand = await gwStand(port)
+const [member, other] = stand.set.profile.members
+const home = `/api/workspaces/${stand.workspaceId}`
+const settings = async (who) => (await api(port, 'GET', '/api/session', undefined, who)).settings ?? {}
+const patch = (settings) => api(port, 'PATCH', '/api/me/settings', { settings }, member)
+const patchMember = (settings) => api(port, 'PATCH', home + '/me/settings', { settings }, member)
+const bootstrap = () => api(port, 'GET', home + '/bootstrap?tz=' + encodeURIComponent(TZ), undefined, member)
+const original = await bootstrap()
+const { analyticsBlocks = null, analyticsPeriod = null, entryBlocks = null, theme = null, textSize = null } = await settings(member)
+const { analyticsCurrency = null } = original.settings ?? {}
+const otherLayout = (await settings(other)).analyticsBlocks
+const name = 'Обязательные и остальные'
+const plain = (value) => value.replace(/\s+/g, ' ').trim()
+const text = async (locator) => plain(await locator.textContent())
+const amount = (value) => plain(value.toLocaleString('ru-RU'))
+const now = new Date()
+const current = gwMonths(now).at(-1)
+const caption = `За ${now.toLocaleString('ru-RU', { month: 'long' })}, по ${current.elapsed + 1}-е`
+const spent = gwWeeks(now).reduce((sum, week) => sum + week.rest, 0)
+const plan = original.goal.plans.filter((item) => item.fromMonth <= current.key).at(-1)
+assert.equal(plan?.amountMinor, 40_000_00, 'Нужна цель stand.mjs demo')
+const restore = { tz: TZ, amountMinor: plan.amountMinor, months: original.goal.months
+  .filter((item) => item.month >= current.key).map(({ month, amountMinor }) => ({ month, amountMinor })) }
+
+async function scenario(mode) {
+  const errors = []
+  await patch({ analyticsBlocks: null, entryBlocks: null, analyticsPeriod: 'month', theme: null, textSize: null })
+  await patch({ analyticsBlocks: {
+    shown: ['balance', 'incomes'], hidden: ['trend', 'pace', 'categories', 'top', 'tags', 'weekdays', 'calendar', 'money'],
+  } })
+  const { page, close } = await openGwStand({ stand, theme: mode, engine: 'webkit', setup: async (context) => {
+    await pinLocalState(context)
+    context.on('page', (page) => page.on('pageerror', (error) => errors.push(error.message)))
+  } })
+  const card = page.locator('.analytics-cards .split-card')
+  const edit = page.getByRole('button', { name: 'Настроить экран' })
+  const done = page.locator('.screen-edit-done')
+  const shot = async (id, item = card) => {
+    await item.evaluate((node) => node.scrollIntoView({ block: 'center', inline: 'nearest' }))
+    await sleep(500)
+    const box = await item.boundingBox()
+    const nav = await page.locator('.bottom-nav').boundingBox()
+    assert.ok(box && box.x >= 0 && box.x + box.width <= 430 && box.y >= 0 && box.y + box.height <= nav.y + 1,
+      `${id}: карточка целиком над вкладками, ${JSON.stringify({ box, nav })}`)
+    assert.ok(await item.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), 'нет горизонтальной прокрутки')
+    if (shots) await page.screenshot({ path: join(shots, `${mode}-${id}.png`), scale: 'css' })
+    console.log(`✓ ${mode} ${id}`)
+  }
+  const saveLayout = async (change, matches) => {
+    const saved = page.waitForResponse((res) => {
+      if (new URL(res.url()).pathname !== '/api/me/settings' || res.request().method() !== 'PATCH') return false
+      const layout = res.request().postDataJSON()?.settings?.analyticsBlocks
+      return layout && matches(layout)
+    })
+    await change()
+    await done.tap()
+    assert.equal((await saved).status(), 200, 'личная раскладка сохранена')
+    await card.waitFor()
+  }
+  const resize = async (small) => {
+    await edit.tap()
+    const action = small ? 'большая, сделать маленькой' : 'маленькая, сделать большой'
+    await saveLayout(async () => {
+      for (const title of ['Итог', name]) {
+        await page.getByRole('button', { name: `Размер «${title}»: ${action}` }).tap()
+      }
+    }, (layout) => ['balance', 'split'].every((id) => Boolean(layout.small?.includes(id)) === small))
+  }
+  let removing = false
+  try {
+    assert.deepEqual(page.viewportSize(), { width: 430, height: 932 })
+    const switcher = page.locator('.workspace-name-button')
+    if (await text(switcher) !== GW_WORKSPACE.name) {
+      await switcher.tap()
+      await page.locator('.workspace-option').filter({ hasText: /^Дом\s*(Владелец|Участник)/ }).tap()
+    }
+    const week = page.locator('.entry-view').getByRole('button', { name: 'Неделя до цели', exact: true })
+    await week.waitFor()
+    const title = await text(week.locator('b'))
+    const hint = await text(week.locator('small'))
+    await goTab(page, 'Аналитика')
+    assert.equal(await card.count(), 0, 'сама не встаёт')
+    await edit.tap()
+    const slot = page.getByRole('button', { name: `Вернуть «${name}»` })
+    assert.equal(await text(slot), name + 'сколько ушло на остальное и сколько можно дальше')
+    assert.equal(await slot.evaluate((node) => getComputedStyle(node).borderTopStyle), 'dashed')
+    await shot('6.1', slot)
+    await saveLayout(() => slot.locator('.edit-sign').tap(), (layout) => layout.shown.includes('split'))
+    await card.getByText(caption, { exact: true }).waitFor()
+    const rows = card.locator('.balance-row')
+    assert.equal(await rows.count(), 2)
+    const paid = current.elapsed === 0 ? 'оплачено 50 000 из 68 700' : current.elapsed === 1 ? 'оплачено 62 000 из 68 700' : 'оплачено всё68 700'
+    assert.equal(await text(rows.first()), 'Обязательные · ' + paid)
+    assert.equal(await text(rows.last()), 'Остальные · можно 101 300 за месяц' + amount(spent))
+    const phrase = await text(card.locator('.split-note'))
+    assert.ok(phrase.includes(title), `«Расход» — ${title}, карточка — ${phrase}`)
+    if (title.includes('не выйдет')) assert.ok(phrase.toLowerCase().includes(hint), `«Расход» — ${hint}, карточка — ${phrase}`)
+    if (current.elapsed) {
+      const diff = Math.round(spent - 101_300 * current.elapsed / current.days)
+      assert.ok(phrase.includes(`на ${amount(diff)} больше, чем можно было`), phrase)
+    }
+    const bars = card.getByRole('group', { name: 'Остальные траты по неделям' })
+    assert.equal(await bars.locator(':scope > div').count(), Math.ceil(current.days / 7))
+    assert.ok((await text(bars)).includes('· эта'))
+    assert.equal(await bars.locator('.week-available').count() > 0, spent <= 101_300)
+    await shot('6.3')
+    await page.getByRole('button', { name: 'Предыдущий месяц' }).tap()
+    assert.ok((await text(rows.last())).includes('можно было 136 300155 300'))
+    assert.doesNotMatch(await text(card), /дальше|· эта|в неделю/)
+    assert.equal(await bars.locator('.week-available').count(), 0)
+    await page.getByRole('button', { name: 'Следующий месяц' }).tap()
+    await resize(true)
+    assert.equal(await text(card), name + 'остальные' + amount(spent) + 'можно 101 300 за месяц')
+    await shot('6.5')
+    await resize(false)
+
+    // Настоящее удаление через «Итог». Возвращаем общую сумму и свои суммы будущих месяцев даже при сбое проверки.
+    await page.locator('.balance-card .balance-goal').tap()
+    const sheet = page.getByRole('dialog', { name: 'Цель месяца' })
+    await sheet.getByRole('button', { name: 'Убрать цель' }).tap()
+    const confirm = page.getByRole('alertdialog', { name: 'Убрать цель?' })
+    removing = true
+    const deleted = page.waitForResponse((res) => res.request().method() === 'DELETE' && new URL(res.url()).pathname === home + '/goal')
+    await confirm.getByRole('button', { name: 'Убрать', exact: true }).tap()
+    assert.equal((await deleted).status(), 200)
+    await card.getByText('Цели ещё нет').waitFor()
+    assert.ok((await text(card)).includes('Поставьте цель — покажем, сколько можно тратить на остальное.'))
+    await shot('6.6')
+    const setGoal = card.getByRole('button', { name: 'Поставить цель' })
+    assert.ok((await setGoal.boundingBox()).height >= 44)
+    await setGoal.tap()
+    await sheet.getByRole('textbox', { name: 'Откладывать каждый месяц' }).waitFor()
+    assert.equal(await page.locator('.sheet-backdrop').count(), 1)
+    await sheet.getByRole('button', { name: 'Закрыть' }).tap()
+    assert.deepEqual(errors, [], 'ошибки страницы')
+  } finally {
+    try { await close() } finally {
+      if (removing) {
+        const restored = await api(port, 'PUT', home + '/goal', restore, member)
+        assert.equal(restored.plans.filter((item) => item.fromMonth <= current.key).at(-1)?.amountMinor, plan.amountMinor)
+        assert.deepEqual(restored.months, original.goal.months, 'свои суммы месяцев восстановлены')
+      }
+    }
+  }
+}
+
+try {
+  await patchMember({ analyticsCurrency: GW_WORKSPACE.currency })
+  for (const mode of ['light', 'dark']) await scenario(mode)
+  assert.deepEqual((await settings(other)).analyticsBlocks, otherLayout, 'раскладка второго участника осталась прежней')
+} finally {
+  await patch({ analyticsBlocks: null, entryBlocks: null, analyticsPeriod, theme, textSize })
+  await patch({ analyticsBlocks, entryBlocks })
+  await patchMember({ analyticsCurrency })
+  assert.deepEqual((await settings(member)).analyticsBlocks ?? null, analyticsBlocks, 'исходная раскладка восстановлена')
+}
