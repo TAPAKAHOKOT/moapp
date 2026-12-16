@@ -49,7 +49,6 @@ textarea,
 }
 
 .icon-danger,
-.entry-new,
 .date-chip,
 .amount-row button,
 .amount-row .review-currency,
@@ -63,10 +62,6 @@ textarea,
   min-height: 44px;
 }
 
-.entry-new {
-  height: 44px;
-}
-
 .icon-danger,
 .colors button {
   min-width: 44px;
@@ -75,6 +70,37 @@ textarea,
 .icon-danger {
   width: 44px;
   height: 44px;
+}
+
+.entry-actions .entry-new,
+.entry-actions .entry-delete {
+  position: relative;
+  height: 32px;
+  min-height: 32px;
+  overflow: visible;
+}
+
+.entry-actions .entry-delete {
+  width: 32px;
+  min-width: 32px;
+  padding: 0;
+}
+
+.entry-actions .entry-delete svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Отсчёт от внутреннего края рамки в 1 px. До 44 px добавляем по 6 px сверху и снизу.
+   По горизонтали весь зазор в 6 px отдаём корзине, у «Новый» ширины хватает. */
+.entry-actions button::before {
+  content: "";
+  position: absolute;
+  inset: -7px -1px;
+}
+
+.entry-actions .entry-delete::before {
+  inset: -7px;
 }
 
 .date-chip {

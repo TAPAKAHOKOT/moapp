@@ -155,7 +155,8 @@ p {
 .entry-actions {
   display: flex;
   align-items: center;
-  gap: 7px;
+  height: 44px;
+  gap: 6px;
 }
 
 /* Во время свайпа и по «Новый» кнопки недоступны, но выглядят так же, как в покое. */
@@ -167,8 +168,8 @@ p {
 .entry-new {
   display: inline-flex;
   align-items: center;
-  height: 38px;
-  padding: 0 12px;
+  min-width: 44px;
+  padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-pill);
   background: var(--soft);
@@ -1000,10 +1001,6 @@ p {
   z-index: 2;
   top: 19px;
   right: 20px;
-}
-
-.entry-delete {
-  position: static;
 }
 
 .icon-danger {
