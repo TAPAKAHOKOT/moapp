@@ -1,4 +1,5 @@
 // WebKit, 430×932, после demo. node client/e2e/gw-tempo.mjs --port=4607 --shots=/tmp/gw-07
+import { countsInTotals } from '../../server/src/shared/debts.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -39,7 +40,7 @@ const rent = OBLIGATORY.find((item) => item.name === 'Аренда')
 const rentId = marked.find((item) => item.name === rent.name).id
 let total = 0, other = 0, rentPaid = 0
 for (const item of data.expenses) {
-  if (item.deletedAt || item.voidedAt) continue
+  if (!countsInTotals(item) || item.deletedAt || item.voidedAt) continue
   const day = dateKey(new Date(item.occurredAt))
   if (day.startsWith(key) && day <= today) total += item.amountMinor / 100
   if (day >= start && day < today) {

@@ -19,6 +19,7 @@
 // Места и пространство заводятся свои, с меткой этого прогона; место в конце удаляется, места demo не трогаются.
 // Стенд проверяется до первого браузера, гостевого тоже (gwStand): свой живой сервер этого запуска, «Цели и кошельки»,
 // нынешний посев. Дальше — одна проверенная запись: адрес страницы, прокси, вход и запросы.
+import { countsInTotals } from '../../server/src/shared/debts.ts'
 import assert from 'node:assert/strict'
 import { chromium, devices, webkit } from 'playwright'
 import { guard, patchSettings, pinLocalState } from './common.mjs'
@@ -74,9 +75,9 @@ async function standsFirst(page) {
 // Живые места «Дома» на сервере (вход Саши из посева); снимок пространства удалённых не отдаёт.
 const homePlaces = async () => ((await api(port, 'GET', `/api/workspaces/${stand.workspaceId}/bootstrap`)).places ?? [])
   .filter((place) => !place.archivedAt).map((place) => place.name)
-// Есть ли в «Доме» живой доход: тогда «Итог» стоит сам (на чистом стенде доходов нет, после demo и `incomes.mjs` — есть).
-const homeIncomes = async () => ((await api(port, 'GET', `/api/workspaces/${stand.workspaceId}/bootstrap`)).incomes ?? [])
-  .some((income) => !income.deletedAt)
+// Займ на «Доходе» включает только карточку «Займы».
+const home = await api(port, 'GET', `/api/workspaces/${stand.workspaceId}/bootstrap`)
+const withLoans = [...home.expenses, ...home.incomes].some((row) => !row.deletedAt && !row.voidedAt && !countsInTotals(row))
 
 // Ставим карточку, как человек: значок «Настроить экран», пунктирная «Деньги», «Готово».
 async function addMoneyCard(page) {
@@ -137,7 +138,7 @@ const serverPlace = (page, placeId) => page.evaluate(async (placeId) => {
 // Места «Дома» до прогона: на чистом стенде их нет, после demo — места примера.
 const before = await homePlaces()
 console.log(before.length ? `в «Доме» уже есть кошельки (${before.join(', ')}): карточка должна стоять сама` : 'в «Доме» кошельков нет: карточка ждёт пунктиром')
-withBalance = await homeIncomes()
+withBalance = home.incomes.some((income) => !income.deletedAt && countsInTotals(income))
 console.log(withBalance ? 'в «Доме» есть доходы: «Итог» стоит сам, карточка — сразу за ним' : 'в «Доме» доходов нет: «Итог» не стоит, карточка — первой')
 const sasha = await openAnalytics('Саша', before.length > 0)
 const zhenya = await openAnalytics('Женя', before.length > 0)
@@ -233,7 +234,7 @@ try {
   const sent = JSON.parse(waitingAnswer.request().postData()).settings.analyticsBlocks
   assert.equal(waitingAnswer.status(), 200, 'сервер принял раскладку с ждущими')
   // С доходами про «Итог» тоже никто не решал: он стоит первым и тоже среди ждущих.
-  const lead = withBalance ? ['balance', 'money'] : ['money']
+  const lead = [...(withBalance ? ['balance'] : []), 'money', ...(withLoans ? ['loans'] : [])]
   assert.deepEqual([sent.shown.slice(0, lead.length), sent.waiting], [lead, lead], 'карточка стоит сама: первой (с «Итогом» — за ним) и среди ждущих')
   assert.deepEqual((await waitingAnswer.json()).settings.analyticsBlocks, sent, 'сервер хранит раскладку, как её прислали')
   console.log('раскладка Жени с ждущими «Деньгами» принята сервером:', JSON.stringify(sent))

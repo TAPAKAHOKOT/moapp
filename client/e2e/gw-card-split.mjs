@@ -1,4 +1,5 @@
 // WebKit, 430×932. После demo: node client/e2e/gw-card-split.mjs --port=4613 --shots=<папка>
+import { countsInTotals } from '../../server/src/shared/debts.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -37,7 +38,7 @@ const today = dateKey(now)
 const obligatory = new Set(original.categories.filter((item) => item.obligatory && !item.archivedAt).map((item) => item.id))
 let spentMinor = 0
 for (const item of original.expenses) {
-  if (item.deletedAt || item.voidedAt || obligatory.has(item.categoryId)) continue
+  if (!countsInTotals(item) || item.deletedAt || item.voidedAt || obligatory.has(item.categoryId)) continue
   const day = dateKey(new Date(item.occurredAt))
   if (!day.startsWith(current.key) || day > today) continue
   spentMinor += item.amountMinor

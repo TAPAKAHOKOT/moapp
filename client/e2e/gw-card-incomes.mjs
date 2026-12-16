@@ -32,7 +32,7 @@ async function analytics(page) {
 
 async function scenario(theme) {
   const errors = []
-  // Начинаем с чистой раскладки без решения о «Доходах». Перед ней — маленькие «Деньги» и «Темп».
+  // «Доходы» добавим вручную. В демо между маленькими «Деньгами» и «Темпом» сами встанут «Займы».
   const shown = ['balance', 'trend', 'categories', 'weekdays', 'money', 'pace']
   await patch({ analyticsBlocks: null, analyticsPeriod: 'month', theme: null })
   await patch({ analyticsBlocks: { shown, small: shown, hidden: ['tags', 'top', 'calendar'] } })
@@ -44,7 +44,8 @@ async function scenario(theme) {
   const edit = page.getByRole('button', { name: 'Настроить экран' })
   const done = page.locator('.screen-edit-done')
   const shot = async (id, item = card) => {
-    await item.scrollIntoViewIfNeeded()
+    // Карточка может целиком помещаться в окне, но заходить под плавающие вкладки.
+    await item.evaluate((node) => node.scrollIntoView({ block: 'center', inline: 'nearest' }))
     await sleep(450)
     const box = await item.boundingBox()
     const nav = await page.locator('.bottom-nav').boundingBox()

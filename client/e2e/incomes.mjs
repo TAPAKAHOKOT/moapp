@@ -22,6 +22,7 @@
 // Код выхода 1, если хоть одна проверка не прошла; необработанная ошибка страницы (pageerror) — тоже непройденная проверка,
 // и с самой первой загрузки: слушатель встаёт до неё.
 import { mkdirSync } from 'node:fs'
+import { countsInTotals } from '../../server/src/shared/debts.ts'
 import { openGwStand } from './gw-stand.mjs'
 import { ALL_BLOCKS, guard, patchSettings, pinLocalState, sleep, touchDrag } from './common.mjs'
 import { api, parseArgs, readGwMember, readGwProfile } from './perf/common.mjs'
@@ -707,6 +708,8 @@ async function checkKeypadLayouts(page) {
 // Этап 02. Снимаем демо до ввода прошлых зарплат. Временные настройки возвращаем после прогона.
 async function design(theme) {
   const { analyticsPeriod = null, analyticsBlocks = null, entryBlocks = null } = await accountSettings(SASHA)
+  const demo = await api(port, 'GET', inWorkspace('/bootstrap'), undefined, SASHA)
+  const withLoans = demo.incomes.some((item) => item.categoryId === 'builtin:debt')
   const stand = await open(undefined, theme)
   const { page, context } = stand
   const entry = slot(page, ENTRY)
@@ -758,7 +761,8 @@ async function design(theme) {
     const options = page.getByRole('dialog', { name: 'Категории' })
     await options.waitFor()
     const names = await options.getByRole('option').allTextContents()
-    check('фильтр показывает категории доходов', names.length === 3 && names.some((name) => name.includes('Зарплата')) && names.some((name) => name.includes('Подработка')), names.join(', '))
+    const expectedNames = ['Все категории', 'Зарплата', 'Подработка', ...(withLoans ? ['Займ'] : [])]
+    check('в фильтре сначала категории доходов, затем «Займ»', names.join('|') === expectedNames.join('|'), names.join(', '))
     await shot(page, `${theme}-1.2-categories`)
     await options.getByRole('button', { name: 'Закрыть' }).click()
     await period.click()
@@ -772,27 +776,33 @@ async function design(theme) {
     await sleep(500)
     const combined = (await total.innerText()).replace(/\s/g, '')
     const days = await history.locator('.history-day').evaluateAll((nodes) => nodes.map((day) => ({
-      sum: day.querySelector('.history-date b')?.textContent.replace(/\s/g, ''),
+      sum: day.querySelector('.history-date b')?.textContent.replace(/\s/g, '') ?? '',
       income: !!day.querySelector('.history-row strong.income'),
-      expense: !!day.querySelector('.history-row strong:not(.income)'),
+      expense: !!day.querySelector('.history-row strong:not(.income):not(.debt-muted)'),
     })))
-    check('во «Всех» обе суммы, одна валюта и общее число записей',
-      /^\+[\d,]+·−[\d,]+RSD$/.test(combined) && /запис/.test(await history.locator('.history-total-line').innerText()), combined)
+    // Обычные записи в динарах. Займы в других валютах не добавляют «≈», даже после возврата.
+    const rsd = (rows) => rows.filter((row) => countsInTotals(row) && row.currency === 'RSD' && !row.voidedAt)
+      .reduce((sum, row) => sum + row.amountMinor, 0) / 100
+    const earned = rsd(demo.incomes)
+    const spent = rsd(demo.expenses)
+    check('во «Всех» обе суммы без займов и общее число записей',
+      combined === `+${earned}·−${spent}RSD` && /запис/.test(await history.locator('.history-total-line').innerText()), combined)
     // Последний показанный день может быть отрисован не целиком.
     check('итоги дней соответствуют видам записей, нулевые части опущены',
       days.some((day) => day.income) && days.some((day) => day.expense)
-      && days.slice(0, -1).every((day) => day.sum?.includes('+') === day.income && day.sum?.includes('−') === day.expense))
+      && days.slice(0, -1).every((day) => day.sum.includes('+') === day.income && day.sum.includes('−') === day.expense))
     const incomeAmount = history.locator('.history-row strong.income').first()
     check('во «Всех» доход зелёный с плюсом, расход без знака',
       (await incomeAmount.innerText()).startsWith('+') && await incomeAmount.evaluate((node) => getComputedStyle(node).color) === green
-      && /^\d/.test(await history.locator('.history-row strong:not(.income)').first().innerText()))
+      && /^\d/.test(await history.locator('.history-row strong:not(.income):not(.debt-muted)').first().innerText()))
     await shot(page, `${theme}-1.2-all`)
     await category.click()
     await options.waitFor()
     const mixedNames = await options.locator('[role="option"], h3').allTextContents()
     const divider = mixedNames.indexOf('Доходы')
-    check('в общем фильтре категории доходов под заголовком после расходов', divider > 1
-      && mixedNames.slice(divider + 1).join('|') === names.slice(1).join('|'), mixedNames.join(', '))
+    check('в общем фильтре после расходов идут доходы, «Займ» стоит один раз в конце', divider > 1
+      && !mixedNames.slice(0, divider).includes('Займ')
+      && mixedNames.slice(divider + 1).join('|') === expectedNames.slice(1).join('|'), mixedNames.join(', '))
     await options.getByRole('button', { name: 'Закрыть' }).click()
     await incomes.click()
     check('общий период сброшен и у доходов', (await period.innerText()).includes('Даты'))

@@ -39,7 +39,7 @@ export async function gwStand(port) {
   return { ...await reach(port), port, set }
 }
 
-export async function openGwStand({ port = 4600, stand, as, theme = 'light', engine = 'webkit', setup } = {}) {
+export async function openGwStand({ port = 4600, stand, as, theme = 'light', engine = 'webkit', viewport = GW_VIEWPORT, setup } = {}) {
   stand ??= await gwStand(port)
   port = stand.port
   const member = stand.set.member(as)
@@ -51,7 +51,7 @@ export async function openGwStand({ port = 4600, stand, as, theme = 'light', eng
   const close = async () => { await browser.close(); await route.close() }
   try {
     const context = await browser.newContext({
-      ...devices['iPhone 16 Plus'], viewport: GW_VIEWPORT, colorScheme: theme, serviceWorkers: 'block',
+      ...devices['iPhone 16 Plus'], viewport, colorScheme: theme, serviceWorkers: 'block',
       ...(saved ? { storageState: storage } : {}),
     })
     context.setDefaultTimeout(15000)
