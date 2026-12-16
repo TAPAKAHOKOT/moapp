@@ -895,3 +895,19 @@ Clients must use `/api/workspaces/:workspaceId/...`.
 - `410 LINK_INVALID`: an access secret is invalid, expired, consumed, or revoked.
 - `410 UPGRADE_REQUIRED`: a retired PIN/unscoped API or unavailable legacy claim was used.
 - `429 RATE_LIMITED`: retry later; rate-limited responses include `Retry-After`.
+
+## Займы
+
+Категория `builtin:debt` в POST/PATCH расходов и доходов, sync и разборе
+карточной операции означает отдельный займ. Расход — дали, доход — взяли.
+У каждого займа свой id и версия исходной записи. Заметка необязательна.
+
+Поле `returnedOn` у займа содержит местную календарную дату возврата
+`YYYY-MM-DD` или `null`. Чтобы поставить или снять отметку, передайте
+в PATCH либо sync версию записи и дату либо `null`. Пропущенное поле
+сохраняется. Выбор обычной категории убирает отметку и включает запись
+в траты или доходы. Возврат не создаёт запись.
+
+Bootstrap включает и старые займы вне окна трат. В списках записей
+поддерживается фильтр `categoryId=builtin:debt`. Займы с любой отметкой
+не входят в суммы расходов, доходов, кошельков и в график денег по месяцам.

@@ -1,3 +1,4 @@
+import { countsInTotals } from "./shared/debts.js";
 import type { FastifyInstance } from "fastify";
 import { EXPENSE_TAG_IDS, parseTagIds, type ExpenseRow } from "./expenses.js";
 import { buildQuoteLookup, requestRates, waitForRates } from "./rates.js";
@@ -105,11 +106,11 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
     }
 
     const { window, bounds } = dateWindow(from, to);
-    const rows = app.db.prepare(`SELECT e.amount_minor,e.currency,e.category_id,e.occurred_at,${EXPENSE_TAG_IDS}
+    const rows = (app.db.prepare(`SELECT e.amount_minor,e.currency,e.category_id AS categoryId,e.occurred_at,${EXPENSE_TAG_IDS}
       FROM expenses e WHERE e.workspace_id=? AND e.deleted_at IS NULL AND e.voided_at IS NULL
       AND ${window} ${categoryId ? "AND e.category_id=?" : ""} ORDER BY e.occurred_at`)
       .all(workspaceId, ...bounds, ...(categoryId ? [categoryId] : [])) as
-      Pick<ExpenseRow, "amount_minor" | "currency" | "category_id" | "occurred_at" | "tag_ids">[];
+      (Pick<ExpenseRow, "amount_minor" | "currency" | "occurred_at" | "tag_ids"> & { categoryId: string | null })[]).filter(countsInTotals);
     let expenseCount = 0;
     const tags = new Map<string, Point>();
     const categories = new Map<string, Point>();
@@ -135,10 +136,10 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       day.amountMinor += amountMinor;
       day.count++;
       daily.set(date, day);
-      const category = categories.get(row.category_id) ?? { amountMinor: 0, count: 0 };
+      const category = categories.get(row.categoryId) ?? { amountMinor: 0, count: 0 };
       category.amountMinor += amountMinor;
       category.count++;
-      categories.set(row.category_id, category);
+      categories.set(row.categoryId, category);
       const rowTags = tagId ? [tagId] : ids.length ? ids : [UNTAGGED];
       for (const id of rowTags) {
         const tag = tags.get(id) ?? { amountMinor: 0, count: 0 };
@@ -226,12 +227,12 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
     if (!hasWorkspaceMembership(app, workspaceId, userId)) return sendWorkspaceNotFound(reply);
 
     const { window, bounds } = dateWindow(readFrom, to);
-    const expenses = app.db.prepare(`SELECT amount_minor,currency,occurred_at,category_id FROM expenses
+    const expenses = (app.db.prepare(`SELECT amount_minor,currency,occurred_at,category_id AS categoryId FROM expenses
       WHERE workspace_id=? AND deleted_at IS NULL AND voided_at IS NULL AND ${window}`)
-      .all(workspaceId, ...bounds) as Array<{ amount_minor: number; currency: string; occurred_at: string; category_id: string }>;
-    const incomes = app.db.prepare(`SELECT amount_minor,currency,occurred_at,category_id FROM incomes
+      .all(workspaceId, ...bounds) as Array<{ amount_minor: number; currency: string; occurred_at: string; categoryId: string | null }>).filter(countsInTotals);
+    const incomes = (app.db.prepare(`SELECT amount_minor,currency,occurred_at,category_id AS categoryId FROM incomes
       WHERE workspace_id=? AND deleted_at IS NULL AND ${window}`)
-      .all(workspaceId, ...bounds) as Array<{ amount_minor: number; currency: string; occurred_at: string; category_id: string }>;
+      .all(workspaceId, ...bounds) as Array<{ amount_minor: number; currency: string; occurred_at: string; categoryId: string | null }>).filter(countsInTotals);
     const goal = splitFrom && readGoal(app, workspaceId);
     const codes = new Set(goal ? ["RSD", "EUR", target, ...[...goal.plans, ...goal.months].map((item) => item.currency)] : []);
     const rates = reportRates(app, target, () => [target, ...codes, ...expenses.map((row) => row.currency), ...incomes.map((row) => row.currency)]);
@@ -257,8 +258,8 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       if (splitFrom && date >= splitFrom) {
         // Для недель нужен день, для средних по категориям достаточно месяца. Флаги применяет телефон.
         const keyDate = date.startsWith(splitMonth) ? date : date.slice(0, 7);
-        const key = `${keyDate}:${row.category_id}`;
-        const point = points.get(key) ?? { categoryId: row.category_id, date: keyDate, amountMinor: 0 };
+        const key = `${keyDate}:${row.categoryId}`;
+        const point = points.get(key) ?? { categoryId: row.categoryId, date: keyDate, amountMinor: 0 };
         point.amountMinor = amount === undefined || point.amountMinor === null ? null : point.amountMinor + amount;
         points.set(key, point);
       }
@@ -280,21 +281,21 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
       }
       const group = sources?.get(month);
       if (group) {
-        const source = group.get(row.category_id) ?? { categoryId: row.category_id, amountMinor: 0, lastDay: 0 };
+        const source = group.get(row.categoryId) ?? { categoryId: row.categoryId, amountMinor: 0, lastDay: 0 };
         source.lastDay = Math.max(source.lastDay, Number(date.slice(8)));
         if (amount === undefined) source.missingRate = true;
         else source.amountMinor += amount;
-        group.set(row.category_id, source);
+        group.set(row.categoryId, source);
       }
       if (date < seriesFrom) continue;
       incomeMonths?.add(month);
       if (amount !== undefined) series.get(month)!.incomeMinor += amount;
       if (date < from) continue;
       incomeCount++;
-      const category = byCategory.get(row.category_id) ?? { amountMinor: 0, count: 0 };
+      const category = byCategory.get(row.categoryId) ?? { amountMinor: 0, count: 0 };
       category.count++;
       if (amount !== undefined) { incomeMinor += amount; category.amountMinor += amount; }
-      byCategory.set(row.category_id, category);
+      byCategory.set(row.categoryId, category);
     }
     // Курсы на конец старого месяца могут быть уже за пределами bootstrap.
     const ratesToRsd: Record<string, number> = {};

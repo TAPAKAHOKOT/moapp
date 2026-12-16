@@ -887,3 +887,19 @@ Old PIN methods (`POST /api/session`, `POST /api/auth/login`, `GET /api/auth/ses
 - `410 LINK_INVALID`: invalid/expired/consumed/revoked capability.
 - `410 UPGRADE_REQUIRED`: retired client method or unavailable legacy claim.
 - `429 RATE_LIMITED`: honor `Retry-After`.
+
+## Займы
+
+Категория `builtin:debt` в POST/PATCH расходов и доходов, sync и разборе
+карточной операции означает отдельный займ. Расход — дали, доход — взяли.
+У каждого займа свой id и версия исходной записи. Заметка необязательна.
+
+Поле `returnedOn` у займа содержит местную календарную дату возврата
+`YYYY-MM-DD` или `null`. Чтобы поставить или снять отметку, передайте
+в PATCH либо sync версию записи и дату либо `null`. Пропущенное поле
+сохраняется. Выбор обычной категории убирает отметку и включает запись
+в траты или доходы. Возврат не создаёт запись.
+
+Bootstrap включает и старые займы вне окна трат. В списках записей
+поддерживается фильтр `categoryId=builtin:debt`. Займы с любой отметкой
+не входят в суммы расходов, доходов, кошельков и в график денег по месяцам.

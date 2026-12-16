@@ -392,12 +392,20 @@ test("tiles and tags on «Расход» are a member's own, and a stale referen
   const member = person("Уля");
   const workspaceId = workspaceOf(owner, member);
   const categoryOrder = { shown: ["eating-out", "products", "gone"], more: ["home", "other"] };
-  const incomeCategoryOrder = { shown: ["side", "salary"], more: ["other"] };
+  const incomeCategoryOrder = { shown: ["side", "builtin:debt", "salary"], more: ["other"] };
   const saved = await saveMember(owner, workspaceId, { categoryOrder, incomeCategoryOrder, tagOrder: { shown: [], more: ["t1", "t1", "t2"] } });
   assert.equal(saved.statusCode, 200, saved.body);
   assert.deepEqual(saved.json().settings, { categoryOrder, incomeCategoryOrder, tagOrder: { shown: [], more: ["t1", "t2"] } }, "an id of a removed category may stay");
   assert.deepEqual((await bootstrap(device(owner.userId), workspaceId)).json().settings.incomeCategoryOrder, incomeCategoryOrder);
   assert.deepEqual((await bootstrap(member, workspaceId)).json().settings, {}, "another member keeps the shared layout");
+
+  for (const key of ["expenseDebtHidden", "incomeDebtHidden"]) {
+    assert.equal((await saveMember(owner, workspaceId, { [key]: "yes" })).statusCode, 400);
+    assert.equal((await saveMember(owner, workspaceId, { [key]: true })).statusCode, 200);
+    assert.equal((await bootstrap(device(owner.userId), workspaceId)).json().settings[key], true);
+    assert.deepEqual((await bootstrap(member, workspaceId)).json().settings, {});
+    assert.equal((await saveMember(owner, workspaceId, { [key]: null })).json().settings[key], undefined);
+  }
 
   for (const order of [
     { shown: ["products"], more: ["products"] },

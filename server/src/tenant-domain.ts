@@ -129,13 +129,14 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     // подгружаются с экрана истории по запросу (GET /expenses?to=…), чтобы стартовый ответ не рос вместе с историей.
     const expensesSince = bootstrapWindowStart(today);
     const lower = utcBound(expensesSince, -1);
-    // У старых записей не читаем поля и связи тегов. Отменённые банком остаются в истории.
+    // Карточке займов нужны все даты. Обычные траты загружаем за окно истории.
     const rows = followUp ? [] : app.db.prepare(`${EXPENSE_SELECT}
-      WHERE e.workspace_id=? AND e.deleted_at IS NULL AND e.occurred_at >= ?
+      WHERE e.workspace_id=? AND e.deleted_at IS NULL AND (e.occurred_at >= ? OR e.category_id IS NULL)
       ORDER BY e.occurred_at DESC,e.id DESC`).all(workspaceId, lower) as ExpenseRow[];
     const days = new Set<string>();
     const expenses = rows.filter((row) => {
       const day = localDateKey(row.occurred_at, timeZone);
+      if (row.category_id === null) return true;
       if (day < expensesSince) return false;
       days.add(day);
       return true;
@@ -161,20 +162,20 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     const goal = readGoal(app, workspaceId);
     const goalCurrencies = [...goal.plans, ...goal.months].map((item) => item.currency);
     // Нужны и дни без записей. При другой валюте аналитики готовим курсы уже к первому сохранению.
-    if (places.length || goal.plans.length || (incomes.length && analyticsCurrency !== workspace.currency)) {
+    if (places.length || goal.plans.length || (incomes.some((row) => row.category_id !== null) && analyticsCurrency !== workspace.currency)) {
       extraDays.push(today, ...walletRateDays(today, placeAmounts, places.length > 0));
     }
-    for (const row of incomes) days.add(localDateKey(row.occurred_at, timeZone));
+    for (const row of incomes) if (row.category_id !== null) days.add(localDateKey(row.occurred_at, timeZone));
     for (const day of extraDays) days.add(day);
     const codes = new Set(["RSD", "EUR", "USD", analyticsCurrency, workspace.currency, ...goalCurrencies]);
-    for (const row of expenses) codes.add(row.currency);
-    for (const row of incomes) codes.add(row.currency);
+    for (const row of expenses) if (row.category_id !== null) codes.add(row.currency);
+    for (const row of incomes) if (row.category_id !== null) codes.add(row.currency);
     for (const code of placeCurrencies) codes.add(code);
     if (followUp) {
       // Для уточнения нужны только даты и валюты. Не собираем теги и не сортируем записи повторно.
       const records = app.db.prepare(`SELECT currency,occurred_at,1 AS expense FROM expenses
-        WHERE workspace_id=? AND deleted_at IS NULL AND occurred_at>=?
-        UNION ALL SELECT currency,occurred_at,0 FROM incomes WHERE workspace_id=? AND deleted_at IS NULL`);
+        WHERE workspace_id=? AND deleted_at IS NULL AND category_id IS NOT NULL AND occurred_at>=?
+        UNION ALL SELECT currency,occurred_at,0 FROM incomes WHERE workspace_id=? AND deleted_at IS NULL AND category_id IS NOT NULL`);
       for (const row of records.iterate(workspaceId, lower, workspaceId) as Iterable<{ currency: string; occurred_at: string; expense: number }>) {
         const day = localDateKey(row.occurred_at, timeZone);
         if (row.expense && day < expensesSince) continue;
@@ -185,7 +186,7 @@ async function registerBootstrapRoute(app: FastifyInstance): Promise<void> {
     }
     const rates = { ...dailyRates(app, codes, days, coins, today), ...(pending && { pending: true }) };
     const older = app.db.prepare(`SELECT COUNT(*) AS count FROM expenses
-      WHERE workspace_id=? AND deleted_at IS NULL AND occurred_at < ?`).get(workspaceId, lower) as { count: number };
+      WHERE workspace_id=? AND deleted_at IS NULL AND category_id IS NOT NULL AND occurred_at < ?`).get(workspaceId, lower) as { count: number };
     const catalogue = coinCatalogue(app);
     const categories = readCategories(app, workspaceId, true);
     const tags = app.db.prepare(TAGS_ORDERED).all(workspaceId) as TagRow[];

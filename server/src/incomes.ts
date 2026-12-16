@@ -1,3 +1,5 @@
+import { categoryColumn, changeCategory, recordCategory, validateCategory, type LoanColumns, type RecordCategory } from "./debts.js";
+import { DEBT_CATEGORY } from "./shared/debts.js";
 import { injectedPrincipal } from "./workspace-injection.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -27,12 +29,11 @@ export type IncomeCategoryRow = {
   archived_at: string | null;
 };
 
-export type IncomeRow = {
+export type IncomeRow = LoanColumns & {
   workspace_id: string;
   id: string;
   amount_minor: number;
   currency: string;
-  category_id: string;
   occurred_at: string;
   note: string | null;
   created_by_user_id: string | null;
@@ -42,11 +43,10 @@ export type IncomeRow = {
   deleted_at: string | null;
 };
 
-export type IncomeInput = {
+export type IncomeInput = RecordCategory & {
   id: string;
   amountMinor: number;
   currency: string;
-  categoryId: string;
   occurredAt: string;
   note?: string | null;
   version?: number;
@@ -71,7 +71,7 @@ export function incomeJson(row: IncomeRow) {
     id: row.id,
     amountMinor: row.amount_minor,
     currency: row.currency,
-    categoryId: row.category_id,
+    ...recordCategory(row),
     occurredAt: row.occurred_at,
     note: row.note,
     createdByUserId: row.created_by_user_id,
@@ -91,7 +91,8 @@ function validate(input: IncomeInput): string | undefined {
   if (!isUuid(input.id)) return "id must be a UUID";
   if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) return "amountMinor must be a positive safe integer";
   if (!isCurrency(input.currency)) return "currency must be an ISO 4217 code";
-  if (typeof input.categoryId !== "string" || !input.categoryId) return "categoryId is required";
+  const categoryError = validateCategory(input);
+  if (categoryError) return categoryError;
   if (!isTimestamp(input.occurredAt)) return "occurredAt must be an ISO timestamp";
   if (input.note !== undefined && input.note !== null && (typeof input.note !== "string" || input.note.length > 500)) return "note must be at most 500 characters";
   return undefined;
@@ -118,21 +119,22 @@ export function createIncome(
   if (existing) {
     const compatible = existing.amount_minor === input.amountMinor
       && existing.currency === input.currency
-      && existing.category_id === input.categoryId
+      && existing.category_id === categoryColumn(input.categoryId)
+      && existing.returned_on === (input.returnedOn ?? null)
       && existing.occurred_at === new Date(input.occurredAt).toISOString()
       && existing.note === normalizedNote(input.note);
     return compatible
       ? { status: "existing", income: incomeJson(existing) }
       : { error: "Income id already exists with different fields", code: "IDEMPOTENCY_CONFLICT", current: incomeJson(existing) };
   }
-  const category = app.db.prepare(`SELECT 1 FROM income_categories
+  const category = input.categoryId === DEBT_CATEGORY.id || app.db.prepare(`SELECT 1 FROM income_categories
     WHERE workspace_id=? AND id=? AND archived_at IS NULL`).get(workspaceId, input.categoryId);
   if (!category) return { error: "Income category not found or archived", code: "CATEGORY_INVALID" };
   const now = new Date().toISOString();
   app.db.prepare(`INSERT INTO incomes
-    (workspace_id,id,amount_minor,currency,category_id,occurred_at,note,created_by_user_id,version,created_at,updated_at)
-    VALUES (?,?,?,?,?,?,?,?,1,?,?)`)
-    .run(workspaceId, input.id, input.amountMinor, input.currency, input.categoryId,
+    (workspace_id,id,amount_minor,currency,category_id,returned_on,occurred_at,note,created_by_user_id,version,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,1,?,?)`)
+    .run(workspaceId, input.id, input.amountMinor, input.currency, categoryColumn(input.categoryId), input.returnedOn ?? null,
       new Date(input.occurredAt).toISOString(), normalizedNote(input.note), createdByUserId, now, now);
   return { status: "created", income: incomeJson(readIncome(app, workspaceId, input.id)!) };
 }
@@ -154,7 +156,7 @@ export function updateIncome(
     id,
     amountMinor: input.amountMinor ?? current.amount_minor,
     currency: input.currency ?? current.currency,
-    categoryId: input.categoryId ?? current.category_id,
+    ...changeCategory(input, current),
     occurredAt: input.occurredAt ?? current.occurred_at,
     note: input.note === undefined ? current.note : input.note
   };
@@ -163,12 +165,12 @@ export function updateIncome(
   const category = app.db.prepare("SELECT archived_at FROM income_categories WHERE workspace_id=? AND id=?")
     .get(workspaceId, merged.categoryId) as { archived_at: string | null } | undefined;
   // Как и у трат: скрытая категория остаётся у своей записи, чтобы сумму и дату можно было править, но выбрать её заново нельзя.
-  if (!category || (category.archived_at && merged.categoryId !== current.category_id)) {
+  if (merged.categoryId !== DEBT_CATEGORY.id && (!category || (category.archived_at && merged.categoryId !== current.category_id))) {
     return { error: "Income category not found or archived", code: "CATEGORY_INVALID" };
   }
-  app.db.prepare(`UPDATE incomes SET amount_minor=?,currency=?,category_id=?,occurred_at=?,note=?,deleted_at=NULL,
+  app.db.prepare(`UPDATE incomes SET amount_minor=?,currency=?,category_id=?,returned_on=?,occurred_at=?,note=?,deleted_at=NULL,
     version=version+1,updated_at=? WHERE workspace_id=? AND id=? AND version=?`)
-    .run(merged.amountMinor, merged.currency, merged.categoryId, new Date(merged.occurredAt).toISOString(),
+    .run(merged.amountMinor, merged.currency, categoryColumn(merged.categoryId), merged.returnedOn ?? null, new Date(merged.occurredAt).toISOString(),
       normalizedNote(merged.note), new Date().toISOString(), workspaceId, id, input.version);
   return { income: incomeJson(readIncome(app, workspaceId, id)!) };
 }
@@ -381,7 +383,8 @@ export async function registerIncomeRoutes(app: FastifyInstance): Promise<void> 
     const values: unknown[] = [workspaceId];
     if (q.from) { where.push("occurred_at >= ?"); values.push(new Date(q.from).toISOString()); }
     if (q.to) { where.push("occurred_at <= ?"); values.push(new Date(q.to).toISOString()); }
-    if (q.categoryId) { where.push("category_id = ?"); values.push(q.categoryId); }
+    if (q.categoryId === DEBT_CATEGORY.id) where.push("category_id IS NULL");
+    else if (q.categoryId) { where.push("category_id = ?"); values.push(q.categoryId); }
     if (q.currency) { where.push("currency = ?"); values.push(q.currency.toUpperCase()); }
     if (q.cursor) {
       const separator = q.cursor.lastIndexOf("|");

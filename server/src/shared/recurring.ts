@@ -1,3 +1,4 @@
+import { countsInTotals } from './debts.js'
 import { monthDateRange } from './dates.js'
 
 type Income = { amountMinor: number; currency: string; categoryId: string; occurredAt: string; deletedAt: string | null }
@@ -11,7 +12,7 @@ export function recurringForMonth(month: string, incomes: readonly Income[], dat
   const earlier = new Set<string>()
   const latest = new Map<string, Income>()
   for (const income of incomes) {
-    if (income.deletedAt) continue
+    if (!countsInTotals(income) || income.deletedAt) continue
     const date = dateOf(income.occurredAt)
     if (date < first || date >= `${month}-01`) continue
     if (date < previous) earlier.add(income.categoryId)

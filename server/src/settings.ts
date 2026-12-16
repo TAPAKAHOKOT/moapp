@@ -155,12 +155,16 @@ const ACCOUNT_SETTINGS: Readonly<Record<string, Normalize>> = {
   analyticsBlocks: blockLayout
 };
 
+const booleanSetting: Normalize = (value) => typeof value === "boolean" ? value : undefined;
+
 const MEMBER_SETTINGS: Readonly<Record<string, Normalize>> = {
   lastCurrency: normalizeCurrencyCode,
   analyticsCurrency: normalizeCurrencyCode,
   historyFilters,
   categoryOrder: screenOrder,
   incomeCategoryOrder: screenOrder,
+  expenseDebtHidden: booleanSetting,
+  incomeDebtHidden: booleanSetting,
   tagOrder: screenOrder
 };
 

@@ -1,14 +1,15 @@
+import { categoryColumn, changeCategory, recordCategory, validateCategory, type LoanColumns, type RecordCategory } from "./debts.js";
+import { DEBT_CATEGORY } from "./shared/debts.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { hasWorkspaceMembership, noStore, rejectsWorkspaceId, requireMutationOrigin, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
 import { isCurrency, isTimestamp, isUuid, jsonError, repeatedQueryError } from "./validation.js";
 
-export type ExpenseRow = {
+export type ExpenseRow = LoanColumns & {
   workspace_id: string;
   id: string;
   amount_minor: number;
   currency: string;
-  category_id: string;
   occurred_at: string;
   note: string | null;
   version: number;
@@ -41,11 +42,10 @@ function parseVoidReason(value: string | null): ExpenseVoidReason | null {
   try { return JSON.parse(value) as ExpenseVoidReason; } catch { return null; }
 }
 
-export type ExpenseInput = {
+export type ExpenseInput = RecordCategory & {
   id: string;
   amountMinor: number;
   currency: string;
-  categoryId: string;
   occurredAt: string;
   note?: string | null;
   tagIds?: string[];
@@ -82,7 +82,7 @@ export function expenseJson(row: ExpenseRow) {
     id: row.id,
     amountMinor: row.amount_minor,
     currency: row.currency,
-    categoryId: row.category_id,
+    ...recordCategory(row),
     occurredAt: row.occurred_at,
     note: row.note,
     tagIds: parseTagIds(row.tag_ids),
@@ -106,7 +106,8 @@ function validate(input: ExpenseInput): string | undefined {
   if (!isUuid(input.id)) return "id must be a UUID";
   if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) return "amountMinor must be a positive safe integer";
   if (!isCurrency(input.currency)) return "currency must be an ISO 4217 code";
-  if (typeof input.categoryId !== "string" || !input.categoryId) return "categoryId is required";
+  const categoryError = validateCategory(input);
+  if (categoryError) return categoryError;
   if (!isTimestamp(input.occurredAt)) return "occurredAt must be an ISO timestamp";
   if (input.note !== undefined && input.note !== null && (typeof input.note !== "string" || input.note.length > 500)) return "note must be at most 500 characters";
   if (input.tagIds !== undefined && !validTagIds(input.tagIds)) return `tagIds must be a unique array of at most ${MAX_EXPENSE_TAGS} tag ids`;
@@ -154,7 +155,8 @@ export function createExpense(
   if (existing) {
     const compatible = existing.amount_minor === input.amountMinor
       && existing.currency === input.currency
-      && existing.category_id === input.categoryId
+      && existing.category_id === categoryColumn(input.categoryId)
+      && existing.returned_on === (input.returnedOn ?? null)
       && existing.occurred_at === new Date(input.occurredAt).toISOString()
       && existing.note === normalizedNote(input.note)
       && (input.tagIds === undefined || sameTagIds(parseTagIds(existing.tag_ids), input.tagIds));
@@ -162,16 +164,16 @@ export function createExpense(
       ? { status: "existing", expense: expenseJson(existing) }
       : { error: "Expense id already exists with different fields", code: "IDEMPOTENCY_CONFLICT", current: expenseJson(existing) };
   }
-  const category = app.db.prepare(`SELECT 1 FROM categories
+  const category = input.categoryId === DEBT_CATEGORY.id || app.db.prepare(`SELECT 1 FROM categories
     WHERE workspace_id=? AND id=? AND archived_at IS NULL`).get(workspaceId, input.categoryId);
   if (!category) return { error: "Category not found or archived", code: "CATEGORY_INVALID" };
   const tagIds = input.tagIds ?? [];
   if (missingTag(app, workspaceId, tagIds)) return { error: "Tag not found", code: "TAG_INVALID" };
   const now = new Date().toISOString();
   app.db.prepare(`INSERT INTO expenses
-    (workspace_id,id,amount_minor,currency,category_id,occurred_at,note,version,created_at,updated_at,source_transaction_id,created_by_user_id)
-    VALUES (?,?,?,?,?,?,?,1,?,?,?,?)`)
-    .run(workspaceId, input.id, input.amountMinor, input.currency, input.categoryId,
+    (workspace_id,id,amount_minor,currency,category_id,returned_on,occurred_at,note,version,created_at,updated_at,source_transaction_id,created_by_user_id)
+    VALUES (?,?,?,?,?,?,?,?,1,?,?,?,?)`)
+    .run(workspaceId, input.id, input.amountMinor, input.currency, categoryColumn(input.categoryId), input.returnedOn ?? null,
       new Date(input.occurredAt).toISOString(), normalizedNote(input.note), now, now,
       options.sourceTransactionId ?? null, options.createdByUserId ?? null);
   if (tagIds.length) replaceTags(app, workspaceId, input.id, tagIds);
@@ -195,7 +197,7 @@ export function updateExpense(
     id,
     amountMinor: input.amountMinor ?? current.amount_minor,
     currency: input.currency ?? current.currency,
-    categoryId: input.categoryId ?? current.category_id,
+    ...changeCategory(input, current),
     occurredAt: input.occurredAt ?? current.occurred_at,
     note: input.note === undefined ? current.note : input.note,
     ...(input.tagIds === undefined ? {} : { tagIds: input.tagIds })
@@ -206,13 +208,13 @@ export function updateExpense(
     WHERE workspace_id=? AND id=?`).get(workspaceId, merged.categoryId) as { archived_at: string | null } | undefined;
   // An archived category may stay attached to its existing expense so the
   // amount, note, currency or date remain editable. It cannot be newly chosen.
-  if (!category || (category.archived_at && merged.categoryId !== current.category_id)) {
+  if (merged.categoryId !== DEBT_CATEGORY.id && (!category || (category.archived_at && merged.categoryId !== current.category_id))) {
     return { error: "Category not found or archived", code: "CATEGORY_INVALID" };
   }
   if (merged.tagIds && missingTag(app, workspaceId, merged.tagIds)) return { error: "Tag not found", code: "TAG_INVALID" };
-  app.db.prepare(`UPDATE expenses SET amount_minor=?,currency=?,category_id=?,occurred_at=?,note=?,deleted_at=NULL,
+  app.db.prepare(`UPDATE expenses SET amount_minor=?,currency=?,category_id=?,returned_on=?,occurred_at=?,note=?,deleted_at=NULL,
     version=version+1,updated_at=? WHERE workspace_id=? AND id=? AND version=?`)
-    .run(merged.amountMinor, merged.currency, merged.categoryId, new Date(merged.occurredAt).toISOString(),
+    .run(merged.amountMinor, merged.currency, categoryColumn(merged.categoryId), merged.returnedOn ?? null, new Date(merged.occurredAt).toISOString(),
       normalizedNote(merged.note), new Date().toISOString(), workspaceId, id, input.version);
   if (merged.tagIds) replaceTags(app, workspaceId, id, merged.tagIds);
   return { expense: expenseJson(readExpense(app, workspaceId, id)!) };
@@ -297,6 +299,7 @@ export function splitExpense(
     throw new ExpenseSplitError({ error: "A declined expense cannot be split", code: "EXPENSE_VOIDED", current: expenseJson(current) });
   }
   // Части спрашивают только суммы: категория, заметка и теги наследуются, а меняются потом на самой записи.
+  if (current.category_id === null) throw new ExpenseSplitError({ error: "Cannot split a loan", code: "VALIDATION" });
   const parsed = parseSplitParts(rawParts, current.amount_minor, current.category_id);
   if ("error" in parsed) throw new ExpenseSplitError(parsed);
   const inheritedTags = parseTagIds(current.tag_ids);
@@ -353,7 +356,8 @@ export async function registerExpenseRoutes(app: FastifyInstance): Promise<void>
     const values: unknown[] = [workspaceId];
     if (q.from) { where.push("e.occurred_at >= ?"); values.push(new Date(q.from).toISOString()); }
     if (q.to) { where.push("e.occurred_at <= ?"); values.push(new Date(q.to).toISOString()); }
-    if (q.categoryId) { where.push("e.category_id = ?"); values.push(q.categoryId); }
+    if (q.categoryId === DEBT_CATEGORY.id) where.push("e.category_id IS NULL");
+    else if (q.categoryId) { where.push("e.category_id = ?"); values.push(q.categoryId); }
     if (q.tagId) { where.push("EXISTS (SELECT 1 FROM expense_tags f WHERE f.workspace_id=e.workspace_id AND f.expense_id=e.id AND f.tag_id=?)"); values.push(q.tagId); }
     if (q.currency) { where.push("e.currency = ?"); values.push(q.currency.toUpperCase()); }
     if (q.cursor) {
