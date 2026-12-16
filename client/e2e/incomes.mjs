@@ -212,7 +212,7 @@ async function checkEntryLayout(page) {
       await live.locator('.topline-edit').waitFor()
       await entry.locator('.entry-lower-preview').waitFor({ state: 'detached' })
       const saved = await layout()
-      await entry.locator('.entry-new').click()
+      await entry.getByRole('button', { name: kind === 'Доход' ? 'Новый доход' : 'Новый расход', exact: true }).click()
       await live.locator('.kind-switch').waitFor()
       await entry.locator('.entry-lower-preview').waitFor({ state: 'detached' })
       const again = await layout()

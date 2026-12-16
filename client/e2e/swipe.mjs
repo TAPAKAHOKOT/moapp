@@ -24,7 +24,11 @@ const snapshot = () => page.evaluate(() => {
     asides,
     preview: Boolean(document.querySelector('.entry-lower-preview')),
     previewOpacity: document.querySelector('.entry-lower-preview')?.style.opacity,
-    actions: document.querySelector('.entry-actions')?.style.opacity,
+    actions: [...document.querySelectorAll('.entry-new')].map((button) => ({
+      card: button.closest('.entry-card')?.className ?? 'overlay',
+      x: button.getBoundingClientRect().left,
+      inert: Boolean(button.closest('[inert]')),
+    })),
     editing: document.querySelector('.entry-view')?.classList.contains('editing'),
   }
 })
