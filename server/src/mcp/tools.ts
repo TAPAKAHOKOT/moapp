@@ -1,3 +1,4 @@
+import { DEBT_CATEGORY } from "../shared/debts.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { DEFAULT_TIME_ZONE, isTimeZone, localDateKey } from "../calendar.js";
@@ -16,6 +17,8 @@ export const uuid = z.uuid();
 export const id = uuid.optional().describe("Provide a UUID and reuse it for retries.");
 // Path segments include built-in IDs such as products and side-job. No URL syntax.
 export const key = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
+export const recordCategory = z.union([key, z.literal(DEBT_CATEGORY.id)])
+  .describe("Use builtin:debt for Займ. Each loan is independent and excluded from spending and income.");
 export const version = z.number().int().positive().describe("Current version from the record. Re-read on conflict.");
 export const limit = z.number().int().min(1).max(200).default(100);
 export const today = (zone: string) => localDateKey(new Date(), zone);
@@ -81,6 +84,7 @@ export function present(record: Data, zone: string, fallback?: string): Data {
       result[field.slice(0, -5)] = decimalString(value, scale);
     }
   }
+  if (record.categoryId === DEBT_CATEGORY.id) result.category = DEBT_CATEGORY.name;
   return result;
 }
 

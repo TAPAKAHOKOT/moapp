@@ -1,3 +1,4 @@
+import { DEBT_CATEGORY } from "../shared/debts.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DEFAULT_TIME_ZONE, localDateKey, utcBound } from "../calendar.js";
@@ -7,7 +8,7 @@ import { recurringForMonth } from "../shared/recurring.js";
 import { isTimestamp } from "../validation.js";
 import {
   type Context, type Data, ToolError, currency, date, decimal, id, key, limit, localNoon, money, month, present,
-  requestError, toMinor, today, tool, tz, uuid, version
+  recordCategory, requestError, toMinor, today, tool, tz, uuid, version
 } from "./tools.js";
 
 const filterId = z.string().min(1).max(100).optional();
@@ -29,7 +30,7 @@ function cursorOf(value: string) {
 }
 
 type Page = z.output<z.ZodObject<typeof spending>> & { tz?: string; text?: string | undefined; includeVoided?: boolean };
-type Row = (IncomeRow | ExpenseRow) & { category: string; pairs: string };
+type Row = (IncomeRow | ExpenseRow) & { category: string | null; pairs: string };
 
 function history({ app, workspace }: Context, kind: "expenses" | "incomes", args: Page, legacy = false) {
   const { from, to, tagId, categoryId, currency, tz = DEFAULT_TIME_ZONE } = args;
@@ -38,7 +39,8 @@ function history({ app, workspace }: Context, kind: "expenses" | "incomes", args
   const where = ["e.workspace_id=?", "e.deleted_at IS NULL"];
   const values: string[] = [workspace.id];
   if (expenses && !args.includeVoided) where.push("e.voided_at IS NULL");
-  if (categoryId) { where.push("e.category_id=?"); values.push(categoryId); }
+  if (categoryId === DEBT_CATEGORY.id) where.push("e.category_id IS NULL");
+  else if (categoryId) { where.push("e.category_id=?"); values.push(categoryId); }
   if (currency) { where.push("e.currency=?"); values.push(currency); }
   if (tagId) {
     where.push("EXISTS (SELECT 1 FROM expense_tags f WHERE f.workspace_id=e.workspace_id AND f.expense_id=e.id AND f.tag_id=?)");
@@ -55,7 +57,7 @@ function history({ app, workspace }: Context, kind: "expenses" | "incomes", args
     JOIN tags t ON t.workspace_id=et.workspace_id AND t.id=et.tag_id
     WHERE et.workspace_id=e.workspace_id AND et.expense_id=e.id) AS pairs` : "";
   const rows = app.db.prepare(`SELECT e.*, c.name AS category${tags} FROM ${kind} e
-    JOIN ${expenses ? "categories" : "income_categories"} c ON c.workspace_id=e.workspace_id AND c.id=e.category_id
+    ${legacy ? "JOIN" : "LEFT JOIN"} ${expenses ? "categories" : "income_categories"} c ON c.workspace_id=e.workspace_id AND c.id=e.category_id
     WHERE ${where.join(" AND ")} ORDER BY e.occurred_at DESC, e.id DESC`).iterate(...values) as Iterable<Row>;
   const records = [];
   const search = args.text?.toLowerCase();
@@ -66,7 +68,8 @@ function history({ app, workspace }: Context, kind: "expenses" | "incomes", args
     const pairs: [string, string][] = expenses ? JSON.parse(row.pairs) : [];
     pairs.sort((a, b) => a[1].localeCompare(b[1], "ru"));
     const names = pairs.map((pair) => pair[1]);
-    if (search && ![row.note, row.category, ...names].some((value) => value?.toLowerCase().includes(search))) continue;
+    const category = row.category_id === null ? DEBT_CATEGORY.name : row.category;
+    if (search && ![row.note, category, ...names].some((value) => value?.toLowerCase().includes(search))) continue;
     if (records.length === args.limit) {
       const { id, occurredAt } = records.at(-1)!;
       nextCursor = Buffer.from(JSON.stringify({ occurredAt, id })).toString("base64url");
@@ -75,7 +78,7 @@ function history({ app, workspace }: Context, kind: "expenses" | "incomes", args
     const item = legacy ? { id: row.id, occurredAt: row.occurred_at, note: row.note, categoryId: row.category_id }
       : expenses ? expenseJson(row as ExpenseRow) : incomeJson(row as IncomeRow);
     records.push({
-      ...item, date: day, category: row.category, ...money(row.amount_minor, row.currency),
+      ...item, date: day, category, ...money(row.amount_minor, row.currency),
       ...(expenses && { tags: names, tagIds: pairs.map((pair) => pair[0]) })
     });
   }
@@ -101,23 +104,24 @@ export const legacyHistory = tool("get_expense_history", "read", expenseDescript
 
 const note = z.string().max(500).nullable().optional();
 const tagIds = z.array(key).optional();
-const create = { id, amount: decimal, currency, categoryId: key, note, date, tz };
+const create = { id, amount: decimal, currency, categoryId: recordCategory, note, date, tz };
 const update = {
   id: uuid, version, amount: decimal.optional(), currency: currency.optional(),
-  categoryId: key.optional(), note, date: date.optional(), tz
+  categoryId: recordCategory.optional(), note, date: date.optional(), tz
 };
 const remove = { id: uuid, version, tz };
 
 async function save({ api }: Context, type: string, args: {
   id?: string | undefined; amount?: string | undefined; currency?: string | undefined; date?: string | undefined; tz: string;
-  version?: number; note?: string | null | undefined; tagIds?: string[] | undefined; categoryId?: string | undefined;
+  version?: number; returnedOn?: string | null; note?: string | null | undefined; tagIds?: string[] | undefined; categoryId?: string | undefined;
 }) {
   const { id = randomUUID(), amount, currency, date, tz, ...changes } = args;
   if ((amount === undefined) !== (currency === undefined)) throw new ToolError("Provide amount and currency together.");
   if (type.startsWith("update") && !amount && !date && !Object.keys(changes).some((field) => field !== "version")) {
     throw new ToolError("Specify at least one field to change.");
   }
-  const payload = { id, ...changes, ...(amount && currency && { currency, amountMinor: toMinor(amount, currency) }),
+  const payload = { id, ...changes,
+    ...(amount && currency && { currency, amountMinor: toMinor(amount, currency) }),
     ...(date && { occurredAt: localNoon(date, tz) }) };
   const result = await api("POST", "sync", { operations: [{ operationId: randomUUID(), type, payload }] });
   const [row] = result.results as [{ error?: { code: string; message: string }; current?: Data; expense?: Data; income?: Data }];
@@ -126,9 +130,19 @@ async function save({ api }: Context, type: string, args: {
 }
 
 export const records = [
-  tool("get_expense_history", "read", expenseDescription, { ...spending, text, tz, includeVoided: z.boolean().default(false) },
+  tool("set_loan_returned", "write", "Mark one Займ as returned today or clear its return date. Use the id, kind and version from the corresponding history. Never create a counter-entry.",
+    { kind: z.enum(["expense", "income"]), id: uuid, version, returned: z.boolean(), tz },
+    async (ctx, { kind, id, version, returned, tz }) => {
+      const expense = kind === "expense";
+      const loan = ctx.app.db.prepare(`SELECT 1 FROM ${expense ? "expenses" : "incomes"}
+        WHERE workspace_id=? AND id=? AND category_id IS NULL AND deleted_at IS NULL${expense ? " AND voided_at IS NULL" : ""}`)
+        .get(ctx.workspace.id, id);
+      if (!loan) throw new ToolError("Loan not found.");
+      return save(ctx, expense ? "updateExpense" : "updateIncome", { id, version, returnedOn: returned ? today(tz) : null, tz });
+    }),
+  tool("get_expense_history", "read", expenseDescription + " Filter by builtin:debt for loans you made. returnedOn is null until returned.", { ...spending, text, tz, includeVoided: z.boolean().default(false) },
     (ctx, args) => history(ctx, "expenses", args)),
-  tool("get_income_history", "read", "Read income payments newest first. Use inclusive calendar dates and nextCursor.",
+  tool("get_income_history", "read", "Read income payments newest first. Use inclusive calendar dates and nextCursor. Filter by builtin:debt for loans you took. returnedOn is null until returned.",
     { ...filters, text, tz }, (ctx, args) => history(ctx, "incomes", args)),
   tool("list_income_sources", "read", "List income categories and recurring payments inferred from both previous months. There is no separate payment schedule.",
     { tz, month: month.optional(), includeArchived: z.boolean().default(false) }, async ({ app, api, workspace }, args) => {
@@ -137,18 +151,18 @@ export const records = [
       const incomes = app.db.prepare(`SELECT * FROM incomes WHERE workspace_id=? AND deleted_at IS NULL
         ORDER BY occurred_at DESC,id DESC`).all(workspace.id) as IncomeRow[];
       const recurring = recurringForMonth(selected, incomes.map(incomeJson), (time) => localDateKey(time, args.tz));
-      const sources = response.categories as Data[];
+      const sources: Data[] = [...response.categories as Data[], { ...DEBT_CATEGORY, builtIn: true }];
       return { month: selected, sources: sources.map((source) => {
         const payment = recurring.find((item) => item.categoryId === source.id);
         return { ...source, recurring: payment && !source.archivedAt ? present(payment, args.tz) : null };
       }) };
     }),
-  tool("create_expense", "write", "Add an expense in its own currency. Choose categoryId from list_categories.",
+  tool("create_expense", "write", "Add an expense in its own currency. Choose Займ for lending.",
     { ...create, tagIds }, (ctx, args) => save(ctx, "createExpense", args)),
   tool("update_expense", "write", "Edit an expense. Send amount and currency together. tagIds replaces all tags. Use null to clear the note.",
     { ...update, tagIds }, (ctx, args) => save(ctx, "updateExpense", args)),
   tool("delete_expense", "destructive", "Delete an expense after user confirmation.", remove, (ctx, args) => save(ctx, "deleteExpense", args)),
-  tool("create_income", "write", "Record an income payment in its own currency. Use the source ID as categoryId.",
+  tool("create_income", "write", "Record an income payment in its own currency. Choose Займ for borrowing.",
     create, (ctx, args) => save(ctx, "createIncome", args)),
   tool("update_income", "write", "Edit an income payment. Send amount and currency together. Use null to clear the note.",
     update, (ctx, args) => save(ctx, "updateIncome", args)),

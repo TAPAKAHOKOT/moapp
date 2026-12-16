@@ -252,6 +252,9 @@ test("every tool succeeds for a member and hides foreign workspaces, with app ve
   await success("remove_goal");
   assert.equal((await success("get_goals")).goal, null);
   assert.equal((await bootstrap()).expenses.length, 1);
+  const loan = await success("create_income", { categoryId: "builtin:debt", amount: "1", currency: "EUR", date: today });
+  const marked = await success("set_loan_returned", { kind: "income", id: loan.id, version: loan.version, returned: true });
+  assert.equal(marked.returnedOn, today);
   assert.deepEqual(tested, new Set(tools.map((tool: { name: string }) => tool.name)));
 });
 
@@ -386,3 +389,77 @@ for (const available of [true, false]) {
     }
   });
 }
+
+test("займ в своём пространстве без разрешения недоступен этому подключению ChatGPT", async (t) => {
+  const { app, member, read, write, invoke, today, error } = await setup(t);
+  // У одного участника два подключения с разным выбором пространств на экране согласия.
+  const workspaceId = member.workspaceId;
+  const own = (await connect(app, member, "write", null, [workspaceId])).accessToken;
+  const categoryId = "builtin:debt";
+  for (const kind of ["expense", "income"] as const) {
+    const fields = { workspaceId, categoryId, currency: "EUR", amount: "1", date: today, note: "Личная запись" };
+    const created = (await invoke(own, `create_${kind}`, fields)).json().result.structuredContent;
+    assert.equal(created.categoryId, categoryId);
+    const { id, version } = created;
+    const mark = { kind, id, version, returned: true };
+    const history = `get_${kind}_history`;
+    for (const [token, name, args] of [
+      [read, history, { workspaceId, categoryId }],
+      [write, `create_${kind}`, fields],
+      [write, `update_${kind}`, { workspaceId, id, version, categoryId, amount: "2" }],
+      [write, "set_loan_returned", { workspaceId, ...mark }]
+    ] as const) {
+      const denied = await invoke(token, name, args);
+      assert.equal(denied.json().result.isError, true, name);
+      assert.equal(denied.json().result.content[0].text, "Workspace not found.", name);
+      assert.doesNotMatch(denied.body, /Личная запись|returnedOn/);
+    }
+    // В разрешённом пространстве тот же идентификатор не даёт доступа к займу из другого.
+    await error("set_loan_returned", mark, /Loan not found/);
+    const result = (await invoke(own, history, { workspaceId, categoryId })).json().result.structuredContent;
+    const rows = result[kind === "expense" ? "expenses" : "incomes"];
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].id, id);
+    assert.equal(rows[0].version, version);
+    assert.equal(rows[0].returnedOn, null);
+    assert.equal((await invoke(own, "set_loan_returned", { workspaceId, ...mark })).json().result.structuredContent.returnedOn, today);
+  }
+});
+
+test("займы в ChatGPT независимы, не меняют кошельки, график и аналитику", async (t) => {
+  const { success, error, today, old, invoke, workspaceId } = await setup(t);
+  const categoryId = (await success("list_categories")).categories.at(-1).id;
+  assert.equal(categoryId, "builtin:debt");
+  assert.equal((await success("list_income_sources")).sources.at(-1).id, categoryId);
+  const first = monthDateRange(today, -2).from;
+  const prev = monthDateRange(today, -1).from;
+  const report = () => success("get_analytics", { from: first, to: today });
+  const before = await report();
+  const wallets = await success("list_wallets");
+  const base = { currency: "RSD", categoryId, amount: "2.00" };
+  const created = await success("create_expense", { ...base, date: first, amount: "8", note: "Залог" });
+  for (const date of [first, prev]) await success("create_income", { ...base, date });
+  const after = await report();
+  assert.deepEqual(after.spending, before.spending);
+  assert.deepEqual(after.balance, before.balance);
+  assert.deepEqual(after.moneyByMonth, before.moneyByMonth);
+  assert.deepEqual(await success("list_wallets"), wallets);
+  assert.equal(created.categoryId, categoryId);
+  const entry = (await success("get_expense_history", { categoryId, text: "займ" })).expenses[0];
+  assert.equal(entry.categoryId, categoryId);
+  assert.equal(entry.category, "Займ");
+  assert.equal(entry.note, "Залог");
+  assert.equal((await success("get_income_history")).incomes[0].returnedOn, null);
+  assert.deepEqual((await invoke(old, "get_expense_history", { workspaceId })).json().result.structuredContent.expenses, []);
+  assert.ok((await success("list_income_sources")).sources.every((s: {recurring: unknown}) => !s.recurring));
+  const mark = { id: created.id, kind: "expense", version: 1, returned: true };
+  assert.equal((await success("set_loan_returned", mark)).returnedOn, today);
+  assert.equal((await success("get_expense_history", { categoryId })).expenses[0].returnedOn, today);
+  await error("set_loan_returned", mark, /VERSION_CONFLICT/);
+  assert.equal((await success("set_loan_returned", { ...mark, returned: false, version: 2 })).returnedOn, null);
+  await success("update_expense", { id: created.id, version: 3, categoryId: "products" });
+  await error("set_loan_returned", { ...mark, version: 4 }, /Loan not found/);
+  assert.equal((await report()).spending.totalMinor, 800);
+  await success("update_expense", { id: created.id, version: 4, ...base });
+  assert.deepEqual((await report()).spending, before.spending);
+});

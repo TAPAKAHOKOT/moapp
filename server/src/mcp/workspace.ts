@@ -1,8 +1,9 @@
+import { DEBT_CATEGORY } from "../shared/debts.js";
 import { z } from "zod";
 import { listPendingTransactions } from "../card-queue.js";
 import { goalEntry } from "../shared/savings.js";
 import { readGoal } from "../goals.js";
-import { currency, decimal, id, key, limit, month, present, today, tool, ToolError, toMinor, tz, version } from "./tools.js";
+import { currency, decimal, id, key, limit, month, present, recordCategory, today, tool, ToolError, toMinor, tz, version } from "./tools.js";
 
 const name = z.string().min(1).max(160);
 const directories = [
@@ -15,7 +16,10 @@ const queue = "integrations/card-queue/transactions";
 export const workspaceTools = [
   tool("list_categories", "read", "List spending categories, their versions and obligatory flags.",
     { includeArchived: z.boolean().default(false) },
-    ({ api }, args) => api("GET", "categories", undefined, { includeArchived: String(args.includeArchived) })),
+    async ({ api }, args) => {
+      const data = await api("GET", "categories", undefined, { includeArchived: String(args.includeArchived) });
+      return { ...data, categories: [...data.categories as unknown[], { ...DEBT_CATEGORY, builtIn: true }] };
+    }),
   tool("list_tags", "read", "List expense tags and their versions.", {}, ({ api }) => api("GET", "tags")),
   ...directories.flatMap(({ entity, path, label }) => [
     tool(`create_${entity}`, "write", `Add a new ${label}.`, {
@@ -59,7 +63,7 @@ export const workspaceTools = [
       return present({ transactions, pendingCount, nextOffset: next < pendingCount ? next : null }, tz);
     }),
   tool("classify_card_transaction", "write", "Record a pending card operation as an expense. Retry using the same transactionId.",
-    { transactionId: key, categoryId: key, tagIds: z.array(key).optional(), comment: z.string().max(200).optional(), tz },
+    { transactionId: key, categoryId: recordCategory, tagIds: z.array(key).optional(), comment: z.string().max(200).optional(), tz },
     async ({ api }, { transactionId, tz, ...fields }) => present(await api("POST", `${queue}/${transactionId}/classify`, fields), tz)),
   tool("ignore_card_transaction", "destructive", "Confirm before skipping a pending card operation without recording an expense.",
     { transactionId: key, tz }, async ({ api }, { transactionId, tz }) =>
