@@ -130,10 +130,12 @@ p {
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
 }
 
 .entry-card {
+  position: relative;
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
@@ -156,6 +158,11 @@ p {
   gap: 7px;
 }
 
+/* Во время свайпа и по «Новый» кнопки недоступны, но выглядят так же, как в покое. */
+.entry-actions button:disabled {
+  opacity: 1;
+}
+
 /* «Новый» в углу сохранённой записи: слово, а не значок, и своим цветом отделено от красной корзины рядом. */
 .entry-new {
   display: inline-flex;
@@ -169,7 +176,6 @@ p {
   font-size: calc(13px * var(--text-scale));
   font-weight: 700;
   white-space: nowrap;
-  transition: opacity .15s ease;
 }
 
 .entry-new:active:not(:disabled) {
@@ -184,7 +190,6 @@ p {
   color: var(--danger);
   display: grid;
   place-items: center;
-  transition: opacity .18s;
 }
 
 .icon-danger:active {

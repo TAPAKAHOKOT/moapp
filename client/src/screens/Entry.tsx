@@ -73,31 +73,34 @@ function NowLabel() {
   return formatEntryDate(isoToLocalInput(new Date().toISOString()))
 }
 
-export function EntryCard({ face, onDate, onCurrency, onKind, limitHit = 0 }: { face: CardFace; onDate?: () => void; onCurrency?: () => void; onKind?: (kind: RecordKind) => void; limitHit?: number }) {
-  const inert = onCurrency ? undefined : -1
+export function EntryCard({ face, onDate, onCurrency, onKind, actions, limitHit = 0 }: {
+  face: CardFace
+  onDate?: () => void
+  onCurrency?: () => void
+  onKind?: (kind: RecordKind) => void
+  actions?: { ref: React.Ref<HTMLDivElement>; onNew: () => void; onRemove: () => void; jumpingNew: boolean }
+  limitHit?: number
+}) {
+  const tabIndex = onCurrency ? undefined : -1
   const income = face.record === 'income'
+  const inactive = !actions || actions.jumpingNew
   return <>
     <header className={`topline${face.kind === 'edit' ? ' topline-edit' : ''}`}>
       <div>
         {face.kind === 'new' && face.switchable ? <KindSwitch value={face.record ?? 'expense'} onChange={onKind}/>
           : <p className="eyebrow">{face.title}</p>}
-        <button type="button" className="date-chip" onClick={onDate} tabIndex={inert}><span>{face.date}</span><ChevronIcon/></button>
+        <button type="button" className="date-chip" onClick={onDate} tabIndex={tabIndex}><span>{face.date}</span><ChevronIcon/></button>
       </div>
     </header>
     <div className="amount-row">
       <output key={limitHit} className={`amount-value${face.amount ? '' : ' empty'}${limitHit ? ' limit' : ''}${income ? ' income' : ''}`} data-size={amountSize(face.amount)} aria-label={income ? 'Сумма дохода' : 'Сумма'}>{income && <span className="amount-sign" aria-hidden="true">+</span>}{formatAmountInput(face.amount) || '0'}</output>
-      <button type="button" onClick={onCurrency} tabIndex={inert}>{face.currency}<ChevronIcon/></button>
+      <button type="button" onClick={onCurrency} tabIndex={tabIndex}>{face.currency}<ChevronIcon/></button>
     </div>
+    {face.kind === 'edit' && <div ref={actions?.ref} className="entry-actions" inert={inactive} aria-hidden={!actions}>
+      <button type="button" className="entry-new" disabled={inactive} onClick={actions?.onNew} aria-label={income ? 'Новый доход' : 'Новый расход'}>Новый</button>
+      <button type="button" className="icon-danger entry-delete" disabled={inactive} onClick={actions?.onRemove} aria-label={income ? 'Удалить доход' : 'Удалить расход'}><TrashIcon/></button>
+    </div>}
   </>
-}
-
-// Блок действий над расходом («новый» и «удалить») проявляется и гаснет вместе с карточкой, а не скачком при подмене.
-export const ENTRY_ACTIONS_HIDDEN: React.CSSProperties = { opacity: 0, transform: 'scale(.82)' }
-
-function styleEntryActions(node: HTMLElement | null, presence: number) {
-  if (!node) return
-  node.style.opacity = String(presence)
-  node.style.transform = `scale(${0.82 + presence * 0.18})`
 }
 
 export function DateSheet({ value, onClose, onPick }: { value: string; onClose: () => void; onPick: (value: string) => void }) {
@@ -471,7 +474,6 @@ export const EntryView = memo(function EntryView({ online: available = true, use
     const strip = node.querySelector('.tag-strip')
     if (strip && strip.scrollLeft !== scroll) strip.scrollLeft = scroll
   }, [swipePreview])
-  const cancelActions = useRef<(() => void) | null>(null)
   const offset = useRef(0)
   const swapped = useRef(false)
   const committing = useRef(false)
@@ -485,7 +487,12 @@ export const EntryView = memo(function EntryView({ online: available = true, use
     const land = landing.current
     if (land) { landing.current = null; land() }
   }
-  const placeTrack = (node: HTMLElement, dx: number) => { node.style.transform = `translateX(${dx}px)`; offset.current = dx }
+  const placeTrack = (node: HTMLElement, dx: number) => {
+    node.style.transform = `translateX(${dx}px)`
+    offset.current = dx
+    // Кнопки едут внутри карточки. У соседей они всегда inert, у живой — до отката или подмены.
+    actionsRef.current?.toggleAttribute('inert', dx !== 0 || committing.current || !!swipe.current?.active)
+  }
   useEffect(() => () => stopTrack(), [])
   // Черновик несохранённого нового расхода, чтобы свайп по истории не стирал набранное, и вид, в котором его набрали.
   const draft = useRef(EMPTY_FORM)
@@ -525,12 +532,6 @@ export const EntryView = memo(function EntryView({ online: available = true, use
       // Запись открыли посреди полёта (из «Истории»): полёт приземляется до показа новой карточки.
       stopTrack()
     }
-    // При свайпе новое состояние уже достигнуто анимацией; при удалении и открытии из истории кнопка мягко гаснет или проявляется сама.
-    const actions = actionsRef.current
-    const from = Number(actions?.style.opacity ?? 0)
-    const to = currentId ? 1 : 0
-    if (didSwap || from === to || prefersReducedMotion()) styleEntryActions(actions, to)
-    else cancelActions.current = animateFrames(180, (progress) => styleEntryActions(actions, from + (to - from) * trackEasing(progress)))
     clearTimeout(previewTimer.current)
     if (didSwap) {
       // Живой слой получает новую запись следующим рендером; на этот кадр его переходы выключены, чтобы под превью
@@ -542,7 +543,6 @@ export const EntryView = memo(function EntryView({ online: available = true, use
       styleCrossfade(0)
       setSwipePreview(null)
     }
-    return () => cancelActions.current?.()
   }, [currentId])
 
   // Новый расход попадает в список, когда его карточка доехала: перерисовка остальных экранов под новую запись иначе
@@ -930,21 +930,17 @@ export const EntryView = memo(function EntryView({ online: available = true, use
     // Ширину читаем до записи стилей: чтение после записи заставляет браузер синхронно пересчитывать раскладку на каждом движении пальца.
     const span = node.clientWidth + CARD_GAP
     stopTrack()
-    cancelActions.current?.()
     clearTimeout(previewTimer.current)
     lowerLiveRef.current?.classList.remove('settling')
     // При откате направление и сосед определяются сдвигом под пальцем: конечная точка уже ноль.
     const from = offset.current
     const direction = swipeDirection(dx || from)
     const preview = canMove(direction) && Boolean(dx || from)
-    const sourcePresence = current ? 1 : 0
-    const targetPresence = !preview ? sourcePresence : direction === 'older' || newerNeighbour ? 1 : 0
     const target = preview && dx ? previewFor(direction) : null
     if (target) setSwipePreview((previous) => previous?.key === target.key ? previous : target)
     const draw = (position: number) => {
       placeTrack(node, position)
       const fraction = preview ? Math.min(Math.abs(position) / span, 1) : 0
-      styleEntryActions(actionsRef.current, sourcePresence + (targetPresence - sourcePresence) * fraction)
       styleCrossfade(fraction)
     }
     if (!duration) {
@@ -1358,13 +1354,10 @@ export const EntryView = memo(function EntryView({ online: available = true, use
     <div className="swipe-area" inert={editing}>
       <div className="entry-track" ref={trackRef}>
         {olderFace && <div className="entry-card aside older" aria-hidden="true"><EntryCard face={olderFace}/></div>}
-        <div className="entry-card"><EntryCard face={liveFace} limitHit={limitHit} onDate={() => setDateSheet(true)} onCurrency={() => setCurrencySheet(true)} onKind={switchKind}/></div>
+        <div className="entry-card"><EntryCard face={liveFace} limitHit={limitHit} onDate={() => setDateSheet(true)} onCurrency={() => setCurrencySheet(true)} onKind={switchKind}
+          actions={{ ref: actionsRef, onNew: startNew, onRemove: remove, jumpingNew }}/></div>
         {newerFace && <div className="entry-card aside newer" aria-hidden="true"><EntryCard face={newerFace}/></div>}
       </div>
-    </div>
-    <div ref={actionsRef} className="entry-actions" style={ENTRY_ACTIONS_HIDDEN} inert={!current || editing} aria-hidden={!current}>
-      <button type="button" className="entry-new" disabled={!current || jumpingNew} onClick={() => void startNew()} aria-label={income ? 'Новый доход' : 'Новый расход'}>Новый</button>
-      <button type="button" className="icon-danger entry-delete" disabled={!current || jumpingNew} onClick={remove} aria-label={income ? 'Удалить доход' : 'Удалить расход'}><TrashIcon/></button>
     </div>
     {editing
       ? <>{income

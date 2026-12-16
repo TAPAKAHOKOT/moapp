@@ -149,11 +149,14 @@ describe('expense card swipe', () => {
     fireEvent.pointerDown(entry, { pointerType: 'mouse', button: 0, clientX: 100, clientY: 20 })
     fireEvent.pointerMove(entry, { pointerType: 'mouse', clientX: 200, clientY: 20 })
     expect(track.style.transform).toBe('translateX(100px)')
+    expect(track.querySelectorAll('.entry-actions[inert]')).toHaveLength(2)
 
     fireEvent.pointerCancel(entry, { pointerType: 'mouse' })
     act(() => vi.runAllTimers())
 
     expect(track.style.transform).toBe('translateX(0px)')
+    expect(track.querySelectorAll('.entry-actions:not([inert])')).toHaveLength(1)
+    expect(track.querySelector('.aside.older .entry-actions[inert]')).not.toBeNull()
     expect(setCurrentId).not.toHaveBeenCalled()
   })
 
@@ -208,6 +211,29 @@ describe('expense card swipe', () => {
     return { id, amountMinor: 1_000, currency: 'RSD', categoryId: 'products', note: null, occurredAt: at, createdAt: at, updatedAt: at, version: 1, deletedAt: null }
   }
 
+  it('разблокирует кнопки только у приехавшей записи после смены карточек', () => {
+    vi.stubGlobal('ontouchstart', null)
+    vi.useFakeTimers()
+    const bootstrap = expenseBootstrap({ expenses: [savedExpense('newest', 10), savedExpense('older', 9)] })
+    const { container } = render(<StatefulEntry initial={bootstrap} currentId="newest"/>)
+    const track = container.querySelector<HTMLElement>('.entry-track')!
+    Object.defineProperty(track, 'clientWidth', { value: 390 })
+    const active = () => track.querySelector('.entry-card:not(.aside) .entry-actions:not([inert])')
+    expect(active()?.querySelector('button')).toBe(screen.getByRole('button', { name: 'Новый расход' }))
+    const point = { identifier: 1, clientX: 284, clientY: 100 }
+    fireEvent.touchStart(track, { touches: [{ ...point, clientX: 80 }] })
+    fireEvent.touchMove(track, { touches: [point] })
+    expect(track.style.transform).toBe('translateX(204px)')
+    expect(track.querySelectorAll('.entry-actions[inert]')).toHaveLength(2)
+    fireEvent.touchEnd(track, { changedTouches: [point] })
+    act(() => vi.advanceTimersByTime(60))
+    expect(track.querySelectorAll('.entry-actions[inert]')).toHaveLength(2)
+    expect(active()).toBeNull()
+    act(() => vi.runAllTimers())
+    expect(active()?.querySelector('.entry-delete')).toBe(screen.getByRole('button', { name: 'Удалить расход' }))
+    expect(track.querySelectorAll('.aside.newer .entry-actions[inert] button:disabled')).toHaveLength(2)
+  })
+
   // «Новый» в углу записи везёт к пустой карточке той же лентой, что и свайп, но сразу — даже если новее есть ещё записи.
   it('jumps from a deep record straight to the blank card with «Новый»', () => {
     vi.useFakeTimers()
@@ -219,6 +245,8 @@ describe('expense card swipe', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Новый расход' }))
     expect(entry.querySelector('.entry-card.aside.newer .eyebrow')?.textContent).toBe('Новый расход')
+    expect(entry.querySelector('.entry-card.aside.newer .entry-actions')).toBeNull()
+    expect(entry.querySelector('.entry-card:not(.aside) .entry-actions[inert]')).not.toBeNull()
     expect(setCurrentId).not.toHaveBeenCalled()
     act(() => vi.runAllTimers())
     expect(setCurrentId).toHaveBeenCalledWith(null)
@@ -2848,6 +2876,7 @@ describe('inserting a new record at the end of its flight', () => {
     await act(async () => {})
     expect(submit).toHaveBeenCalledTimes(1)
     expect(cache).not.toHaveBeenCalled()
+    expect(document.querySelector('.entry-track .entry-actions')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '3' }))
     // Поздний первый кадр начинает отсчёт, пауза в 300 мс даёт только 40 мс пути.
     for (const time of [500, 800, 840, 880, 920, 959]) frame(time)
@@ -2859,6 +2888,9 @@ describe('inserting a new record at the end of its flight', () => {
       expect.objectContaining({ amountMinor: 700, createdByUserId: 'user-a' }),
     ])
     expect(document.querySelector('.entry-card:not(.aside) .amount-value')?.textContent).toBe(kind === 'income' ? '+3' : '3')
+    expect(document.querySelector('.entry-card:not(.aside) .entry-actions')).toBeNull()
+    expect(document.querySelector('.aside.older .entry-actions[inert] .entry-new')?.getAttribute('aria-label'))
+      .toBe(kind === 'income' ? 'Новый доход' : 'Новый расход')
   })
 
   it('inserts immediately on landing if the response is late and only then reconciles it', async () => {
@@ -3599,7 +3631,7 @@ describe('an edit opened from «История»', () => {
 
     // В «Работе» — пустая карточка нового расхода, без кнопок записи из «Дома».
     expect(button()).toBe('Введите сумму')
-    expect(document.querySelector<HTMLElement>('.entry-actions')!.style.opacity).toBe('0')
+    expect(document.querySelector('.entry-card:not(.aside) .entry-actions')).toBeNull()
   })
 
   it('leaves a new expense begun on «Расход» alone when the refusal of the edit comes after it', async () => {

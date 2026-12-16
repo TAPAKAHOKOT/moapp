@@ -5324,11 +5324,6 @@ button.settings-row:disabled .settings-row-value {
   flex: 0 0 auto;
 }
 
-/* У кнопок над суммой прозрачность уже задана в style — приглушаем фильтром поверх неё. */
-.entry-view.arranging .entry-actions {
-  filter: opacity(.38);
-}
-
 .entry-arrange {
   display: flex;
   flex-direction: column;
@@ -5793,7 +5788,7 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .entry-view[data-side] .entry-actions {
-  right: calc(50% + 12px);
+  right: 12px;
 }
 
 .entry-view[data-side] .entry-lower {
@@ -5832,10 +5827,6 @@ button.settings-row:disabled .settings-row-value {
    получают всю высоту между суммой и цифрами. */
 .entry-view[data-week-column] .swipe-area {
   width: 36%;
-}
-
-.entry-view[data-week-column] .entry-actions {
-  right: calc(64% + 12px);
 }
 
 .entry-view[data-week-column] :is(.entry-lower-live, .entry-lower-preview) {

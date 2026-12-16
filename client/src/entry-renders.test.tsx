@@ -101,12 +101,13 @@ describe('«Сегодня» and «Как обычно» on «Расход»', (
     fireEvent.pointerDown(section, { ...point, clientX: 100 })
     fireEvent.pointerMove(section, point)
     fireEvent.pointerUp(section, point)
-    const actions = container.querySelector<HTMLElement>('.entry-actions')!
+    expect(track.querySelector('.entry-card:not(.aside) .entry-actions')).toBeNull()
+    const actions = track.querySelector<HTMLElement>('.aside.older .entry-actions')!
     const preview = container.querySelector<HTMLElement>('.entry-lower-preview')!
     const check = () => {
       const x = parseFloat(track.style.transform.slice('translateX('.length))
-      expect(Number(actions.style.opacity)).toBeCloseTo(x / 360)
-      expect(parseFloat(actions.style.transform.slice('scale('.length))).toBeCloseTo(.82 + .18 * x / 360)
+      expect(actions.hasAttribute('inert')).toBe(true)
+      expect(actions.style.opacity + actions.style.transform).toBe('')
       expect(Number(preview.style.opacity)).toBeCloseTo(x / 360)
       expect(actions.style.transition + preview.style.transition).toBe('')
       return x
