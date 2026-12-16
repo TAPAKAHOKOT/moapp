@@ -1,3 +1,4 @@
+import { countsInTotals } from '../../server/src/shared/debts'
 import type { BalanceData, Currency, Expense, Income, IncomeCategory, RateSnapshot } from './types'
 import { localDateKey, monthDateRange } from './utils'
 
@@ -88,7 +89,7 @@ export function phoneBalance(source: BalanceSource, target: string, period: Bala
   }
   // Счётчики — все записи периода, как у сервера; в суммы идут только те, что удалось перевести.
   for (const expense of source.expenses) {
-    if (expense.deletedAt || expense.voidedAt) continue
+    if (!countsInTotals(expense) || expense.deletedAt || expense.voidedAt) continue
     const date = localDateKey(expense.occurredAt, timeZone)
     if (date < period.seriesFrom || date > period.to) continue
     if (date >= period.from) expenseCount++
@@ -99,7 +100,7 @@ export function phoneBalance(source: BalanceSource, target: string, period: Bala
     if (date >= period.from) expenseMinor += amount
   }
   for (const income of source.incomes) {
-    if (income.deletedAt) continue
+    if (!countsInTotals(income) || income.deletedAt) continue
     const date = localDateKey(income.occurredAt, timeZone)
     if (date < period.seriesFrom || date > period.to) continue
     // Доход был и при пропуске курса или округлении до нуля.

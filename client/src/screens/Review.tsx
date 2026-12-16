@@ -1,3 +1,4 @@
+import type { WorkspaceBootstrap } from '../types'
 import { useEffect, useRef, useState } from 'react'
 import { WorkspaceApiError as ApiError, classifyCardTransaction, ignoreCardTransaction, listCardTransactions, recordedSplitParts, splitCardTransaction, undoCardTransaction, unsplitCardTransaction, type RecordedSplitPart } from '../workspace-api'
 import type { CardTransaction, Category, Currency, Expense, ScreenOrder, Tag } from '../types'
@@ -6,11 +7,11 @@ import { amountNumber, amountSize, pluralRu } from '../format'
 import { ExtrasRow, NoteSheet, TAG_COLORS, createTagOrReuse } from '../tags'
 import { CategorySheet, CategoryTiles, saveButtonLabel } from './Entry'
 import { SplitSheet } from './Split'
-import { categoryLayout } from '../screen-order'
+import { categoryLayout, DEBT_CATEGORY, entryTiles, type TileCategory } from '../screen-order'
 
 export type ReviewAction={transaction:CardTransaction;expenses?:Expense[];categoryId?:string;comment:string;tagIds:string[]}
 
-export function CardReviewView({ workspaceId, categories, currencies, tags=[], categoryOrder, tagOrder, onTag=()=>{}, online, onExpenses, onExpensesUndo, onStatus, pendingCount=0, active=true }: {workspaceId:string;categories:Category[];currencies:Currency[];tags?:Tag[];categoryOrder?:ScreenOrder;tagOrder?:ScreenOrder;onTag?:(tag:Tag)=>void;online:boolean;onExpenses:(expenses:Expense[])=>void;onExpensesUndo:(expenseIds:string[])=>void;onStatus:(status:{pendingCount:number})=>void;pendingCount?:number;active?:boolean}) {
+export function CardReviewView({ bootstrap, workspaceId, categories, currencies, tags=[], categoryOrder, tagOrder, onTag=()=>{}, online, onExpenses, onExpensesUndo, onStatus, pendingCount=0, active=true }: {bootstrap?:WorkspaceBootstrap;workspaceId:string;categories:Category[];currencies:Currency[];tags?:Tag[];categoryOrder?:ScreenOrder;tagOrder?:ScreenOrder;onTag?:(tag:Tag)=>void;online:boolean;onExpenses:(expenses:Expense[])=>void;onExpensesUndo:(expenseIds:string[])=>void;onStatus:(status:{pendingCount:number})=>void;pendingCount?:number;active?:boolean}) {
   const [items,setItems]=useState<CardTransaction[]>([])
   const [comment,setComment]=useState('')
   const [noteSheet,setNoteSheet]=useState(false)
@@ -27,7 +28,7 @@ export function CardReviewView({ workspaceId, categories, currencies, tags=[], c
   const {confirm,confirmation}=useConfirm()
   const current=items[0]
   // Ряд категорий повторяет «Расход» этого человека: его плитки, остальные — в шите за «Ещё N».
-  const {shown:main,more:additional}=categoryLayout(categories,categoryOrder)
+  const {shown:main,more:additional}=entryTiles(categoryLayout(categories),categoryOrder,!bootstrap || bootstrap.settings?.expenseDebtHidden)
   useEffect(()=>{
     const controller=new AbortController()
     setLoadState('loading')
@@ -54,6 +55,11 @@ export function CardReviewView({ workspaceId, categories, currencies, tags=[], c
     }).catch(()=>{/* the queue already on screen stays usable; the next trigger retries */}).finally(()=>{refreshing.current=false})
     return()=>{controller.abort();refreshing.current=false}
   },[active,pendingCount,workspaceId]) // eslint-disable-line react-hooks/exhaustive-deps
+  const chooseCategory=(category:TileCategory)=>{
+    tap(6)
+    setSelectedCategoryId(category.id)
+    setCategorySheet(false)
+  }
   const resetDraft=()=>{setComment('');setSelectedCategoryId(null);setSelectedTagIds([]);setCategorySheet(false);setNoteSheet(false);setSplitSheet(false);setSplitError('')}
   const removeCurrent=(transaction:CardTransaction,pendingCount:number)=>{setItems((value)=>value.filter((item)=>item.id!==transaction.id));resetDraft();onStatus({pendingCount})}
   const undo=async(action:ReviewAction)=>{
@@ -64,7 +70,15 @@ export function CardReviewView({ workspaceId, categories, currencies, tags=[], c
   }
   const classify=async(categoryId:string)=>{
     if(!current||busy||!online)return;const transaction=current;const action:ReviewAction={transaction,categoryId,comment,tagIds:selectedTagIds};setSelectedCategoryId(categoryId);setBusy(true);setError('')
-    try{const result=await classifyCardTransaction(workspaceId,transaction.id,categoryId,comment,selectedTagIds);action.expenses=result.expenses;onExpenses(result.expenses);removeCurrent(transaction,result.pendingCount);notify('Расход добавлен',{label:'Отменить',run:()=>void undo(action)});tap(8)}
+    try {
+      const loan = categoryId === DEBT_CATEGORY.id
+      const result = await classifyCardTransaction(workspaceId, transaction.id, categoryId, comment, selectedTagIds)
+      action.expenses = result.expenses
+      onExpenses(result.expenses)
+      removeCurrent(transaction, result.pendingCount)
+      notify(loan ? 'Займ записан' : 'Расход добавлен', { label: 'Отменить', run: () => void undo(action) })
+      tap(8)
+    }
     catch(reason){setError(reason instanceof ApiError?reason.message:'Не удалось сохранить расход')}
     finally{setBusy(false)}
   }
@@ -108,7 +122,7 @@ export function CardReviewView({ workspaceId, categories, currencies, tags=[], c
   const askRecorded=async(recorded:RecordedSplitPart[])=>{
     const claims=recorded.flatMap((part)=>part.expenses.map((expense)=>({id:expense.id,version:expense.version})))
     const listing=recorded.flatMap((part)=>part.expenses.map((expense)=>{
-      const category=categories.find((item)=>item.id===expense.categoryId)
+      const category=expense.categoryId===DEBT_CATEGORY.id ? DEBT_CATEGORY : categories.find((item)=>item.id===expense.categoryId)
       return `часть ${part.splitIndex} — ${amountNumber(expense.amountMinor,expense.currency,currencies)} ${expense.currency}${category?`, ${category.name}`:''}`
     })).join('; ')
     const many=claims.length>1
@@ -143,7 +157,8 @@ export function CardReviewView({ workspaceId, categories, currencies, tags=[], c
         </article>
         {!current.settled&&<p className="review-pending-note">Ожидает списания · сумма может уточниться после расчёта</p>}
       </div>
-      <CategoryTiles main={main} additional={additional} selectedId={selectedCategoryId} disabled={busy} onPick={(category)=>{tap(6);setSelectedCategoryId(category.id);setCategorySheet(false)}} onMore={()=>setCategorySheet(true)}/>
+      <CategoryTiles main={main} additional={additional} selectedId={selectedCategoryId} disabled={busy}
+        onPick={chooseCategory} onMore={()=>setCategorySheet(true)}/>
       <ExtrasRow tags={tags} order={tagOrder} selected={selectedTagIds} note={comment} disabled={busy} online={online} onChange={setSelectedTagIds} onNote={()=>setNoteSheet(true)} onCreate={(name)=>createTagOrReuse(workspaceId,name,TAG_COLORS[tags.length%TAG_COLORS.length]??null,onTag)}/>
       </div>
       <button type="button" className="primary review-save" disabled={busy||!online||!save?.canSave} onClick={()=>{if(selectedCategoryId)void classify(selectedCategoryId)}}>{busy?'Сохраняем…':save?.label}</button>
@@ -152,7 +167,7 @@ export function CardReviewView({ workspaceId, categories, currencies, tags=[], c
       <div className="review-secondary three">{current.splitIndex
         ?<button type="button" disabled={busy||!online} onClick={()=>void unsplit()}>Собрать части</button>
         :<button type="button" disabled={busy||!online} onClick={()=>{tap(6);setSplitError('');setSplitSheet(true)}}>Разделить</button>}<button type="button" disabled={busy||items.length<2} onClick={skip}>Пропустить</button><button type="button" disabled={busy||!online} onClick={()=>void ignore()}>Это не расход</button></div>
-      {categorySheet&&<CategorySheet categories={additional} selectedId={selectedCategoryId??undefined} onClose={()=>setCategorySheet(false)} onPick={(category)=>{setSelectedCategoryId(category.id);setCategorySheet(false)}}/>}
+      {categorySheet&&<CategorySheet categories={additional} selectedId={selectedCategoryId??undefined} onClose={()=>setCategorySheet(false)} onPick={chooseCategory}/>}
       {noteSheet&&<NoteSheet value={comment} onClose={()=>setNoteSheet(false)} onSave={(note)=>{setComment(note);setNoteSheet(false)}}/>}
       {splitSheet&&<SplitSheet totalMinor={current.amountMinor} currency={current.currency} currencies={currencies} busy={busy} error={splitError} onClose={()=>{setSplitSheet(false);setSplitError('')}} onSubmit={(amounts)=>void split(amounts)}/>}
     </>})():<div className="review-done"><span>✓</span><h3>Всё разобрано</h3><p>Новые операции появятся после обновления карты или новой выписки.</p></div>}

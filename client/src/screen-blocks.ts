@@ -1,3 +1,5 @@
+import { isLoan } from './loans'
+import { countsInTotals } from '../../server/src/shared/debts'
 import { goalFor } from './money-math'
 import { workspaceCurrency } from './utils'
 import type { AccountSettings, BlockLayout, WorkspaceBootstrap } from './types'
@@ -21,7 +23,7 @@ import type { AccountSettings, BlockLayout, WorkspaceBootstrap } from './types'
  * Подключить ждущий блок: поставить его в каталог экрана на его место (на это место он и встаёт сам) с
  * `optional: true` и условием `waitsFor(data, today)` по данным пространства, например первым в аналитике
  *   { id: 'balance', name: 'Итог', hint: '…', optional: true, resizable: true,
- *     waitsFor: (data) => (data.incomes ?? []).some((income) => !income.deletedAt) },
+ *     waitsFor: (data) => (data.incomes ?? []).some((income) => countsInTotals(income) && !income.deletedAt) },
  * и нарисовать его на экране. Экраны уже передают сюда готовые блоки своего пространства (`readyBlocks`).
  */
 
@@ -84,11 +86,13 @@ export const SCREENS: Readonly<Record<BlockScreen, ScreenInfo>> = {
     title: 'Аналитика', setting: 'analyticsBlocks',
     blocks: [
       { id: 'balance', name: 'Итог', hint: 'пришло, ушло, осталось и цель', optional: true, resizable: true,
-        waitsFor: (data) => (data.incomes ?? []).some((income) => !income.deletedAt) },
+        waitsFor: (data) => (data.incomes ?? []).some((income) => countsInTotals(income) && !income.deletedAt) },
       // «Деньги» — про сегодня, а не про период: стоят первыми, а с «Итогом» (этап 01) — сразу за ним. Ждут, пока в
       // пространстве не появится первое место (08-places.md).
       { id: 'money', name: 'Деньги', hint: 'где сколько лежит', optional: true, resizable: true,
         waitsFor: (data) => (data.places ?? []).some((place) => !place.archivedAt) },
+      { id: 'loans', name: 'Займы', hint: 'сколько дали и сколько взяли', optional: true, resizable: true,
+        waitsFor: (data) => data.expenses.some(isLoan) || Boolean(data.incomes?.some(isLoan)) },
       { id: 'trend', name: 'Динамика', hint: 'график трат по дням', resizable: true },
       { id: 'pace', name: 'Темп', hint: 'сколько выйдет к концу недели или месяца', optional: true, resizable: true },
       { id: 'categories', name: 'Категории', hint: 'круг и список категорий', resizable: true },

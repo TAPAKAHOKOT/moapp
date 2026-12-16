@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { categoryLayout, inOrder, moveToMore, moveToShown, reorderGroup, tagLayout, toScreenOrder } from './screen-order'
+import { categoryLayout, DEBT_CATEGORY, entryTiles, incomeLayout, inOrder, moveToMore, moveToShown, reorderGroup, tagLayout, toScreenOrder } from './screen-order'
 import type { Category, Tag } from './types'
 
 const category = (id: string, placement: Category['placement'], sortOrder: number, archivedAt: string | null = null): Category => ({
@@ -26,6 +26,26 @@ describe('what stands on «Расход»', () => {
     expect(ids(layout.shown)).toEqual(['home', 'products'])
     expect(ids(layout.more)).toEqual(['other', 'eating-out', 'new'])
     expect(ids(inOrder(layout))).toEqual(['home', 'products', 'other', 'eating-out', 'new'])
+  })
+
+  it('adds debt to both catalogues and old orders without reserving a slot or replacing namesakes', () => {
+    const ordinary = category('own', 'main', 3)
+    ordinary.name = 'Займ'
+    for (const base of [categoryLayout([...categories, ordinary]), incomeLayout([ordinary])]) {
+      const old = toScreenOrder(base)
+      for (const order of [undefined, old]) {
+        const layout = entryTiles(base, order)
+        expect(toScreenOrder(layout)).toEqual({ shown: old.shown, more: [...old.more, DEBT_CATEGORY.id] })
+        const moved = moveToShown(layout, DEBT_CATEGORY.id)
+        const saved = toScreenOrder(reorderGroup(moved, 'shown', [DEBT_CATEGORY.id, ...old.shown]))
+        expect(entryTiles(base, saved).shown[0]).toBe(DEBT_CATEGORY)
+        expect(toScreenOrder(entryTiles(base, saved, true))).toEqual(old)
+        expect(toScreenOrder(entryTiles(base, saved))).toEqual(saved)
+        expect(moveToMore(entryTiles(base, saved), DEBT_CATEGORY.id).more[0]).toBe(DEBT_CATEGORY)
+      }
+    }
+    const full = categoryLayout(['a','b','c','d'].map((id, idx) => category(id, 'main', idx)))
+    expect(toScreenOrder(entryTiles(full))).toEqual({ shown: ['a','b','c'], more: ['d',DEBT_CATEGORY.id] })
   })
 
   it('moves a tile behind «Ещё» at its top, back to the end of the row, and reorders inside one group', () => {

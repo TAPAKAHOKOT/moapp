@@ -1,3 +1,4 @@
+import { countsInTotals } from '../../../server/src/shared/debts'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { LinkQr } from '../optional-views'
 import { WorkspaceApiError as ApiError, changeWorkspaceCurrency, createCategory, createDeviceLink, createIncomeCategory, createInvitation, createTag, deleteTag, disconnectOAuth, getSession, leaveWorkspace, listInvitations, listMembers, listSessions, prepareInitialOrManualRecovery, removeMember, renameWorkspace, revokeInvitation, revokeSession, saveMemberSettings, transferOwnership, updateCategory, updateIncomeCategory, updateProfile, updateTag } from '../workspace-api'
@@ -14,7 +15,7 @@ import type { SelectOption } from '../ui'
 import { formatLinkLifetime, formatRelativeTime, money } from '../format'
 import type { Bootstrap } from '../format'
 import { TAG_COLORS, TAG_COLOR_NAMES } from '../tags'
-import { categoryLayout, incomeLayout, inOrder, tagLayout } from '../screen-order'
+import { categoryLayout, DEBT_CATEGORY, incomeLayout, inOrder, tagLayout } from '../screen-order'
 import { BLOCK_SCREENS, SCREENS, hiddenBlockCount } from '../screen-blocks'
 import type { BlockScreen } from '../screen-blocks'
 import { RecoverySave } from './Access'
@@ -368,7 +369,7 @@ export function AppearanceSheet({ appearance, onChange, onClose }: { appearance:
 
 // Экспорт CSV живёт в настройках: это действие раз в квартал, а не при каждом просмотре истории.
 export function exportHistoryCsv(bootstrap: Bootstrap) {
-  const expenses = bootstrap.expenses.filter((item) => !item.deletedAt).sort((left, right) => right.occurredAt.localeCompare(left.occurredAt))
+  const expenses = bootstrap.expenses.filter((item) => countsInTotals(item) && !item.deletedAt).sort((left, right) => right.occurredAt.localeCompare(left.occurredAt))
   const blob = new Blob(['﻿', buildHistoryCsv(expenses, bootstrap.categories, bootstrap.currencies, bootstrap.tags ?? [])], { type: 'text/csv;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
@@ -464,7 +465,15 @@ export const SettingsView = memo(function SettingsView({ timeZone = appTimeZone(
   // Здесь правится общее: название, значок и цвет. Какие категории стоят плитками и какие теги в ряду, каждый
   // раскладывает сам, прямо на «Расходе»; списки идут в его порядке.
   const activeCategories=inOrder(categoryLayout(bootstrap.categories,bootstrap.settings?.categoryOrder))
-  const activeCount=activeCategories.length
+  const { expenseDebtHidden, incomeDebtHidden } = bootstrap.settings ?? {}
+  const debtHidden = Boolean(categoryKind === 'income' ? incomeDebtHidden : expenseDebtHidden)
+  const toggleDebt = () => {
+    const hidden = debtHidden ? null : true
+    const patch = categoryKind === 'income' ? { incomeDebtHidden: hidden } : { expenseDebtHidden: hidden }
+    setBootstrap((data) => ({ ...data, settings: patchSettings(data.settings, patch) }))
+    saveMemberSettings(user.user.id, workspaceId, patch)
+  }
+  const activeCount=activeCategories.length + Number(!expenseDebtHidden) + Number(!incomeDebtHidden)
   const incomeTab=categoryKind==='income'
   const visible=incomeTab?activeIncome:activeCategories
   const hidden:(Category|IncomeCategory)[]=incomeTab?hiddenIncome:hiddenCategories
@@ -522,6 +531,7 @@ export const SettingsView = memo(function SettingsView({ timeZone = appTimeZone(
     {(sheet==='categories'||sheet==='tags')&&<CatalogSheet
       kind={sheet==='tags'?'tag':categoryKind} items={sheet==='tags'?orderedTags:visible}
       hidden={sheet==='tags'?[]:hidden} online={online} workspaceName={workspace.name}
+      debtHidden={debtHidden} onToggleDebt={toggleDebt}
       onKind={setCategoryKind} onDeleteTag={removeTag} onClose={()=>setSheet(null)}
       blank={()=>sheet==='tags'?null:incomeTab?blankIncomeCategory():blankSpendingCategory()}
       onSave={(item,fields,adding)=>{
@@ -566,8 +576,9 @@ type CatalogItem = Category | IncomeCategory | Tag
 type CatalogEdit = { item: CatalogItem | null; adding: boolean; fields: EditableCategory }
 type WriteResult = Promise<string | undefined>
 
-function CatalogSheet({ kind, items, hidden, online, workspaceName, blank, onKind, onClose, onSave, onDeleteTag }: {
+function CatalogSheet({ kind, items, hidden, debtHidden, onToggleDebt, online, workspaceName, blank, onKind, onClose, onSave, onDeleteTag }: {
   kind: RecordKind | 'tag'; items: CatalogItem[]; hidden: (Category | IncomeCategory)[]
+  debtHidden: boolean; onToggleDebt: () => void
   online: boolean; workspaceName: string; blank: () => Category | IncomeCategory | null
   onKind: (kind: RecordKind) => void; onClose: () => void
   onSave: (item: CatalogItem | null, fields: EditableCategory, adding: boolean) => WriteResult
@@ -685,7 +696,7 @@ function CatalogSheet({ kind, items, hidden, online, workspaceName, blank, onKin
             {missing && <div className="catalog-row">{editor}</div>}
             {(tags || edit?.adding) && <GlideSlot className="catalog-row" view={edit?.adding ? 'new' : null} appear>{editor}</GlideSlot>}
           </div>
-          {!tags && !visible.length && !edit && <p className="sheet-copy">Категорий пока нет.</p>}
+          {!tags && debtHidden && !visible.length && !edit && <p className="sheet-copy">Категорий пока нет.</p>}
           {/* У тегов высота шторки зависит от списка. Подпись остаётся на месте, меняется только высота строки. */}
           {tags && <p className="sheet-copy">{items.length ? 'Название и цвет общие для всех.' : 'Тегов пока нет. Тег — короткая пометка, например «отпуск».'}</p>}
           {hidden.length > 0 && <><h3>Скрытые</h3>
@@ -694,6 +705,12 @@ function CatalogSheet({ kind, items, hidden, online, workspaceName, blank, onKin
               <span>{category.name}<small>остаётся у старых {income ? 'доходов' : 'расходов'}</small></span>
               <button type="button" disabled={lock || !!edit} onClick={() => void write(() => onSave(category, { ...category, archivedAt: null }, false))}>Вернуть</button>
             </div>)}</>}
+          {!tags && <div className="management-row debt-category">
+            <CategoryMark category={DEBT_CATEGORY}/>
+            <span>{DEBT_CATEGORY.name}<small>не идёт в аналитику</small></span>
+            <button type="button" disabled={lock || !!edit} onClick={onToggleDebt}
+              aria-label={debtHidden ? 'Вернуть «Займ»' : 'Скрыть «Займ»'}>{debtHidden ? 'Вернуть' : 'Скрыть'}</button>
+          </div>}
         </div>
         <div id={errorId} className="catalog-error" role={message ? 'alert' : undefined}>{message}</div>
         {edit ? <button key="save" className="primary" disabled={lock}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>

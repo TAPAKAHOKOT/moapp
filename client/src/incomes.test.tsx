@@ -919,8 +919,8 @@ describe('income categories in the settings', () => {
     quietAccess()
     const create = vi.spyOn(workspaceApi, 'createIncomeCategory').mockImplementation(async (_workspaceId, category) => ({ ...salary, ...category, emoji: category.emoji ?? null, sortOrder: 3, version: 1 }))
     render(<SettingsHarness initial={bootstrapWith()}/>)
-    // В строке — все открытые категории: и трат, и доходов.
-    expect(screen.getByRole('button', { name: /^Категории/ }).textContent).toContain('3')
+    // В строке все открытые категории, включая «Займ» в обоих списках.
+    expect(screen.getByRole('button', { name: /^Категории/ }).textContent).toContain('5')
     fireEvent.click(screen.getByRole('button', { name: /^Категории/ }))
     const sheet = screen.getByRole('dialog', { name: 'Категории' })
     // Скрытая категория дохода ждёт ниже, её можно вернуть.

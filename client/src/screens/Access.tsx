@@ -1,3 +1,4 @@
+import { DEBT_CATEGORY } from '../screen-order'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LinkQr } from '../optional-views'
 import { WorkspaceApiError as ApiError, allowWorkspaceMutations, describeOutboxIssue, isIncomeOperation, isLinkInvalid, legacyClaim, prepareInitialOrManualRecovery, prepareRecovery, previewDeviceLink, previewInvitation, previewRecovery } from '../workspace-api'
@@ -29,7 +30,8 @@ export function describeExpenseLike(source: RecordFields, bootstrap: Bootstrap, 
   const categories: ReadonlyArray<{ id: string; name: string }> = income ? bootstrap.incomeCategories ?? [] : bootstrap.categories
   return {
     amount: source.amountMinor !== undefined && source.currency ? money(source.amountMinor, source.currency, bootstrap.currencies) : null,
-    category: categories.find((category) => category.id === source.categoryId)?.name ?? 'Категория не найдена',
+    category: source.categoryId === DEBT_CATEGORY.id ? DEBT_CATEGORY.name
+      : categories.find((category) => category.id === source.categoryId)?.name ?? 'Категория не найдена',
     when: source.occurredAt ? formatEntryDate(isoToLocalInput(source.occurredAt)) : '',
     note: [source.note, !income && Array.isArray(source.tagIds)
       ? expenseTagNames(source, bootstrap.tags ?? []).map((name) => `#${name}`).join(' ') : ''].filter(Boolean).join(' · '),

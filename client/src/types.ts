@@ -42,6 +42,7 @@ export type Expense = {
   amountMinor: number
   currency: string
   categoryId: string
+  returnedOn?: string | null
   note: string | null
   tagIds?: string[]
   occurredAt: string
@@ -63,6 +64,7 @@ export type Income = {
   amountMinor: number
   currency: string
   categoryId: string
+  returnedOn?: string | null
   note: string | null
   occurredAt: string
   /** Кто записал. Старый кэш поля не знает. */
@@ -292,6 +294,8 @@ export type MemberSettings = {
   historyFilters?: HistoryFilters
   categoryOrder?: ScreenOrder
   incomeCategoryOrder?: ScreenOrder
+  expenseDebtHidden?: boolean
+  incomeDebtHidden?: boolean
   tagOrder?: ScreenOrder
 }
 
@@ -364,7 +368,7 @@ export type { Goal } from '../../server/src/shared/savings'
 export type WorkspaceBootstrap = {
   workspaceId: string
   workspace: WorkspaceSummary
-  /** The last twelve months of expenses; earlier ones are counted in `olderExpenses` and loaded on demand. */
+  /** All loans plus twelve months of ordinary expenses. Earlier ordinary expenses load on demand. */
   expenses: Expense[]
   /** First calendar day (client zone) covered by `expenses`. */
   expensesSince?: string

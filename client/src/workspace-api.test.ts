@@ -259,6 +259,27 @@ describe('workspace api identity context', () => {
     expect(removeMutation).not.toHaveBeenCalled()
   })
 
+  it('ставит отметку возврата в очередь без сети и отправляет с теми же id после подключения', async () => {
+    setSessionContext(session)
+    const record = { ...expense, categoryId: 'builtin:debt', returnedOn: '2027-02-15', version: 2 }
+    const operationId = '00000000-0000-4000-8000-000000000001'
+    const send = vi.fn().mockResolvedValueOnce(response({
+      workspaceId: 'home', results: [{ operationId, status: 'applied', income: record }],
+    }))
+    vi.stubGlobal('navigator', { onLine: false })
+    vi.stubGlobal('fetch', send)
+    await expect(submitExpenseOperation('user-a', 'home', 'updateIncome', record, operationId)).resolves.toBeNull()
+    expect(send).not.toHaveBeenCalled()
+    const queued = vi.mocked(queueMutation).mock.calls[0]![2]
+    expect(queued).toMatchObject({ userId: 'user-a', workspaceId: 'home', status: 'queued', operationId,
+      payload: { id: expense.id, categoryId: 'builtin:debt', returnedOn: '2027-02-15', version: 1 } })
+    vi.mocked(readOutbox).mockResolvedValueOnce([queued])
+    vi.stubGlobal('navigator', { onLine: true })
+    await syncOutbox('user-a', 'home')
+    expect(JSON.parse(send.mock.calls[0]![1].body).operations).toEqual([{ operationId, type: 'updateIncome', payload: queued.payload }])
+    expect(removeMutation).toHaveBeenCalledWith('user-a', 'home', operationId)
+  })
+
   it('rejects a sync response that does not prove its workspace scope', async () => {
     setSessionContext(session)
     vi.stubGlobal('navigator', { onLine: true })

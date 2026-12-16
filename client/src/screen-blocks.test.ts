@@ -9,7 +9,7 @@ describe('screens made of blocks', () => {
   it('shows every block in the usual order to someone who never changed a screen', () => {
     const blocks = screenBlocks('analytics')
     // Новые блоки ждут среди убранных, пока человек их не поставит. «Итог» ждёт там же первого дохода.
-    expect([ids(blocks.shown), ids(blocks.hidden), blocks.small]).toEqual([['trend', 'categories', 'tags', 'weekdays'], ['balance', 'money', 'pace', 'top', 'calendar', 'incomes', 'money-months', 'year', 'split'], []])
+    expect([ids(blocks.shown), ids(blocks.hidden), blocks.small]).toEqual([['trend', 'categories', 'tags', 'weekdays'], ['balance', 'money', 'loans', 'pace', 'top', 'calendar', 'incomes', 'money-months', 'year', 'split'], []])
     expect([ids(screenBlocks('entry').shown), ids(screenBlocks('entry').hidden)]).toEqual([['keypad', 'tiles', 'note', 'tags'], ['week', 'today', 'usual']])
     // Поставленный новый блок встаёт на своё место: «Темп» — сразу за «Динамикой».
     expect(ids(showBlock(blocks, 'pace').shown)).toEqual(['trend', 'pace', 'categories', 'tags', 'weekdays'])
@@ -21,7 +21,7 @@ describe('screens made of blocks', () => {
   it('follows the saved layout, skips unknown names and puts a block the layout does not know yet in its usual place', () => {
     const blocks = screenBlocks('analytics', { shown: ['weekdays', 'future', 'trend', 'weekdays'], hidden: ['categories', 'removed'] })
     expect(ids(blocks.shown)).toEqual(['weekdays', 'trend', 'tags'])
-    expect(ids(blocks.hidden)).toEqual(['categories', 'balance', 'money', 'pace', 'top', 'calendar', 'incomes', 'money-months', 'year', 'split'])
+    expect(ids(blocks.hidden)).toEqual(['categories', 'balance', 'money', 'loans', 'pace', 'top', 'calendar', 'incomes', 'money-months', 'year', 'split'])
     // Раскладка «Расхода», сохранённая до того, как клавиатура и плитки стали блоками: они встают на свои места.
     expect(ids(screenBlocks('entry', { shown: ['tags'], hidden: ['note'] }).shown)).toEqual(['keypad', 'tiles', 'tags'])
   })
@@ -35,7 +35,7 @@ describe('screens made of blocks', () => {
   it('hides a block at the top of the removed ones, brings it back to its usual place and reorders what is shown', () => {
     const start = screenBlocks('analytics')
     const hidden = hideBlock(start, 'categories')
-    expect([ids(hidden.shown), ids(hidden.hidden)]).toEqual([['trend', 'tags', 'weekdays'], ['categories', 'balance', 'money', 'pace', 'top', 'calendar', 'incomes', 'money-months', 'year', 'split']])
+    expect([ids(hidden.shown), ids(hidden.hidden)]).toEqual([['trend', 'tags', 'weekdays'], ['categories', 'balance', 'money', 'loans', 'pace', 'top', 'calendar', 'incomes', 'money-months', 'year', 'split']])
     const back = showBlock(hidden, 'categories')
     expect(ids(back.shown)).toEqual(['trend', 'categories', 'tags', 'weekdays'])
     // Переставленные блоки не мешают: вернувшийся встаёт сразу за тем, кто обычно стоит перед ним.
@@ -58,9 +58,9 @@ describe('screens made of blocks', () => {
   it('считает весь пунктир, кроме карточек, которые уже встали сами', () => {
     expect(hiddenBlockCount('entry', undefined, trip, today)).toBe(3)
     const settings = { analyticsBlocks: { shown: ['trend'], hidden: ['weekdays'] } }
-    expect(hiddenBlockCount('analytics', settings, trip, today)).toBe(10)
+    expect(hiddenBlockCount('analytics', settings, trip, today)).toBe(11)
     const withIncome = { ...home, incomes: home.expenses }
-    expect(hiddenBlockCount('analytics', settings, withIncome, today)).toBe(9)
+    expect(hiddenBlockCount('analytics', settings, withIncome, today)).toBe(10)
     const all = SCREENS.analytics.blocks.map((block) => block.id)
     expect(hiddenBlockCount('analytics', { analyticsBlocks: { shown: all, hidden: [] } }, home, today)).toBe(0)
   })
@@ -231,7 +231,7 @@ describe('the block catalog', () => {
     expect(ready).toEqual(['money'])
     const blocks = screenBlocks('analytics', undefined, ready)
     // Про «Итог» тоже не решали, но он ждёт первого дохода и без доходов не стоит.
-    expect([ids(blocks.shown), blocks.undecided]).toEqual([['money', 'trend', 'categories', 'tags', 'weekdays'], ['balance', 'money']])
+    expect([ids(blocks.shown), blocks.undecided]).toEqual([['money', 'trend', 'categories', 'tags', 'weekdays'], ['balance', 'money', 'loans']])
     // Стоит сама, пока про неё не решали; раскладка помнит её место и что она ждёт.
     expect(toBlockLayout(toggleSize(blocks, 'money'))).toEqual({ shown: ['money', 'trend', 'categories', 'tags', 'weekdays'], hidden: ['pace', 'top', 'calendar', 'incomes', 'money-months', 'year', 'split'], small: ['money'], waiting: ['money'] })
     // «−» — решение: убрана насовсем, хотя места есть.
@@ -250,6 +250,20 @@ describe('the block catalog', () => {
     expect(ids(screenBlocks('analytics', undefined, ready).shown)).toEqual(['balance', 'money', 'trend', 'categories', 'tags', 'weekdays'])
     const byHand = showBlock(showBlock(screenBlocks('analytics'), 'balance'), 'money')
     expect(ids(byHand.shown)).toEqual(['balance', 'money', 'trend', 'categories', 'tags', 'weekdays'])
+  })
+
+  it('adds «Займы» after «Деньги» without reordering or resizing the saved cards', () => {
+    const shown = ['balance', 'trend', 'categories', 'weekdays', 'money', 'pace']
+    const saved = { shown, small: shown, hidden: ['tags', 'top', 'calendar'] }
+    const ready = ['balance', 'money', 'loans']
+    const blocks = screenBlocks('analytics', saved, ready)
+    const layout = toBlockLayout(showBlock(blocks, 'incomes'))
+    expect(layout.shown).toEqual(['balance', 'trend', 'categories', 'weekdays', 'money', 'loans', 'pace', 'incomes'])
+    expect(layout.small).toEqual(shown)
+    expect(layout.waiting).toEqual(['loans'])
+
+    const moved = toBlockLayout(reorderBlocks(blocks, ['loans', ...shown]))
+    expect(ids(screenBlocks('analytics', moved, ready).shown)).toEqual(['loans', ...shown])
   })
 
   it('keeps ids the server stores and waiting blocks that can always be removed', () => {

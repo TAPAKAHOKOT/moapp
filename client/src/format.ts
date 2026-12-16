@@ -30,8 +30,9 @@ export function formatEntryDate(localInput: string) {
   return `${formatShortWeekday(localInput)} · ${calendarDate} ${parts.year}, ${parts.hour}:${parts.minute}`
 }
 
-export function formatShortDate(dateKey: string) {
-  return cachedDateTimeFormat('ru-RU', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${dateKey}T12:00:00Z`)).replace(' г.', '')
+export function formatShortDate(dateKey: string, today?: string) {
+  const year = dateKey.slice(0, 4) === today?.slice(0, 4) ? undefined : 'numeric'
+  return cachedDateTimeFormat('ru-RU', { timeZone: 'UTC', day: 'numeric', month: 'short', year }).format(new Date(`${dateKey}T12:00:00Z`)).replace(' г.', '')
 }
 
 // Диапазон дат для чипа фильтра: «3–5 сент.», «28 авг. – 5 сент.», и только через год — с годами.
@@ -93,6 +94,7 @@ export function inputFromExpense(expense: Expense | Income, currencies: Currency
     occurredAt: isoToLocalInput(expense.occurredAt),
     tagIds: [...((expense as { tagIds?: string[] }).tagIds ?? [])].sort(),
     categoryId: expense.categoryId,
+    returnedOn: expense.returnedOn ?? null,
   }
 }
 

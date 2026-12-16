@@ -1,3 +1,4 @@
+import { DEBT_CATEGORY } from '../../server/src/shared/debts'
 import type { Category, IncomeCategory, ScreenOrder, Tag } from './types'
 
 /*
@@ -52,6 +53,24 @@ export function incomeLayout(categories: readonly IncomeCategory[] | undefined, 
 }
 
 const incomeCategoryOrder = (left: IncomeCategory, right: IncomeCategory) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name, 'ru-RU')
+
+// Встроенная категория имеет свой id в раскладке и записи.
+// Обычная категория с тем же именем независима.
+export { DEBT_CATEGORY }
+export type TileCategory = Pick<Category, 'id' | 'name' | 'color' | 'emoji'>
+
+export function entryTiles(start: Layout<TileCategory>, order?: ScreenOrder, hidden = false): Layout<TileCategory> {
+  const items = inOrder(start)
+  if (hidden) return arrange(items, start, order)
+  const layout = arrange([...items, DEBT_CATEGORY], { shown: start.shown, more: [...start.more, DEBT_CATEGORY] }, order)
+  // В полной старой раскладке без «Ещё» оставляем прежнее число рядов.
+  if (layout.more.length === 1 && layout.more[0] === DEBT_CATEGORY && layout.shown.length % ROOMY_TILES === 0
+    && !order?.more.includes(DEBT_CATEGORY.id)) {
+    const last = layout.shown.at(-1)
+    if (last) return moveToMore(layout, last.id)
+  }
+  return layout
+}
 
 /** Теги в ряду и за «Ещё» у этого человека. */
 export function tagLayout(tags: Tag[], order?: ScreenOrder): Layout<Tag> {

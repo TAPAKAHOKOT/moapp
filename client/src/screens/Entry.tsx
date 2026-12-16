@@ -1,3 +1,4 @@
+import { countsInTotals } from '../../../server/src/shared/debts'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { WorkspaceApiError as ApiError, changeStillQueued, saveMemberSettings, submitExpenseOperation } from '../workspace-api'
@@ -7,9 +8,9 @@ import { patchSettings } from '../settings'
 import type { SettingsPatch } from '../settings'
 import type { AccountSettings, BlockLayout, Category, Currency, Expense, Income, IncomeCategory, RateSnapshot, RecordKind, ScreenOrder, Tag, WorkspaceOutboxItem, WorkspaceSummary } from '../types'
 import { amountToMinor, appTimeZone, applyKeypad, cachedNumberFormat, formatAmountInput, isoToLocalInput, localDateKey, localInputToIso, monthDateRange, swipeDirection, workspaceCurrency } from '../utils'
-import { CategoryMark, ChevronIcon, CurrencySheet, EditBlock, GlideSlot, GridIcon, KeypadIcon, KindSwitch, MoreSheet, RemoveBadge, SignIcon, Toast, TrashIcon, animateFrames, prefersReducedMotion, tap, trackEasing, useConfirm, useDialog, useDragOrder, useFlip, useHold, useToast } from '../ui'
+import { CategoryMark, CheckIcon, ChevronIcon, CurrencySheet, EditBlock, GlideSlot, GridIcon, KeypadIcon, KindSwitch, MoreSheet, RemoveBadge, SignIcon, Toast, TrashIcon, animateFrames, prefersReducedMotion, tap, trackEasing, useConfirm, useDialog, useDragOrder, useFlip, useHold, useToast } from '../ui'
 import type { Notify } from '../ui'
-import { amountSize, formatAnalyticsAmount, formatEntryDate, formatShortWeekday, inputFromExpense, money, pluralRu } from '../format'
+import { amountSize, formatAnalyticsAmount, formatEntryDate, formatShortDate, formatShortWeekday, inputFromExpense, money, pluralRu } from '../format'
 import { historyTotals } from '../history'
 import { entryGeometry, entryLayouts, type EntryUnit } from '../entry-layout'
 import { sharedMonth, weekLine } from '../money-math'
@@ -18,11 +19,11 @@ import { CalendarGrid } from './History'
 import type { Bootstrap } from '../format'
 import { ExtrasRow, NoteSheet, TAG_COLORS, createTagOrReuse, tagStyle } from '../tags'
 import type { Layout } from '../screen-order'
-import { categoryLayout, incomeLayout, moveToMore, moveToShown, reorderGroup, tagLayout, toScreenOrder } from '../screen-order'
+import { DEBT_CATEGORY, entryTiles, type TileCategory, categoryLayout, incomeLayout, moveToMore, moveToShown, reorderGroup, tagLayout, toScreenOrder } from '../screen-order'
 import { hideBlock, isShown, readyBlocks, reorderBlocks, screenBlocks, showBlock, toBlockLayout } from '../screen-blocks'
 import type { BlockScreen, Blocks } from '../screen-blocks'
 
-export const EMPTY_FORM = { amount: '', currency: 'RSD', note: '', occurredAt: '', tagIds: [] as string[], categoryId: '' }
+export const EMPTY_FORM = { amount: '', currency: 'RSD', note: '', occurredAt: '', tagIds: [] as string[], categoryId: '', returnedOn: null as string | null }
 
 // Черновик считается непустым, если в нём есть что угодно, а не только сумма: категория и теги теперь тоже выбираются до сохранения.
 export const formHasContent = (form: typeof EMPTY_FORM) => Boolean(form.amount || form.note || form.occurredAt || form.tagIds.length || form.categoryId)
@@ -43,7 +44,6 @@ export type CardFace = { kind: 'new' | 'edit'; title: string; date: React.ReactN
 export type EntryRecord = Expense | Income
 
 /** Плитка категории: у расходов и доходов списки разные, а плитке нужны только имя, значок и цвет. */
-export type TileCategory = Pick<Category, 'id' | 'name' | 'color' | 'emoji'>
 
 export const RECORD_OPERATIONS: Record<RecordKind, { create: WorkspaceOutboxItem['type']; update: WorkspaceOutboxItem['type'] }> = {
   expense: { create: 'createExpense', update: 'updateExpense' },
@@ -79,7 +79,8 @@ export function EntryCard({ face, onDate, onCurrency, onKind, limitHit = 0 }: { 
   return <>
     <header className={`topline${face.kind === 'edit' ? ' topline-edit' : ''}`}>
       <div>
-        {face.kind === 'new' && face.switchable ? <KindSwitch value={face.record ?? 'expense'} onChange={onKind}/> : <p className="eyebrow">{face.title}</p>}
+        {face.kind === 'new' && face.switchable ? <KindSwitch value={face.record ?? 'expense'} onChange={onKind}/>
+          : <p className="eyebrow">{face.title}</p>}
         <button type="button" className="date-chip" onClick={onDate} tabIndex={inert}><span>{face.date}</span><ChevronIcon/></button>
       </div>
     </header>
@@ -160,11 +161,15 @@ export const Keypad = memo(function Keypad({ onKey }: { onKey: (key: string) => 
   >{key}</button>)}</div>
 })
 
+const tileClass = (category: TileCategory, selectedId?: string | null) =>
+  category.id === selectedId ? 'selected' : category.id === DEBT_CATEGORY.id ? 'debt-tile' : undefined
+
 export function CategorySheet<T extends TileCategory>({ categories, selectedId, onClose, onPick }: { categories: T[]; selectedId?: string; onClose: () => void; onPick: (category: T) => void }) {
   const dialogRef = useDialog(onClose)
   return <div className="sheet-backdrop" onMouseDown={onClose}><section ref={dialogRef} className="bottom-sheet" role="dialog" aria-modal="true" aria-labelledby="category-sheet-title" onMouseDown={(e) => e.stopPropagation()}>
     <div className="sheet-handle"/><div className="sheet-title"><h2 id="category-sheet-title">Другие категории</h2><button type="button" className="icon-button" data-dialog-initial-focus onClick={onClose} aria-label="Закрыть">×</button></div>
-    <div className="category-grid">{categories.map((category) => <button type="button" key={category.id} aria-pressed={category.id === selectedId} className={category.id === selectedId ? 'selected' : undefined} onClick={() => onPick(category)}><CategoryMark category={category}/><span>{category.name}</span></button>)}</div>
+    <div className="category-grid">{categories.map((category) => <button type="button" key={category.id} aria-pressed={category.id === selectedId} className={tileClass(category, selectedId)} onClick={() => onPick(category)}><CategoryMark category={category}/><span>{category.name}</span></button>)}
+    </div>
     {!categories.length && <p className="sheet-empty" role="status">Других категорий пока нет. Их можно добавить в настройках.</p>}
   </section></div>
 }
@@ -179,7 +184,7 @@ const SAVED: Record<RecordKind, string> = { expense: 'Расход добавл�
 
 // `editing` — у сохранённой записи под «Сохранить» стоит ещё «Отменить»; у новой его нет. `record` — расход или доход:
 // у дохода свои плитки и нет тегов, а превью улетающей записи лежит поверх новой карточки.
-export type LowerPreviewState = { key: string; categoryId: string | null; tagIds: string[]; note: string; saveLabel: string; canSave: boolean; editing: boolean; record?: RecordKind }
+export type LowerPreviewState = { key: string; categoryId: string | null; tagIds: string[]; note: string; saveLabel: string; canSave: boolean; editing: boolean; record?: RecordKind; returnedOn?: string | null }
 
 // Подпись кнопки сохранения сама сообщает, чего не хватает: суммы, категории или изменений.
 export function saveButtonLabel({ amount, currency, categoryId, editing, dirty, currencies }: { amount: string; currency: string; categoryId: string | null; editing: boolean; dirty: boolean; currencies: Currency[] }) {
@@ -188,18 +193,19 @@ export function saveButtonLabel({ amount, currency, categoryId, editing, dirty, 
   if (!categoryId) return { label: 'Выберите категорию', canSave: false }
   if (editing && !dirty) return { label: 'Сохранить', canSave: false }
   const decimals = currencies.find((item) => item.code === currency)?.decimals ?? 2
+  if (categoryId === DEBT_CATEGORY.id) return { label: `Сохранить ${money(amountToMinor(amount, currency, currencies), currency, currencies)}`, canSave: true }
   return { label: `Сохранить ${cachedNumberFormat('ru-RU', { maximumFractionDigits: decimals }).format(Number(amount))} ${currency}`, canSave: true }
 }
 
 // Ряд плиток категорий: плитки, которые человек держит на «Расходе», остальные — за плиткой «Ещё N», которая
 // показывает выбранную из них.
 export function CategoryTiles<T extends TileCategory>({ main, additional, selectedId, disabled = false, inert = false, onPick, onMore }: { main: T[]; additional: T[]; selectedId: string | null; disabled?: boolean; inert?: boolean; onPick?: (category: T) => void; onMore?: () => void }) {
-  const other = selectedId && !main.some((item) => item.id === selectedId) ? additional.find((item) => item.id === selectedId) ?? null : null
+  const other = additional.find((item) => item.id === selectedId)
   const tabIndex = inert ? -1 : undefined
-  return <div className="categories" inert={inert}><div className="main-categories">
-    {main.map((category) => <button type="button" key={category.id} disabled={disabled} tabIndex={tabIndex} aria-pressed={category.id === selectedId} className={category.id === selectedId ? 'selected' : undefined} onClick={() => onPick?.(category)}><CategoryMark category={category}/><span>{category.name}</span></button>)}
+  return <div className="categories" inert={inert}><div className="tile-frame"><div className="main-categories">
+    {main.map((category) => <button type="button" key={category.id} disabled={disabled} tabIndex={tabIndex} aria-pressed={category.id === selectedId} className={tileClass(category, selectedId)} onClick={() => onPick?.(category)}><CategoryMark category={category}/><span>{category.name}</span></button>)}
     {additional.length > 0 && <button type="button" disabled={disabled} tabIndex={tabIndex} aria-pressed={Boolean(other)} className={other ? 'selected' : undefined} onClick={onMore}>{other ? <CategoryMark category={other}/> : <GridIcon/>}<span>{other ? other.name : `Ещё ${additional.length}`}</span></button>}
-  </div></div>
+  </div></div></div>
 }
 
 const noop = () => {}
@@ -270,7 +276,7 @@ function useEntryLayout(ref: React.RefObject<HTMLElement | null>, editing: boole
 export type TodayTotal = { count: number; amount: string }
 
 export function todayTotal(expenses: Expense[], today: string, timeZone: string, currencies: Currency[], rates: RateSnapshot, target: string): TodayTotal {
-  const items = expenses.filter((expense) => !expense.deletedAt && !expense.voidedAt && localDateKey(expense.occurredAt, timeZone) === today)
+  const items = expenses.filter((expense) => countsInTotals(expense) && !expense.deletedAt && !expense.voidedAt && localDateKey(expense.occurredAt, timeZone) === today)
   const totals = historyTotals(items, currencies, rates, target)
   const amount = totals.byCurrency.length === 1 ? money(totals.byCurrency[0]!.amountMinor, totals.byCurrency[0]!.currency, currencies)
     : totals.converted !== null ? `≈ ${formatAnalyticsAmount(totals.converted, target)}`
@@ -302,7 +308,7 @@ export function usualExpenses(expenses: Expense[], categories: Category[], tags:
   const known = new Set(tags.map((tag) => tag.id))
   const groups = new Map<string, UsualExpense>()
   for (const expense of expenses) {
-    if (expense.deletedAt || expense.voidedAt || !live.has(expense.categoryId) || Date.parse(expense.occurredAt) < since) continue
+    if (!countsInTotals(expense) || expense.deletedAt || expense.voidedAt || !live.has(expense.categoryId) || Date.parse(expense.occurredAt) < since) continue
     const tagIds = [...new Set(expense.tagIds ?? [])].filter((id) => known.has(id)).sort()
     const key = [expense.categoryId, expense.amountMinor, expense.currency, tagIds.join(',')].join('|')
     const group = groups.get(key) ?? { key, categoryId: expense.categoryId, amountMinor: expense.amountMinor, currency: expense.currency, tagIds, count: 0, last: '' }
@@ -317,7 +323,7 @@ export function usualExpenses(expenses: Expense[], categories: Category[], tags:
 export function usualIncomes(incomes: Income[], categories: IncomeCategory[]): UsualExpense[] {
   const live = new Set(categories.filter((category) => !category.archivedAt).map((category) => category.id))
   const latest = new Map<string, UsualExpense>()
-  for (const { categoryId, amountMinor, currency, occurredAt, deletedAt } of incomes) {
+  for (const { categoryId, amountMinor, currency, occurredAt, deletedAt } of incomes.filter(countsInTotals)) {
     if (deletedAt || !live.has(categoryId)) continue
     const item = latest.get(categoryId)
     if (item && Date.parse(item.last) >= Date.parse(occurredAt)) item.count++
@@ -355,7 +361,8 @@ const subscribeOnline = (notify: () => void) => {
 }
 const readOnline = () => navigator.onLine
 
-export const EntryView = memo(function EntryView({ userId, workspaceId, workspace, bootstrap, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), setBootstrap, currentId, setCurrentId, refreshPending, onDraftDirtyChange, onSaving, onEditSaved = () => null, onEditKept = () => {}, onNotice, active, newExpenseRequest = 0, expenseRequest = 0, incomeRequest = 0, onNewIncome, blocks, editing = false, onEditScreen = () => {}, onScreensChange = () => {} }: {
+export const EntryView = memo(function EntryView({ online: available = true, userId, workspaceId, workspace, bootstrap, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), setBootstrap, currentId, setCurrentId, refreshPending, onDraftDirtyChange, onSaving, onEditSaved = () => null, onEditKept = () => {}, onNotice, active, newExpenseRequest = 0, expenseRequest = 0, incomeRequest = 0, onNewIncome, blocks, editing = false, onEditScreen = () => {}, onScreensChange = () => {} }: {
+  online?: boolean
   userId: string
   workspaceId: string
   workspace: WorkspaceSummary
@@ -597,7 +604,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   // Новый доход начинается в валюте последнего дохода: зарплата обычно приходит в одной и той же.
   const usual = workspaceCurrency(bootstrap)
   const lastCurrency = bootstrap.settings?.lastCurrency
-  const incomeCurrency = activeIncomes[0]?.currency
+  const incomeCurrency = activeIncomes.find(countsInTotals)?.currency
   const defaultCurrencyFor = (recordKind: RecordKind) => recordKind === 'income' ? incomeCurrency || usual : lastCurrency || usual
   const defaultCurrency = () => defaultCurrencyFor(kind)
   const blankForm = () => ({ ...EMPTY_FORM, currency: defaultCurrency() })
@@ -614,6 +621,10 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   // категорию, пока её не вернут.
   const usableCategory = (categoryId: string, recordKind: RecordKind, record: EntryRecord | null) => {
     if (!categoryId || record?.categoryId === categoryId) return categoryId || null
+    if (categoryId === DEBT_CATEGORY.id) {
+      const hidden = recordKind === 'income' ? bootstrap.settings?.incomeDebtHidden : bootstrap.settings?.expenseDebtHidden
+      return hidden ? null : categoryId
+    }
     const categories: ReadonlyArray<{ id: string; archivedAt: string | null }> = recordKind === 'income' ? incomeCategories : bootstrap.categories
     return categories.some((item) => item.id === categoryId && !item.archivedAt) ? categoryId : null
   }
@@ -658,9 +669,14 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   // Запись из формы: у дохода нет тегов, остальное одинаково.
   const buildRecord = (submittedForm: typeof EMPTY_FORM, submittedCurrent: EntryRecord | null, recordKind: RecordKind): EntryRecord => {
     const now = new Date().toISOString()
+    // При отметке возврата сохраняем точное время займа, в форме видны только минуты.
+    const loan = submittedForm.categoryId === DEBT_CATEGORY.id
+    const keepTime = submittedCurrent && (submittedCurrent.categoryId === DEBT_CATEGORY.id || loan)
+      && isoToLocalInput(submittedCurrent.occurredAt) === submittedForm.occurredAt
     const record: Income = {
       id: submittedCurrent?.id || crypto.randomUUID(), amountMinor: amountToMinor(submittedForm.amount, submittedForm.currency, bootstrap.currencies), currency: submittedForm.currency,
-      categoryId: submittedForm.categoryId, note: submittedForm.note.trim() || null, occurredAt: submittedForm.occurredAt ? localInputToIso(submittedForm.occurredAt) : now,
+      categoryId: submittedForm.categoryId, ...(loan && { returnedOn: submittedForm.returnedOn }),
+      createdByUserId: submittedCurrent ? submittedCurrent.createdByUserId : loan ? userId : undefined, note: submittedForm.note.trim() || null, occurredAt: keepTime ? submittedCurrent.occurredAt : submittedForm.occurredAt ? localInputToIso(submittedForm.occurredAt) : now,
       createdAt: submittedCurrent?.createdAt || now, updatedAt: now, version: submittedCurrent ? submittedCurrent.version + 1 : 1, deletedAt: null, pending: !navigator.onLine,
     }
     return recordKind === 'income' ? record : { ...record, tagIds: [...submittedForm.tagIds].sort() }
@@ -735,7 +751,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       if (vanished) setKindChosenFor(vanished)
       const letGo = () => { if (vanished && currentIdRef.current === vanished) setCurrentId(null) }
       // Карточка уезжает молча; экранному диктору о сохранении говорит скрытая строка.
-      const saved = SAVED[submittedKind]
+      const saved = submittedForm.categoryId === DEBT_CATEGORY.id ? 'Займ записан' : SAVED[submittedKind]
       setAnnouncement((said) => said === saved ? `${saved}\u00a0` : saved)
       const reduced = prefersReducedMotion()
       if (!reduced) {
@@ -1204,9 +1220,10 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     : currentIndex === 0 || jumpingNew ? blankFace(draft.current.amount, draft.current.amount ? draft.current.currency : defaultCurrency())
     : null
   // Плитки и теги у каждого свои (настройки → «Категории» и «Теги»); кто их не трогал, видит общую стартовую раскладку.
-  const expenseTiles = categoryLayout(bootstrap.categories, bootstrap.settings?.categoryOrder)
-  const incomeOrder = bootstrap.settings?.incomeCategoryOrder
-  const incomeTiles = useMemo(() => incomeLayout(incomeCategories, incomeOrder), [incomeCategories, incomeOrder])
+  const { categoryOrder, incomeCategoryOrder, expenseDebtHidden, incomeDebtHidden } = bootstrap.settings ?? {}
+  const expenseTiles = entryTiles(categoryLayout(bootstrap.categories), categoryOrder, expenseDebtHidden)
+  const incomeTiles = useMemo(() => entryTiles(incomeLayout(incomeCategories), incomeCategoryOrder, incomeDebtHidden),
+    [incomeCategories, incomeCategoryOrder, incomeDebtHidden])
   const { shown: main, more: additional }: { shown: TileCategory[]; more: TileCategory[] } = income ? incomeTiles : expenseTiles
   const tagOrder = bootstrap.settings?.tagOrder
   // Ряд тегов перемеряет полосу, когда ему дают другие теги, поэтому пустой список — всегда один и тот же.
@@ -1221,6 +1238,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     setBootstrap((data) => ({ ...data, settings: patchSettings(data.settings, patch) }))
     saveMemberSettings(userId, workspaceId, patch)
   }
+  const online = useSyncExternalStore(subscribeOnline, readOnline) && available
   const selectedCategoryId = usableCategory(form.categoryId, kind, current)
   const dirty = current ? JSON.stringify(form) !== JSON.stringify(inputFromExpense(current, bootstrap.currencies)) : formHasContent(form)
   const save = saveButtonLabel({ amount: form.amount, currency: form.currency, categoryId: selectedCategoryId, editing: Boolean(current), dirty, currencies: bootstrap.currencies })
@@ -1236,7 +1254,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   const previewFor = (direction: 'older' | 'newer'): LowerPreviewState | null => {
     const neighbour = direction === 'older' ? olderNeighbour : newerNeighbour
     if (direction === 'older' && !neighbour) return null
-    if (neighbour) return { key: neighbour.id, categoryId: neighbour.categoryId, tagIds: (neighbour as { tagIds?: string[] }).tagIds ?? [], note: neighbour.note ?? '', saveLabel: 'Сохранить', canSave: false, editing: true, record: kind }
+    if (neighbour) return { key: neighbour.id, categoryId: neighbour.categoryId, returnedOn: neighbour.returnedOn, tagIds: (neighbour as { tagIds?: string[] }).tagIds ?? [], note: neighbour.note ?? '', saveLabel: 'Сохранить', canSave: false, editing: true, record: kind }
     const blank = fitForm(draft.current, draftKind.current, kind)
     const blankCategoryId = usableCategory(blank.categoryId, kind, null)
     const blankSave = saveButtonLabel({ amount: blank.amount, currency: blank.currency, categoryId: blankCategoryId, editing: false, dirty: true, currencies: bootstrap.currencies })
@@ -1277,16 +1295,21 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
   const usualSpending = useMemo(() => showsUsual ? usualExpenses(bootstrap.expenses, bootstrap.categories, bootstrap.tags ?? []) : NO_USUAL, [showsUsual, bootstrap.expenses, bootstrap.categories, bootstrap.tags])
   const usualEarning = useMemo(() => income ? usualIncomes(incomes, incomeCategories) : NO_USUAL, [income, incomes, incomeCategories])
   // «＋» запоминает место на всех пространствах. Пока цели нет, сама строка места не занимает.
-  const order = entryBlocks.shown.map((block) => block.id).filter((id) => id !== 'week' || hasWeek).join()
+  const order = entryBlocks.shown.map((block) => block.id).filter((id) => id !== 'week' || hasWeek)
+  // Если ряд чипов скрыт, место для отметки в правке нужно ещё до смены категории.
+  if (current && !order.includes('note')) {
+    const tagsIndex = order.indexOf('tags')
+    if (tagsIndex < 0) order.push('extras-return')
+    else if (income) order[tagsIndex] = 'extras-return'
+  }
   const incomeChips = useMemo(() => {
     const open = new Set(incomeCategories.filter((category) => !category.archivedAt).map((category) => category.id))
-    return activeIncomes.some((item) => open.has(item.categoryId))
+    return activeIncomes.some((item) => countsInTotals(item) && open.has(item.categoryId))
   }, [activeIncomes, incomeCategories])
-  const layouts = useEntryLayout(entryRef, editing, order, income, incomeChips,
+  const layouts = useEntryLayout(entryRef, editing, order.join(), income, incomeChips,
     expenseTiles.shown.length + Number(!!expenseTiles.more.length), incomeTiles.shown.length + Number(!!incomeTiles.more.length))
   const { before, after } = income ? layouts.income : layouts.expense
   const usualItems = income ? usualEarning : usualSpending
-  const online = useSyncExternalStore(subscribeOnline, readOnline)
   const pickUsual = (item: UsualExpense) => {
     tap(6)
     const decimals = bootstrap.currencies.find((currency) => currency.code === item.currency)?.decimals ?? 2
@@ -1304,16 +1327,32 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
     : id === 'today' ? todaySpent && <TodayLine total={todaySpent}/>
     : id === 'usual' ? <UsualChips items={usualItems} categories={income ? incomeCategories : bootstrap.categories} tags={income ? NO_TAGS : tags} currencies={bootstrap.currencies} usualCurrency={defaultCurrency()} inert={!live} onPick={live ? pickUsual : undefined} income={income}/>
     : null
+  // Заметка и теги могут стоять порознь, в любом порядке и по разные стороны клавиатуры.
+  const firstExtras = [...before, ...after].find((unit) => unit.key.startsWith('extras'))
+  const returnChip = (unit: EntryUnit, preview?: LowerPreviewState) => {
+    if (unit !== firstExtras || !(preview ? preview.editing : current)) return null
+    const { categoryId, returnedOn } = preview ?? form
+    if (categoryId !== DEBT_CATEGORY.id) return null
+    return <button type="button" role="switch" className={`tag-add extra-add loan-switch${returnedOn ? ' filled' : ''}`}
+      aria-label="Вернули" aria-checked={Boolean(returnedOn)} tabIndex={preview ? -1 : undefined}
+      onClick={preview ? undefined : () => setForm((value) => ({ ...value, returnedOn: value.returnedOn ? null : today }))}>
+      <span>Вернули</span>
+      {returnedOn && <time dateTime={returnedOn}>{formatShortDate(returnedOn, today)}</time>}
+      <CheckIcon/>
+    </button>
+  }
   const liveUnit = (unit: EntryUnit) => unit.key === 'week' || unit.key === 'today' || unit.key === 'usual' ? <div key={unit.key}>{fixedBlock(unit.key)}</div>
-    : unit.key === 'tiles' ? <CategoryTiles key="tiles" main={main} additional={additional} selectedId={selectedCategoryId} onPick={chooseCategory} onMore={() => setCategorySheet(true)}/>
-    : <ExtrasRow key={unit.key} tags={tags} order={tagOrder} showNote={unit.ids.includes('note')} showTags={!income && unit.ids.includes('tags')} tagsFirst={unit.ids[0] === 'tags'} selected={form.tagIds} note={form.note} online={online} onChange={(tagIds) => setForm((value) => ({ ...value, tagIds }))} onNote={() => setNoteSheet(true)} onCreate={(name) => createTagOrReuse(workspaceId, name, TAG_COLORS[tags.length % TAG_COLORS.length] ?? null, publishTag)}/>
+    : unit.key === 'tiles' ? <CategoryTiles key="tiles" main={main} additional={additional} selectedId={selectedCategoryId}
+      onPick={chooseCategory} onMore={() => setCategorySheet(true)}/>
+    : <ExtrasRow key={unit.key} leading={returnChip(unit)} tags={tags} order={tagOrder} showNote={unit.ids.includes('note')} showTags={!income && unit.ids.includes('tags')} tagsFirst={unit.ids[0] === 'tags'} selected={form.tagIds} note={form.note} online={online} onChange={(tagIds) => setForm((value) => ({ ...value, tagIds }))} onNote={() => setNoteSheet(true)} onCreate={(name) => createTagOrReuse(workspaceId, name, TAG_COLORS[tags.length % TAG_COLORS.length] ?? null, publishTag)}/>
   // Превью нижней части рисует свою запись: улетающий доход — плитками доходов.
   const previewKind = swipePreview?.record ?? kind
   const previewTiles: { shown: TileCategory[]; more: TileCategory[] } = previewKind === 'income' ? incomeTiles : expenseTiles
   const previewUnit = (unit: EntryUnit) => unit.key === 'tiles'
-    ? <CategoryTiles key="tiles" main={previewTiles.shown} additional={previewTiles.more} selectedId={swipePreview!.categoryId} inert/>
+    ? <CategoryTiles key="tiles" main={previewTiles.shown} additional={previewTiles.more}
+        selectedId={swipePreview!.categoryId} inert/>
     : unit.key.startsWith('extras')
-      ? <ExtrasRow key={unit.key} tags={tags} order={tagOrder} showNote={unit.ids.includes('note')} showTags={previewKind !== 'income' && unit.ids.includes('tags')} tagsFirst={unit.ids[0] === 'tags'} selected={swipePreview!.tagIds} note={swipePreview!.note} inert onChange={noop} onNote={noop}/>
+      ? <ExtrasRow key={unit.key} leading={returnChip(unit, swipePreview!)} tags={tags} order={tagOrder} showNote={unit.ids.includes('note')} showTags={previewKind !== 'income' && unit.ids.includes('tags')} tagsFirst={unit.ids[0] === 'tags'} selected={swipePreview!.tagIds} note={swipePreview!.note} inert onChange={noop} onNote={noop}/>
       : <div key={unit.key}>{fixedBlock(unit.key, false)}</div>
   return <section ref={sectionRef} className={`entry-view${current ? ' editing' : ''}${editing ? ' arranging' : ''}${income ? ' income' : ''}`} aria-label="Ввод суммы" onPointerDown={swipeStart} onPointerMove={swipeMove} onPointerUpCapture={swipeEnd} onPointerCancel={swipeCancel}>
     <div className="swipe-area" inert={editing}>
@@ -1357,7 +1396,7 @@ export const EntryView = memo(function EntryView({ userId, workspaceId, workspac
       selected={form.currency}
       onClose={() => setCurrencySheet(false)}
       onSelect={(currency) => {
-        setForm({...form,currency})
+        setForm({ ...form, currency })
         if (!current) currencyChosen.current = true
         // Валюту нового расхода помнит аккаунт; доход её не сбивает — он начинается в валюте прошлого дохода.
         if (!income) {
@@ -1405,7 +1444,7 @@ export function TilesArrange({ layout, onChange }: { layout: Layout<TileCategory
   return <div className="categories arranging">
     <div ref={drag.listRef} className="main-categories">
       {drag.shown.map((category) => <div key={category.id} data-drag-id={category.id} data-flip-id={`tile:${category.id}`} className={`tile-slot${drag.lifted === category.id ? ' lifted' : ''}`}>
-        <button type="button" className="tile-grab" aria-label={`Переставить плитку «${category.name}»`} {...drag.handle(category.id)} onKeyDown={(event) => drag.keyMove(event, category.id)}><CategoryMark category={category}/><span>{category.name}</span></button>
+        <button type="button" className={category.id === DEBT_CATEGORY.id ? 'tile-grab debt-tile' : 'tile-grab'} aria-label={`Переставить плитку «${category.name}»`} {...drag.handle(category.id)} onKeyDown={(event) => drag.keyMove(event, category.id)}><CategoryMark category={category}/><span>{category.name}</span></button>
         <RemoveBadge name={category.name} label={`Убрать «${category.name}» за «Ещё»`} onRemove={() => onChange(toScreenOrder(moveToMore(layout, category.id)))}/>
       </div>)}
       {layout.more.length > 0 && <button type="button" className="tile-more" data-flip-id="tile:more" onClick={() => { tap(4); setMore(true) }}><span className="edit-sign" aria-hidden="true"><SignIcon plus/></span><span>Ещё {layout.more.length}</span></button>}

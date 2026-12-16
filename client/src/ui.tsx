@@ -1241,8 +1241,8 @@ export const GripIcon = () => <svg viewBox="0 0 12 12" width="12" height="12" fi
 // Блок в режиме «Настройка экрана». Стоящий виден как есть: вокруг рамка, в левом углу «−» (если блок можно убрать),
 // в правом ≡ (если его можно переставить). Тело не нажимается — кроме блоков, которые раскладываются прямо здесь
 // (`live`: плитки и теги). Убранный остаётся пунктирной заготовкой «+ Название» — по ней он и возвращается.
-export function EditBlock({ name, hint, shown, onToggle = () => {}, removable = true, move, live = false, flipId, className, children }: {
-  name: string; hint?: string; shown: boolean; onToggle?: () => void; removable?: boolean; move?: DragHandle; live?: boolean
+export function EditBlock({ name, hint, slotIcon, shown, onToggle = () => {}, removable = true, move, live = false, flipId, className, children }: {
+  name: string; hint?: string; slotIcon?: React.ReactNode; shown: boolean; onToggle?: () => void; removable?: boolean; move?: DragHandle; live?: boolean
   /** Один и тот же у рамки и у заготовки: убранный блок плавно уезжает туда, где ждёт пунктиром (useFlip). */
   flipId?: string
   className?: string; children?: React.ReactNode
@@ -1251,6 +1251,7 @@ export function EditBlock({ name, hint, shown, onToggle = () => {}, removable = 
   if (!shown) return <button type="button" className={classes('edit-slot')} data-flip-id={flipId} aria-label={`Вернуть «${name}»`} onClick={() => { tap(4); onToggle() }}>
     <span className="edit-sign" aria-hidden="true"><SignIcon plus/></span>
     <span className="edit-slot-text"><b>{name}</b>{hint && <small>{hint}</small>}</span>
+    {slotIcon}
   </button>
   return <div className={classes('edit-block')} data-flip-id={flipId}>
     <div className="edit-block-body" inert={!live}>{children}</div>

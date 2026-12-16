@@ -22,7 +22,7 @@ export function entryUnits(ids: string[]) {
 }
 
 export function entryLayouts(ids: string[], incomeChips: boolean) {
-  const shared = ids.filter((id) => id === 'keypad' || id === 'tiles' || id === 'note')
+  const shared = ids.filter((id) => id === 'keypad' || id === 'tiles' || id === 'note' || id === 'extras-return')
   return {
     expense: entryUnits(ids),
     income: entryUnits(incomeChips ? ['usual', ...shared] : shared),

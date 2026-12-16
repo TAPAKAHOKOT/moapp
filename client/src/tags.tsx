@@ -29,7 +29,7 @@ export function tagStyle(tag: Pick<Tag, 'color'>) {
 // Ряд под категориями: заметка, дальше теги как категории — те, что человек держит в ряду, по его порядку, остальные
 // за «Ещё N». Полный список с поиском и созданием — в шите. Заметку и теги можно убрать с экрана или поставить
 // порознь; рядом они делят один ряд, и тогда теги могут стоять первыми (`tagsFirst`).
-export function ExtrasRow({ tags, order, selected, note, onChange, onNote, onCreate, disabled = false, online = true, inert = false, showNote = true, showTags = true, tagsFirst = false }: { tags: Tag[]; order?: ScreenOrder; selected: string[]; note: string; onChange: (ids: string[]) => void; onNote: () => void; onCreate?: (name: string) => Promise<Tag | null>; disabled?: boolean; online?: boolean; inert?: boolean; showNote?: boolean; showTags?: boolean; tagsFirst?: boolean }) {
+export function ExtrasRow({ leading, tags, order, selected, note, onChange, onNote, onCreate, disabled = false, online = true, inert = false, showNote = true, showTags = true, tagsFirst = false }: { leading?: React.ReactNode; tags: Tag[]; order?: ScreenOrder; selected: string[]; note: string; onChange: (ids: string[]) => void; onNote: () => void; onCreate?: (name: string) => Promise<Tag | null>; disabled?: boolean; online?: boolean; inert?: boolean; showNote?: boolean; showTags?: boolean; tagsFirst?: boolean }) {
   const [open, setOpen] = useState(false)
   const [more, setMore] = useState(false)
   const stripRef = useRef<HTMLDivElement | null>(null)
@@ -60,13 +60,13 @@ export function ExtrasRow({ tags, order, selected, note, onChange, onNote, onCre
     observer?.observe(node)
     return () => { stripRef.current = null; node.removeEventListener('scroll', measure); observer?.disconnect() }
   }, [measure])
-  useLayoutEffect(measure, [measure, tags, order, selected, note, showNote, showTags, tagsFirst])
+  useLayoutEffect(measure, [measure, tags, order, selected, note, showNote, showTags, tagsFirst, !!leading])
   const toggle = (id: string) => {
     tap(4)
     if (selected.includes(id)) onChange(selected.filter((item) => item !== id))
     else if (selected.length < MAX_EXPENSE_TAGS) onChange([...selected, id])
   }
-  if (!showNote && !showTags) return null
+  if (!leading && !showNote && !showTags) return null
   const noteButton = <button type="button" className={`tag-add extra-add extra-note${note ? ' filled' : ''}`} disabled={disabled} tabIndex={tabIndex} onClick={onNote} aria-label={note ? `Заметка: ${note}` : 'Добавить заметку'}>{note ? `✎ ${note}` : '＋ Заметка'}</button>
   const strip = <div className="tag-strip" ref={attachStrip} role="group" aria-label="Теги">
     {shown.map((tag) => <TagChip key={tag.id} name={tag.name} color={tag.color} selected={selected.includes(tag.id)} disabled={disabled} inert={inert} onToggle={() => toggle(tag.id)}/>)}
@@ -75,7 +75,8 @@ export function ExtrasRow({ tags, order, selected, note, onChange, onNote, onCre
   // Шторка рендерится рядом с рядом, а не внутри него: iOS Safari удерживает position:fixed внутри прокручиваемого
   // контейнера, и подложка оказывалась обрезанной полосой и под футером.
   return <>
-    <div className={`extras-row${more && showTags && !(tagsFirst && showNote) ? ' more' : ''}`} role="group" aria-label={showNote && showTags ? 'Заметка и теги' : showNote ? 'Заметка' : 'Теги'}>
+    <div className={`extras-row${more && showTags && !(tagsFirst && showNote) ? ' more' : ''}`} role="group" aria-label={showNote && showTags ? 'Заметка и теги' : showNote ? 'Заметка' : showTags ? 'Теги' : 'Займ'}>
+      {leading}
       {tagsFirst ? <>{showTags && strip}{showNote && noteButton}</> : <>{showNote && noteButton}{showTags && strip}</>}
     </div>
     {open && <TagSheet tags={tags} order={order} selected={selected} online={online} onClose={() => setOpen(false)} onChange={onChange} onCreate={onCreate}/>}

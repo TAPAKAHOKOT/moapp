@@ -671,7 +671,8 @@ const isUpdateOperation = (type: WorkspaceOutboxItem['type']) => type === 'updat
 
 /** Операция очереди для расхода или дохода: у дохода нет тегов, остальное устроено одинаково. */
 export function buildExpenseOperation(userId: string, workspaceId: string, type: WorkspaceOutboxItem['type'], record: Expense | Income, operationId: string, createdAt: string): WorkspaceOutboxItem {
-  const fields = { id: record.id, amountMinor: record.amountMinor, currency: record.currency, categoryId: record.categoryId, note: record.note, occurredAt: record.occurredAt }
+  const fields = { ...(record.returnedOn !== undefined && { returnedOn: record.returnedOn }),
+    id: record.id, amountMinor: record.amountMinor, currency: record.currency, categoryId: record.categoryId, note: record.note, occurredAt: record.occurredAt }
   const common = isIncomeOperation(type) ? fields : { ...fields, tagIds: (record as Expense).tagIds ?? [] }
   const payload = isCreateOperation(type) ? common : isUpdateOperation(type) ? { ...common, version: Math.max(1, record.version - 1) } : { id: record.id, version: record.version }
   return { userId, workspaceId, operationId, type, payload, createdAt, status: 'queued' }

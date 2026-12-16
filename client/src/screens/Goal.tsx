@@ -1,3 +1,4 @@
+import { countsInTotals } from '../../../server/src/shared/debts'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { inMonth, monthName, shortMonth } from '../balance'
@@ -25,7 +26,7 @@ function GoalCheck({ bootstrap, today, timeZone, months, amountMinor, compact }:
   const { results, reached, total } = checkGoal(amountMinor ?? 0, months)
   if (!total) {
     const current = today.slice(0, 7)
-    const recorded = (bootstrap.incomes ?? []).filter((item) => !item.deletedAt).map((item) => localDateKey(item.occurredAt, timeZone).slice(0, 7))
+    const recorded = (bootstrap.incomes ?? []).filter((item) => countsInTotals(item) && !item.deletedAt).map((item) => localDateKey(item.occurredAt, timeZone).slice(0, 7))
     const onlyCurrent = recorded.length > 0 && recorded.every((month) => month === current)
     const missing = months.some((item) => item.closed)
     return <div className="place-history goal-check">

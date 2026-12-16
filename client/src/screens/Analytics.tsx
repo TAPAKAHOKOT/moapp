@@ -1,3 +1,5 @@
+import { LoansCard } from './Loans'
+import { countsInTotals } from '../../../server/src/shared/debts'
 import { Suspense, lazy, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { WorkspaceApiError as ApiError, getAnalytics, readReport, saveMemberSettings } from '../workspace-api'
@@ -37,7 +39,7 @@ export type { AnalyticsPeriod }
 
 // Вкладка не размонтируется, пока открыто пространство, поэтому она не должна перерисовываться от чужих изменений
 // состояния приложения — только от своих данных и колбэков (все они стабильны у родителя).
-export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, bootstrap, setBootstrap = () => {}, theme, accent = 'sage', online, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), blocks, period: savedPeriod, range: savedRange, editing = false, onEditScreen = () => {}, onScreensChange = () => {}, onNewIncome, checkDay }: { userId: string; workspaceId: string; bootstrap: Bootstrap; setBootstrap?: React.Dispatch<React.SetStateAction<Bootstrap>>; theme: Theme; accent?: Accent; online: boolean; timeZone?: string
+export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, bootstrap, setBootstrap = () => {}, theme, accent = 'sage', online, timeZone = appTimeZone(), today = localDateKey(new Date(), timeZone), blocks, period: savedPeriod, range: savedRange, editing = false, onEditScreen = () => {}, onScreensChange = () => {}, onNewIncome, checkDay, refreshPending }: { refreshPending?: () => void; userId: string; workspaceId: string; bootstrap: Bootstrap; setBootstrap?: React.Dispatch<React.SetStateAction<Bootstrap>>; theme: Theme; accent?: Accent; online: boolean; timeZone?: string
   /** Сегодняшний день по календарю телефона. Его ведёт приложение: мемоизированный экран сам после полуночи не
    *  перерисуется, и без этого «Текущая неделя» осталась бы вчерашней. */
   today?: string
@@ -145,7 +147,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     if (!online) return null
     const current: Expense[] = [], previous: Expense[] = []
     for (const expense of source.expenses) {
-      if (expense.deletedAt || expense.voidedAt || (categoryId && categoryId !== expense.categoryId)) continue
+      if (!countsInTotals(expense) || expense.deletedAt || expense.voidedAt || (categoryId && categoryId !== expense.categoryId)) continue
       const date = localDateKey(expense.occurredAt, timeZone)
       const list = date >= from && date <= analyticsTo ? current : date >= previousFrom && date <= previousTo ? previous : null
       if (list && hasTag(expense, tagId, source.tags ?? [])) list.push(expense)
@@ -177,7 +179,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     const rows: ExpenseDetail[]=[]
     if (!categoryId && !tagId && !topShown) return rows
     for (const expense of bootstrap.expenses) {
-      if (expense.deletedAt || expense.voidedAt || (categoryId && expense.categoryId!==categoryId)) continue
+      if (!countsInTotals(expense) || expense.deletedAt || expense.voidedAt || (categoryId && expense.categoryId!==categoryId)) continue
       const parts=tagParts(expense,tagId,bootstrap.tags??[])
       if (!parts) continue
       const date=localDateKey(expense.occurredAt,timeZone)
@@ -222,7 +224,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const focusedName=[categoryId?bootstrap.categories.find((category)=>category.id===categoryId)?.name:null,focusedTagLabel].filter(Boolean).join(' · ')||null
   const categoryName=(id:string)=>bootstrap.categories.find((category)=>category.id===id)?.name??''
   // О пересчёте валют говорим только когда он есть: в периоде встретились расходы не в валюте аналитики.
-  const hasForeign=useMemo(()=>bootstrap.expenses.some((expense)=>{if(expense.deletedAt||expense.voidedAt||expense.currency===target)return false;const date=localDateKey(expense.occurredAt,timeZone);return date>=from&&date<=analyticsTo}),[bootstrap.expenses,target,from,analyticsTo,timeZone])
+  const hasForeign=useMemo(()=>bootstrap.expenses.some((expense)=>{if(!countsInTotals(expense)||expense.deletedAt||expense.voidedAt||expense.currency===target)return false;const date=localDateKey(expense.occurredAt,timeZone);return date>=from&&date<=analyticsTo}),[bootstrap.expenses,target,from,analyticsTo,timeZone])
   const focus=(id:string)=>{tap(4);setAllDetails(false);setRateInfo(false);setFocusedCategoryId((current)=>current===id?null:id)}
   const focusTag=(id:string)=>{tap(4);setAllTagDetails(false);setRateInfo(false);setFocusedTagId((current)=>current===id?null:id)}
   const clearFilters=()=>{
@@ -244,7 +246,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   }
   const detailRow=(item:ExpenseDetail,caption:string)=><div key={item.expense.id} className="legend-detail"><span><b>{detailDate(item.date)}</b>{caption}</span>{purchaseValue(item)}</div>
   // Пустое пространство и пустой период — разные случаи: в первом человек ещё не знает, что тут вообще будет.
-  const anyExpenses=bootstrap.expenses.some((expense)=>!expense.deletedAt)
+  const anyExpenses=bootstrap.expenses.some((expense)=>countsInTotals(expense)&&!expense.deletedAt)
   // «Итог» встаёт сам с первым доходом. Поставленный раньше показывает, что ушло, и «пока ничего» в строке «Пришло».
   const incomes=bootstrap.incomes??NO_INCOMES
   const incomesShown=isShown(analyticsBlocks,'incomes')
@@ -253,7 +255,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
   const balanceRange=useMemo(()=>balancePeriod(analyticsTo,today),[analyticsTo,today])
   const balanceSource=useMemo(()=>({expenses:bootstrap.expenses,incomes,incomeCategories:bootstrap.incomeCategories??NO_INCOME_CATEGORIES,currencies:bootstrap.currencies,rates:bootstrap.rates}),[bootstrap.expenses,incomes,bootstrap.incomeCategories,bootstrap.currencies,bootstrap.rates])
   const [goalOpen,setGoalOpen]=useState(false)
-  const hasIncomes=incomes.some((item)=>!item.deletedAt)
+  const hasIncomes=incomes.some((item)=>countsInTotals(item)&&!item.deletedAt)
   const goals=useMemo(()=>balanceShown&&hasIncomes&&bootstrap.goal?.plans.length
     ?goalMonths(bootstrap,target,today,timeZone,sharedMonth):[],[balanceShown,hasIncomes,balanceSource,bootstrap.goal,target,today,timeZone])
   const paceShown=isShown(analyticsBlocks,'pace')
@@ -392,6 +394,8 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
       :block.id==='split'?<SplitCard key="split" data={split} small={isSmall(analyticsBlocks,'split')} period={balanceRange} today={today} currency={target} currencies={bootstrap.currencies} onGoal={()=>setGoalOpen(true)} pending={withSplit&&online&&balance?.local&&!balance.failed} queued={balance?.queued} retry={withSplit&&balance?.failed?balance.retry:undefined}/>
       :block.id==='pace'&&pace?<MonthPace key="pace" pace={pace} small={isSmall(analyticsBlocks,'pace')} target={target} divisor={divisor} currencies={bootstrap.currencies}/>
       :block.id==='money'?<MoneyCard key={`money:${workspaceId}`} bootstrap={bootstrap} online={online} today={today} small={isSmall(analyticsBlocks,'money')} selected={target} onOpen={showMoneySheet}/>
+      :block.id==='loans'?<LoansCard key={`loans:${workspaceId}`} bootstrap={bootstrap} setBootstrap={setBootstrap} userId={userId}
+        refreshPending={refreshPending} today={today} timeZone={timeZone} small={isSmall(analyticsBlocks,block.id)}/>
       :isSmall(analyticsBlocks,block.id)?smallCard(block.id)
       :block.id==='trend'?<div key="trend" className="chart-card"><div><h2>Динамика</h2><p>{trendCaption}</p></div>{data.convertedCount?<div className="line-chart"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="line" labels={trend.labels} pointLabels={trend.pointLabels} values={trendValues} color={chartColor} fillColor={chart.fill} pointRadius={trendValues.length<=14?3:0} target={target} currencies={bootstrap.currencies} textColor={chartText} gridColor={chartGrid} maxTicksLimit={period==='week'?7:6}/></Suspense></div>:<AnalyticsEmpty>{data.expenseCount?'Нет курса для выбранной валюты':emptyPeriod}</AnalyticsEmpty>}</div>
       :block.id==='categories'?<div key="categories" className={`chart-card${byCategory.length?' split':''}`}><div><h2>Категории</h2><p>{categoryId?'Только эта категория':tagId?`Только ${focusedTagLabel}`:periodCaption}</p></div>{byCategory.length?<><div className="donut-wrap"><Suspense fallback={<ChartSkeleton/>}><AnalyticsChart kind="doughnut" labels={donut.map((x)=>x.name)} values={donut.map((x)=>x.value)} colors={donut.map((x)=>x.color)} target={target} total={groups.length?groupTotal:total} currencies={bootstrap.currencies}/></Suspense><span>{formatCompactNumber(total)}</span></div><div className="legend"><LegendRows items={byCategory.map((x)=>{const focused=categoryId===x.categoryId;const rows=focused?categoryDetails.filter(({expense})=>inGroup(expense)):[];const shown=allDetails?rows:rows.slice(0,LEGEND_DETAIL_LIMIT);return {key:x.categoryId,node:<div className={`legend-item${focused?' open':''}`}><button type="button" className="legend-row" aria-expanded={focused} onClick={()=>focus(x.categoryId)}><i style={{background:x.color||'#a9afa5'}}/><span>{x.name}</span><span className="legend-value"><b>{formatAnalyticsAmount(x.value,target)}</b><small className={focused?'ghost':undefined} aria-hidden={focused||undefined}>{Math.round(x.value/total*100)||0}%</small></span>{focused?<span className="legend-close" aria-hidden="true">×</span>:<ChevronIcon/>}</button><GlideSlot view={focused?`${activeGroup??''}:${allDetails}`:null} className="legend-details-slot">{focused&&<div className="legend-details">{groups.length>0&&<div className="legend-groups" role="group" aria-label="Из чего сложилась категория">{groups.map((group,index)=><button key={group.key} type="button" className={`legend-group${activeGroup===group.key?' selected':''}${activeGroup&&activeGroup!==group.key?' dim':''}`} aria-pressed={activeGroup===group.key} onClick={()=>pickGroup(group.key)}><i style={{background:groupColors[index]}}/><span>{group.label}{group.count>1&&<small> · {group.count}</small>}</span><span className="legend-value"><b>{formatAnalyticsAmount(group.value,target)}</b><small>{Math.round(group.value/(groupTotal||1)*100)}%</small></span></button>)}</div>}{rows.length?<>{shown.map((item)=>detailRow(item,detailCaption(item.expense)))}{rows.length>shown.length&&<button type="button" className="legend-more" onClick={()=>setAllDetails(true)}>Показать все · {rows.length}</button>}</>:<p className="legend-empty">На этом устройстве нет записей этой категории за период.</p>}</div>}</GlideSlot></div>}})}/></div></>:<AnalyticsEmpty>{emptyPeriod}</AnalyticsEmpty>}</div>
@@ -404,7 +408,7 @@ export const AnalyticsView = memo(function AnalyticsView({ userId, workspaceId, 
     {goalOpen && <GoalSheet bootstrap={bootstrap} setBootstrap={setBootstrap} today={today} timeZone={timeZone} online={online} onClose={()=>setGoalOpen(false)}/>}
     {openMoney && <MoneySheets sheet={openMoney} onSheet={showMoneySheet} workspaceId={workspaceId} bootstrap={bootstrap} setBootstrap={setBootstrap} online={online} today={today} checkDay={checkDay}/>}
     {rangeSheet && <CalendarSheet from={from} to={selectedRange.to} onClose={()=>setRangeSheet(false)} onPick={pickRange}/>}
-    {currencySheet && <CurrencySheet currencies={bootstrap.currencies} used={[...new Set([...bootstrap.expenses,...incomes].filter((item)=>!item.deletedAt).map((item)=>item.currency))]} selected={target} onClose={()=>setCurrencySheet(false)} onSelect={(code)=>{setBootstrap((data)=>({...data,settings:patchSettings(data.settings,{analyticsCurrency:code})}));saveMemberSettings(userId,workspaceId,{analyticsCurrency:code});setCurrencySheet(false)}}/>}
+    {currencySheet && <CurrencySheet currencies={bootstrap.currencies} used={[...new Set([...bootstrap.expenses,...incomes].filter((item)=>countsInTotals(item)&&!item.deletedAt).map((item)=>item.currency))]} selected={target} onClose={()=>setCurrencySheet(false)} onSelect={(code)=>{setBootstrap((data)=>({...data,settings:patchSettings(data.settings,{analyticsCurrency:code})}));saveMemberSettings(userId,workspaceId,{analyticsCurrency:code});setCurrencySheet(false)}}/>}
   </section>
 })
 
@@ -554,6 +558,7 @@ const BLOCK_ICONS:Record<string,React.ReactNode>={
   incomes:<path d="M10 3.5v9M6.25 8.75 10 12.5l3.75-3.75M4 16.25h12"/>,
   split:<><rect x="3.5" y="4" width="13" height="4" rx="1.6"/><rect x="3.5" y="12" width="8.5" height="4" rx="1.6"/></>,
   money:<><path d="M3.5 7.5A2 2 0 0 1 5.5 5.5H15v2"/><rect x="3.5" y="7.5" width="13" height="9" rx="2.2"/><circle cx="13.2" cy="12" r="1" fill="currentColor" stroke="none"/></>,
+  loans:<path d="M3 6.5h14M13.5 3 17 6.5 13.5 10M17 13.5H3M6.5 10 3 13.5 6.5 17"/>,
   trend:<path d="M3 14l4.2-4.2 3.3 3 6.5-6.8"/>,
   'money-months':<path d="M3 13l4.2-4.2 3.3 3 6.5-6.8M3 16h14"/>,
   categories:<><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5V10l4.6 4.6"/></>,
@@ -562,6 +567,10 @@ const BLOCK_ICONS:Record<string,React.ReactNode>={
   pace:<><path d="M3.8 14.5a6.2 6.2 0 0 1 12.4 0"/><path d="M10 14.5l3.4-3.8"/></>,
   top:<path d="M4 5h12M4 10h8.5M4 15h5"/>,
   calendar:<><rect x="3.5" y="4.5" width="13" height="12" rx="2.5"/><path d="M3.5 8.5h13M7 3v3M13 3v3"/></>,
+}
+
+function BlockIcon({ id }: { id: string }) {
+  return <span className="block-icon" aria-hidden="true"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{BLOCK_ICONS[id]}</svg></span>
 }
 
 // Режим «Настройка экрана»: карточки свёрнуты в плашки — значок, название и что в ней. «−» в углу убирает карточку,
@@ -584,12 +593,12 @@ function LegendRows({items}:{items:{key:string;node:ReactNode}[]}) {
 export function AnalyticsBlocksEditor({blocks,onChange}:{blocks:Blocks;onChange:(next:Blocks)=>void}) {
   return <div className="edit-cards" role="group" aria-label="Карточки аналитики">
     <DragList className="edit-card-list" flip items={blocks.shown} onReorder={(ids)=>onChange(reorderBlocks(blocks,ids))} render={(block)=><>
-      <span className="block-icon" aria-hidden="true"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{BLOCK_ICONS[block.id]}</svg></span>
+      <BlockIcon id={block.id}/>
       <span className="block-name"><b>{block.name}</b><small>{block.shownHint??block.hint}</small></span>
       {block.resizable&&<button type="button" className={`size-toggle${isSmall(blocks,block.id)?' small':''}`} aria-label={`Размер «${block.name}»: ${isSmall(blocks,block.id)?'маленькая, сделать большой':'большая, сделать маленькой'}`} onPointerDown={(event)=>event.stopPropagation()} onClick={()=>{tap(4);onChange(toggleSize(blocks,block.id))}}>{isSmall(blocks,block.id)?'Маленькая':'Большая'}</button>}
       <RemoveBadge name={block.name} onRemove={()=>onChange(hideBlock(blocks,block.id))}/>
     </>}/>
-    {blocks.hidden.map((block)=><EditBlock key={block.id} name={block.name} hint={block.hint} shown={false} flipId={block.id} className="edit-card" onToggle={()=>onChange(showBlock(blocks,block.id))}/>)}
+    {blocks.hidden.map((block)=><EditBlock key={block.id} name={block.name} hint={block.hint} shown={false} flipId={block.id} className="edit-card" slotIcon={block.id==='loans'?<BlockIcon id={block.id}/>:undefined} onToggle={()=>onChange(showBlock(blocks,block.id))}/>)}
   </div>
 }
 
@@ -803,7 +812,7 @@ function expenseTotal(source: AnalyticsSource, target: string, from: string, to:
   const live = new Set(source.tags?.map((tag) => tag.id))
   let total = 0
   for (const expense of source.expenses) {
-    if (expense.deletedAt || expense.voidedAt || (categoryId && expense.categoryId !== categoryId)) continue
+    if (!countsInTotals(expense) || expense.deletedAt || expense.voidedAt || (categoryId && expense.categoryId !== categoryId)) continue
     const date = localDateKey(expense.occurredAt, timeZone)
     if (date < from || date > to) continue
     const ids = (tagId || detail) && expense.tagIds?.length ? [...new Set(expense.tagIds)].filter((id) => live.has(id)) : []

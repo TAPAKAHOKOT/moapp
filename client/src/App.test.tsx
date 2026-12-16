@@ -1565,7 +1565,7 @@ describe('settings identity transitions', () => {
     render(<SettingsHarness bootstrap={{ ...bootstrap, categories: [...bootstrap.categories, hiddenHome] }}/>)
 
     // Скрытая не попадает в счётчик строки и в порядок, но видна отдельным списком.
-    expect(screen.getByRole('button', { name: /^Категории/ }).textContent).toContain('1')
+    expect(screen.getByRole('button', { name: /^Категории/ }).textContent).toContain('3')
     fireEvent.click(screen.getByRole('button', { name: /^Категории/ }))
     const sheet = screen.getByRole('dialog', { name: 'Категории' })
     expect(within(sheet).getByRole('heading', { name: 'Скрытые' })).not.toBeNull()
@@ -1804,7 +1804,7 @@ describe('personal «Расход»', () => {
     const { container } = render(<EntryView userId="user-a" workspaceId="workspace-a" workspace={bootstrap.workspace} bootstrap={bootstrap} setBootstrap={vi.fn()} currentId={null} setCurrentId={vi.fn()} refreshPending={vi.fn()} onDraftDirtyChange={vi.fn()} active/>)
 
     const live = container.querySelector('.entry-lower-live')!
-    expect([...live.querySelectorAll('.main-categories button')].map((node) => node.textContent)).toEqual(['🏠Для дома', 'Продукты', 'Ещё 1'])
+    expect([...live.querySelectorAll('.main-categories button')].map((node) => node.textContent)).toEqual(['🏠Для дома', 'Продукты', 'Ещё 2'])
     expect(live.querySelector('.main-categories .category-emoji')?.getAttribute('aria-hidden')).toBe('true')
     expect(screen.getByRole('button', { name: 'Для дома' })).not.toBeNull()
     expect([...live.querySelectorAll('.tag-strip button')].map((node) => node.textContent)).toEqual(['кофе', 'Ещё 2'])
@@ -1817,15 +1817,15 @@ describe('personal «Расход»', () => {
     const tiles = () => [...container.querySelectorAll('.tile-grab')].map((node) => node.textContent)
 
     expect(tiles()).toEqual(['Продукты'])
-    fireEvent.click(screen.getByRole('button', { name: 'Ещё 2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ещё 3' }))
     const more = screen.getByRole('dialog', { name: 'За плиткой «Ещё»' })
     fireEvent.click(within(more).getByRole('button', { name: 'Поставить «Развлечения» на «Расход»' }))
-    expect(save).toHaveBeenLastCalledWith('user-a', 'workspace-a', { categoryOrder: { shown: ['products', 'fun'], more: ['home'] } })
+    expect(save).toHaveBeenLastCalledWith('user-a', 'workspace-a', { categoryOrder: { shown: ['products', 'fun'], more: ['home', 'builtin:debt'] } })
     fireEvent.click(within(more).getByRole('button', { name: 'Готово' }))
     fireEvent.click(screen.getByRole('button', { name: 'Убрать «Продукты» за «Ещё»' }))
-    expect(save).toHaveBeenLastCalledWith('user-a', 'workspace-a', { categoryOrder: { shown: ['fun'], more: ['products', 'home'] } })
+    expect(save).toHaveBeenLastCalledWith('user-a', 'workspace-a', { categoryOrder: { shown: ['fun'], more: ['products', 'home', 'builtin:debt'] } })
     expect(tiles()).toEqual(['Развлечения'])
-    fireEvent.click(screen.getByRole('button', { name: 'Ещё 2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ещё 3' }))
     fireEvent.click(within(screen.getByRole('dialog', { name: 'За плиткой «Ещё»' })).getByRole('button', { name: 'Поставить «Продукты» на «Расход»' }))
     fireEvent.click(within(screen.getByRole('dialog', { name: 'За плиткой «Ещё»' })).getByRole('button', { name: 'Готово' }))
     fireEvent.keyDown(screen.getByRole('button', { name: 'Переставить плитку «Продукты»' }), { key: 'ArrowLeft' })
@@ -1837,7 +1837,39 @@ describe('personal «Расход»', () => {
     expect([...container.querySelectorAll('.tag-grab')].map((node) => node.textContent)).toEqual(['вдвоём', 'кофе'])
   })
 
-  it('keeps only what is shared in the category and tag lists of the settings', () => {
+  it('ставит «Займ» на экран, переставляет и убирает за «Ещё» как обычную плитку', () => {
+    const save = vi.spyOn(workspaceApi, 'saveMemberSettings').mockImplementation(() => {})
+    render(<EntryHarness bootstrap={expenseBootstrap({ categories: personalCategories })}/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Ещё 3' }))
+    const more = screen.getByRole('dialog', { name: 'За плиткой «Ещё»' })
+    fireEvent.click(within(more).getByRole('button', { name: 'Поставить «Займ» на «Расход»' }))
+    fireEvent.click(within(more).getByRole('button', { name: 'Готово' }))
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Переставить плитку «Займ»' }), { key: 'ArrowLeft' })
+    expect(save).toHaveBeenLastCalledWith('user-a', 'workspace-a', { categoryOrder: { shown: ['builtin:debt', 'products'], more: ['home', 'fun'] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Убрать «Займ» за «Ещё»' }))
+    expect(save).toHaveBeenLastCalledWith('user-a', 'workspace-a', { categoryOrder: { shown: ['products'], more: ['builtin:debt', 'home', 'fun'] } })
+  })
+
+  it('показывает «Займ» в конце каталога и позволяет скрыть его отдельно для каждого вида', () => {
+    quietAccess()
+    const save = vi.spyOn(workspaceApi, 'saveMemberSettings').mockImplementation(() => {})
+    render(<SettingsHarness bootstrap={expenseBootstrap({ categories: personalCategories })}/>)
+    fireEvent.click(screen.getByRole('button', { name: /^Категории/ }))
+    const sheet = screen.getByRole('dialog', { name: 'Категории' })
+    const click = (name: string) => fireEvent.click(within(sheet).getByRole('button', { name }))
+    for (const [kind, key] of [['Расходы', 'expenseDebtHidden'], ['Доходы', 'incomeDebtHidden']] as const) {
+      fireEvent.click(within(sheet).getByRole('radio', { name: kind }))
+      expect(sheet.querySelector('.catalog-list')?.lastElementChild?.textContent).toContain('Займне идёт в аналитику')
+      click('Скрыть «Займ»')
+      expect(save).toHaveBeenLastCalledWith('user-a', 'workspace-a', { [key]: true })
+      expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    }
+    fireEvent.click(within(sheet).getByRole('radio', { name: 'Расходы' }))
+    click('Вернуть «Займ»')
+    expect(save).toHaveBeenLastCalledWith('user-a', 'workspace-a', { expenseDebtHidden: null })
+  })
+
+  it('keeps the shared categories and tags in the settings', () => {
     quietAccess()
     render(<SettingsHarness bootstrap={expenseBootstrap({ categories: personalCategories, tags: personalTags })}/>)
     fireEvent.click(screen.getByRole('button', { name: /^Категории/ }))
@@ -2343,10 +2375,10 @@ describe('screens made of blocks', () => {
     const view = (data: WorkspaceBootstrap) => <SettingsView user={user} workspace={data.workspace} workspaceId={data.workspace.id} bootstrap={data} setBootstrap={vi.fn()} pendingCount={0} refreshPending={vi.fn()} onLogout={vi.fn()} onSession={vi.fn()} online onEditScreen={edit}/>
     const { rerender } = render(view(bootstrap))
 
-    expect(screen.getByRole('button', { name: /^Мои экраны/ }).textContent).toBe('Мои экраныможно добавить 13')
+    expect(screen.getByRole('button', { name: /^Мои экраны/ }).textContent).toBe('Мои экраныможно добавить 14')
     fireEvent.click(screen.getByRole('button', { name: /^Мои экраны/ }))
     const sheet = screen.getByRole('dialog', { name: 'Мои экраны' })
-    expect(within(sheet).getAllByRole('button', { name: /^(Расход|История|Аналитика)/ }).map((row) => row.textContent)).toEqual(['Расходможно добавить 3', 'Историяможно добавить 1', 'Аналитикаможно добавить 9'])
+    expect(within(sheet).getAllByRole('button', { name: /^(Расход|История|Аналитика)/ }).map((row) => row.textContent)).toEqual(['Расходможно добавить 3', 'Историяможно добавить 1', 'Аналитикаможно добавить 10'])
     expect(sheet.textContent).toContain('Видно только вам')
     fireEvent.click(within(sheet).getByRole('button', { name: /^История/ }))
     expect(edit).toHaveBeenCalledWith('history')
@@ -2908,7 +2940,7 @@ describe('appearance in the account', () => {
     const { fetchMock } = await renderSignedInApp()
     fireEvent.click(await screen.findByRole('button', { name: 'Настройки' }))
     const row = () => within(screen.getByRole('group', { name: 'Профиль' })).getByRole('button', { name: /^Мои экраны/ })
-    expect(row().textContent).toBe('Мои экраныможно добавить 12')
+    expect(row().textContent).toBe('Мои экраныможно добавить 13')
     fireEvent.click(row())
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Мои экраны' })).getByRole('button', { name: /^Расход/ }))
 
@@ -2924,7 +2956,7 @@ describe('appearance in the account', () => {
     expect(screen.getByRole('button', { name: 'Дом' })).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Добавить заметку' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Настройки' }))
-    expect(row().textContent).toBe('Мои экраныможно добавить 13')
+    expect(row().textContent).toBe('Мои экраныможно добавить 14')
   })
 
   it('opens the setup from the header icon and tells once that holding a block works too', async () => {

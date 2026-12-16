@@ -321,6 +321,7 @@ describe('Строка недели на «Расходе»', () => {
     render(<Phone/>)
     const save = async (category: string) => {
       for (const key of '5000') fireEvent.click(button(key))
+      if (category === 'Продукты') fireEvent.click(button('Ещё 2'))
       fireEvent.click(button(category))
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Сохранить 5\s000/ })) })
     }

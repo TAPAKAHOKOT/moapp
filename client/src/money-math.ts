@@ -1,3 +1,4 @@
+import { countsInTotals } from '../../server/src/shared/debts'
 import { BALANCE_MONTHS, balanceConverter, balanceMonths, phoneBalance } from './balance'
 import type { BalanceSource } from './balance'
 import type { BalanceData, BalanceSplit, Category, Income, IncomeCategory, IncomeMonth, IncomeSource, WorkspaceBootstrap } from './types'
@@ -19,7 +20,7 @@ export function expectedIncomes(month: string, now: Date, incomes: readonly Inco
 }
 
 function expectedThisMonth(month: string, incomes: readonly Income[], timeZone: string, categories: IncomeCategory[] = []) {
-  const recorded = new Set(incomes.filter((income) => !income.deletedAt && localDateKey(income.occurredAt, timeZone).slice(0, 7) === month)
+  const recorded = new Set(incomes.filter((income) => countsInTotals(income) && !income.deletedAt && localDateKey(income.occurredAt, timeZone).slice(0, 7) === month)
     .map((income) => income.categoryId))
   return recurringIncomes(month, incomes, timeZone).filter(({ categoryId }) => !recorded.has(categoryId)
     && !categories.some((item) => item.id === categoryId && item.archivedAt))
@@ -83,7 +84,7 @@ export function goalMonths(source: GoalHistory, currency: string, today: string,
 }
 
 function recordedMonths(incomes: Income[] | undefined, timeZone: string) {
-  return new Set(incomes?.filter((item) => !item.deletedAt)
+  return new Set(incomes?.filter((item) => countsInTotals(item) && !item.deletedAt)
     .map((item) => localDateKey(item.occurredAt, timeZone).slice(0, 7)))
 }
 
@@ -148,7 +149,7 @@ export function yearSavings(data: BalanceData | Pick<BalanceData, 'currency' | '
     if (data.incomeCount > savings.months.length && savings.months.length < data.months.length) {
       // Маленькое поступление при переводе могло округлиться до нуля. Это всё равно месяц с доходом.
       const convert = balanceConverter(source, currency)
-      const tiny = source.incomes?.filter((item) => item.currency !== currency && convert(item, localDateKey(item.occurredAt, timeZone)) === 0)
+      const tiny = source.incomes?.filter((item) => countsInTotals(item) && item.currency !== currency && convert(item, localDateKey(item.occurredAt, timeZone)) === 0)
       const rounded = recordedMonths(tiny, timeZone)
       savings = savingsForMonths(data.months, rounded)
     }
@@ -182,7 +183,7 @@ export function incomeSourcesByMonth(source: Pick<BalanceSource, 'incomes' | 'cu
   const months = new Map(balanceMonths(from, to).map((month) => [month, new Map<string, IncomeSource>()]))
   const convert = balanceConverter(source, target)
   for (const income of source.incomes) {
-    if (income.deletedAt) continue
+    if (!countsInTotals(income) || income.deletedAt) continue
     const date = localDateKey(income.occurredAt, timeZone)
     if (date < from || date > to) continue
     const group = months.get(date.slice(0, 7))!
@@ -375,7 +376,7 @@ function monthIncome(source: MonthRecords, currency: string, today: string, time
   let receivedMinor = 0
   let scheduledDay: number | undefined
   for (const item of incomes) {
-    if (item.deletedAt) continue
+    if (!countsInTotals(item) || item.deletedAt) continue
     const date = localDateKey(item.occurredAt, timeZone)
     if (!date.startsWith(month)) continue
     const day = Number(date.slice(8))

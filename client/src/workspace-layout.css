@@ -1919,7 +1919,8 @@ button.settings-row:disabled .settings-row-value {
 }
 
 /* Скрытая категория стоит в одном столбце с активными: цветная метка, имя, кнопка возврата вместо ручки ≡. */
-.list-sheet .hidden-category {
+.list-sheet .hidden-category,
+.list-sheet .debt-category {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
   gap: 7px;
@@ -1934,7 +1935,8 @@ button.settings-row:disabled .settings-row-value {
   border-radius: 6px;
 }
 
-.list-sheet .hidden-category > span {
+.list-sheet .hidden-category > span,
+.list-sheet .debt-category > span {
   min-width: 0;
   font-size: calc(13px * var(--text-scale));
   font-weight: 600;
@@ -2612,7 +2614,8 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .drag-row > .category-emoji,
-.list-sheet .hidden-category > .category-emoji {
+.list-sheet .hidden-category > .category-emoji,
+.list-sheet .debt-category > .category-emoji {
   width: 16px;
   font-size: 18px;
 }
@@ -4200,11 +4203,15 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .money-place {
-  display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 2px 10px;
-  width: 100%;
   padding: 9px 0;
+}
+
+.money-place,
+.loan-row {
+  display: grid;
+  width: 100%;
   border: 0;
   border-top: 1px solid var(--line);
   border-radius: 0;
@@ -4213,7 +4220,8 @@ button.settings-row:disabled .settings-row-value {
   text-align: left;
 }
 
-.money-place > span {
+.money-place > span,
+.loan-details > b {
   overflow: hidden;
   font-size: calc(13px * var(--text-scale));
   font-weight: 600;
@@ -4221,14 +4229,16 @@ button.settings-row:disabled .settings-row-value {
   white-space: nowrap;
 }
 
-.money-place > b {
+.money-place > b,
+.loan-row > strong {
   font-size: calc(13px * var(--text-scale));
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
 
-.money-place > small {
+.money-place > small,
+.loan-details > small {
   grid-column: 1;
   color: var(--muted);
   font-size: calc(11px * var(--text-scale));
@@ -4238,7 +4248,8 @@ button.settings-row:disabled .settings-row-value {
   color: var(--pending);
 }
 
-.money-add {
+.money-add,
+.loans-all {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -4995,6 +5006,12 @@ button.settings-row:disabled .settings-row-value {
   width: 36px;
   height: 36px;
   border-radius: var(--radius-icon);
+}
+
+.edit-slot.edit-card .block-icon {
+  flex: none;
+  margin-left: auto;
+  background: transparent;
 }
 
 /* Подсказка начинается под заголовком и может переноситься. В настройке она без стрелки. */
@@ -5907,4 +5924,139 @@ button.settings-row:disabled .settings-row-value {
 .history-row strong.income,
 .history-total-line .history-total.income {
   color: var(--income);
+}
+
+/* После выбора «Займ» использует обычное выделение плитки. */
+.main-categories button.debt-tile,
+.category-grid button.debt-tile {
+  border: 1px dashed var(--control-line);
+  background: transparent;
+  color: var(--muted);
+}
+
+.list-sheet .debt-category {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+
+.list-sheet .debt-category button { min-height: 44px; }
+.history-row strong.debt-muted { color: var(--muted); }
+
+/* Дата занимает место внутри чипа, чтобы включение отметки не двигало заметку и теги. */
+.extras-row .loan-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: 14em;
+  max-width: 62%;
+  padding-inline: 10px 8px;
+}
+
+.loan-switch svg {
+  flex: none;
+  margin-left: auto;
+  width: 14px;
+  height: 14px;
+  padding: 1px;
+  border: 1px solid var(--control-line);
+  border-radius: 50%;
+  color: transparent;
+}
+
+.loan-switch[aria-checked="true"] svg {
+  background: var(--sage);
+  border-color: var(--sage);
+  color: var(--card);
+}
+
+.loan-switch time {
+  color: var(--muted);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.loan-switch ~ .extra-note {
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.loan-switch ~ .tag-strip {
+  flex-basis: 64px;
+}
+
+/* В большой карточке одна строка даже с несколькими валютами. Длинный итог можно прокрутить. */
+.loan-summary {
+  line-height: 1.4;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  touch-action: pan-x pan-y;
+}
+
+.loan-summary::-webkit-scrollbar { display: none; }
+.loan-preview { margin-top: 10px; }
+.loans-all { justify-content: space-between; }
+.loans-all .chevron { transform: rotate(-90deg); }
+
+/* У шторки уже есть внешние 16px. Добавляем поле и рамку карточки, чтобы колонки совпали. */
+.loan-list > .loan-slot { margin-inline: 17px; }
+
+.loan-row {
+  grid-template-columns: minmax(0, 1fr) auto 44px;
+  align-items: center;
+  gap: 6px;
+  /* Вместе с верхним разделителем по 3px с каждой стороны кнопки. */
+  padding-block: 2px 3px;
+}
+
+.loan-details {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.loan-details small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.loan-row > strong { white-space: nowrap; }
+
+.loan-action {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--sage);
+}
+
+.loan-action svg {
+  width: 32px;
+  height: 32px;
+  padding: 7px;
+  border-radius: 50%;
+  background: var(--soft);
+}
+
+.loan-total {
+  display: grid;
+  gap: 2px;
+  padding-block: 7px;
+  font-size: calc(12px * var(--text-scale));
+}
+
+.loan-total span { color: var(--muted); }
+.loan-total b {
+  font-size: calc(16px * var(--text-scale));
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }

@@ -1,3 +1,4 @@
+import { countsInTotals } from '../../server/src/shared/debts'
 import { formatAnalyticsAmount, money } from './format'
 import type { Category, Currency, Expense, RateSnapshot, Tag } from './types'
 import { appTimeZone, convertExpense, hasRate, localDateKey, monthDateRange, weekDateRange } from './utils'
@@ -99,7 +100,7 @@ function csvCell(value: string | number) {
 export function buildHistoryCsv(expenses: Expense[], categories: Category[], currencies: Currency[], tags: Tag[] = []) {
   const categoryMap = new Map(categories.map((category) => [category.id, category.name]))
   const decimals = new Map(currencies.map((currency) => [currency.code, currency.decimals]))
-  const rows = expenses.map((expense) => {
+  const rows = expenses.filter(countsInTotals).map((expense) => {
     const date = localDateKey(expense.occurredAt)
     const time = new Date(expense.occurredAt).toLocaleTimeString('en-GB', {
       timeZone: appTimeZone(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -132,7 +133,7 @@ export type HistoryTotals = {
 // Итог по показанным записям: в одной валюте — точная сумма, в нескольких — пересчёт по курсам снимка.
 export function historyTotals(shown: Expense[], currencies: Currency[], rates: RateSnapshot, target: string): HistoryTotals {
   // Declined/reversed provider operations stay visible but never count.
-  const expenses = shown.filter((expense) => !expense.voidedAt)
+  const expenses = shown.filter((expense) => countsInTotals(expense) && !expense.voidedAt)
   const byCurrency = new Map<string, number>()
   for (const expense of expenses) byCurrency.set(expense.currency, (byCurrency.get(expense.currency) ?? 0) + expense.amountMinor)
   const missing = [...new Set(expenses.filter((expense) => !hasRate(rates, expense.currency, target, localDateKey(expense.occurredAt))).map((expense) => expense.currency))].sort()

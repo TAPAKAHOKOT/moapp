@@ -1,3 +1,4 @@
+import { countsInTotals } from '../../server/src/shared/debts'
 import type { Expense, Tag } from './types'
 
 // Из чего сложилась категория: записи с тегами складываются по тегам, записи без тегов — по названию
@@ -27,9 +28,10 @@ export function expenseGroupKeys(expense: Pick<Expense, 'tagIds' | 'note'>, tags
 }
 
 /** Группы по убыванию суммы; после BREAKDOWN_LIMIT хвост сворачивается в «Остальное». */
-export function categoryBreakdown(items: Array<{ expense: Pick<Expense, 'tagIds' | 'note'>; value: number }>, tags: Tag[], limit = BREAKDOWN_LIMIT) {
+export function categoryBreakdown(items: Array<{ expense: Pick<Expense, 'tagIds' | 'note'> & { categoryId?: string }; value: number }>, tags: Tag[], limit = BREAKDOWN_LIMIT) {
   const groups = new Map<string, BreakdownGroup>()
   for (const { expense, value } of items) {
+    if (!countsInTotals(expense)) continue
     const keys = expenseGroupKeys(expense, tags)
     for (const { key, label } of keys) {
       const group = groups.get(key) ?? { key, label, value: 0, count: 0 }
