@@ -51,11 +51,53 @@ function measure(entry, selector, onMain = false) {
     const add = actions.querySelector('.entry-new')
     const remove = actions.querySelector('.entry-delete')
     return {
-      ...result, add: box(add), remove: box(remove), inert: !!actions.closest('[inert]'),
+      ...result, add: box(add), remove: box(remove), icon: box(remove.querySelector('svg')),
+      inert: !!actions.closest('[inert]'),
       opacity: [actions, add, remove].map((node) => Number(getComputedStyle(node).opacity)),
-      hit: [add, remove].every((button) => button.contains(document.elementFromPoint(box(button).x, box(button).y))),
     }
   }, { selector, onMain })
+}
+
+const rightEdge = (box) => box.x + box.width / 2
+
+function checkButtons({ add, remove, icon }) {
+  assert.equal(add.height, 32, 'Высота «Новый»')
+  assert.deepEqual([remove.width, remove.height], [32, 32], 'Диаметр корзины')
+  assert.deepEqual([icon.width, icon.height], [16, 16], 'Значок корзины')
+  near(remove.x - remove.width / 2 - rightEdge(add), 6, 'Зазор между кнопками')
+}
+
+async function checkTouches(card, saved) {
+  const hits = await card.evaluate((node) => {
+    const center = (button) => {
+      const { left, top, width, height } = button.getBoundingClientRect()
+      return { x: left + width / 2, y: top + height / 2 }
+    }
+    const hit = (button) => {
+      const { x, y } = center(button)
+      return button.contains(document.elementFromPoint(x, y))
+    }
+    // Прямоугольник кнопки не включает ::before. Проверяем все 44×44 точки,
+    // в том числе границу между «Новый» и корзиной и верхний край обрезанной ленты.
+    const firstMiss = (button) => {
+      const { x, y } = center(button)
+      for (let row = -22; row < 22; row++) {
+        for (let column = -22; column < 22; column++) {
+          const target = document.elementFromPoint(Math.ceil(x) + column, Math.ceil(y) + row)
+          if (!button.contains(target)) return { button: button.className, column, row, target: target?.className }
+        }
+      }
+      return null
+    }
+    return {
+      date: hit(node.querySelector('.date-chip')),
+      kinds: [...node.querySelectorAll('.kind-switch button')].map(hit),
+      misses: [...node.querySelectorAll('.entry-actions button')].map(firstMiss),
+    }
+  })
+  assert.equal(hits.date, true, 'Дата принимает касание в центре')
+  assert.deepEqual(hits.kinds, saved ? [] : [true, true], 'Центры «Расход» и «Доход» доступны на черновике')
+  assert.deepEqual(hits.misses, saved ? [null, null] : [], 'Каждая кнопка записи принимает касания на всей площади 44×44')
 }
 
 function checkMotion(before, half, dx) {
@@ -68,6 +110,7 @@ function checkMotion(before, half, dx) {
   }
   assert.equal(half.inert, true, 'Во время свайпа кнопки недоступны')
   assert.deepEqual(half.opacity, [1, 1, 1])
+  checkButtons(half)
   for (const key of ['add', 'remove']) {
     near(half[key].x - before[key].x, shift, `Сдвиг центра ${key} вместе с заголовком`)
     near(half[key].y, before[key].y, `Высота центра ${key}`)
@@ -100,24 +143,36 @@ async function swipe(page, direction, shot) {
 
 async function checkRest(entry, current, reference) {
   assert.equal(current.inert, false)
-  assert.equal(current.hit, true, 'Центры обеих кнопок принимают касание')
   assert.deepEqual(current.opacity, [1, 1, 1])
-  // Геометрия main (b4dca91). Отступы считаются от всей .entry-view, даже если кнопки внутри карточки.
-  const { right, top } = await entry.evaluate((node) => {
-    const box = node.getBoundingClientRect()
-    return { right: box.right - 20, top: box.top + (node.dataset.density === 'tight' ? 0 : 19) }
+  checkButtons(current)
+  await checkTouches(entry.locator(live), true)
+  // Сохраняем правый край и середину прежней строки высотой 44 px.
+  const { right, y } = await entry.evaluate((node) => {
+    const box = node.querySelector('.swipe-area').getBoundingClientRect()
+    return { right: box.right - (node.hasAttribute('data-side') ? 12 : 20), y: box.top + (node.dataset.density === 'tight' ? 22 : 41) }
   })
-  near(current.remove.x, right - 22, 'Корзина в покое')
-  near(current.add.x, right - 44 - 7 - current.add.width / 2, '«Новый» в покое')
-  for (const button of [current.add, current.remove]) {
-    near(button.y, top + 22, 'Центр кнопки в покое')
-    assert.ok(button.width >= 44 && button.height === 44)
-  }
+  near(rightEdge(current.remove), right, 'Правый край корзины в покое')
+  for (const button of [current.add, current.remove]) near(button.y, y, 'Вертикальный центр в покое')
   if (reference) {
-    for (const key of ['title', 'date', 'amount', 'add', 'remove']) {
+    near(rightEdge(current.remove), rightEdge(reference.remove), 'Правый край на main')
+    for (const key of ['add', 'remove']) near(current[key].y, reference[key].y, `Центр ${key} по высоте на main`)
+    for (const key of ['title', 'date', 'amount']) {
       for (const prop of ['x', 'y', 'width', 'height']) near(current[key][prop], reference[key][prop], `${key}.${prop} на main`)
     }
   }
+}
+
+async function compactLayouts(page, entry, name, saved) {
+  for (const [layout, width, height] of [['tight', 320, 568], ['side', 844, 390]]) {
+    await page.setViewportSize({ width, height })
+    await page.locator(layout === 'tight' ? '.entry-view[data-density="tight"]:not([data-side])' : '.entry-view[data-side]').waitFor()
+    if (saved) {
+      await checkRest(entry, await measure(entry, live))
+      await page.screenshot({ path: join(values.shots, `${name}-${layout}.png`), scale: 'css' })
+    } else await checkTouches(entry.locator(live), false)
+  }
+  await page.setViewportSize(viewport)
+  await page.locator('.entry-view:not([data-side])').waitFor()
 }
 
 async function scenario(server, theme, reference) {
@@ -143,15 +198,21 @@ async function scenario(server, theme, reference) {
       rest[kind] = await measure(entry, live, onMain)
       if (!onMain) {
         await checkRest(entry, rest[kind], reference?.[kind])
+        await page.screenshot({ path: join(values.shots, `${name}-rest.png`), scale: 'css' })
         await swipe(page, 'older', `${name}-older`)
         await swipe(page, 'newer', `${name}-newer`)
         await checkRest(entry, await measure(entry, live), rest[kind])
+        await compactLayouts(page, entry, name, true)
         assert.equal(await entry.getByRole('button', { name: `Удалить ${label}`, exact: true }).count(), 1)
       }
       await entry.getByRole('button', { name: `Новый ${label}`, exact: true }).tap()
       await card.locator('.kind-switch').waitFor()
       await entry.locator('.entry-lower-preview').waitFor({ state: 'detached' })
       assert.equal(await card.locator('.entry-actions').count(), 0)
+      if (!onMain) {
+        await checkTouches(card, false)
+        await compactLayouts(page, entry, name, false)
+      }
       console.log(`✓ ${name} ${onMain ? 'main' : 'свайп и покой'}`)
     }
     return rest
