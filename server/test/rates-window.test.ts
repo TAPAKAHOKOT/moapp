@@ -639,7 +639,7 @@ test("a rate the old server stored as text is dropped by migration 18, and its d
     // База схемы 17. Курсы пишутся тем же запросом, что у прежнего сервера, без проверки: у динара 18 ноября строка.
     const old = openDatabase(path);
     old.exec(`DROP TABLE incomes; DROP TABLE income_categories; DROP INDEX expenses_author_idx; ALTER TABLE expenses DROP COLUMN created_by_user_id;
-      DROP TABLE exchange_rate_coverage; DELETE FROM schema_migrations WHERE version=18;`);
+      DROP TABLE exchange_rate_coverage; DELETE FROM schema_migrations WHERE version IN (18,27);`);
     const write = old.prepare(`INSERT INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at)
       VALUES (?,?,?,?,?) ON CONFLICT(rate_date,base_currency,quote_currency) DO UPDATE SET rate=excluded.rate,fetched_at=excluded.fetched_at`);
     const rows: Array<[string, string, number | string]> = [["2026-11-17", "RSD", 111], ["2026-11-18", "RSD", "N/A"], ["2026-11-18", "USD", 1.05], ["2026-11-19", "RSD", 122]];
@@ -672,7 +672,7 @@ test("an infinite rate the old server stored is dropped by migration 18 too, so 
     // JSON читает его как бесконечность, и SQLite хранит её как REAL.
     const old = openDatabase(path);
     old.exec(`DROP TABLE incomes; DROP TABLE income_categories; DROP INDEX expenses_author_idx; ALTER TABLE expenses DROP COLUMN created_by_user_id;
-      DROP TABLE exchange_rate_coverage; DELETE FROM schema_migrations WHERE version=18;`);
+      DROP TABLE exchange_rate_coverage; DELETE FROM schema_migrations WHERE version IN (18,27);`);
     const write = old.prepare(`INSERT INTO exchange_rates(rate_date,base_currency,quote_currency,rate,fetched_at)
       VALUES (?,?,?,?,?) ON CONFLICT(rate_date,base_currency,quote_currency) DO UPDATE SET rate=excluded.rate,fetched_at=excluded.fetched_at`);
     const answers = [

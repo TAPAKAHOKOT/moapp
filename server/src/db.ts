@@ -80,7 +80,7 @@ const incomeSeeds = [
   ["other", "Другое", 4, "#A8A8A8"]
 ] as const;
 
-const LATEST_SCHEMA_VERSION = 26;
+const LATEST_SCHEMA_VERSION = 27;
 
 type TableCount = {
   categories: number;
@@ -903,6 +903,61 @@ export function openDatabase(path: string): Database.Database {
           ALTER TABLE oauth_tokens ADD COLUMN workspace_grants_json TEXT
             CHECK(workspace_grants_json IS NULL OR (json_valid(workspace_grants_json) AND json_type(workspace_grants_json)='array'));
         `);
+        else if (version === 27) {
+          // У займа нет ссылки на обычную категорию. Переносим связи тегов до удаления старой
+          // таблицы, иначе ON DELETE CASCADE сотрёт их даже внутри транзакции.
+          for (const table of ["expenses", "incomes"]) {
+            const expense = table === "expenses";
+            const columns = "workspace_id,id,amount_minor,currency,category_id,occurred_at,note,version,created_at,updated_at,deleted_at,created_by_user_id"
+              + (expense ? ",voided_at,void_reason,source_transaction_id" : "");
+            db.exec(`
+              CREATE TABLE ${table}_new (
+                workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+                id TEXT NOT NULL,
+                amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
+                currency TEXT NOT NULL CHECK(length(currency) = 3),
+                category_id TEXT,
+                occurred_at TEXT NOT NULL,
+                note TEXT CHECK(note IS NULL OR length(note) <= 500),
+                version INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                deleted_at TEXT,
+                created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+                ${expense ? "voided_at TEXT, void_reason TEXT CHECK(void_reason IS NULL OR json_valid(void_reason)), source_transaction_id TEXT," : ""}
+                returned_on TEXT CHECK(returned_on IS NULL OR (category_id IS NULL AND length(returned_on) = 10)),
+                PRIMARY KEY(workspace_id,id),
+                FOREIGN KEY(workspace_id,category_id) REFERENCES ${expense ? "categories" : "income_categories"}(workspace_id,id)
+              );
+              INSERT INTO ${table}_new (${columns}) SELECT ${columns} FROM ${table};
+            `);
+            if (expense) db.exec(`
+              CREATE TABLE expense_tags_new (
+                workspace_id TEXT NOT NULL,
+                expense_id TEXT NOT NULL,
+                tag_id TEXT NOT NULL,
+                PRIMARY KEY(workspace_id,expense_id,tag_id),
+                FOREIGN KEY(workspace_id,expense_id) REFERENCES expenses_new(workspace_id,id) ON DELETE CASCADE,
+                FOREIGN KEY(workspace_id,tag_id) REFERENCES tags(workspace_id,id) ON DELETE CASCADE
+              );
+              INSERT INTO expense_tags_new SELECT workspace_id,expense_id,tag_id FROM expense_tags;
+              DROP TABLE expense_tags;
+              ALTER TABLE expense_tags_new RENAME TO expense_tags;
+              CREATE INDEX expense_tags_tag_idx ON expense_tags(workspace_id,tag_id);
+            `);
+            db.exec(`
+              DROP TABLE ${table};
+              ALTER TABLE ${table}_new RENAME TO ${table};
+              CREATE INDEX ${table}_occurred_idx ON ${table}(workspace_id, occurred_at DESC) WHERE deleted_at IS NULL;
+              CREATE INDEX ${table}_author_idx ON ${table}(created_by_user_id);
+              CREATE INDEX ${table}_loans_idx ON ${table}(workspace_id,occurred_at DESC) WHERE category_id IS NULL AND deleted_at IS NULL;
+            `);
+          }
+          db.exec(`
+            CREATE INDEX expenses_deleted_idx ON expenses(workspace_id,deleted_at);
+            CREATE INDEX expenses_source_idx ON expenses(workspace_id,source_transaction_id) WHERE source_transaction_id IS NOT NULL;
+          `);
+        }
         db.prepare("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)").run(version, appliedAt);
       }
     });
