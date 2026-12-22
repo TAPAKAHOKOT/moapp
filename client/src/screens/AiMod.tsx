@@ -4,7 +4,7 @@ import type { AiFormat, AiKind, AiProblem, AiProvider, AiSettings } from '../typ
 import { CardMark, ChevronIcon, ListSheet, Select, tap, useConfirm } from '../ui'
 import { aiProblemText, aiProviderName, errorWithDetail } from '../ai'
 
-// Мод «ИИ» в шите: провайдеры по порядку (первый — основной, остальные запасные) и форма одного из них.
+// Мод «Разбор с ИИ» в шите: провайдеры по порядку (первый — основной, остальные запасные) и форма одного из них.
 export function AiSheet({ workspaceId, online, onSettings, onRemove, onClose }: { workspaceId:string;online:boolean;onSettings:(settings:AiSettings)=>void;onRemove:()=>Promise<void>;onClose:()=>void }) {
   const [settings,setSettings]=useState<AiSettings|null>(null)
   const [editing,setEditing]=useState<AiProvider|'new'|null>(null)
@@ -63,7 +63,7 @@ export function AiSheet({ workspaceId, online, onSettings, onRemove, onClose }: 
     void run('other',()=>removeAiProvider(workspaceId,current.id),close,'Не удалось удалить провайдера')
   }
   const removeMod=async()=>{
-    if(!await confirm({title:'Убрать ИИ?',message:'Ключи и полученные ответы забудутся. Операции и расходы не изменятся.',confirmLabel:'Убрать',danger:true}))return
+    if(!await confirm({title:'Убрать разбор с ИИ?',message:'Ключи и полученные ответы забудутся. Операции и расходы не изменятся.',confirmLabel:'Убрать',danger:true}))return
     setBusy('other');setError('')
     try{await onRemove()}
     catch(reason){setError(reason instanceof ApiError?reason.message:'Не удалось убрать мод')}
@@ -76,7 +76,7 @@ export function AiSheet({ workspaceId, online, onSettings, onRemove, onClose }: 
     const place=providers.filter((item)=>item.enabled).indexOf(provider)
     return place===0?'Основной':`Запасной ${place}`
   }
-  return <ListSheet title="ИИ" tall={Boolean(editing)} dismissible={!busy} onClose={onClose}>
+  return <ListSheet title="Разбор с ИИ" tall={Boolean(editing)} dismissible={!busy} onClose={onClose}>
     {!editing?<>
       <p className="sheet-copy">«Что это?» в разборе ищет продавца в интернете. Спрашиваем первого провайдера; не ответил — следующего.</p>
       {!settings&&!error&&<p className="management-state" role="status">{online?'Загружаем…':'Нужна сеть'}</p>}

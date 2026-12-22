@@ -63,7 +63,7 @@ const SERVER_ERROR_MESSAGES: Record<string, string> = {
   AI_PROVIDER_FAILED: 'Провайдер не ответил на запрос.',
   AI_URL_NOT_ALLOWED: 'Нужен внешний адрес, начинающийся с https://.',
   AI_KEY_REQUIRED: 'Чтобы сменить адрес, введите ключ заново.',
-  AI_NO_PROVIDER: 'Добавьте провайдера в моде «ИИ».',
+  AI_NO_PROVIDER: 'Добавьте провайдера в моде «Разбор с ИИ».',
   AI_NO_MERCHANT: 'У этой операции нет названия продавца.',
   AI_LIMIT: 'Больше провайдеров добавить нельзя.',
   WORKSPACE_NOT_FOUND: 'Пространство не найдено или доступ к нему закрыт.',

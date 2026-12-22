@@ -58,9 +58,9 @@ authorization that must appear as "awaiting settlement", and one declined
 operation that must stay hidden. The override is
 rejected in production and accepts only a loopback HTTP origin.
 
-## AI mod
+## AI review mod
 
-**Настройки → Моды → ИИ** adds «Что это?» to the review queue: the merchant is
+**Настройки → Моды → Разбор с ИИ** adds «Что это?» to the review queue: the merchant is
 looked up on the web through the workspace's own API key. Providers are asked in
 order, the rest are fallbacks. Presets (Claude, OpenAI, DeepSeek) list only
 models with server-side web search; a custom address speaks either the Claude

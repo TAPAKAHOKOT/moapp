@@ -2100,7 +2100,7 @@ button.settings-row:disabled .settings-row-value {
 }
 
 .mod-row > span:nth-child(2),
-.mod-offer > span {
+.mod-offer > span:nth-child(2) {
   display: flex;
   flex-direction: column;
   gap: 3px;

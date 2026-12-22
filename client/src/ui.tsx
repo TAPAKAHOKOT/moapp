@@ -801,9 +801,12 @@ export const SearchIcon = () => <svg viewBox="0 0 24 24" width="18" height="18" 
 
 export const CardIcon = () => <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 14.5h3"/></svg>
 
+/* Разбор с ИИ: чек и искра над ним. */
+export const ReviewAiIcon = () => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M13 3.5H5v17l2.4-1.6L9.8 20.5l2.4-1.6 2.4 1.6 2.4-1.6V13M8.5 9h3M8.5 13h5"/><path d="M18 2.5c.4 2.4 1.1 3.1 3.5 3.5-2.4.4-3.1 1.1-3.5 3.5-.4-2.4-1.1-3.1-3.5-3.5 2.4-.4 3.1-1.1 3.5-3.5Z" fill="currentColor"/></svg>
+
 /* Откуда операция: жёлтая «B» — Bybit, тёмная «Т» — выписка Т‑Банка. Без источника — просто карта (сводная очередь). */
 export const CardMark = ({ source }: { source?: 'bybit-card' | 'tbank' | 'ai' }) => source === 'ai'
-  ? <span className="card-mark any" title="ИИ">ИИ</span>
+  ? <span className="card-mark any" title="Разбор с ИИ"><ReviewAiIcon/></span>
   : source === 'tbank'
   ? <span className="card-mark tbank" title="Т‑Банк">Т</span>
   : source === 'bybit-card' ? <span className="card-mark" title="Bybit">B</span>
