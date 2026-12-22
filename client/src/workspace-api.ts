@@ -6,7 +6,7 @@ import type { SettingsPatch } from './settings'
 import type {
   AccountSettings, AnalyticsData, AuthenticatedSession, BalanceData, BybitCardStatus, BybitRegion, CardTransaction, Category, DeviceLinkMetadata, DeviceLinkPreview, DeviceSession, OAuthConnection, Expense, InvitationMetadata,
   InvitationPreview, MemberSettings, Participant, MoexPaper, Place, PlaceAmount, PlaceData, PlacePosition, PositionDay, RecoveryPrepareResponse, RecoveryPreview, SessionState, SyncResult, UserProfile, WorkspaceBootstrap,
-  Tag, ExpenseSplitPart, Goal, Income, IncomeCategory, RecordKind, TbankStatementResult, WorkspaceMod, WorkspaceOutboxItem, WorkspaceSummary,
+  Tag, AiFormat, AiKind, AiSettings, MerchantLookup, ExpenseSplitPart, Goal, Income, IncomeCategory, RecordKind, TbankStatementResult, WorkspaceMod, WorkspaceOutboxItem, WorkspaceSummary,
 } from './types'
 
 type ErrorEnvelope = { error?: { code?: string; message?: string; details?: unknown }; message?: string }
@@ -56,6 +56,16 @@ const SERVER_ERROR_MESSAGES: Record<string, string> = {
   BYBIT_REJECTED: 'Bybit отклонил запрос. Проверьте ключ, регион и ограничения по IP.',
   BYBIT_UNAVAILABLE: 'Bybit сейчас недоступен. Повторите синхронизацию позже.',
   TBANK_STATEMENT_INVALID: 'Это не выписка Т‑Банка. Выгрузите операции на tbank.ru в формате CSV.',
+  AI_NO_MONEY: 'На счёте провайдера нет денег.',
+  AI_KEY_REJECTED: 'Провайдер не принял ключ.',
+  AI_NO_SEARCH: 'Эта модель ответила без поиска в интернете, поэтому её подключить нельзя.',
+  AI_PROVIDER_BROKEN: 'Провайдер не знает такую модель или адрес.',
+  AI_PROVIDER_FAILED: 'Провайдер не ответил на запрос.',
+  AI_URL_NOT_ALLOWED: 'Нужен внешний адрес, начинающийся с https://.',
+  AI_KEY_REQUIRED: 'Чтобы сменить адрес, введите ключ заново.',
+  AI_NO_PROVIDER: 'Добавьте провайдера в моде «ИИ».',
+  AI_NO_MERCHANT: 'У этой операции нет названия продавца.',
+  AI_LIMIT: 'Больше провайдеров добавить нельзя.',
   WORKSPACE_NOT_FOUND: 'Пространство не найдено или доступ к нему закрыт.',
 }
 
@@ -592,7 +602,7 @@ export function reorderIncomeCategories(workspaceId: string, ids: string[], sign
  * Моды пространства: каталог целиком, у добавленных — их состояние. Добавить и убрать мод может любой участник;
  * убранный мод оставляет неразобранные операции в очереди. Незнакомые этому клиенту моды не показываются.
  */
-const KNOWN_MODS: readonly string[] = ['bybit-card', 'tbank'] satisfies readonly WorkspaceMod['id'][]
+const KNOWN_MODS: readonly string[] = ['bybit-card', 'tbank', 'ai'] satisfies readonly WorkspaceMod['id'][]
 const knownMods = (result: { mods: Array<{ id: string }> }) => result.mods.filter((mod): mod is WorkspaceMod => KNOWN_MODS.includes(mod.id))
 const modPath = (workspaceId: string, modId: WorkspaceMod['id']) => workspacePath(workspaceId, `/mods/${encodeURIComponent(modId)}`)
 export async function listMods(workspaceId: string, signal?: AbortSignal): Promise<WorkspaceMod[]> {
@@ -605,6 +615,35 @@ export async function addMod(workspaceId: string, modId: WorkspaceMod['id'], sig
 export async function removeMod(workspaceId: string, modId: WorkspaceMod['id'], signal?: AbortSignal): Promise<WorkspaceMod[]> {
   assertMutationsAllowed()
   return knownMods(await request<{ mods: Array<{ id: string }> }>(modPath(workspaceId, modId), { method: 'DELETE', body: JSON.stringify({}), signal }))
+}
+
+const aiPath = (workspaceId: string, suffix = '') => workspacePath(workspaceId, `/integrations/ai${suffix}`)
+const aiProviderPath = (workspaceId: string, id: string, suffix = '') => aiPath(workspaceId, `/providers/${encodeURIComponent(id)}${suffix}`)
+type AiDraft = { model?: string; format?: AiFormat; baseUrl?: string; apiKey?: string; enabled?: boolean }
+export const getAiSettings = (workspaceId: string, signal?: AbortSignal) => request<AiSettings>(aiPath(workspaceId), { signal })
+export async function addAiProvider(workspaceId: string, draft: AiDraft & { kind: AiKind; apiKey: string }): Promise<AiSettings> {
+  assertMutationsAllowed()
+  return request<AiSettings>(aiPath(workspaceId, '/providers'), { method: 'POST', body: JSON.stringify(draft) })
+}
+export async function updateAiProvider(workspaceId: string, id: string, draft: AiDraft): Promise<AiSettings> {
+  assertMutationsAllowed()
+  return request<AiSettings>(aiProviderPath(workspaceId, id), { method: 'PATCH', body: JSON.stringify(draft) })
+}
+export async function checkAiProvider(workspaceId: string, id: string): Promise<AiSettings> {
+  assertMutationsAllowed()
+  return request<AiSettings>(aiProviderPath(workspaceId, id, '/check'), { method: 'POST', body: JSON.stringify({}) })
+}
+export async function moveAiProvider(workspaceId: string, id: string, direction: 'up' | 'down'): Promise<AiSettings> {
+  assertMutationsAllowed()
+  return request<AiSettings>(aiProviderPath(workspaceId, id, '/move'), { method: 'POST', body: JSON.stringify({ direction }) })
+}
+export async function removeAiProvider(workspaceId: string, id: string): Promise<AiSettings> {
+  assertMutationsAllowed()
+  return request<AiSettings>(aiProviderPath(workspaceId, id), { method: 'DELETE', body: JSON.stringify({}) })
+}
+export async function lookupMerchant(workspaceId: string, transactionId: string, refresh: boolean, signal?: AbortSignal): Promise<MerchantLookup> {
+  assertMutationsAllowed()
+  return request<MerchantLookup>(aiPath(workspaceId, '/lookup'), { method: 'POST', body: JSON.stringify({ transactionId, refresh }), signal })
 }
 
 const bybitCardPath = (workspaceId: string, suffix = '') => workspacePath(workspaceId, `/integrations/bybit-card${suffix}`)

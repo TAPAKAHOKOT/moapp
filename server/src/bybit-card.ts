@@ -1,7 +1,8 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { Database } from "better-sqlite3";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { collapseSplit, pendingCount, voidCardTransaction } from "./card-queue.js";
+import { decryptSecret, encryptSecret } from "./secrets.js";
 import { hasWorkspaceMembership, isModAdded, noStore, requireMutationOrigin, sendModNotAdded, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
 import { isCurrency, jsonError, minorDigits } from "./validation.js";
 
@@ -112,23 +113,12 @@ function fail(reply: FastifyReply, status: number, code: string, message: string
   return reply.code(status).send(jsonError(code, message));
 }
 
-function encryptionKey(app: FastifyInstance): Buffer {
-  return createHash("sha256").update(app.config.integrationEncryptionKey, "utf8").digest();
-}
-
 export function encryptBybitCredentials(app: FastifyInstance, credentials: Credentials): string {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", encryptionKey(app), iv);
-  const encrypted = Buffer.concat([cipher.update(JSON.stringify(credentials), "utf8"), cipher.final()]);
-  return ["v1", iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), encrypted.toString("base64url")].join(":");
+  return encryptSecret(app, JSON.stringify(credentials));
 }
 
 export function decryptBybitCredentials(app: FastifyInstance, value: string): Credentials {
-  const [version, ivText, tagText, encryptedText] = value.split(":");
-  if (version !== "v1" || !ivText || !tagText || !encryptedText) throw new Error("Unsupported encrypted credential format");
-  const decipher = createDecipheriv("aes-256-gcm", encryptionKey(app), Buffer.from(ivText, "base64url"));
-  decipher.setAuthTag(Buffer.from(tagText, "base64url"));
-  const decoded = JSON.parse(Buffer.concat([decipher.update(Buffer.from(encryptedText, "base64url")), decipher.final()]).toString("utf8")) as Credentials;
+  const decoded = JSON.parse(decryptSecret(app, value)) as Credentials;
   if (!decoded.apiKey || !decoded.apiSecret || !(decoded.region in BYBIT_REGIONS)) throw new Error("Stored Bybit credentials are invalid");
   return decoded;
 }

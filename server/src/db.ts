@@ -80,7 +80,7 @@ const incomeSeeds = [
   ["other", "Другое", 4, "#A8A8A8"]
 ] as const;
 
-const LATEST_SCHEMA_VERSION = 27;
+const LATEST_SCHEMA_VERSION = 28;
 
 type TableCount = {
   categories: number;
@@ -958,6 +958,34 @@ export function openDatabase(path: string): Database.Database {
             CREATE INDEX expenses_source_idx ON expenses(workspace_id,source_transaction_id) WHERE source_transaction_id IS NOT NULL;
           `);
         }
+        else if (version === 28) db.exec(`
+          -- Мод «ИИ»: провайдеры пространства по порядку и уже полученные ответы о продавцах.
+          CREATE TABLE ai_providers (
+            workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+            id TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('claude','openai','deepseek','custom')),
+            format TEXT NOT NULL CHECK(format IN ('anthropic','openai')),
+            base_url TEXT NOT NULL,
+            model TEXT NOT NULL,
+            key_encrypted TEXT NOT NULL,
+            connected_by_user_id TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+            problem TEXT CHECK(problem IN ('no-money','bad-key','broken')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY(workspace_id,id)
+          );
+          CREATE TABLE ai_lookups (
+            workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+            merchant_key TEXT NOT NULL,
+            answer_json TEXT NOT NULL CHECK(json_valid(answer_json)),
+            provider_kind TEXT NOT NULL,
+            model TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(workspace_id,merchant_key)
+          );
+        `);
         db.prepare("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)").run(version, appliedAt);
       }
     });

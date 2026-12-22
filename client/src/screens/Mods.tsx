@@ -1,9 +1,11 @@
 import { useId, useRef, useState } from 'react'
 import { WorkspaceApiError as ApiError, addMod, connectBybitCard, removeMod, syncBybitCard, uploadTbankStatement } from '../workspace-api'
-import type { BybitCardState, BybitCardStatus, BybitRegion, ModId, TbankStatementResult, WorkspaceMod } from '../types'
+import type { AiSettings, BybitCardState, BybitCardStatus, BybitRegion, ModId, TbankStatementResult, WorkspaceMod } from '../types'
 import { CardMark, ChevronIcon, ListSheet, Select, tap, useConfirm } from '../ui'
 import type { Confirm } from '../ui'
 import { formatRelativeTime } from '../format'
+import { aiModState, aiProblemText } from '../ai'
+import { AiSheet } from './AiMod'
 
 /*
  * Моды — карты и банки, которые пространство подключает по желанию. Сервер знает только их номера,
@@ -15,6 +17,11 @@ export const MOD_INFO: Record<ModId, { name: string; about: string; removal: { t
     name: 'Карта Bybit',
     about: 'Платежи по карте сами приходят в разбор — останется выбрать категорию.',
     removal: { title: 'Убрать карту Bybit?', message: 'Ключ забудется, новые платежи перестанут приходить. Неразобранные операции останутся в разборе, записанные расходы — в истории.' },
+  },
+  ai: {
+    name: 'ИИ',
+    about: 'В разборе подскажет, что это за продавец: поищет в интернете через ваш ключ Claude, OpenAI, DeepSeek или другой.',
+    removal: { title: 'Убрать ИИ?', message: 'Ключи и полученные ответы забудутся. Операции и расходы не изменятся.' },
   },
   tbank: {
     name: 'Выписка Т‑Банка',
@@ -197,9 +204,12 @@ export function ModsView({ workspaceId, mods, online, onMods, onBybitStatus, onB
   const bybit=mods?.find((mod)=>mod.id==='bybit-card')
   const add=async(id:ModId)=>{onMods(await addMod(workspaceId,id));tap(6);setSheet(id)}
   const remove=async(id:ModId)=>{onMods(await removeMod(workspaceId,id));setSheet(null)}
-  const status=(mod:WorkspaceMod)=>mod.id==='bybit-card'?bybitStateLine(mod.state):'Операции загружаются файлом'
+  const status=(mod:WorkspaceMod)=>mod.id==='bybit-card'?bybitStateLine(mod.state)
+    :mod.id==='tbank'?'Операции загружаются файлом'
+    :mod.state?.problem?aiProblemText[mod.state.problem]:mod.state?.providers?`Провайдеров: ${mod.state.providers}`:'Нет провайдера'
+  const aiSettings=(settings:AiSettings)=>{if(mods)onMods(mods.map((mod)=>mod.id==='ai'?{...mod,state:aiModState(settings)}:mod))}
   return <section className="page mods-page">
-    <p className="mods-intro">Моды подключают карты и банки: их траты сами встают в разбор, останется выбрать категорию.</p>
+    <p className="mods-intro">Моды подключают карты и банки, чьи траты сами встают в разбор, и ИИ, который подсказывает, что это за траты.</p>
     {mods===null
       ?<p className="management-state" role="status">{online?'Загружаем…':'Моды видны при подключении к сети.'}</p>
       :<>
@@ -213,6 +223,7 @@ export function ModsView({ workspaceId, mods, online, onMods, onBybitStatus, onB
       </>}
     {sheet==='catalog'&&mods&&<ModCatalogSheet mods={mods} online={online} onAdd={add} onClose={()=>setSheet(null)}/>}
     {sheet==='bybit-card'&&<BybitSheet workspaceId={workspaceId} state={bybit?.state??null} online={online} onStatus={onBybitStatus} onSynced={onBybitSynced} onRemove={()=>remove('bybit-card')} onClose={()=>setSheet(null)}/>}
+    {sheet==='ai'&&<AiSheet workspaceId={workspaceId} online={online} onSettings={aiSettings} onRemove={()=>remove('ai')} onClose={()=>setSheet(null)}/>}
     {sheet==='tbank'&&<TbankSheet workspaceId={workspaceId} online={online} onImported={(result)=>onStatementImported(result.pendingCount)} onOpenReview={onOpenReview} onRemove={()=>remove('tbank')} onClose={()=>setSheet(null)}/>}
   </section>
 }

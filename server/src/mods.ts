@@ -1,12 +1,13 @@
 import type { Database } from "better-sqlite3";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { AI_MOD, aiModState, forgetAiKeysOf, forgetAiMod } from "./ai.js";
 import { BYBIT_CARD_MOD, bybitCardState, forgetBybitCardKeys } from "./bybit-card.js";
 import { TBANK_MOD } from "./tbank-statement.js";
 import { hasWorkspaceMembership, noStore, requireMutationOrigin, sendWorkspaceNotFound, workspaceContext } from "./tenant-domain-guard.js";
 import { jsonError } from "./validation.js";
 
 /*
- * Моды — интеграции, которые пространство добавляет по желанию: карта Bybit и выписка Т‑Банка.
+ * Моды — интеграции, которые пространство добавляет по желанию: карта Bybit, выписка Т‑Банка и ИИ.
  * Каталог — список ниже, добавленные моды помнит `workspace_mods`. Пространство общее, поэтому добавить
  * и убрать мод может любой участник. Очередь разбора — не часть мода: убранный мод оставляет в ней
  * неразобранное, его разбирают или убирают сами люди. Названия и описания живут в клиенте, рядом с остальными текстами.
@@ -28,7 +29,8 @@ const MOD_CATALOG: readonly ModDefinition[] = [
     onRemove: (db, workspaceId) => { forgetBybitCardKeys(db, workspaceId); },
     onMemberLeft: (db, workspaceId, userId) => { forgetBybitCardKeys(db, workspaceId, userId); }
   },
-  { id: TBANK_MOD }
+  { id: TBANK_MOD },
+  { id: AI_MOD, state: aiModState, onRemove: forgetAiMod, onMemberLeft: forgetAiKeysOf }
 ];
 
 type ModRow = { mod_id: string; added_at: string };

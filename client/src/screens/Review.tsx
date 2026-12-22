@@ -7,17 +7,19 @@ import { amountNumber, amountSize, pluralRu } from '../format'
 import { ExtrasRow, NoteSheet, TAG_COLORS, createTagOrReuse } from '../tags'
 import { CategorySheet, CategoryTiles, saveButtonLabel } from './Entry'
 import { SplitSheet } from './Split'
+import { MerchantSheet } from './MerchantSheet'
 import { categoryLayout, DEBT_CATEGORY, entryTiles, type TileCategory } from '../screen-order'
 
 export type ReviewAction={transaction:CardTransaction;expenses?:Expense[];categoryId?:string;comment:string;tagIds:string[]}
 
-export function CardReviewView({ bootstrap, workspaceId, categories, currencies, tags=[], categoryOrder, tagOrder, onTag=()=>{}, online, onExpenses, onExpensesUndo, onStatus, pendingCount=0, active=true }: {bootstrap?:WorkspaceBootstrap;workspaceId:string;categories:Category[];currencies:Currency[];tags?:Tag[];categoryOrder?:ScreenOrder;tagOrder?:ScreenOrder;onTag?:(tag:Tag)=>void;online:boolean;onExpenses:(expenses:Expense[])=>void;onExpensesUndo:(expenseIds:string[])=>void;onStatus:(status:{pendingCount:number})=>void;pendingCount?:number;active?:boolean}) {
+export function CardReviewView({ bootstrap, workspaceId, categories, currencies, tags=[], categoryOrder, tagOrder, onTag=()=>{}, online, onExpenses, onExpensesUndo, onStatus, pendingCount=0, active=true, ai=false, onAiAsked=()=>{} }: {bootstrap?:WorkspaceBootstrap;workspaceId:string;categories:Category[];currencies:Currency[];tags?:Tag[];categoryOrder?:ScreenOrder;tagOrder?:ScreenOrder;onTag?:(tag:Tag)=>void;online:boolean;onExpenses:(expenses:Expense[])=>void;onExpensesUndo:(expenseIds:string[])=>void;onStatus:(status:{pendingCount:number})=>void;pendingCount?:number;active?:boolean;ai?:boolean;onAiAsked?:()=>void}) {
   const [items,setItems]=useState<CardTransaction[]>([])
   const [comment,setComment]=useState('')
   const [noteSheet,setNoteSheet]=useState(false)
   const [selectedCategoryId,setSelectedCategoryId]=useState<string|null>(null)
   const [categorySheet,setCategorySheet]=useState(false)
   const [splitSheet,setSplitSheet]=useState(false)
+  const [merchantSheet,setMerchantSheet]=useState(false)
   const [splitError,setSplitError]=useState('')
   const [selectedTagIds,setSelectedTagIds]=useState<string[]>([])
   const [loadState,setLoadState]=useState<'loading'|'failed'|'ready'>('loading')
@@ -60,7 +62,7 @@ export function CardReviewView({ bootstrap, workspaceId, categories, currencies,
     setSelectedCategoryId(category.id)
     setCategorySheet(false)
   }
-  const resetDraft=()=>{setComment('');setSelectedCategoryId(null);setSelectedTagIds([]);setCategorySheet(false);setNoteSheet(false);setSplitSheet(false);setSplitError('')}
+  const resetDraft=()=>{setComment('');setSelectedCategoryId(null);setSelectedTagIds([]);setCategorySheet(false);setNoteSheet(false);setSplitSheet(false);setSplitError('');setMerchantSheet(false)}
   const removeCurrent=(transaction:CardTransaction,pendingCount:number)=>{setItems((value)=>value.filter((item)=>item.id!==transaction.id));resetDraft();onStatus({pendingCount})}
   const undo=async(action:ReviewAction)=>{
     if(busy||!online)return;setBusy(true);setError('')
@@ -152,8 +154,9 @@ export function CardReviewView({ bootstrap, workspaceId, categories, currencies,
       {/* Мерчант и предупреждение делят слот постоянной высоты: очередь разбирают пачкой, и
           кнопка сохранения не должна ездить от операции к операции. */}
       <div className="review-operation">
-        <article className="review-merchant">
+        <article className={ai&&current.merchantName?'review-merchant askable':'review-merchant'}>
           <CardMark source={current.source}/><div><h3>{current.merchantName||'Без названия продавца'}</h3><p>{current.type==='atm'?'Снятие наличных':current.merchantCategory||'Покупка'}{current.merchantCity?` · ${[current.merchantCity,current.merchantCountry].filter(Boolean).join(', ')}`:''}</p></div>
+          {ai&&current.merchantName&&<button type="button" className="review-ask" disabled={busy||!online} onClick={()=>{tap(4);setMerchantSheet(true)}}>Что это?</button>}
         </article>
         {!current.settled&&<p className="review-pending-note">Ожидает списания · сумма может уточниться после расчёта</p>}
       </div>
@@ -168,6 +171,7 @@ export function CardReviewView({ bootstrap, workspaceId, categories, currencies,
         ?<button type="button" disabled={busy||!online} onClick={()=>void unsplit()}>Собрать части</button>
         :<button type="button" disabled={busy||!online} onClick={()=>{tap(6);setSplitError('');setSplitSheet(true)}}>Разделить</button>}<button type="button" disabled={busy||items.length<2} onClick={skip}>Пропустить</button><button type="button" disabled={busy||!online} onClick={()=>void ignore()}>Это не расход</button></div>
       {categorySheet&&<CategorySheet categories={additional} selectedId={selectedCategoryId??undefined} onClose={()=>setCategorySheet(false)} onPick={chooseCategory}/>}
+      {merchantSheet&&<MerchantSheet workspaceId={workspaceId} transaction={current} categories={[...main,...additional].filter((item):item is Category=>item.id!==DEBT_CATEGORY.id)} onPick={setSelectedCategoryId} onAsked={onAiAsked} onClose={()=>setMerchantSheet(false)}/>}
       {noteSheet&&<NoteSheet value={comment} onClose={()=>setNoteSheet(false)} onSave={(note)=>{setComment(note);setNoteSheet(false)}}/>}
       {splitSheet&&<SplitSheet totalMinor={current.amountMinor} currency={current.currency} currencies={currencies} busy={busy} error={splitError} onClose={()=>{setSplitSheet(false);setSplitError('')}} onSubmit={(amounts)=>void split(amounts)}/>}
     </>})():<div className="review-done"><span>✓</span><h3>Всё разобрано</h3><p>Новые операции появятся после обновления карты или новой выписки.</p></div>}

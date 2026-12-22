@@ -495,10 +495,10 @@ export const SettingsView = memo(function SettingsView({ timeZone = appTimeZone(
       setNotice('Тег удалён')
     }catch(error){return error instanceof ApiError?error.message:'Не удалось удалить тег'}
   }
-  // Моды — одной строкой: сколько добавлено, а если ключ Bybit перестал работать — об этом, чтобы не искать внутри.
+  // Моды — одной строкой: сколько добавлено, а если перестал работать ключ Bybit или провайдер ИИ — об этом, чтобы не искать внутри.
   const addedMods=mods?.filter((mod)=>mod.added)??[]
   const modsNeedAttention=addedMods.some((mod)=>mod.state?.status==='error')
-  const modsValue=mods===null?(online?'…':'нужна сеть'):modsNeedAttention?'нужно обновить':addedMods.length?String(addedMods.length):'нет'
+  const modsValue=mods===null?(online?'…':'нужна сеть'):modsNeedAttention?(addedMods.some((mod)=>mod.id!=='ai'&&mod.state?.status==='error')?'нужно обновить':'проверьте ИИ'):addedMods.length?String(addedMods.length):'нет'
   // Как значок настройки в шапке: историю и аналитику можно раскладывать и тогда, когда записаны только доходы.
   const hasRecords=bootstrap.expenses.some((expense)=>!expense.deletedAt)||(bootstrap.incomes??[]).some((income)=>!income.deletedAt)
   const screens=BLOCK_SCREENS.map((screen)=>{

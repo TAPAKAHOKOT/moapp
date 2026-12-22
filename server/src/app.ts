@@ -21,6 +21,7 @@ import { registerBybitCardRoutes, startBybitCardScheduler } from "./bybit-card.j
 import { registerCardQueueRoutes } from "./card-queue.js";
 import { registerTbankStatementRoutes } from "./tbank-statement.js";
 import { registerModRoutes } from "./mods.js";
+import { registerAiRoutes } from "./ai.js";
 import { registerSettingsRoutes } from "./settings.js";
 
 function loggerOptions(enabled: boolean | undefined) {
@@ -91,6 +92,7 @@ export async function buildApp(config: AppConfig, options: { logger?: boolean; s
   await registerBybitCardRoutes(app);
   await registerTbankStatementRoutes(app);
   await registerModRoutes(app);
+  await registerAiRoutes(app);
   await registerSettingsRoutes(app);
 
   const clientRoot = options.staticRoot ?? resolve(process.cwd(), "../client/dist");

@@ -1174,6 +1174,87 @@ textarea,
   white-space: nowrap;
 }
 
+/* «Что это?» стоит внутри карточки продавца: её высота и место кнопки «Сохранить» не меняются. */
+.review-merchant.askable {
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+}
+
+.review-ask {
+  min-height: 34px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.list-sheet .ai-providers {
+  margin: 0 0 4px;
+  padding: 0;
+}
+
+.ai-answer p {
+  margin: 0 0 8px;
+  font-size: calc(13px * var(--text-scale));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ai-answer .ai-place,
+.ai-by {
+  color: var(--muted);
+}
+
+.ai-answer .ai-doubt {
+  color: var(--pending);
+  font-weight: 600;
+}
+
+.ai-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.ai-sources a {
+  color: var(--sage);
+}
+
+.ai-by {
+  margin: 6px 0 0;
+  text-align: center;
+  font-size: calc(11px * var(--text-scale));
+}
+
+.ai-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.ai-actions button {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: calc(12px * var(--text-scale));
+  font-weight: 650;
+}
+
+.ai-actions button.danger {
+  color: var(--danger);
+}
+
+.ai-actions button:disabled {
+  color: var(--text-tertiary);
+}
+
 /* Главное предупреждение экрана: та же геометрия, что у строки-подсказки расхода (.categories > p), цвет — «ожидает». Переносы разрешены, обрезать его нельзя. */
 .review-pending-note {
   margin: 6px 4px 0;

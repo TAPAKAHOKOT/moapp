@@ -129,14 +129,31 @@ export type BybitCardStatus = BybitCardState & {
 }
 
 /** Моды, которые знает этот клиент; незнакомые моды с сервера не показываются. */
-export type ModId = 'bybit-card' | 'tbank'
+export type ModId = 'bybit-card' | 'tbank' | 'ai'
 
-/** Мод из каталога пространства. Добавленный Bybit рассказывает о своём ключе. */
+export type AiKind = 'claude' | 'openai' | 'deepseek' | 'custom'
+export type AiFormat = 'anthropic' | 'openai'
+export type AiProblem = 'no-money' | 'bad-key' | 'broken'
+export type AiProvider = { id: string; kind: AiKind; format: AiFormat; baseUrl: string; model: string; enabled: boolean; problem: AiProblem | null }
+export type AiSettings = {
+  providers: AiProvider[]
+  presets: Array<{ kind: Exclude<AiKind, 'custom'>; label: string; format: AiFormat; baseUrl: string; models: string[] }>
+  maxProviders: number
+}
+export type MerchantLookup = {
+  answer: { found: boolean; summary: string; country: string | null; city: string | null; categoryId: string | null; confidence: 'high' | 'medium' | 'low' | null; searched: boolean; sources: string[] }
+  provider: { kind: AiKind; model: string }
+  cached: boolean
+}
+/** Состояние добавленного мода: у Bybit — ключ, у ИИ — сколько провайдеров включено и что с ними. */
+export type ModState = BybitCardState & { providers?: number; problem?: AiProblem | null }
+
+/** Мод из каталога пространства. Добавленные Bybit и ИИ рассказывают о своих ключах. */
 export type WorkspaceMod = {
   id: ModId
   added: boolean
   addedAt: string | null
-  state?: BybitCardState
+  state?: ModState
 }
 
 /** Операция с карты в очереди разбора: пришла от Bybit сама или из загруженной выписки Т‑Банка. */

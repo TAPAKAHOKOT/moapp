@@ -58,6 +58,17 @@ authorization that must appear as "awaiting settlement", and one declined
 operation that must stay hidden. The override is
 rejected in production and accepts only a loopback HTTP origin.
 
+## AI mod
+
+**Настройки → Моды → ИИ** adds «Что это?» to the review queue: the merchant is
+looked up on the web through the workspace's own API key. Providers are asked in
+order, the rest are fallbacks. Presets (Claude, OpenAI, DeepSeek) list only
+models with server-side web search; a custom address speaks either the Claude
+Messages API or the OpenAI Responses API, must be public HTTPS, and is saved only
+after a test request that really searched. Merchant name, city, country, MCC,
+amount, currency, date and category names are sent to the provider, only when the
+button is pressed. Preset models live in `server/src/ai-providers.ts`.
+
 ## ChatGPT and MCP
 
 The MCP endpoint at `${APP_ORIGIN}/mcp` uses Moapp's OAuth 2.1 authorization

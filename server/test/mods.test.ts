@@ -77,7 +77,7 @@ const workspaceId = await sharedWorkspace();
 test("the catalog lists every mod, and any member adds or removes one", async () => {
   const listed = await call(member, "GET", `/api/workspaces/${workspaceId}/mods`);
   assert.equal(listed.statusCode, 200, listed.body);
-  assert.deepEqual((listed.json().mods as ModEntry[]).map((mod) => [mod.id, mod.added, mod.addedAt]), [["bybit-card", false, null], ["tbank", false, null]]);
+  assert.deepEqual((listed.json().mods as ModEntry[]).map((mod) => [mod.id, mod.added, mod.addedAt]), [["bybit-card", false, null], ["tbank", false, null], ["ai", false, null]]);
 
   const added = await call(member, "PUT", `/api/workspaces/${workspaceId}/mods/tbank`, {});
   assert.equal(added.statusCode, 200, added.body);
