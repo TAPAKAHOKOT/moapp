@@ -1520,6 +1520,26 @@ describe('mods page', () => {
     expect(within(screen.getByRole('dialog', { name: 'Каталог модов' })).queryByText('Карта Bybit')).toBeNull()
   })
 
+  // Протухший ключ меняют на месте: убирать мод нельзя, вместе с ним пропала бы граница, с которой догружать платежи.
+  it('replaces the key of a connected card without removing the mod', async () => {
+    const connect = vi.spyOn(workspaceApi, 'connectBybitCard').mockResolvedValue({ ...connectedBybit.state!, canManage: true, pendingCount: 3 })
+    const remove = vi.spyOn(workspaceApi, 'removeMod')
+    const onBybitStatus = vi.fn()
+    render(<ModsHarness mods={[{ ...connectedBybit, state: { ...connectedBybit.state!, region: 'kz', status: 'error' } }, addedTbank]} onBybitStatus={onBybitStatus}/>)
+
+    fireEvent.click(screen.getByRole('button', { name: /Карта Bybit/ }))
+    const sheet = await screen.findByRole('dialog', { name: 'Карта Bybit' })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Заменить ключ' }))
+    fireEvent.change(within(sheet).getByLabelText('API key'), { target: { value: 'new-key' } })
+    fireEvent.change(within(sheet).getByLabelText('API secret'), { target: { value: 'new-secret' } })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Сохранить ключ' }))
+
+    await waitFor(() => expect(connect).toHaveBeenCalledWith('workspace-a', 'new-key', 'new-secret', 'kz'))
+    await waitFor(() => expect(within(sheet).queryByLabelText('API key')).toBeNull())
+    expect(onBybitStatus).toHaveBeenCalledWith(expect.objectContaining({ pendingCount: 3 }))
+    expect(remove).not.toHaveBeenCalled()
+  })
+
   it('asks before removing a mod and keeps its unreviewed operations', async () => {
     const remove = vi.spyOn(workspaceApi, 'removeMod').mockResolvedValue([{ id: 'bybit-card', added: false, addedAt: null }, addedTbank])
     render(<ModsHarness mods={[connectedBybit, addedTbank]}/>)

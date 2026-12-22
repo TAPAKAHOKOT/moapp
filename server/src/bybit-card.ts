@@ -324,11 +324,11 @@ export async function syncBybitCard(app: FastifyInstance, workspaceId: string, f
   const running = syncSet(app);
   if (running.has(workspaceId)) return { imported: 0, throttled: true, pendingCount: connectionStatus(app, workspaceId).pendingCount };
   running.add(workspaceId);
-  let connectionId: string | null = null;
+  let started: ConnectionRow | undefined;
   try {
     const connection = app.db.prepare("SELECT * FROM bybit_card_connections WHERE workspace_id=?").get(workspaceId) as ConnectionRow | undefined;
     if (!connection) throw new BybitError("Bybit Card is not connected", "BYBIT_NOT_CONNECTED");
-    connectionId = connection.id;
+    started = connection;
     const enabledAtMs = Date.parse(connection.enabled_at);
     const lastSyncedMs = connection.last_synced_at ? Date.parse(connection.last_synced_at) : enabledAtMs;
     if (connection.last_synced_at && Date.now() - lastSyncedMs < MIN_SYNC_INTERVAL_MS) {
@@ -344,8 +344,10 @@ export async function syncBybitCard(app: FastifyInstance, workspaceId: string, f
     const now = new Date(to).toISOString();
     let imported = 0;
     const applied = app.db.transaction(() => {
-      const current = app.db.prepare("SELECT id FROM bybit_card_connections WHERE workspace_id=?").get(workspaceId) as { id: string } | undefined;
-      if (current?.id !== connection.id) return false;
+      const current = app.db.prepare("SELECT credentials_encrypted FROM bybit_card_connections WHERE workspace_id=?")
+        .get(workspaceId) as { credentials_encrypted: string } | undefined;
+      /* Ключ убрали или заменили, пока шёл запрос: его ответ больше не про это подключение. */
+      if (current?.credentials_encrypted !== connection.credentials_encrypted) return false;
       /*
        * Операцию узнают по ключу в пределах пространства, а не подключения: строки прежнего ключа остаются в очереди,
        * и если та же операция придёт снова, её подхватывает нынешнее подключение, не создавая второй записи.
@@ -404,8 +406,8 @@ export async function syncBybitCard(app: FastifyInstance, workspaceId: string, f
     return { imported, pendingCount: connectionStatus(app, workspaceId).pendingCount };
   } catch (error) {
     const message = error instanceof Error ? error.message.slice(0, 500) : "Bybit synchronization failed";
-    if (connectionId) app.db.prepare(`UPDATE bybit_card_connections SET status='error',last_error=?,updated_at=? WHERE id=?`)
-      .run(message, new Date().toISOString(), connectionId);
+    if (started) app.db.prepare(`UPDATE bybit_card_connections SET status='error',last_error=?,updated_at=? WHERE id=? AND credentials_encrypted=?`)
+      .run(message, new Date().toISOString(), started.id, started.credentials_encrypted);
     throw error;
   } finally {
     running.delete(workspaceId);
@@ -440,16 +442,19 @@ export async function registerBybitCardRoutes(app: FastifyInstance, options: { f
       const bybit = error instanceof BybitError ? error : new BybitError("Could not validate the Bybit key");
       return fail(reply, bybit.code === "BYBIT_RATE_LIMITED" ? 429 : 422, bybit.code, bybit.message);
     }
-    const id = randomUUID();
-    /* Новый ключ заменяет прежний; строки прежнего остаются в очереди без подключения. */
+    /*
+     * Замена ключа у подключённой карты меняет только ключ: граница подключения и время последней синхронизации
+     * остаются, поэтому платежи, накопившиеся пока прежний ключ не работал, догружаются.
+     */
     const saved = app.db.transaction(() => {
       if (!hasWorkspaceMembership(app, workspaceId, userId)) return "missing" as const;
       if (!isModAdded(app, workspaceId, BYBIT_CARD_MOD)) return "not-added" as const;
-      forgetBybitCardKeys(app.db, workspaceId);
       app.db.prepare(`INSERT INTO bybit_card_connections
         (id,workspace_id,connected_by_user_id,credentials_encrypted,region,enabled_at,last_synced_at,status,last_error,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,NULL,'active',NULL,?,?)`)
-        .run(id, workspaceId, userId, encryptBybitCredentials(app, credentials), region, enabledAt, enabledAt, enabledAt);
+        VALUES (?,?,?,?,?,?,NULL,'active',NULL,?,?)
+        ON CONFLICT(workspace_id) DO UPDATE SET connected_by_user_id=excluded.connected_by_user_id,
+          credentials_encrypted=excluded.credentials_encrypted,region=excluded.region,status='active',last_error=NULL,updated_at=excluded.updated_at`)
+        .run(randomUUID(), workspaceId, userId, encryptBybitCredentials(app, credentials), region, enabledAt, enabledAt, enabledAt);
       return "saved" as const;
     })();
     if (saved === "missing") return sendWorkspaceNotFound(reply);

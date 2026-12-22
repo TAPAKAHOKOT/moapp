@@ -49,13 +49,15 @@ export function BybitSheet({ workspaceId, state, online, onStatus, onSynced=()=>
   const [error,setError]=useState('')
   const [feedback,setFeedback]=useState('')
   const {confirm,confirmation}=useConfirm()
+  const edit=()=>{setRegion(state?.region??'global');setError('');setFeedback('');setEditing(true)}
+  const cancel=()=>{setEditing(false);setApiKey('');setApiSecret('');setError('')}
   const connect=async(event:React.FormEvent)=>{
     event.preventDefault();if(!apiKey.trim()||!apiSecret.trim())return setError('Введите API key и secret.')
     setBusy(true);setError('')
     try{
       const next=await connectBybitCard(workspaceId,apiKey.trim(),apiSecret.trim(),region)
       onStatus(next);setApiKey('');setApiSecret('');setEditing(false)
-    }catch(reason){setError(reason instanceof ApiError?reason.message:'Не удалось подключить карту')}
+    }catch(reason){setError(reason instanceof ApiError?reason.message:state?.connected?'Не удалось заменить ключ':'Не удалось подключить карту')}
     finally{setBusy(false)}
   }
   // Сервер не ходит в Bybit чаще раза в минуту; кнопка обязана сказать об этом, иначе нажатие выглядит сломанным.
@@ -77,24 +79,30 @@ export function BybitSheet({ workspaceId, state, online, onStatus, onSynced=()=>
   return <ListSheet title={MOD_INFO['bybit-card'].name} dismissible={!busy} onClose={onClose}>
     <div className={editing ? 'sheet-body' : undefined}>
       <div className="integration-title"><CardMark source="bybit-card"/><span><b>Bybit Card</b><small>{bybitStateLine(state)}</small></span>{state?.connected&&<i className={state.status==='error'?'error':'active'}/>}</div>
-      {state?.connected?<>
-        <p className="sheet-copy">Платежи попадают в историю начиная с {new Date(state.enabledAt!).toLocaleDateString('ru-RU',{day:'numeric',month:'long'})}. Более ранние не загружаются.</p>
-        {state.lastError&&<p className="form-error" role="alert">{state.lastError}</p>}
-        <button type="button" className="primary sheet-action" disabled={!online||busy} onClick={()=>void sync()}>{busy?'Обновляем…':'Обновить'}</button>
-        {feedback&&<p className="inline-feedback" role="status">{feedback}</p>}
-      </>:<>
-        <p className="sheet-copy">Платежи по карте будут появляться в истории сами — останется выбрать категорию. Загружаются только платежи после подключения. Нужен отдельный ключ только для чтения с разрешением BitCard.</p>
-        {!editing?<button type="button" className="primary sheet-action" disabled={!online||state===null||busy} onClick={()=>setEditing(true)}>Подключить</button>:<form id={formId} className="integration-form" onSubmit={(event)=>void connect(event)}>
+      {editing?<>
+        <p className="sheet-copy">{state?.connected
+          ?'Вставьте новый ключ того же аккаунта Bybit. Платежи, пришедшие после последнего обновления, догрузятся.'
+          :'Нужен отдельный ключ только для чтения с разрешением BitCard.'}</p>
+        <form id={formId} className="integration-form" onSubmit={(event)=>void connect(event)}>
           <label>Регион аккаунта<Select label="Регион аккаунта" value={region} disabled={busy} onChange={(value)=>setRegion(value as BybitRegion)} options={bybitRegions.map((item)=>({value:item.id,label:item.label}))}/></label>
           {region==='eu'&&<small className="integration-meta">Для EU Bybit требует ключ, созданный через Connect to Third-Party Applications.</small>}
           <label>API key<input autoComplete="off" value={apiKey} disabled={busy} maxLength={256} onChange={(event)=>setApiKey(event.target.value)}/></label>
           <label>API secret<input type="password" autoComplete="new-password" value={apiSecret} disabled={busy} maxLength={512} onChange={(event)=>setApiSecret(event.target.value)}/></label>
-        </form>}
+        </form>
+      </>:state?.connected?<>
+        <p className="sheet-copy">Платежи попадают в историю начиная с {new Date(state.enabledAt!).toLocaleDateString('ru-RU',{day:'numeric',month:'long'})}. Более ранние не загружаются.</p>
+        {state.lastError&&<p className="form-error" role="alert">{state.lastError}</p>}
+        <button type="button" className="primary sheet-action" disabled={!online||busy} onClick={()=>void sync()}>{busy?'Обновляем…':'Обновить'}</button>
+        {feedback&&<p className="inline-feedback" role="status">{feedback}</p>}
+        <button type="button" className="sheet-cancel sheet-action" disabled={!online||busy} onClick={edit}>Заменить ключ</button>
+      </>:<>
+        <p className="sheet-copy">Платежи по карте будут появляться в истории сами — останется выбрать категорию. Загружаются только платежи после подключения. Нужен отдельный ключ только для чтения с разрешением BitCard.</p>
+        <button type="button" className="primary sheet-action" disabled={!online||state===null||busy} onClick={edit}>Подключить</button>
       </>}
       {error&&<p className="form-error" role="alert">{error}</p>}
     </div>
-    {editing && !state?.connected && <>
-        <button form={formId} className="primary" disabled={busy||!online}>{busy?'Проверяем ключ…':'Подключить'}</button><button type="button" className="sheet-cancel" disabled={busy} onClick={()=>{setEditing(false);setError('')}}>Отмена</button>
+    {editing && <>
+        <button form={formId} className="primary" disabled={busy||!online}>{busy?'Проверяем ключ…':state?.connected?'Сохранить ключ':'Подключить'}</button><button type="button" className="sheet-cancel" disabled={busy} onClick={cancel}>Отмена</button>
     </>}
     {!editing&&<button type="button" className="danger-link sheet-action" disabled={!online||busy} onClick={()=>void remove()}>Убрать мод</button>}
     {confirmation}

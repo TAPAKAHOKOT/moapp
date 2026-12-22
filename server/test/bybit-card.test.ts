@@ -483,3 +483,26 @@ test("a reversal marks the expenses of every part as declined", async () => {
       "the mark describes the payment, not the part");
   }
 });
+
+test("replacing the key keeps the boundary and fetches what was missed while the old key was broken", async () => {
+  const url = `/api/workspaces/${workspaceId}/integrations/bybit-card`;
+  const lastSyncedAt = new Date(Date.now() - 20 * 86_400_000).toISOString();
+  const enabledAt = new Date(Date.now() - 60 * 86_400_000).toISOString();
+  app.db.prepare(`UPDATE bybit_card_connections SET enabled_at=?,last_synced_at=?,status='error',last_error='Bybit rejected the request (33004)'
+    WHERE workspace_id=?`).run(enabledAt, lastSyncedAt, workspaceId);
+  const before = app.db.prepare("SELECT id,credentials_encrypted FROM bybit_card_connections WHERE workspace_id=?").get(workspaceId) as { id: string; credentials_encrypted: string };
+  const requestsBefore = assetRequests.length;
+
+  const replaced = await app.inject({
+    method: "POST", url, headers: { ...origin, ...contextHeaders() },
+    payload: { apiKey: "read-only-card-key", apiSecret: "super-secret", region: "global" }
+  });
+  assert.equal(replaced.statusCode, 201, replaced.body);
+  assert.equal(replaced.json().enabledAt, enabledAt);
+  assert.equal(replaced.json().status, "active");
+  assert.equal(replaced.json().lastError, null);
+  assert.equal(assetRequests[requestsBefore]!.createBeginTime, Date.parse(lastSyncedAt) - 7 * 86_400_000);
+  const after = app.db.prepare("SELECT id,credentials_encrypted FROM bybit_card_connections WHERE workspace_id=?").get(workspaceId) as { id: string; credentials_encrypted: string };
+  assert.equal(after.id, before.id);
+  assert.notEqual(after.credentials_encrypted, before.credentials_encrypted);
+});
